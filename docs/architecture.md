@@ -165,6 +165,31 @@ iPhone / iPad / Web から、Claude と Codex の複数セッションを同時�
 - 動画: iPhone / iPad の Safari は Range で読めないと動画を再生しないため、`/files/` は Range に対応します。
 - 再読み込み: 自動では読み直しません。ヘッダーの「再読み込み」で読み直します。開いているファイルが同じセッションの `Write` / `Edit` で変わったときは、「再読み込み」の横に青（`#4493f8`）の点を付けて知らせます。
 
+**HTML からの添付（書き込みを入力欄へ）**
+
+ビュワーで開いた HTML（3D の設計案に Apple Pencil で書き込むものなど）から、確定した絵を、そのビュワーを開いたセッションの入力欄に添付できます。スクリーンショットを貼ったときと同じ添付になり、送信はユーザーが入力欄で押します。HTML の中から送信・許可の操作・API の呼び出しはできません（7）。
+
+- やり取りは `postMessage` だけです。画面（`packages/web/src/lib/viewerBridge.ts`）は、`event.source` がそのビュワーの iframe の `contentWindow` のものだけを受け付けます。サンドボックスの iframe のオリジンは `null` なので、画面から HTML へは送り先を `'*'` にして送ります（中身は id などだけ）。
+
+| 向き | type | 中身 |
+|---|---|---|
+| HTML → 画面 | `agentpwa:hello` | 読み込んだとき。添付できるセッションなら `agentpwa:ready` を返す（添付に対応していない AI では返さない） |
+| HTML → 画面 | `agentpwa:attach` | `id`（200 文字まで）、`name`、`mime`（`image/png` だけ）、`dataUrl`（`data:image/png;base64,`。PNG の 10MB まで）、`caption`（2000 文字まで）、`meta`（JSON で 1MB まで）。同じ HTML から同じ `id` が来たら差し替える |
+| HTML → 画面 | `agentpwa:detach` | `id` の添付を外す |
+| 画面 → HTML | `agentpwa:ready` | `hello` への返事（`session` にセッション名） |
+| 画面 → HTML | `agentpwa:attached` / `agentpwa:rejected` | 添付した（`replaced`、`count`）/ 受け付けなかった（`reason`） |
+| 画面 → HTML | `agentpwa:sent` | その添付を含むメッセージを送信した（`ids`） |
+| 画面 → HTML | `agentpwa:detached` | 入力欄の × で外した（`id`） |
+
+- 添付の数は入力欄の上限（10 件）に含めます。書き込みの絵があるときは、送信時に下の `.json` が1つ増えるので、その分も数えます。
+- 入力欄の添付は、セッションごとに画面のメモリに持ちます（`lib/pendingFiles.ts`）。iPhone でビュワーから会話に戻っても消えず、同じセッションを2枚のペインで開けば同じ一覧を見ます。ページを読み直すと消えます。
+- 添付したときは、画面の下に「<名前> を「<セッション名>」の入力欄に添付しました（送信はまだです）」と出します（iPhone では入力欄が見えないため）。
+- 送信すると、AI に次の形で届きます。
+  - 画像は、スクリーンショットと同じく画像として渡します（大きいものは縮める）。
+  - `caption` は、本文の末尾に「[ビュワーで書き込んだ絵]」の段落を足し、1行ずつ「画像 N 枚目（<名前>。<HTML のパス> で書き込み）: <caption>」と書きます。
+  - `meta` は、1回の送信ぶんを `viewer-markup-<時刻>.json`（`{"kind":"agentpwa-viewer-markup","v":1,"items":[{"image","imageIndex","id","html","caption","meta"}]}`）にまとめて添付します。`meta` が1つも無ければ付けません。Claude には、画像以外のほかの添付と同じく、保存したパスを本文に書き足して渡します。
+- iPhone では、会話に戻るとビュワーが閉じるので、`agentpwa:sent` と `agentpwa:detached` は HTML に届きません。
+
 ## 6. プロジェクトとマシン
 
 ### 6.1 用語
@@ -283,6 +308,7 @@ iPhone / iPad / Web から、Claude と Codex の複数セッションを同時�
   - iframe は `sandbox="allow-scripts allow-popups"` だけにし、`allow-same-origin` は付けません。中身は別のオリジン扱いになり、PWA の画面や保存データには触れません。`/files/` の応答にも `Content-Security-Policy: sandbox allow-scripts allow-popups` を付け、URL を直接開いたとき（「新しいタブで開く」）も同じ制限にします（PDF だけは除く。5.1 の表）。PWA の Service Worker は `/files/` に index.html を返さないようにします。
   - Hub は、`/api/` の GET 以外のリクエストと `/ws` への接続で `Origin` ヘッダーを確かめ、PWA 自身のオリジン（serve のホスト名）以外は 403 にします。`Origin` が `null`（サンドボックスの iframe から）のものも拒否します。本文のある `/api/` のリクエストは `application/json` だけを受け付けます。
   - `/api/` の GET の応答には CORS のヘッダーを付けません（別のオリジンからは読めない）。
+  - HTML から PWA の画面へは、`postMessage` で「入力欄に絵を添付して」と頼むことだけができます（5.1「HTML からの添付」）。画面は、そのビュワーの iframe から届いた `image/png` だけを、大きさと数の上限付きで入力欄に足し、ユーザーが押すまで送信しません。iframe の中で別のページへ移ったものも同じ iframe からとして扱いますが、できるのは送信前の添付を足すことだけです。
 - オリジンを完全に分けたい場合は、ファイルの配信だけを別のポートで待ち受け、`tailscale serve` で別に公開する方法もあります。設定が1つ増えるので、MVP では上の3つで足りるものとし、必要になったら移します。
 
 ## 8. フェーズ

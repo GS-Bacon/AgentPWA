@@ -16,12 +16,28 @@ export interface PendingFile {
   file: File;
   /** 画像のときのサムネイル（object URL。外すときに revoke する） */
   preview?: string;
+  /** ファイルビュワーの HTML で書き込んで「確定して添付」した絵（lib/viewerBridge.ts） */
+  viewer?: ViewerMarkup;
+}
+
+/** ビュワーの HTML から届いた絵の付帯情報 */
+export interface ViewerMarkup {
+  /** HTML 側の id（同じ HTML から同じ id が来たら差し替える） */
+  key: string;
+  /** 送り元の HTML（プロジェクトからの相対パス） */
+  html: string;
+  /** 送り元の iframe の window（送信したこと・外したことを知らせ返す） */
+  source: MessageEventSource;
+  /** 絵の説明（送信時に本文の末尾に足す） */
+  caption?: string;
+  /** 3D 上の場所・視点・線など（送信時に .json にまとめて添付する） */
+  meta?: unknown;
 }
 
 let counter = 0;
 
-export function toPending(file: File): PendingFile {
-  return { id: `f${Date.now().toString(36)}-${counter++}`, file, preview: file.type.startsWith('image/') ? URL.createObjectURL(file) : undefined };
+export function toPending(file: File, viewer?: ViewerMarkup): PendingFile {
+  return { id: `f${Date.now().toString(36)}-${counter++}`, file, preview: file.type.startsWith('image/') ? URL.createObjectURL(file) : undefined, viewer };
 }
 
 export function releasePending(p: PendingFile): void {
@@ -89,4 +105,39 @@ export async function toAttachment(file: File): Promise<Attachment> {
   // JPEG にしたときは拡張子を合わせる
   if (mimeType === 'image/jpeg' && file.type !== 'image/jpeg') name = name.replace(/\.[^.]+$/, '') + '.jpg';
   return { name, mimeType, data: await blobToBase64(blob) };
+}
+
+function utf8Base64(text: string): string {
+  const bytes = new TextEncoder().encode(text);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+
+/**
+ * ビュワーで書き込んだ絵の説明（caption）と付帯情報（meta）を、AI に届く形にする（docs/architecture.md の 5.1）。
+ * - caption は、本文の末尾に「[ビュワーで書き込んだ絵]」の段落として足す（何枚目の画像の説明かを添える）。
+ * - meta は、1回の送信ぶんを1つの .json（viewer-markup-<時刻>.json）にまとめて添付する。meta が1つも無ければ添付しない。
+ * attachments は files を toAttachment で変えたもの（同じ順）。
+ */
+export function viewerNotes(files: readonly PendingFile[], attachments: readonly Attachment[], now = new Date()): { text: string; json?: Attachment } {
+  const items: { image: string; imageIndex: number; id: string; html: string; caption?: string; meta?: unknown }[] = [];
+  let imageNo = 0;
+  files.forEach((f, i) => {
+    const a = attachments[i];
+    if (a.mimeType.startsWith('image/')) imageNo++;
+    if (!f.viewer) return;
+    items.push({ image: a.name, imageIndex: imageNo, id: f.viewer.key, html: f.viewer.html, caption: f.viewer.caption, meta: f.viewer.meta });
+  });
+  if (items.length === 0) return { text: '' };
+  const hasMeta = items.some((x) => x.meta !== undefined);
+  const stamp = now.toISOString().replace(/[-:]/g, '').replace('T', '-').replace(/\..*$/, '');
+  const jsonName = `viewer-markup-${stamp}.json`;
+  const lines = ['[ビュワーで書き込んだ絵]'];
+  for (const x of items) lines.push(`- 画像 ${x.imageIndex} 枚目（${x.image}。${x.html} で書き込み）: ${x.caption?.trim() || '（説明なし）'}`);
+  if (hasMeta) lines.push(`3D 上の場所・視点・線などのデータは、添付の ${jsonName} にあります（items[].image が画像のファイル名）。`);
+  const text = lines.join('\n');
+  if (!hasMeta) return { text };
+  const body = JSON.stringify({ kind: 'agentpwa-viewer-markup', v: 1, items }, null, 2);
+  return { text, json: { name: jsonName, mimeType: 'application/json', data: utf8Base64(body) } };
 }
