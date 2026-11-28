@@ -5,6 +5,7 @@ import type { FileInfo } from '@agentpwa/hub/api';
 import { api } from '../lib/api.ts';
 import { loadEvents, useStore } from '../lib/store.ts';
 import { displayPath, fileUrl, samePath } from '../lib/viewer.ts';
+import { handleViewerMessage } from '../lib/viewerBridge.ts';
 import { IconClose } from './Icons.tsx';
 import { PathMarkdown } from './PathMarkdown.tsx';
 
@@ -91,6 +92,17 @@ function TextBody({ url, markdown, sessionId }: { url: string; markdown: boolean
 function Body({ sessionId, info, nonce }: { sessionId: string; info: FileInfo; nonce: number }) {
   const url = fileUrl(sessionId, info.path);
   const frame = useRef<HTMLIFrameElement>(null);
+  // HTML から入力欄への添付の受け口（lib/viewerBridge.ts）。このビュワーの iframe から届いたものだけを扱う
+  useEffect(() => {
+    if (info.kind !== 'html') return;
+    const onMessage = (e: MessageEvent) => {
+      const win = frame.current?.contentWindow;
+      if (!win || e.source !== win) return;
+      handleViewerMessage(sessionId, info.path, e.data, win);
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, [sessionId, info.kind, info.path]);
   switch (info.kind) {
     case 'html':
       return (

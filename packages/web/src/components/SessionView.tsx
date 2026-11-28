@@ -252,7 +252,7 @@ export function SessionView({
   const lastUserKey = useMemo(() => [...items].reverse().find((i) => i.kind === 'user')?.key, [items]);
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
-  const files = useFiles();
+  const files = useFiles(session.id);
   const [dragging, setDragging] = useState(false);
   const canAttach = useStore((s) => s.info?.agents[session.agent]?.attachments === true) && !session.archived;
 

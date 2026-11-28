@@ -3,52 +3,37 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { SessionSummary } from '@agentpwa/hub/api';
 import { api } from '../lib/api.ts';
-import { clearDraft, run, showToast, useStore } from '../lib/store.ts';
+import { clearDraft, run, useStore } from '../lib/store.ts';
 import { isRunning } from '../lib/format.ts';
 import { filterCommands, useCommands } from '../lib/commands.ts';
 import { applyCompletion, filterTags, findTrigger, useMentions, type Trigger } from '../lib/completion.ts';
 import { projectTags } from '../lib/projects.ts';
-import { formatBytes, MAX_ATTACHMENTS, MAX_TOTAL_BYTES, nameForPasted, releasePending, toAttachment, toPending, type PendingFile } from '../lib/attachments.ts';
+import { formatBytes, MAX_ATTACHMENTS, MAX_TOTAL_BYTES, nameForPasted, toAttachment, viewerNotes, type PendingFile } from '../lib/attachments.ts';
+import { addFiles, removePending, takeSent, usePending } from '../lib/pendingFiles.ts';
 import { IconClose, IconFile, IconPaperclip, IconSend, IconStop } from './Icons.tsx';
 import { PermissionButton, usePermissionSwitch } from './PermissionMode.tsx';
 import { ModelButton } from './ModelSettings.tsx';
 import { ContextMeter } from './ContextMeter.tsx';
 
-/** 添付ファイルの一覧（SessionView が持ち、ペインへのドロップでも足せるようにする） */
+/**
+ * 添付ファイルの一覧。セッションごとに lib/pendingFiles.ts に持つ（ペインへのドロップや、ファイルビュワーの HTML からも足せるように）。
+ * 同じセッションを2枚のペインで開いていれば、同じ一覧を見る。
+ */
 export interface FilesState {
   files: PendingFile[];
   add: (files: File[]) => void;
   remove: (id: string) => void;
-  clear: () => void;
+  /** 送信できた添付を外す */
+  sent: (files: readonly PendingFile[]) => void;
 }
 
-export function useFiles(): FilesState {
-  const [files, setFiles] = useState<PendingFile[]>([]);
-  const ref = useRef(files);
-  ref.current = files;
-  // 画面を閉じたらサムネイルを片付ける
-  useEffect(() => () => ref.current.forEach(releasePending), []);
+export function useFiles(sessionId: string): FilesState {
+  const files = usePending(sessionId);
   return {
     files,
-    add: (list) => {
-      if (list.length === 0) return;
-      setFiles((cur) => {
-        const room = MAX_ATTACHMENTS - cur.length;
-        if (list.length > room) showToast(`添付できるファイルは ${MAX_ATTACHMENTS} 件までです`);
-        return [...cur, ...list.slice(0, Math.max(0, room)).map(toPending)];
-      });
-    },
-    remove: (id) =>
-      setFiles((cur) => {
-        const f = cur.find((x) => x.id === id);
-        if (f) releasePending(f);
-        return cur.filter((x) => x.id !== id);
-      }),
-    clear: () =>
-      setFiles((cur) => {
-        cur.forEach(releasePending);
-        return [];
-      }),
+    add: (list) => addFiles(sessionId, list),
+    remove: (id) => removePending(sessionId, id),
+    sent: (list) => takeSent(sessionId, list),
   };
 }
 
@@ -57,7 +42,7 @@ function FileChips({ files, onRemove, disabled }: { files: PendingFile[]; onRemo
   return (
     <div className="attach-list">
       {files.map((f) => (
-        <div key={f.id} className="attach-chip" title={f.file.name}>
+        <div key={f.id} className="attach-chip" title={f.viewer?.caption ? `${f.file.name}\n${f.viewer.caption}` : f.file.name}>
           {f.preview ? <img src={f.preview} alt="" /> : <span className="attach-icon"><IconFile size={14} /></span>}
           <span className="ellipsis">{f.file.name}</span>
           <span className="muted">{formatBytes(f.file.size)}</span>
@@ -164,16 +149,23 @@ export function Composer({ session, compact, files }: { session: SessionSummary;
   const send = async () => {
     if (!canSend) return;
     setBusy(true);
+    // 送信中にビュワーから足された・差し替えられた添付は、送らずに残す
+    const sending = files.files;
     const ok = await run(async () => {
-      const attachments = await Promise.all(files.files.map((f) => toAttachment(f.file)));
+      const attachments = await Promise.all(sending.map((f) => toAttachment(f.file)));
+      // ビュワーで書き込んだ絵の説明は本文の末尾に、場所などのデータは .json にして足す（lib/attachments.ts の viewerNotes）
+      const notes = viewerNotes(sending, attachments);
+      if (notes.json) attachments.push(notes.json);
+      if (attachments.length > MAX_ATTACHMENTS) throw new Error(`添付できるファイルは ${MAX_ATTACHMENTS} 件までです`);
       const total = attachments.reduce((n, a) => n + Math.floor((a.data.length * 3) / 4), 0);
       if (total > MAX_TOTAL_BYTES) throw new Error(`添付ファイルは合計 ${MAX_TOTAL_BYTES / 1024 / 1024}MB までです（いま ${formatBytes(total)}）`);
-      return api.action(session.id, attachments.length > 0 ? { type: 'send', text, attachments } : { type: 'send', text: text.trim() });
+      const body = notes.text ? (text.trim() ? `${text.trimEnd()}\n\n${notes.text}` : notes.text) : text;
+      return api.action(session.id, attachments.length > 0 ? { type: 'send', text: body, attachments } : { type: 'send', text: text.trim() });
     });
     setBusy(false);
     if (ok) {
       setText('');
-      files.clear();
+      files.sent(sending);
     }
   };
   const interrupt = () => run(() => api.action(session.id, { type: 'interrupt' }));
