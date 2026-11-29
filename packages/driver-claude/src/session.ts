@@ -7,13 +7,12 @@
 // - 許可要求は `--permission-prompt-tool stdio` で、標準出力の control_request（can_use_tool）として受け、
 //   Hub からの approve / answer で決めた結果を標準入力の control_response で返す。
 //   MCP ツールは使わない（SSH 先の CLI から Hub 内の MCP サーバーに届かないため。docs/architecture.md の 6.4）。
-import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import readline from 'node:readline';
 import { EFFORT_LEVELS, type Attachment, type DriverEvent, type DriverSession, type EffortLevel, type PermissionMode, type SessionStatus, type StartOptions, type UserAction } from '@agentpwa/shared';
 import { buildUserContent, type AttachmentStore } from './attachments.ts';
 import { withHubEnv } from './hub-guide.ts';
-import type { ProcessLauncher } from './launcher.ts';
+import type { LaunchedProcess, ProcessLauncher } from './launcher.ts';
 import { StreamMapper } from './mapper.ts';
 import { answerToUpdatedInput, buildPrompt, sessionAllowKey, toClaudePermissionMode } from './permissions.ts';
 import { childEnv, probeControl } from './probe.ts';
@@ -101,7 +100,7 @@ export function parseLocalCommand(text: string): { model?: string | null; effort
 }
 
 export class ClaudeSession implements DriverSession {
-  private proc: ChildProcessWithoutNullStreams | null = null;
+  private proc: LaunchedProcess | null = null;
   private status: SessionStatus = 'starting';
   /** プロトコルの requestId（= tool_use_id）→ 未解決の問い合わせ */
   private pending = new Map<string, Pending>();
@@ -633,7 +632,7 @@ export class ClaudeSession implements DriverSession {
     this.setStatus('idle');
   }
 
-  private onExit(proc: ChildProcessWithoutNullStreams, code: number | null): void {
+  private onExit(proc: LaunchedProcess, code: number | null): void {
     if (this.proc !== proc) return;
     this.proc = null;
     this.failOutgoing('claude CLI が終了しました');

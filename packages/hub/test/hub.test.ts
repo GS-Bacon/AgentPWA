@@ -531,6 +531,15 @@ describe('設定ファイル', () => {
     const bad = write([{ path: path.join(dir, 'a'), defaultPermissionMode: 'yolo' }]);
     expect(() => loadConfig(bad)).toThrow('defaultPermissionMode');
   });
+
+  it('localRunner は省略時は使わず、誤った値でも起動を止めずに使わない', () => {
+    expect(loadConfig(write([])).config.localRunner).toBeUndefined();
+    const file = path.join(dir, 'runner.json');
+    fs.writeFileSync(file, JSON.stringify({ folders: [], localRunner: true }));
+    expect(loadConfig(file).config.localRunner).toBe(true);
+    fs.writeFileSync(file, JSON.stringify({ folders: [], localRunner: 'yes' }));
+    expect(loadConfig(file).config.localRunner).toBe(false);
+  });
 });
 
 describe('認証', () => {
