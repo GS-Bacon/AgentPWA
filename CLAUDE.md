@@ -5,7 +5,7 @@
 ## 担当範囲
 
 変更してよい場所:
-- `packages/hub/**`、`packages/web/**`（`packages/web/src/agents/codex/**` を除く）、`packages/driver-claude/**`
+- `packages/hub/**`、`packages/web/**`（`packages/web/src/agents/codex/**` を除く）、`packages/driver-claude/**`、`packages/runner/**`（SSH 先で常駐する Runner。docs/architecture.md の 6.4）
 - [docs/architecture.md](docs/architecture.md)、[docs/protocol.md](docs/protocol.md) の「Claude」の対応表
 
 変更しない場所（Codex の担当）:

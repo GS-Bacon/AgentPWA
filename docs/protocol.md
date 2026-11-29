@@ -128,9 +128,9 @@ Hub ができる前でも、各 Driver を単独で開発・確認できるよ�
 
 | プロトコル | Claude Code 側 |
 |---|---|
-| 起動 | `claude -p --output-format stream-json --input-format stream-json --verbose --include-partial-messages --permission-mode <mode> --permission-prompt-tool stdio --allow-dangerously-skip-permissions`。子プロセスは起動役（`local` / `ssh`）を通して起動する（6.6 の v4 までは Driver 内に起動役を持つ）。プロセスは最初の送信で起動し、ターンが終わっても標準入力を開いたまま次の指示を待つ。返答待ち（idle）のまま 20 分使われなければプロセスを終わらせ（バックグラウンド作業が動いている間は待つ）、次の送信で `--resume` して起動し直す。状態は idle のまま |
+| 起動 | `claude -p --output-format stream-json --input-format stream-json --verbose --include-partial-messages --permission-mode <mode> --permission-prompt-tool stdio --allow-dangerously-skip-permissions`。子プロセスは起動役（`local` / `ssh`。`ssh` はそのマシンの Runner に起動させる。docs/architecture.md の 6.4）を通して起動する（共通の起動役が `packages/shared` に入るまでは Driver 内に起動役を持つ）。プロセスは最初の送信で起動し、ターンが終わっても標準入力を開いたまま次の指示を待つ。返答待ち（idle）のまま 20 分使われなければプロセスを終わらせ（バックグラウンド作業が動いている間は待つ）、次の送信で `--resume` して起動し直す。状態は idle のまま |
 | 送信 | 標準入力に `{"type":"user","message":{"role":"user","content":"…"},"parent_tool_use_id":null}` を1行で書く。実行中に送ったものは CLI 側で次のターンに回る |
-| 添付ファイル | PNG / JPEG / GIF / WebP（3.75MB まで）は `content` を配列にして `{"type":"image","source":{"type":"base64","media_type":…,"data":…}}` で渡す。それ以外は Hub のPCの一時フォルダ（`<tmp>/agentpwa-attachments/<sessionId>/`）に保存し、本文の後ろにパスを書き足して Read ツールで読ませる。このフォルダは起動時に `--add-dir` で渡すので、確認なしで読める。SSH 先のマシン（起動役を差し替えたとき）では画像だけ受け付ける |
+| 添付ファイル | PNG / JPEG / GIF / WebP（3.75MB まで）は `content` を配列にして `{"type":"image","source":{"type":"base64","media_type":…,"data":…}}` で渡す。それ以外は Hub のPCの一時フォルダ（`<tmp>/agentpwa-attachments/<sessionId>/`）に保存し、本文の後ろにパスを書き足して Read ツールで読ませる。このフォルダは起動時に `--add-dir` で渡すので、確認なしで読める。起動役を差し替えたときは、いまは画像だけ受け付ける。SSH 先のマシン（Runner）では、起動役の `writeTemp` でそのマシンの一時フォルダに保存して同じように渡す（フェーズ3） |
 | スラッシュコマンド | 一覧は、CLI を短く起動して制御要求 `{"subtype":"initialize"}` を送り、応答の `commands`（`name` / `description` / `argumentHint`）を使う（API は呼ばない）。`__` で始まる内部用は除く。実行は本文をそのまま送る（`/context` などの出力は、モデル `<synthetic>` の assistant メッセージで届く）。ただし引数つきの `/model <名前>` と `/effort <段階>` は CLI に送らず、`set_model` と同じ処理にする（Hub と Web の表示をそろえるため。`default` / `auto` は既定に戻す） |
 | 許可要求 | `--permission-prompt-tool stdio` で、CLI から標準出力に `{"type":"control_request","request_id":…,"request":{"subtype":"can_use_tool","tool_name","input","tool_use_id",…}}` が届く。これを `approval_request`（`requestId` = tool_use_id）に変換する。決定は標準入力に `{"type":"control_response","response":{"subtype":"success","request_id":…,"response":{"behavior":"allow","updatedInput":…}}}`（拒否は `{"behavior":"deny","message":…}`）で返す。CLI が `control_cancel_request` で取り下げたら、`approval_resolved`（deny）にする。MCP ツールは使わない（SSH 先の CLI から届かないため。docs/architecture.md の 6.4） |
 | allow_session | CLI には渡さず Driver が覚える。シェル（Bash / PowerShell）はコマンドの先頭の語ごと、それ以外はツール名ごとに、以後の問い合わせを自動で許可する |
@@ -234,6 +234,13 @@ Codex 担当で、できるものから対応してください（3.3 を参照�
 
 - `StartOptions.hubGuide` があれば、Codex の開発者向けの指示（`thread/start` / `thread/resume` の `developerInstructions` など、スレッドに付く指示）に足してください（3.8）。再開のたびに渡るので、同じ文が重ならないようにしてください。これで Codex のセッションも、新しいセッションの作成と、ほかのセッションへのメッセージができるようになります（説明は PowerShell の `Invoke-RestMethod` の例。ID は文中に書いてあるので、環境変数は要りません）。
 - ほかのセッションからのメッセージは、ふつうの `send` として届きます。特別な対応は要りません。
+
+### Codex への依頼（SSH 先のマシンと Runner、フェーズ3）
+
+SSH 先のマシンは、そのマシンで常駐する Runner（`packages/runner`、Claude 担当）を通して CLI を起動する方針にしました（docs/architecture.md の 6.4、6.6）。共通の起動役の型を `packages/shared` に入れたら知らせます。それまでは急ぎません。
+- AGENTS.md の担当範囲に、`packages/runner/**` は Claude 担当（変更しない場所）と書き足してください。
+- 共通の起動役が入ったら、`driver-codex` の子プロセスの起動（いまは `rpc.ts` の `spawn`）を起動役に置き換えてください。起動役の `spawn` は本物の子プロセスではなく、`stdin` / `stdout` / `stderr` / `kill()` / `exit` などだけを持つものを返します。添付ファイルの一時フォルダへの保存も、起動役の `writeTemp` を使ってください（SSH 先のマシンでは、Hub のPCではなくそのマシンに保存する必要があるため）。
+- SSH 先の CLI では、`AGENTPWA_HUB_URL` が Runner の中継を指し、リクエストに `X-AgentPWA-Token: $AGENTPWA_HUB_TOKEN` が要ります。Hub の説明（`hubGuide`）の例は Hub 側で直すので、Driver 側の対応は要りません。
 
 ### Codex（`codex app-server`）— Codex 担当
 
