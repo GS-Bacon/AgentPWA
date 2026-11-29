@@ -17,8 +17,11 @@ iPhone / iPad / Web から、Claude と Codex の複数セッションを同時�
  │ └─ driver-codex  ─┴─ 起動役（Launcher）│
  └───────────────────────┬──────────────┘
           ├─ local: このPCで子プロセスとして起動
-          └─ ssh:   ssh <host> -- claude -p … / codex app-server
-                    （SSH 先の Ubuntu など。CLI はそのマシンで動く）
+          └─ ssh:   ssh -T <host> -- agentpwa-runner attach（マシンごとに1本）
+                    └─ Runner（SSH 先で常駐。CLI の親）
+                         ├─ claude -p …（セッションごと）
+                         └─ codex app-server
+                    （SSH 先の Ubuntu や Windows など。CLI はそのマシンで動き、SSH が切れても止まらない）
 ```
 
 - CLI が動くマシンと作業フォルダの組を「プロジェクト」と呼びます。詳しくは「6. プロジェクトとマシン」を参照してください。
@@ -36,6 +39,7 @@ iPhone / iPad / Web から、Claude と Codex の複数セッションを同時�
 | `packages/web/src/agents/codex/` | Codex 固有の表示部品（差分ビューなど、必要な場合のみ） | Codex |
 | `packages/driver-claude/` | Claude CLI ヘッドレスの Driver | Claude |
 | `packages/driver-codex/` | Codex app-server の Driver | Codex |
+| `packages/runner/` | SSH 先のマシンで常駐する Runner（6.4。フェーズ3で作る） | Claude |
 | `docs/` | 設計文書 | 共同（自分の担当部分を書く） |
 
 運用のルール:
@@ -196,7 +200,8 @@ iPhone / iPad / Web から、Claude と Codex の複数セッションを同時�
 
 | 用語 | 中身 |
 |---|---|
-| マシン | CLI（`claude` / `codex`）が動く場所。接続方法は `local`（Hub と同じPC）と `ssh`。後で `runner` を足せるようにしておく |
+| マシン | CLI（`claude` / `codex`）が動く場所。接続方法は `local`（Hub と同じPC。Hub が直接起動する）と `ssh`（SSH 越しに、そのマシンで常駐する Runner に CLI を起動させる） |
+| Runner | `ssh` のマシンで常駐し、CLI の起動・入出力の中継・ファイルの読み書きを受け持つプロセス（6.4） |
 | プロジェクト | マシン＋そのマシン上のフォルダ＋使う AI（Claude / Codex のどちらかに固定）＋名前＋設定 |
 | セッション | 必ず1つのプロジェクトに属する |
 
@@ -204,13 +209,13 @@ iPhone / iPad / Web から、Claude と Codex の複数セッションを同時�
 
 ### 6.2 マシン
 
-- 持つ項目: ID（Hub が採番し、変えない）、表示名、接続方法（`local` / `ssh`）、SSH のホスト名、OS（`windows` / `linux` / `macos`）、プロジェクトを作ってよいルートフォルダ（複数可）、CLI の起動コマンド（省略時は既定値）。
+- 持つ項目: ID（Hub が採番し、変えない）、表示名、接続方法（`local` / `ssh`）、SSH のホスト名、OS（`windows` / `linux` / `macos`）、プロジェクトを作ってよいルートフォルダ（複数可）、CLI の場所（省略時は PATH から探す）。`ssh` のマシンは、さらに Runner の起動コマンド（省略時は `agentpwa-runner`）と、切断を待つ時間（6.4。省略時は 24 時間）を持つ。
 - ID と接続方法を分けて持つのは、Hub を別のPCへ移すためです（6.5）。プロジェクトとセッションはマシンの ID だけを持ち、接続方法は持ちません。
 - SSH は、Hub のPCの OpenSSH クライアント（Windows 標準の `ssh.exe`）を使います。
   - ホストは `~/.ssh/config` の `Host` 名で指定します。認証は鍵と ssh-agent だけにし、Hub はパスワードや秘密鍵を保存しません。
   - `BatchMode=yes` を付け、パスワードやホスト鍵の確認を求められたら失敗させます。ホスト鍵の確認は省きません。初めてのホストは、ユーザーがターミナルで一度 `ssh` して登録します。
   - `ServerAliveInterval` を付けて、切断を早く検知します。
-- 接続の確認: Hub はマシンごとに、つながるか、CLI があるか、ログイン済みか（`checkAuth`）を確かめ、マシンの一覧に「● 接続中」「● 未ログイン」のように示します。
+- 接続の確認: Hub はマシンごとに、つながるか、Runner が動いていて版が合うか、CLI があるか、ログイン済みか（`checkAuth`）を確かめ、マシンの一覧に「● 接続中」「● 再接続中」「● Runner なし」「● 未ログイン」のように示します。
 - パスは、マシンの OS に合わせて扱います。Hub が Windows でも、Linux のマシンのパスは POSIX として扱います（`path.posix`）。
 
 ### 6.3 プロジェクト
@@ -231,17 +236,63 @@ iPhone / iPad / Web から、Claude と Codex の複数セッションを同時�
 - フォルダは、マシンのルートフォルダの下にあるものだけ使えます。Hub は、パスの正規化とシンボリックリンクの解決をしたうえで、ルートの外に出ていないかを、そのマシン上で確かめます。
 - プロジェクトを外すと、そのプロジェクトのセッションはすべてアーカイブします。フォルダとエージェント側の履歴は消しません。
 
-### 6.4 SSH 先での実行
+### 6.4 SSH 先での実行（Runner）
+
+将来は、Hub を専用のホストマシンに置き、このPCを含む各マシンへ SSH でつないで操作します。ホストと各マシンの間の回線は切れることがある前提で、**SSH が切れても CLI と実行中のターンを止めない**ようにします。そのため、SSH 先では CLI を ssh の子プロセスにせず、そのマシンで常駐する Runner の子プロセスにします。
 
 - CLI は SSH 先で動かします。CLI の Bash やテストを SSH 先で動かすためです（このPCで CLI を動かして、ファイルだけを SSH で触る方式は採りません）。
-- Hub は `ssh -T <host> -- <起動コマンド>` を子プロセスとして起動し、その標準入出力を Driver に渡します。Claude の stream-json も Codex app-server の JSON-RPC も標準入出力でやりとりするので、Driver は SSH を意識しません。
-  - 起動コマンドは、作業フォルダへ移ってから CLI を起動します（`cd <フォルダ> && exec claude …`。値はシェル用に必ずクォートする）。
-  - SSH の非対話シェルでは `~/.bashrc` の PATH が読まれないことがあるため、既定ではログインシェル（`bash -lc`）で起動します。CLI の場所はマシンの設定で直接指定することもできます。
-- ログイン: CLI は、そのマシンでログインした状態を使います。サブスクリプション前提（API キーを使わない）は SSH 先でも同じで、`checkAuth()` は SSH 先で実行します。
+- 考え方は Eternal Terminal（ET）にならいます。ET は、SSH をログインと最初の受け渡しだけに使い、シェルを相手のマシンの常駐プロセスの下で動かし続けます。つなぎ直したら、お互いに「どこまで受け取ったか」を伝えて、足りない分だけを送り直します。ET そのものは使いません（必ず PTY を通るので stream-json / JSON-RPC をそのまま流せない、Windows は WSL の中でしか動かない、専用のポート（2022）と root の常駐プロセスが要る、のため）。通り道は普通の `ssh` の標準入出力にし、ポートを新しく開けません。
+
+#### 構成
+
+- Runner は `packages/runner`（Node.js + TypeScript）です。各マシンにユーザーの権限で1つだけ常駐させます。Node.js があれば Windows / Linux / macOS のどれでも動きます。
+- Runner は、そのマシンの中からだけつなげる口で待ち受けます。Linux / macOS は Unix ドメインソケット（`$XDG_RUNTIME_DIR/agentpwa-runner.sock`、権限 0600）、Windows は名前付きパイプ（`\\.\pipe\agentpwa-runner-<ユーザー名>`、そのユーザーだけに許可）です。TCP では待ち受けません（Hub の API の中継だけ例外。下記）。
+- Hub は、マシンごとに1本だけ `ssh -T <host> -- agentpwa-runner attach` を子プロセスとして起動します。`attach` は、標準入出力を Runner の口へつなぐだけの小さな中継です。そのマシンのすべてのセッションの入出力を、この1本に重ねて流します（チャンネル）。
+  - Linux / macOS では、Runner が動いていなければ `attach` が起動します（`setsid` でセッションから切り離す）。`systemd --user`（`loginctl enable-linger`）で常駐させてもかまいません。
+  - Windows では、Runner はログオン時のタスク（タスク スケジューラ）で、画面のあるデスクトップのセッションの中に起動しておきます。SSH のログインは別のセッションになり、そこで起動した CLI からは、起動中の SolidWorks などのアプリ（COM）や、パソコン版 Google ドライブの `G:` に届かないためです。`attach` は Runner を起動せず、動いていなければ「Runner なし」で失敗します。そのマシンには、ユーザーがログインしたままにしておきます（画面のロックはかまわない）。
+- Driver から見ると、Runner は起動役（6.6）の1つです。`createRunnerLauncher(machine)` の `spawn` は、子プロセスと同じ形（標準入力・標準出力・標準エラー・終了）のものを返します。Claude の stream-json も Codex app-server の JSON-RPC も標準入出力でやりとりするので、Driver は SSH も Runner も意識しません。
+
+#### 通信（Hub と Runner の間）
+
+- JSON を1行ずつ流します。1行が1つの枠で、`{ "ch": チャンネル, "seq": 通し番号, "ack": 受け取った番号, "type": …, … }` の形です。チャンネル 0 は制御用（起動・終了・ファイル操作などの要求と応答）、それ以外は CLI のプロセスごとの入出力です。CLI の出力は行単位で区切って送ります（stream-json も JSON-RPC も1行1メッセージ）。
+- 通し番号は、チャンネルと向きごとに 1 から数えます。送った側は、相手が `ack` を返すまで控えを持ちます（Runner はチャンネルごとに 16MB まで。Hub の送信はメモリに）。`ack` は受け取った枠にのせて返し、流れが無いときも数秒ごとに返します。
+- つなぎ直し: Hub は `hello` で、プロトコルの版と、チャンネルごとの「受け取った最後の番号」を送ります。Runner も同じものを返し、両方が足りない分を送り直してから、ふつうの流れに戻ります。Runner の控えがあふれていた（途中が欠けた）チャンネルは `lost` にします。Hub はその CLI を終わらせ、`resumeToken` で起動し直します（会話の履歴は SSH 先に残っている）。
+- 切断の検知: `ssh` の `ServerAliveInterval` に加えて、Hub と Runner が 15 秒ごとに `ping` を送り、45 秒届かなければ切れたとみなします。
+- 再接続: Hub は、1・2・5・10・30 秒…（以後 30 秒ごと）と間をあけて `ssh … attach` を起動し直します。その間、そのマシンのセッションの状態は変えず、Web はマシンとセッションに「再接続中」を出します。許可要求や質問が SSH 先で出ていれば、つながり直したときに届きます。
+- 切断を待つ時間: Runner は、Hub から切れている間も CLI を動かし続け、出力を控えておきます。マシンの設定の時間（既定 24 時間）を過ぎてもつながらなければ、CLI の標準入力を閉じて終わらせます。Hub は、そのマシンのセッションを `stopped` にし、次の送信で `resumeToken` から再開します。
+- 版: `hello` で版が合わなければ、Hub はつながず、マシンの一覧に「Runner を更新してください」と出します。Runner の配布は npm のパッケージ（または1ファイルにまとめた JS）にします。Hub から SSH 越しに入れ直せるようにするのは後でかまいません。
+
+#### Runner の役目
+
+制御用のチャンネルで、次を受け付けます。どれもそのマシンのユーザーの権限で動きます。
+
+| 要求 | 中身 |
+|---|---|
+| `spawn` / `stdin` / `closeStdin` / `kill` | CLI の起動（作業フォルダ・引数・環境変数）と入出力。CLI の場所はマシンの設定か PATH（Linux / macOS はログインシェルの PATH）から探す。値はシェルを通さずに渡す |
+| `list` | 動いている CLI の一覧（チャンネル・セッション ID・起動時刻）。つなぎ直しと、Hub の再起動後の後片付けに使う |
+| `run` | 短いコマンドの実行（`checkAuth`、`git init` / `git clone` など） |
+| `info` | OS、ホームフォルダ、Runner の版 |
+| `readText` / `readFile` / `stat` | ファイルの読み取り（巻き戻しの位置探し、ファイルビュワー）。パスの正規化・シンボリックリンクの解決・ルートの外に出ていないかの確認は Runner がそのマシン上で行い、ルートの一覧は Hub が要求ごとに渡す |
+| `listDirs` / `mkdir` | プロジェクトの作成（6.3） |
+| `writeTemp` | 添付ファイルを、そのマシンの一時フォルダ（`<tmp>/agentpwa-attachments/<sessionId>/`）に書き込む。画像以外の添付も SSH 先で使える |
+| `remove` | 履歴の削除（`deleteHistory`） |
+| `http` | Hub の API の中継（下記） |
+
+#### Hub の API の中継
+
+SSH 先の CLI から見ると、`127.0.0.1` は自分のマシンです。そのままでは AI からのセッション作成やセッション間のメッセージ（6.8）が使えないので、Runner が中継します（ET の逆向きのポート転送 `-r` と同じ役目）。
+
+- Runner は、そのマシンの `127.0.0.1` の空いているポートで HTTP を待ち受け、届いたリクエストを `http` の枠で Hub に送り、応答を返します。
+- 同じマシンのほかのユーザーからもこのポートには届くので、Runner は CLI ごとに乱数の合言葉を作り、環境変数 `AGENTPWA_HUB_TOKEN` で渡します。`X-AgentPWA-Token` が合わないリクエストは Runner が断ります。`AGENTPWA_HUB_URL` は Runner のポートを指します。AI への説明（`hubGuide`）の例にも、このヘッダーを入れます。
+- Hub は、中継で届いたリクエストを「そのマシンからのもの」として扱い、`X-AgentPWA-Session` のセッションがそのマシンのものかを確かめます。
+
+#### そのほか
+
+- ログイン: CLI は、そのマシンでログインした状態を使います。サブスクリプション前提（API キーを使わない）は SSH 先でも同じで、`checkAuth()` は Runner を通して SSH 先で実行します。
   - 最初に使う Ubuntu のマシンは、Codex はログイン済みです。Claude は、`claude` を入れて一度ログインしておく必要があります。
 - 許可要求: Hub 内の MCP ツールには SSH 先の CLI から届かないため、Claude の許可要求は標準入出力の制御メッセージで受けます（docs/protocol.md の Claude の対応表）。ローカルでも同じ方式にそろえます。
-- 切断: SSH が切れると CLI も終わります。Driver は `error`（`fatal: false`）と `status: stopped` を送ります。次に送信したとき、Hub が `resumeToken` で再開します（会話の履歴は SSH 先に残っています）。実行中のターンは切断で途切れます。長時間の作業で困るようなら、後で Runner（常駐プロセス）を足します。
-- 履歴の削除（`deleteHistory`）は SSH 先のファイルを消すので、これも起動役を通して実行します。
+- 返答待ちのまま使われない CLI を終わらせる処理（20 分）は、これまでどおり Driver が行います。
+- Hub の再起動: Runner の CLI は、Hub が止まっても動き続けます。最初の段階では、Hub は起動時に `list` を見て、自分が知らない（つなぎ直せない）CLI の標準入力を閉じて終わらせ、次の送信で `resumeToken` から再開します（会話の履歴は残る。止まっていた間の表示は抜ける）。Driver が動いている CLI につなぎ直せるようにする（Hub が受け取った番号を保存し、続きから受け取る）のは後の段階です（8章）。できたら、`local` のマシンでも Runner を使えるようにします（Hub の再起動で、このPCのセッションも止まらなくなる）。
 
 ### 6.5 Hub の置き場所と移設
 
@@ -249,7 +300,7 @@ iPhone / iPad / Web から、Claude と Codex の複数セッションを同時�
 - 移せるようにするための決まり:
   - Hub の状態（SQLite、設定、VAPID 鍵）は、1つのデータフォルダにまとめます。場所は環境変数で変えられるようにし、移設はこのフォルダのコピーで行います。
   - Hub のコードには、このPC固有のパスや Windows 前提を入れません。
-  - マシンの接続方法だけを変えれば移せるようにします。移設後は、新しい Hub のPCを `local` に、元のPCを `ssh` に切り替えます（元のPCが Windows なら OpenSSH サーバーを有効にします）。プロジェクトとセッションはそのまま使えます。
+  - マシンの接続方法だけを変えれば移せるようにします。移設後は、新しい Hub のPCを `local` に、元のPCを `ssh` に切り替えます。元のPCには Runner を入れ、ログオン時に起動するようにします（Windows なら OpenSSH サーバーも有効にします。6.4）。プロジェクトとセッションはそのまま使えます（会話の履歴は元のPCに残っているので、`resumeToken` で続きから使える）。
 - 移設で変わるもの: PWA の URL（`tailscale serve` のホスト名）が変わるので、ホーム画面の PWA を入れ直し、Web Push の通知を許可し直します。
 - Hub を複数置いて同期することはしません。PWA の接続先は常に1つです。
 
@@ -257,7 +308,8 @@ iPhone / iPad / Web から、Claude と Codex の複数セッションを同時�
 
 `packages/shared` を変えます。反映したら docs/protocol.md の変更履歴に追記します。
 
-- Driver に「起動役（`ProcessLauncher`）」を渡します。起動役は `local` なら `child_process`、`ssh` なら `ssh` で子プロセスを起動し、標準入出力を返します。Driver は子プロセスを自分で起動せず、必ず起動役を使います。
+- Driver に「起動役（`ProcessLauncher`）」を渡します。起動役は `local` なら `child_process` で、`ssh` なら Runner（6.4）に頼んで子プロセスを起動し、標準入出力を返します。Driver は子プロセスを自分で起動せず、必ず起動役を使います。
+- 起動役の形は、いま `packages/driver-claude/src/launcher.ts` にあるもの（`os` / `homeDir` / `spawn` / `run` / `remove` / `readText`）を共通にします。Runner の起動役が返すのは本物の子プロセスではないので、`spawn` の戻り値の型は `ChildProcessWithoutNullStreams` ではなく、Driver が使う部分（`stdin` / `stdout` / `stderr` / `pid` / `kill()` / `exit` と `error` のイベント）だけの型にします。添付ファイルを書き込む `writeTemp` も足します。
 - `checkAuth`、`start`、`deleteHistory` に起動役を渡します（`checkAuth` はマシンごとに呼ぶことになります）。
 - 起動役は OS（パスの扱い）も Driver に知らせます。
 - docs/protocol.md の「フォルダの許可リスト」という言い方を「プロジェクト」に改めます。
@@ -274,12 +326,12 @@ iPhone / iPad / Web から、Claude と Codex の複数セッションを同時�
 - 返してよいのは、プロジェクトのフォルダと上のフォルダの下のファイルだけです。Hub はパスの正規化とシンボリックリンクの解決をしたうえで、フォルダの外に出ていないかを確かめます（`..` や別のドライブ・UNC パスで外に出るものは拒否。ツールの `paths` は絶対パスで届くので、フォルダの下を指す絶対パスは受け付ける）。フォルダの一覧（ディレクトリの中身）は返しません。
 - アーカイブしたセッションのファイルも見られます。削除したセッションの URL は 404 にします。
 - `Content-Type` は拡張子から決め、`X-Content-Type-Options: nosniff` を付けます。`Cache-Control: no-store` にして、再読み込みで必ず最新を取ります。
-- MVP では `local` のマシンだけに対応し、Hub が直接ファイルを読みます。SSH のマシン（フェーズ3）では、起動役を通してそのマシン上で読みます（パスの確認もそのマシン上で行う）。
+- MVP では `local` のマシンだけに対応し、Hub が直接ファイルを読みます。SSH のマシン（フェーズ3）では、Runner の `readFile` / `stat` でそのマシン上で読みます（パスの確認もそのマシン上で行う。6.4）。パソコン版 Google ドライブを探す処理も、そのマシンの Runner で行います。
 - 今は MVP にプロジェクトの ID が無いため、セッションの ID で指定します。プロジェクトを SQLite に移すとき（6.3）に、`/files/<プロジェクトID>/…` に変えるかを決めます。
 
 ### 6.8 AI からのセッション作成とセッション間のメッセージ
 
-- Hub は起動時に自分の URL（`http://127.0.0.1:<port>`）を環境変数 `AGENTPWA_HUB_URL` に入れます。子プロセスはこれを引き継ぎます。
+- Hub は起動時に自分の URL（`http://127.0.0.1:<port>`）を環境変数 `AGENTPWA_HUB_URL` に入れます。子プロセスはこれを引き継ぎます。SSH 先のマシンでは、`AGENTPWA_HUB_URL` は Runner の中継を指し、合言葉の `AGENTPWA_HUB_TOKEN` も渡します（6.4「Hub の API の中継」）。
 - Hub は Driver を起動・再開するたびに、AI への説明（Hub の API の使い方。このセッションの ID と、エージェントのシェルに合わせた例（Claude は bash の `curl`、Codex は PowerShell の `Invoke-RestMethod`）を含む）を `StartOptions.hubGuide` で渡します（v13。文面は `packages/hub/src/hub-guide.ts`）。Claude の Driver は、これを `--append-system-prompt` で伝え、CLI に `AGENTPWA_SESSION_ID`（Hub のセッション ID）も渡します。
 - AI は `POST /api/sessions` に `X-AgentPWA-Session: <自分のセッション ID>` を付けて送ります。本文は Web と同じ `CreateSessionRequest` で、`cwd` を省くと作成元と同じプロジェクトになります。Hub は作成元を `parentSessionId` として記録し、Web は `parentSessionId` 付きで新しく届いたセッションを自動で開きます。
 - 作成元が「すべて自動」でなければ、「すべて自動」のセッションは作れません（AI が確認を減らす抜け道にしないため）。プロジェクトの許可リストと `allowFullAuto` の確認は、Web から作るときと同じです。
@@ -300,6 +352,7 @@ iPhone / iPad / Web から、Claude と Codex の複数セッションを同時�
 - Tailscale の ACL で、Hub のポートに届く端末を自分の端末に限定します。
 - セッションは、登録したプロジェクトでだけ起動します。プロジェクトのフォルダは、マシンごとに決めたルートフォルダの下に限ります（6.3）。
 - SSH は鍵認証だけを使い、Hub はパスワードと秘密鍵を保存しません。ホスト鍵の確認は省きません（6.2）。
+- Runner は、そのマシンのユーザーだけがつなげるソケット・名前付きパイプで待ち受け、TCP では待ち受けません。Runner に頼めることは、そのユーザーで SSH にログインできる人ができることと同じです。例外の Hub の API の中継は `127.0.0.1` だけで待ち受け、CLI ごとの合言葉が無いリクエストを断ります（6.4）。
 - 権限モードの既定は「自動承認」（`auto`）です（プロジェクトごとに設定ファイルの `defaultPermissionMode` で変えられます）。危険と判定された操作はエージェント側で止まります。
 - 「すべて自動」（`full_auto`）は、プロジェクトの設定で個別に許可したプロジェクトだけで使えます。Hub がこの制限を守り、許可のないセッションへの切り替えは拒否します。
 - 「自動承認」（`auto`）は、危険と判定された操作をエージェント側で止めるため、フォルダの制限を設けません。
@@ -313,13 +366,17 @@ iPhone / iPad / Web から、Claude と Codex の複数セッションを同時�
 
 ## 8. フェーズ
 
-いまの状態（2026-11-27）: 1 は済み。2 は再起動後の再開・差分表示・ファイルビュワーが済み、Web Push はまだ（アプリアイコンのバッジだけ）。3 は、このPCでのプロジェクトの作成（既存のフォルダ・新しいフォルダと `git init`）だけ済み、SSH のマシンと `git clone` はまだ。4 は Windows のログオン時の自動起動（`npm run setup`）まで済み。
+いまの状態（2026-11-27）: 1 は済み。2 は再起動後の再開・差分表示・ファイルビュワーが済み、Web Push はまだ（アプリアイコンのバッジだけ）。3 は、このPCでのプロジェクトの作成（既存のフォルダ・新しいフォルダと `git init`）と、Claude の Driver の起動役（`local` だけ）が済み、Runner・SSH のマシン・`git clone` はまだ。4 は Windows のログオン時の自動起動（`npm run setup`）まで済み。
 
 1. **MVP**: このPCのみ。Claude と Codex それぞれで、複数セッション・優先表示・許可操作ができる。iPhone 表示と、iPad/Web の複数ペイン表示。ペインの並びは端末ごとに自動保存し、次に開いたときに復元する。セッションは最初からプロジェクト（`local` のマシンだけ）で起動し、Driver も起動役を通して子プロセスを起動する（後で SSH を足すときに作り直さないため）。
 2. Web Push、再起動後の再開、差分表示、ファイルビュワー（5.1。`local` のマシンだけ）
-3. SSH のマシンとプロジェクトの管理画面（作成・`git init`・`git clone`）
+3. SSH のマシン（最初から Runner を通す。6.4）とプロジェクトの管理画面。次の順に進める
+   1. Runner と `attach`、Hub との通信（通し番号と再送・再接続・切断を待つ時間）、起動役の共通化（6.6）、Claude の Driver を Runner の起動役で動かす。マシンは設定ファイルに書く
+   2. Hub の API の中継、添付ファイル（`writeTemp`）、ファイルビュワー（`readFile`）、Windows のマシン（ログオン時のタスクでの常駐）
+   3. マシンとプロジェクトの管理画面（接続状態の表示、SSH 先でのプロジェクトの作成・`git init`・`git clone`）
+   4. Codex の Driver を起動役に対応させる（Codex への依頼）
 4. 常駐化
-5. Runner（SSH の切断で困るようになったら）
+5. Hub の再起動をまたいで、動いている CLI につなぎ直す（Driver の再接続）。できたら `local` のマシンでも Runner を使い、Hub の再起動でこのPCのセッションも止まらないようにする
 
 ## 9. 見送った機能
 
