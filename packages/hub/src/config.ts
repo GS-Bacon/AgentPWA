@@ -108,6 +108,12 @@ export interface HubConfig {
    * 省いた項目は CLI の既定。読み込み時に両方の AI をそろえる（テストなどで省いたときは、どちらも CLI の既定）
    */
   agentDefaults?: Record<AgentKind, AgentDefaults>;
+  /**
+   * このPC（local のマシン）の CLI を、このPCで常駐する Runner を通して起動するか（docs/architecture.md の 6.4
+   * 「同じPCでの Runner」）。省略時は false（Hub が直接起動する。今までどおり）。Runner につながらなければ直接起動に戻る。
+   * 変えたら Hub の再起動が必要
+   */
+  localRunner?: boolean;
 }
 
 export interface LoadedConfig {
@@ -154,6 +160,11 @@ function validate(c: HubConfig, file: string): HubConfig {
   else c.agentDefaults = agentDefaults;
   if (c.codex !== 'fake' && c.codex !== 'driver') errors.push("codex は 'fake' か 'driver' にしてください");
   if (c.codexPath !== undefined && typeof c.codexPath !== 'string') errors.push('codexPath は文字列にしてください');
+  // Runner の設定の誤りで Hub が起動できなくならないよう、誤りは警告にして直接起動（今までどおり）にする
+  if (c.localRunner !== undefined && typeof c.localRunner !== 'boolean') {
+    console.warn(`[hub] 設定ファイル ${file} の localRunner は true か false にしてください。Runner は使いません`);
+    c.localRunner = false;
+  }
   if (errors.length) throw new Error(`設定ファイル ${file} の誤り:\n- ${errors.join('\n- ')}`);
   for (const f of c.folders ?? []) {
     const label = f.name ?? f.path;
@@ -237,7 +248,7 @@ export function isModeAllowed(config: HubConfig, cwd: string, agent: AgentKind, 
 
 /**
  * 設定ファイルの変更を見張り、再起動なしで反映できる項目（folders / projectRoots / allowedUsers / allowLocalhost / machineName / agentDefaults）を
- * config に書き戻す。port・claudePath・codex・codexPath・dataDir の変更は Hub の再起動が必要。
+ * config に書き戻す。port・claudePath・codex・codexPath・dataDir・localRunner の変更は Hub の再起動が必要。
  */
 export function watchConfig(file: string, config: HubConfig, onChange: () => void): () => void {
   let timer: NodeJS.Timeout | null = null;

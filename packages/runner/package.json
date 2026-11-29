@@ -1,0 +1,19 @@
+{
+  "name": "@agentpwa/runner",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "各マシンで常駐して CLI を起動・中継する Runner（docs/architecture.md の 6.4）",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": ["src"],
+  "scripts": {
+    "serve": "tsx src/bin.ts serve",
+    "status": "tsx src/bin.ts status",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@agentpwa/driver-claude": "*"
+  }
+}

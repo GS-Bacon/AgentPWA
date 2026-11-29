@@ -1,12 +1,13 @@
 // 起動役（ProcessLauncher）: claude CLI の子プロセスを、どのマシンで動かすかを Driver から切り離す。
 //
-// docs/architecture.md の 6.6（v4 の変更案）で共通プロトコルに入れる予定のもの。v4 が入るまでは
-// Driver 内に持ち、Hub からは `createClaudeDriver({ launcher })` で渡せるようにしておく。
-// 既定は local（このPCで child_process として起動）。ssh は v4 で足す。
-import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+// docs/architecture.md の 6.6 で共通プロトコルに入れる予定のもの。入るまでは Driver 内に持ち、
+// Hub からは `createClaudeDriver({ launcher })` で渡せるようにしておく。
+// 既定は local（このPCで child_process として起動）。Runner を通す起動役は packages/runner にある（6.4）。
+import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import type { Readable, Writable } from 'node:stream';
 
 export type MachineOs = 'windows' | 'linux' | 'macos';
 
@@ -25,13 +26,37 @@ export interface RunResult {
   stderr: string;
 }
 
+/**
+ * 起動役が起動したプロセス。Driver が使う部分だけを持つ（child_process の ChildProcess もこの形を満たす）。
+ * Runner を通す起動役は、本物の子プロセスではなく、この形のものを返す。
+ */
+export interface LaunchedProcess {
+  readonly stdin: Writable;
+  readonly stdout: Readable;
+  readonly stderr: Readable;
+  readonly pid?: number | undefined;
+  /** 終わっていれば終了コード、動いていれば null */
+  readonly exitCode: number | null;
+  kill(signal?: NodeJS.Signals | number): boolean;
+  on(event: 'exit', listener: (code: number | null, signal: NodeJS.Signals | null) => void): this;
+  on(event: 'error', listener: (err: Error) => void): this;
+  once(event: 'exit', listener: (code: number | null, signal: NodeJS.Signals | null) => void): this;
+  once(event: 'error', listener: (err: Error) => void): this;
+}
+
 export interface ProcessLauncher {
   /** 起動先のマシンの OS（パスの扱いに使う） */
   readonly os: MachineOs;
+  /**
+   * 起動先が Hub と同じPCか（ファイルを Hub から直接読み書きできるか）。true なら Driver は、claude CLI の場所探し・
+   * 添付ファイルの一時フォルダ・CLAUDE_CONFIG_DIR を、起動役を渡さなかったとき（local）と同じに扱う。
+   * このPCの Runner を通す起動役が true にする
+   */
+  readonly local?: boolean;
   /** 起動先のマシンのホームフォルダ */
   homeDir(): Promise<string>;
   /** 標準入出力をパイプでつないだ子プロセスを起動する */
-  spawn(spec: LaunchSpec): ChildProcessWithoutNullStreams;
+  spawn(spec: LaunchSpec): LaunchedProcess;
   /** 短いコマンドを実行して、出力をまとめて受け取る */
   run(spec: LaunchSpec, timeoutMs?: number): Promise<RunResult>;
   /** 起動先のマシンのファイル・フォルダを消す（無ければ何もしない） */
@@ -53,6 +78,7 @@ function currentOs(): MachineOs {
 export function createLocalLauncher(): ProcessLauncher {
   return {
     os: currentOs(),
+    local: true,
     async homeDir() {
       return os.homedir();
     },

@@ -15,7 +15,7 @@ export { checkClaudeAuth, mapAuthMethod, detectApiKeyEnv } from './auth.ts';
 export { StreamMapper } from './mapper.ts';
 export { buildPrompt, summarizeTool, sessionAllowKey, toClaudePermissionMode, fromClaudePermissionMode } from './permissions.ts';
 export { buildUserContent, createLocalAttachmentStore, safeFileName, type AttachmentStore } from './attachments.ts';
-export { createLocalLauncher, pathFor, type ProcessLauncher, type LaunchSpec, type MachineOs, type RunResult } from './launcher.ts';
+export { createLocalLauncher, pathFor, type ProcessLauncher, type LaunchedProcess, type LaunchSpec, type MachineOs, type RunResult } from './launcher.ts';
 
 export interface ClaudeDriverOptions {
   /** claude CLI のパス。省略時は PATH と ~/.local/bin を探す（local のとき） */
@@ -67,12 +67,14 @@ export function parseCommands(v: unknown): SlashCommand[] {
 export function createClaudeDriver(options: ClaudeDriverOptions = {}): AgentDriver {
   const env = options.env ?? process.env;
   const launcher = options.launcher ?? createLocalLauncher();
-  const claudePath = options.claudePath || (options.launcher ? 'claude' : findClaude(env));
+  // Hub と同じPCで起動するか（起動役を渡さないときと、このPCの Runner を通す起動役のとき）
+  const local = !options.launcher || options.launcher.local === true;
+  const claudePath = options.claudePath || (local ? findClaude(env) : 'claude');
   // SSH 先などでは、Hub のPCに保存したファイルを CLI から読めないので、画像以外は受け付けない
-  const attachments = options.attachments ?? (options.launcher ? undefined : createLocalAttachmentStore());
+  const attachments = options.attachments ?? (local ? createLocalAttachmentStore() : undefined);
 
   // CLAUDE_CONFIG_DIR は local のときだけ見る（ssh 先の環境変数は分からない）
-  const configDir = !options.launcher && env.CLAUDE_CONFIG_DIR ? env.CLAUDE_CONFIG_DIR : undefined;
+  const configDir = local && env.CLAUDE_CONFIG_DIR ? env.CLAUDE_CONFIG_DIR : undefined;
   // 巻き戻しとフォークは、会話の記録（jsonl）を読める起動役のときだけ
   const canRewind = typeof launcher.readText === 'function';
 

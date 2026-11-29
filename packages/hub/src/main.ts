@@ -9,6 +9,7 @@ import { withCodexPath } from './codex-path.ts';
 import { loadConfig, watchConfig } from './config.ts';
 import { Store } from './db.ts';
 import { createFakeDriver } from './fake-driver.ts';
+import { setupLocalRunner } from './local-runner.ts';
 import { buildServer } from './server.ts';
 import { SessionManager } from './sessions.ts';
 
@@ -54,8 +55,15 @@ async function main(): Promise<void> {
   process.env.AGENTPWA_HUB_URL = `http://${HOST}:${config.port}`;
 
   const codex = await loadCodexDriver(config.codex, config.codexPath);
+  // このPCの Runner を通すのは、設定で選んだときだけ（既定は今までどおり Hub が直接起動する）
+  const localRunner = config.localRunner
+    ? await setupLocalRunner().catch((e: Error) => {
+        console.warn(`[hub] Runner を使えないため、CLI を直接起動します: ${e.message}`);
+        return null;
+      })
+    : null;
   const drivers = new Map<AgentKind, AgentDriver>([
-    ['claude', createClaudeDriver({ claudePath: config.claudePath })],
+    ['claude', createClaudeDriver({ claudePath: config.claudePath, ...(localRunner ? { launcher: localRunner.launcher } : {}) })],
     ['codex', codex.driver],
   ]);
   const manager = new SessionManager(store, drivers, config);
@@ -76,6 +84,7 @@ async function main(): Promise<void> {
     console.log('[hub] 終了します');
     unwatch();
     await manager.shutdown();
+    localRunner?.close();
     await app.close();
     store.close();
     process.exit(0);
