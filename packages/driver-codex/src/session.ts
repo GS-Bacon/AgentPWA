@@ -3,6 +3,7 @@ import type { ApprovalDecision, DriverEvent, DriverSession, EffortLevel, Permiss
 import { assertPlanQuota, environmentAuth, inspectAuth } from './auth.ts';
 import { emitUsage, fileChanges, isEffort, permissions, toolEvent } from './mapping.ts';
 import { RpcClient, type RpcId, type Wire } from './rpc.ts';
+import { buildUserInput, type AttachmentStore } from './attachments.ts';
 
 type Pending = { id: RpcId; params: Wire; kind: 'approval' | 'question'; method: string; choices?: ApprovalDecision[] };
 
@@ -25,7 +26,7 @@ export class CodexSession implements DriverSession {
   private stopPromise?: Promise<void>;
   private queue: Promise<void> = Promise.resolve();
 
-  constructor(private rpc: RpcClient, private opts: StartOptions, private emit: (event: DriverEvent) => void) {
+  constructor(private rpc: RpcClient, private opts: StartOptions, private emit: (event: DriverEvent) => void, private attachments: AttachmentStore | undefined) {
     this.mode = opts.permissionMode;
     this.model = opts.model;
     this.effort = opts.effort;
@@ -179,11 +180,11 @@ export class CodexSession implements DriverSession {
   private async act(action: UserAction) {
     switch (action.type) {
       case 'send': {
-        if (action.attachments?.length) throw new Error('この Driver は添付ファイルにまだ対応していません');
-        if (!action.text.trim()) throw new Error('指示が空です');
+        if (!action.text.trim() && !action.attachments?.length) throw new Error('指示が空です');
         await this.guard(true);
         const messageId = randomUUID();
-        const input = [{ type: 'text', text: action.text, text_elements: [] }];
+        const { input, infos } = await buildUserInput(this.opts.sessionId, action.text, action.attachments, this.attachments);
+        if (this.stopped) throw new Error('セッションは停止しています');
         const activeTurn = this.activeTurn;
         if (activeTurn) {
           await this.rpc.request('turn/steer', { threadId: this.threadId, expectedTurnId: activeTurn, input, clientUserMessageId: messageId });
@@ -225,7 +226,7 @@ export class CodexSession implements DriverSession {
           } finally { clearTimeout(timer); this.turnReady = undefined; }
         }
         if (this.stopped) return;
-        this.emit({ type: 'message', messageId, role: 'user', text: action.text });
+        this.emit({ type: 'message', messageId, role: 'user', text: action.text, ...(infos.length ? { attachments: infos } : {}) });
         this.waitStatus();
         return;
       }

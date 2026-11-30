@@ -56,6 +56,6 @@ export class FakeServer {
     if (this.child.exitCode !== null) return;
     this.child.exitCode = 0;
     this.child.stdout.end(); this.child.stderr.end();
-    queueMicrotask(() => this.child.emit('close', 0));
+    queueMicrotask(() => { this.child.emit('exit', 0, null); this.child.emit('close', 0); });
   }
 }

@@ -1,11 +1,12 @@
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { createInterface } from 'node:readline';
+import type { LaunchedProcess } from './launcher.ts';
 
 // app-server の版に依存する JSON はこの境界で扱い、共有型には持ち込まない。
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type Wire = Record<string, any>;
 export type RpcId = string | number;
-export type Launch = (cwd?: string) => ChildProcessWithoutNullStreams;
+export type Launch = (cwd?: string) => LaunchedProcess;
 
 export function localLaunch(codexPath: string, env: NodeJS.ProcessEnv): Launch {
   return (cwd) => spawn(codexPath, ['app-server', '--listen', 'stdio://'], {
@@ -19,11 +20,13 @@ export class RpcClient {
   private closed = false;
   private closing?: Promise<void>;
   private exited: Promise<void>;
+  private processExited = false;
   onMessage: (message: Wire) => void = () => {};
   onFailure: (error: Error) => void = () => {};
 
-  constructor(private child: ChildProcessWithoutNullStreams, private timeoutMs = 20_000) {
-    this.exited = new Promise((resolve) => child.once('close', () => resolve()));
+  constructor(private child: LaunchedProcess, private timeoutMs = 20_000, private killProcessTree = false) {
+    let resolveExit!: () => void;
+    this.exited = new Promise((resolve) => { resolveExit = resolve; });
     const lines = createInterface({ input: child.stdout });
     lines.on('line', (line) => {
       if (this.closed) return;
@@ -48,10 +51,20 @@ export class RpcClient {
     child.stderr.resume(); // 認証情報を含み得る stderr は記録しない。
     child.stdin.on('error', () => this.fail(new Error('app-server の入力が切断されました')));
     child.once('error', () => this.fail(new Error('Codex を起動できません。codexPath に実行ファイルを指定してください')));
-    child.once('close', () => {
+    const onExit = () => {
+      this.processExited = true;
+      resolveExit();
       lines.close();
       this.fail(new Error('app-server が終了しました'));
-    });
+    };
+    if (killProcessTree) {
+      // 直接 spawn した Node の子プロセスでは、残りの stdout を close まで読む。
+      (child as ChildProcessWithoutNullStreams).once('close', onExit);
+    } else {
+      // Runner は exit だけでも終了を通知できる。PID は終了判定・終了要求に使わない。
+      child.once('exit', onExit);
+    }
+    if (child.exitCode !== null) onExit();
   }
 
   private fail(error: Error) {
@@ -102,12 +115,18 @@ export class RpcClient {
       }
       this.pending.clear();
       this.child.stdin.end();
-      if (this.child.exitCode !== null || this.child.signalCode !== null) return;
+      if (this.processExited || this.child.exitCode !== null) return;
       // stdio を閉じても残る子プロセスは、OS に終了を要求する。
       let termination: Promise<void> | undefined;
       const killTimer = setTimeout(() => {
+        if (this.processExited || this.child.exitCode !== null) return;
+        if (!this.killProcessTree) {
+          this.child.kill('SIGKILL');
+          return;
+        }
+        // 手元で直接 spawn したプロセスだけが、この分岐を通る。
         const pid = this.child.pid;
-        if (pid && this.child.exitCode === null && this.child.signalCode === null) {
+        if (pid) {
           if (process.platform === 'win32') {
             termination = new Promise((resolve) => execFile('taskkill.exe', ['/PID', String(pid), '/T', '/F'], { windowsHide: true }, (error) => {
               if (error) this.child.kill('SIGKILL');

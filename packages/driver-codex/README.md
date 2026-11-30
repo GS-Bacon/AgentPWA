@@ -43,7 +43,7 @@ await session.stop();
 | 開始・再開 | `thread/start` / `thread/resume` → `thread.id` をすぐ `resume_token` で通知。指示があるときだけ `turn/start` |
 | 次の指示・実行中の追加指示 | アイドルでは `turn/start`、実行中は `turn/steer`（`expectedTurnId` つき）。送信を直列化し、開始応答の後に `turn/started` を待つ |
 | 中断 | `turn/interrupt`。`turn/completed` の `interrupted` で `idle` に戻る。プロセスは次の指示に使える |
-| 終了 | stdio を閉じて終了を待つ。残る場合は自分が起動したプロセスのツリーを終了し、最後に `stopped` |
+| 終了 | stdio を閉じて終了を待つ。残る場合、直接起動では自分の子プロセスのツリーを終了し、起動役経由では `proc.kill` だけを使う。最後に `stopped` |
 | 承認 | `item/commandExecution/requestApproval`、`item/fileChange/requestApproval`、`item/permissions/requestApproval`。同時に複数あれば全部解決するまで待機する |
 | ファイル差分 | `item/started` の `fileChange.changes` を承認に添える。新規・削除ファイルの本文を unified diff に変換し、追加・削除行数を数える。移動先も `tool.paths` に含める |
 | 質問 | `item/tool/requestUserInput`（旧名 `tool/requestUserInput` も受信）。複数の問い・選択肢の説明を v8 の `questions` に入れ、回答を元の質問 ID ごとに返す。秘密情報の質問は保存せず拒否する |
@@ -52,6 +52,38 @@ await session.stop();
 | 使用量 | `account/rateLimits/read` と `account/rateLimits/updated`。使用率、リセット時刻、`windowDurationMins` を通知する |
 
 承認の選択肢はサーバーの `availableDecisions` に限定します。`allow` は `accept`、`allow_session` は `acceptForSession`、`deny` は `decline`（なければ `cancel`）です。ファイル承認に選択肢指定がない場合は3種類とも使えます。補足文 `note` を返す欄はないため、理由を通知し、追加指示として送るよう案内します。別クライアント等で解決された要求は、決定が通知に含まれないため、承認カードを保守的に `deny` として閉じます。
+
+## ファイル・スクリーンショットの添付
+
+ローカル起動、または添付保存先を指定した起動役では `supportsAttachments: true` を返すため、既存の共通 UI でファイル選択・画像の貼り付け・ドロップを使えます。Hub の再起動後、画面を再読み込みして機能情報を取得してください。
+
+- PNG / JPEG / GIF / WebP は保存した絶対パスを `localImage` として渡します。それ以外の形式はファイルとして保存し、本文に読み取り用のパスを追記します。ファイルの読み取り・内容の解釈は Codex のツールと権限設定に従います。「毎回確認」モードでは読み取りの承認が発生することがあります。
+- 本文が空の添付だけの送信にも対応します。アイドルでは `turn/start`、実行中の追加添付では `turn/steer` に同じ入力を渡します。
+- ユーザーの発言の履歴には元の本文と、添付の名前・MIME タイプ・バイト数だけを残します。base64 の中身や保存パスは Hub の発言イベントに入れません。
+- Hub と同じく 1 回 10 件・合計 20MB までです。base64 とファイル情報を全件検査してから保存します。送信前の認証・利用枠検査も従来どおり行います。
+- 保存先は `<OSの一時フォルダ>/agentpwa-codex-attachments/<sessionIdのSHA-256>/` です。保存名は UUID を付けて分離し、パス要素やファイル名に使えない文字を除きます。再開後も読めるよう停止時には消しません。自動削除は未実装で、不要になった添付はこのフォルダから手動で削除できます。OS が一時ファイルを削除した場合は再添付が必要です。
+- SSH / Runner 経由では `createCodexDriver({ launcher, attachments })` に、そのマシンへ保存する `AttachmentStore` を渡します。同期の `save` と非同期の `save` の両方に対応し、保存が終わってから CLI に指示を渡します。返された SSH 先のパスを変更せず `localImage` と本文に使います。SSH の起動役で保存先を省略した場合は添付を無効にし、手元の一時フォルダには保存しません。
+
+入力の形は **codex-cli 0.171.0-alpha.13.2** の `generate-ts --experimental` と公式 app-server 仕様で照合し、Windows / Node.js 26.13.1 で画像の色の認識と、一般ファイルにだけ書いたランダム値の読み取りを実機確認しました（2026-11-26）。通常のテストは app-server のモックを使い、実 CLI の検証は次のスクリプトに分けています。
+
+```powershell
+# 赤い画像の認識と、テキスト添付にだけ書いたランダム値の読み取りを検証する
+# ChatGPT プランの利用枠を消費する。隔離した .local/scenarios 以下で auto_edit を使う
+npx tsx packages/driver-codex/scripts/try-attachments.ts
+# 必要なら末尾に codex.exe のパスを指定する
+```
+
+## SSH / Runner の起動役
+
+`createCodexDriver` のオプションは `{ codexPath?, launcher?, attachments? }` です。`SUPPORTS_LAUNCHER = true` を公開しており、Hub はこれで対応版を判定できます。`ProcessLauncher` / `LaunchedProcess` は Driver 内で定義・公開し、Claude Driver と構造互換にしています。別の Driver への依存はありません。
+
+- 起動役があれば、認証検査の `--version` は `launcher.run(spec, 10_000)`、app-server は `launcher.spawn(spec)` で起動します。`codexPath` は起動先の実行ファイルです。起動役の失敗時に手元の CLI へ切り替えません。
+- 各 `spec.env` には、その時点の Hub の環境変数全体のコピーを渡します。SSH 先への差分の転送と環境の組み立ては起動役に任せ、Driver の認証・課金経路の検査は従来どおり維持します。
+- `launcher.os` に合わせて作業パスを扱います。`launcher.local !== true` では起動先の絶対パスを必須にし、Hub の作業パスでは解決しません。
+- 起動役経由のプロセスは `exit` だけでも終了を検知します。停止時は stdin を閉じ、300ms 待って残る場合に `proc.kill('SIGKILL')` を呼びます。SSH 先の PID で手元の `taskkill` / `process.kill` を呼ぶことはありません。同じPCの Runner（`local: true`）でも、プロセス群の終了は起動役に任せます。
+- 起動役を省略した場合は従来のローカル起動です。Node の `close` まで stdout を読み、必要なら直接起動したプロセスのツリーを終了します。
+
+2026-11-30 の対応は偽の起動役による単体テストで検証しました。SSH 実機での統合確認は Hub / Runner 担当と連携して行います。
 
 ## 権限モード
 
@@ -75,7 +107,6 @@ await session.stop();
 
 ## 未対応と担当外への依頼
 
-- 添付ファイルは `supportsAttachments: false`。送られた場合は例外にします。
 - スラッシュコマンドの一覧・実行は未実装です。`/…` は通常の指示としてモデルへ届きます。
 - `deleteHistory` は未実装です。この版の `thread/delete` / `thread/archive` は子スレッドにも及び、共通契約の「そのセッションだけ」を保証できないためです。Hub の削除では Codex 側の履歴が残ります。
 - MCP の elicitation 等、共有型に安全に変換できない未知のサーバー要求は JSON-RPC エラーで拒否し、UI に理由を出します。
