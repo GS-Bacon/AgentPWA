@@ -21,13 +21,14 @@ function userName(): string {
 
 /**
  * Runner が待ち受ける口。環境変数 AGENTPWA_RUNNER_SOCKET で変えられる。
- * Windows は名前付きパイプ、それ以外は Unix ドメインソケット
+ * Windows は名前付きパイプ、それ以外は Unix ドメインソケット（Runner のフォルダの下）。
+ * $XDG_RUNTIME_DIR（/run/user/<uid>）には置かない。そのユーザーのログインがすべて切れると消えるので、
+ * SSH が切れたときにソケットが無くなり、つなぎ直したときに別の Runner が起動して、動いている CLI を見失うため
  */
 export function defaultSocketPath(): string {
   if (process.env.AGENTPWA_RUNNER_SOCKET) return process.env.AGENTPWA_RUNNER_SOCKET;
   if (process.platform === 'win32') return `\\\\.\\pipe\\agentpwa-runner-${userName()}`;
-  const base = process.env.XDG_RUNTIME_DIR || runnerDir();
-  return path.join(base, 'agentpwa-runner.sock');
+  return path.join(runnerDir(), 'agentpwa-runner.sock');
 }
 
 export function tokenPath(): string {
