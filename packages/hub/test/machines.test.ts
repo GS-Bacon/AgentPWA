@@ -10,7 +10,7 @@ import * as runner from '@agentpwa/runner';
 import type { MachineEntry } from '../src/api.ts';
 import { loadConfig, type HubConfig } from '../src/config.ts';
 import { resolveProjectFile } from '../src/files.ts';
-import { MachineManager, sshArgs } from '../src/machines.ts';
+import { MachineManager, sshArgs, type CodexDriverModule } from '../src/machines.ts';
 import { createProject, listDirs, type ProjectDeps } from '../src/projects.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -20,11 +20,12 @@ const machineOs = process.platform === 'win32' ? 'windows' : process.platform ==
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 const cleanups: (() => unknown)[] = [];
-afterEach(async () => {
+async function cleanupNow() {
   while (cleanups.length) await cleanups.pop()!();
-});
+}
+afterEach(cleanupNow);
 
-async function setup() {
+async function setup(opts: { codexModule?: CodexDriverModule | null; codexPath?: string } = {}) {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'agentpwa-machine-')));
   const runnerDir = path.join(dir, 'runner');
   const socketPath =
@@ -62,7 +63,7 @@ async function setup() {
   fs.mkdirSync(path.join(work, 'proj'), { recursive: true });
   fs.writeFileSync(path.join(work, 'proj', 'hello.txt'), 'こんにちは remote');
   const configPath = path.join(dir, 'config.json');
-  const machine = { id: 'box', name: '試験機', host: 'box', os: machineOs, roots: [work] };
+  const machine = { id: 'box', name: '試験機', host: 'box', os: machineOs, roots: [work], ...(opts.codexPath ? { codexPath: opts.codexPath } : {}) };
   fs.writeFileSync(configPath, JSON.stringify({ folders: [{ path: path.join(work, 'proj'), agent: 'claude', machine: 'box' }], machines: [machine] }));
   const config: HubConfig = loadConfig(configPath).config;
 
@@ -71,6 +72,7 @@ async function setup() {
     hubUrl,
     machineOfSession: (id) => (id === 'sess-box' ? 'box' : undefined),
     runnerModule: mod,
+    codexModule: opts.codexModule === undefined ? null : opts.codexModule,
     log: () => {},
   });
   cleanups.push(() => machines.close());
@@ -167,6 +169,33 @@ describe('SSH のマシン', () => {
     for (let i = 0; i < 50 && !fs.existsSync(p); i++) await sleep(50);
     expect(fs.readFileSync(p, 'utf8')).toBe('添付');
     expect(p.startsWith(attachments.dir('sess-box'))).toBe(true);
+  }, 30_000);
+
+  it('Codex の Driver が起動役に対応しているときだけ、SSH 先で Codex を使う', async () => {
+    const calls: { codexPath?: string; launcher?: unknown; attachments?: unknown }[] = [];
+    const fake = { kind: 'codex' } as unknown as import('@agentpwa/shared').AgentDriver;
+    const supported: CodexDriverModule = {
+      SUPPORTS_LAUNCHER: true,
+      createCodexDriver: (o) => {
+        calls.push(o);
+        return fake;
+      },
+    };
+    const a = await setup({ codexModule: supported, codexPath: '/opt/codex/bin/codex' });
+    expect(a.machines.driverFor('box', 'codex')).toBe(fake);
+    expect(a.machines.status()[0]?.agents).toEqual(['claude', 'codex']);
+    expect(calls[0]?.codexPath).toBe('/opt/codex/bin/codex');
+    const launcher = calls[0]?.launcher as { local?: boolean; spawn?: unknown };
+    expect(launcher.local).toBe(false);
+    expect(typeof launcher.spawn).toBe('function');
+    expect(typeof (calls[0]?.attachments as { save?: unknown }).save).toBe('function');
+    await cleanupNow();
+
+    // 起動役に対応していない版（SUPPORTS_LAUNCHER が無い）は使わない
+    const old: CodexDriverModule = { createCodexDriver: () => fake };
+    const b = await setup({ codexModule: old });
+    expect(b.machines.driverFor('box', 'codex')).toBeUndefined();
+    expect(b.machines.status()[0]?.agents).toEqual(['claude']);
   }, 30_000);
 
   it('このマシン以外のセッションからの中継は断る', async () => {

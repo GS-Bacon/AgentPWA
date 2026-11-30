@@ -240,6 +240,8 @@ Codex 担当で、できるものから対応してください（3.3 を参照�
 SSH 先のマシンは、そのマシンで常駐する Runner（`packages/runner`、Claude 担当）を通して CLI を起動する方針にしました（docs/architecture.md の 6.4、6.6）。共通の起動役の型を `packages/shared` に入れたら知らせます。それまでは急ぎません。
 
 2026-11-30 時点: SSH のマシン（設定ファイルの `machines`、プロジェクトの `machine`）は Claude だけで動いています。Hub は、SSH 先のマシンの Codex のプロジェクトを作らせず、セッションも起動しません（「マシン「…」では codex をまだ使えません」）。起動役の形は、いまは `packages/driver-claude/src/launcher.ts` の `ProcessLauncher` / `LaunchedProcess` で、SSH 先の起動役は `packages/runner/src/launcher.ts` の `createRemoteRunnerLauncher`（環境変数は差分だけ渡し、添付ファイルは SSH 先の一時フォルダに書く）です。対応するときの参考にしてください。
+
+2026-11-30 追記（依頼済み・対応中）: `createCodexDriver({ codexPath, launcher, attachments })` と `export const SUPPORTS_LAUNCHER = true`。Hub（packages/hub/src/machines.ts）は、`SUPPORTS_LAUNCHER` が true のときだけ、SSH のマシンごとに起動役と添付ファイルの置き場所を渡して Codex の Driver を作ります。起動役を使うときは `taskkill` / `process.kill(-pid)` を使わず `proc.kill()` だけで止めてください（pid は SSH 先のプロセス番号。子のプロセスごと止めるのは Runner がやる）。Runner のプロセスは `exit` に続けて `close` も出します。
 - AGENTS.md の担当範囲に、`packages/runner/**` は Claude 担当（変更しない場所）と書き足してください。
 - 共通の起動役が入ったら、`driver-codex` の子プロセスの起動（いまは `rpc.ts` の `spawn`）を起動役に置き換えてください。起動役の `spawn` は本物の子プロセスではなく、`stdin` / `stdout` / `stderr` / `kill()` / `exit` などだけを持つものを返します。添付ファイルの一時フォルダへの保存も、起動役の `writeTemp` を使ってください（SSH 先のマシンでは、Hub のPCではなくそのマシンに保存する必要があるため）。
 - SSH 先の CLI では、`AGENTPWA_HUB_URL` が Runner の中継を指し、リクエストに `X-AgentPWA-Token: $AGENTPWA_HUB_TOKEN` が要ります。Hub の説明（`hubGuide`）の例は Hub 側で直すので、Driver 側の対応は要りません。

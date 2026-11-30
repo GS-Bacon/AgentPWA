@@ -140,7 +140,11 @@ export class RunnerProcess extends EventEmitter {
     this.stdout.end();
     this.stderr.end();
     // 子プロセスと同じく、出力を読み終える機会を与えてから exit を出す
-    setImmediate(() => this.emit('exit', code, signal));
+    // close も出す（Codex の Driver などは close で終わりを見る）
+    setImmediate(() => {
+      this.emit('exit', code, signal);
+      this.emit('close', code, signal);
+    });
   }
 }
 

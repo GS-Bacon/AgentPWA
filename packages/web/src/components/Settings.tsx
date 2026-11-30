@@ -255,9 +255,10 @@ interface MachineDraft {
   os: MachineOsName;
   roots: string;
   claudePath: string;
+  codexPath: string;
 }
 
-const EMPTY_MACHINE: MachineDraft = { id: '', name: '', host: '', os: 'linux', roots: '', claudePath: '' };
+const EMPTY_MACHINE: MachineDraft = { id: '', name: '', host: '', os: 'linux', roots: '', claudePath: '', codexPath: '' };
 
 /**
  * SSH でつなぐマシン（設定ファイルの machines。docs/architecture.md の 6.2、6.4）。
@@ -283,6 +284,7 @@ function MachinesSection() {
           .map((r) => r.trim())
           .filter(Boolean),
         claudePath: draft.claudePath.trim() || undefined,
+        codexPath: draft.codexPath.trim() || undefined,
       });
       showToast(`マシン「${m.name}」を${draft.editing ? '変えました' : '足しました'}`);
       setDraft(null);
@@ -326,7 +328,7 @@ function MachinesSection() {
                 <button
                   className="btn btn-sm"
                   onClick={() =>
-                    setDraft({ editing: m.id, id: m.id, name: m.name, host: m.host, os: m.os, roots: m.roots.join('\n'), claudePath: '' })
+                    setDraft({ editing: m.id, id: m.id, name: m.name, host: m.host, os: m.os, roots: m.roots.join('\n'), claudePath: '', codexPath: '' })
                   }
                 >
                   変更
@@ -378,6 +380,10 @@ function MachinesSection() {
             claude CLI の場所（省略時は Runner が探します）
             <input className="input mono" value={draft.claudePath} autoCapitalize="off" placeholder="例: /home/you/.local/bin/claude" onChange={(e) => set({ claudePath: e.target.value })} />
           </label>
+          <label className="field" style={{ gridColumn: '1 / -1' }}>
+            codex CLI の場所（省略時は Runner が探します。nvm で入れたものも見つかります）
+            <input className="input mono" value={draft.codexPath} autoCapitalize="off" placeholder="例: /home/you/.nvm/versions/node/v22/bin/codex" onChange={(e) => set({ codexPath: e.target.value })} />
+          </label>
           <span style={{ gridColumn: '1 / -1', display: 'flex', gap: 8 }}>
             <button className="btn btn-primary" disabled={busy || !draft.id.trim() || !draft.host.trim()} onClick={() => void save()}>
               {busy ? '保存中…' : draft.editing ? '変更を保存' : 'マシンを足す'}
@@ -395,7 +401,7 @@ function MachinesSection() {
         </div>
       )}
       <p className="muted" style={{ padding: '10px 16px', fontSize: 12 }}>
-        SSH でつないだマシンでは、CLI がそのマシンで動きます（いまは Claude だけ）。つなぐ前に、そのマシンに Node.js と Runner（packages/runner）を入れて常駐させ、claude にログインしておき、このPCから鍵だけで ssh
+        SSH でつないだマシンでは、CLI がそのマシンで動きます（Codex は、Codex の Driver が対応している版のときだけ）。つなぐ前に、そのマシンに Node.js と Runner（packages/runner）を入れて常駐させ、claude にログインしておき、このPCから鍵だけで ssh
         できるようにしてください（初めてのホストは、ターミナルで一度 ssh してホスト鍵を登録します）。回線が切れても CLI は止まらず、つなぎ直すと続きから届きます。
       </p>
     </Section>

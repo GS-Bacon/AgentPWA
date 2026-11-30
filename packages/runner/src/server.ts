@@ -3,7 +3,7 @@
 // - Hub とのつながりは1本だけ。新しい Hub がつないだら、前のつながりは切る。
 // - Hub から切れている間も CLI は動かし続け、出力は控えておく（ReliableLink）。つなぎ直したら続きから送る。
 // - 切れたまま disconnectTimeoutMs を過ぎたら、CLI をすべて終わらせて最初からやり直す。
-import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
@@ -264,7 +264,7 @@ export class RunnerServer {
         this.children.get(msg.ch)?.proc.stdin.end();
         return;
       case 'kill':
-        this.children.get(msg.ch)?.proc.kill((msg.sig as NodeJS.Signals | undefined) ?? 'SIGTERM');
+        { const c = this.children.get(msg.ch); if (c) killTree(c.proc, (msg.sig as NodeJS.Signals | undefined) ?? 'SIGTERM'); }
         return;
       case 'httpres':
         this.relay?.respond(msg.id, { status: msg.status, contentType: msg.contentType, body: msg.body });
@@ -367,7 +367,8 @@ export class RunnerServer {
       env.AGENTPWA_HUB_URL = this.relay.url;
       env.AGENTPWA_HUB_TOKEN = this.relay.grant(a.ch, a.env.AGENTPWA_SESSION_ID);
     }
-    const proc = spawn(resolveCommand(a.command, env), a.args, { cwd: a.cwd, env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+    // Linux / macOS では自分のプロセスのまとまりにして、止めるときに子（ツールのコマンドなど）ごと止める
+    const proc = spawn(resolveCommand(a.command, env), a.args, { cwd: a.cwd, env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, detached: process.platform !== 'win32' });
     const child: Child = { proc, command: a.command, startedAt: new Date().toISOString() };
     this.children.set(a.ch, child);
     this.log(`CLI を起動しました（チャンネル ${a.ch}、pid ${proc.pid ?? '?'}、${path.basename(a.command)}）`);
@@ -407,7 +408,7 @@ export class RunnerServer {
     for (const ch of this.children.keys()) this.relay?.revoke(ch);
     for (const c of this.children.values()) {
       try {
-        c.proc.kill();
+        killTree(c.proc, 'SIGTERM');
       } catch {
         /* 終わっていれば無視 */
       }
@@ -417,3 +418,23 @@ export class RunnerServer {
 }
 
 export { runCommand };
+
+/**
+ * プロセスを、その子（CLI が起動したツールのコマンドなど）ごと止める。
+ * Linux / macOS はプロセスのまとまり（detached で起動したもの）に送り、Windows は taskkill /T を使う
+ */
+export function killTree(proc: ChildProcessWithoutNullStreams, signal: NodeJS.Signals): void {
+  const pid = proc.pid;
+  if (pid === undefined || proc.exitCode !== null) return;
+  if (process.platform === 'win32') {
+    execFile('taskkill.exe', ['/PID', String(pid), '/T', '/F'], { windowsHide: true }, (err) => {
+      if (err) proc.kill(signal);
+    });
+    return;
+  }
+  try {
+    process.kill(-pid, signal);
+  } catch {
+    proc.kill(signal);
+  }
+}
