@@ -1,16 +1,36 @@
 // 新しいプロジェクトの作成フォーム（iPhone は全画面、iPad / Web はダイアログ）。
 // 設定タブと新規セッションの開始画面から開く（docs/architecture.md の 6.3）。
-// いまはこのPCだけ。作り方は「既存のフォルダを選ぶ」「新しいフォルダを作る」の2つ（git clone と SSH 先は後のフェーズ）。
+// マシンは、このPCと SSH のマシン（設定の machines）。作り方は「既存のフォルダを選ぶ」「新しいフォルダを作る」「git clone」。
 import { useEffect, useRef, useState } from 'react';
 import { DEFAULT_PERMISSION_MODE, PERMISSION_MODES, type AgentKind, type PermissionMode } from '@agentpwa/shared';
-import type { DirListing, FolderEntry } from '@agentpwa/hub/api';
+import type { DirListing, FolderEntry, MachineStatus } from '@agentpwa/hub/api';
 import { api } from '../lib/api.ts';
 import { showToast, useStore } from '../lib/store.ts';
 import { AGENT_COLOR, AGENT_LABEL, MODE_LABEL } from '../lib/format.ts';
 import { confirmFullAuto } from '../lib/sessionActions.ts';
 import { AgentIcon, IconClose } from './Icons.tsx';
 
-type Mode = 'existing' | 'new';
+type Mode = 'existing' | 'new' | 'clone';
+
+/** clone の URL から、フォルダ名の既定（Hub の cloneFolderName と同じ） */
+function cloneName(url: string): string {
+  const last = url.trim().replace(/[\\/]+$/, '').split(/[\\/:]/).pop() ?? '';
+  return last.replace(/\.git$/i, '');
+}
+
+/** clone の URL として受け付けるか（Hub の validCloneUrl と同じ） */
+function validUrl(url: string): boolean {
+  const u = url.trim();
+  if (!u || u.length > 500 || /\s/.test(u) || u.startsWith('-')) return false;
+  return /^(https:\/\/|ssh:\/\/|git:\/\/)\S+$/.test(u) || /^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+:\S+$/.test(u);
+}
+
+/** マシンの接続状態の表示 */
+export function machineState(m: MachineStatus): { label: string; cls: string } {
+  if (m.state === 'ready') return { label: '● 接続中', cls: 'st st-running' };
+  if (m.state === 'connecting') return { label: m.error ? '● つながりません' : '● 接続中…', cls: m.error ? 'st st-error' : 'st st-idle' };
+  return { label: '● 使えません', cls: 'st st-error' };
+}
 
 function Legend({ children }: { children: React.ReactNode }) {
   return <legend className="form-legend">{children}</legend>;
@@ -29,14 +49,20 @@ export function NewProjectForm({
   fullscreen?: boolean;
 }) {
   const info = useStore((s) => s.info);
-  const roots = info?.projectRoots ?? [];
+  const machines = info?.machines ?? [];
+  // '' はこのPC。それ以外は SSH のマシンの id
+  const [machine, setMachine] = useState('');
+  const remote = machine ? machines.find((m) => m.id === machine) : undefined;
+  const roots = remote ? remote.roots : (info?.projectRoots ?? []);
   const [mode, setMode] = useState<Mode>('existing');
   const [listing, setListing] = useState<DirListing | null>(null);
   const [loading, setLoading] = useState(false);
   const [folderName, setFolderName] = useState('');
   const [gitInit, setGitInit] = useState(true);
+  const [url, setUrl] = useState('');
   const [name, setName] = useState('');
-  const usable = (a: AgentKind) => info?.agents[a]?.auth.ok === true;
+  // SSH のマシンでは、つながっていて、そのマシンで使える AI だけ（ログインしているかは作るときに Hub が確かめる）
+  const usable = (a: AgentKind) => (remote ? remote.state === 'ready' && remote.agents.includes(a) : info?.agents[a]?.auth.ok === true);
   const [agent, setAgent] = useState<AgentKind>(() => (usable('claude') || !usable('codex') ? 'claude' : 'codex'));
   const [allowFullAuto, setAllowFullAuto] = useState(false);
   const [defaultMode, setDefaultMode] = useState<PermissionMode>(DEFAULT_PERMISSION_MODE);
@@ -48,7 +74,7 @@ export function NewProjectForm({
     const id = ++reqId.current;
     setLoading(true);
     try {
-      const l = await api.dirs(path);
+      const l = await api.dirs(path, machine || undefined);
       if (id === reqId.current) setListing(l);
     } catch (e) {
       if (id === reqId.current) showToast((e as Error).message);
@@ -56,20 +82,33 @@ export function NewProjectForm({
       if (id === reqId.current) setLoading(false);
     }
   };
+  const remoteReady = !remote || remote.state === 'ready';
   useEffect(() => {
-    if (roots.length > 0) void open();
-    // ルートの設定が変わったら最初から見直す
+    setListing(null);
+    if (roots.length > 0 && remoteReady) void open();
+    // マシンやルートの設定が変わったら最初から見直す
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [roots.join('\n')]);
+  }, [machine, remoteReady, roots.join('\n')]);
+  // マシンを変えて、そのマシンで使えない AI を選んでいたら、使える方に切り替える
+  useEffect(() => {
+    if (!usable(agent)) {
+      const other: AgentKind = agent === 'claude' ? 'codex' : 'claude';
+      if (usable(other)) setAgent(other);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [machine, remote?.state]);
 
   // いま見ているフォルダ（ルートの一覧を見ているときは未選択）
   const current = listing?.path;
   // 同じフォルダでも、別の AI のプロジェクトとしてなら登録できる（フォルダと AI の組で1つ）
-  const registeredAgentsOf = (p: string): AgentKind[] => (info?.folders ?? []).filter((f) => f.path.toLowerCase() === p.toLowerCase()).map((f) => f.agent);
+  const registeredAgentsOf = (p: string): AgentKind[] =>
+    (info?.folders ?? []).filter((f) => (f.machine ?? '') === machine && f.path.toLowerCase() === p.toLowerCase()).map((f) => f.agent);
   const currentRegistered = current ? registeredAgentsOf(current).includes(agent) : false;
   const baseName = (p: string) => p.replace(/[\\/]+$/, '').split(/[\\/]/).pop() ?? p;
-  const target = mode === 'existing' ? current : current && folderName.trim() ? `${current.replace(/[\\/]+$/, '')}${current.includes('\\') ? '\\' : '/'}${folderName.trim()}` : undefined;
-  const ready = !!current && !busy && usable(agent) && (mode === 'existing' ? !currentRegistered : !!folderName.trim());
+  const newName = mode === 'clone' ? folderName.trim() || cloneName(url) : folderName.trim();
+  const target = mode === 'existing' ? current : current && newName ? `${current.replace(/[\\/]+$/, '')}${current.includes('\\') ? '\\' : '/'}${newName}` : undefined;
+  const ready =
+    !!current && !busy && usable(agent) && (mode === 'existing' ? !currentRegistered : mode === 'clone' ? validUrl(url) && !!newName : !!newName);
 
   const toggleFullAuto = async (on: boolean) => {
     if (on && !(await confirmFullAuto())) return;
@@ -84,8 +123,10 @@ export function NewProjectForm({
       const f = await api.createProject({
         mode,
         path: current,
-        folderName: mode === 'new' ? folderName.trim() : undefined,
+        folderName: mode !== 'existing' && folderName.trim() ? folderName.trim() : undefined,
         gitInit: mode === 'new' ? gitInit : undefined,
+        url: mode === 'clone' ? url.trim() : undefined,
+        machine: machine || undefined,
         name: name.trim() || undefined,
         agent,
         allowFullAuto,
@@ -151,22 +192,49 @@ export function NewProjectForm({
 
   const body = (
     <>
-      {roots.length === 0 && (
+      {roots.length === 0 && !remote && (
         <div className="banner banner-info" style={{ display: 'block' }}>
           画面からプロジェクトを作るには、Hub の設定ファイル（<span className="mono">{info?.configPath}</span>）の <span className="mono">projectRoots</span>{' '}
           に、プロジェクトを置いてよいルートフォルダを書いてください（例: <span className="mono">["C:\\Users\\you\\work"]</span>）。保存すると Hub が読み直します。
         </div>
       )}
+      {roots.length === 0 && remote && (
+        <div className="banner banner-info" style={{ display: 'block' }}>
+          このマシンでプロジェクトを作るには、設定タブの「マシン」で、プロジェクトを置いてよいルートフォルダ（そのマシンの絶対パス）を書いてください。
+        </div>
+      )}
+      {remote && !remoteReady && (
+        <div className="banner banner-info" style={{ display: 'block' }}>
+          マシン「{remote.name}」の Runner にまだつながっていません。{remote.error ? <span className="mono">{remote.error}</span> : 'つながるまで待ってください。'}
+        </div>
+      )}
       <fieldset className="form-section" style={fieldset}>
         <Legend>マシン</Legend>
         <div style={listBox}>
-          <label className="choice checked">
-            <input type="radio" name="np-host" checked readOnly />
+          <label className={`choice${machine === '' ? ' checked' : ''}`}>
+            <input type="radio" name="np-host" checked={machine === ''} onChange={() => setMachine('')} />
             <span style={{ flex: '1 1 auto' }}>
               {info?.machine ?? '—'} <span className="muted" style={{ fontSize: 12 }}>このPC</span>
             </span>
             <span className="st st-running" style={{ fontWeight: 500 }}>● オンライン</span>
           </label>
+          {machines.map((m) => {
+            const st = machineState(m);
+            return (
+              <label key={m.id} className={`choice${machine === m.id ? ' checked' : ''}`}>
+                <input type="radio" name="np-host" checked={machine === m.id} onChange={() => setMachine(m.id)} />
+                <span style={{ flex: '1 1 auto', minWidth: 0 }}>
+                  {m.name}{' '}
+                  <span className="muted mono" style={{ fontSize: 12 }}>
+                    {m.host}
+                  </span>
+                </span>
+                <span className={st.cls} style={{ fontWeight: 500, flex: 'none' }} title={m.error}>
+                  {st.label}
+                </span>
+              </label>
+            );
+          })}
         </div>
       </fieldset>
       <fieldset className="form-section" style={fieldset}>
@@ -176,6 +244,7 @@ export function NewProjectForm({
             [
               ['existing', '既存のフォルダを選ぶ'],
               ['new', '新しいフォルダを作る'],
+              ['clone', 'git clone する'],
             ] as [Mode, string][]
           ).map(([m, label]) => (
             <label key={m} className={`choice${mode === m ? ' checked' : ''}`}>
@@ -189,6 +258,30 @@ export function NewProjectForm({
         <fieldset className="form-section" style={fieldset}>
           <Legend>{mode === 'existing' ? 'フォルダ（開いたフォルダを登録します）' : '作る場所（開いたフォルダの中に作ります）'}</Legend>
           {browser}
+          {mode === 'clone' && (
+            <div style={{ padding: '12px 16px 0', display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <label className="field">
+                clone する URL
+                <input
+                  className="input mono"
+                  value={url}
+                  placeholder="例: https://github.com/you/app.git"
+                  autoCapitalize="off"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  onChange={(e) => setUrl(e.target.value)}
+                />
+              </label>
+              {url.trim() && !validUrl(url) && <span style={{ color: 'var(--danger)', fontSize: 12 }}>https:// か git@host:path の形で入れてください</span>}
+              <label className="field">
+                フォルダの名前（省略時は URL から）
+                <input className="input" value={folderName} placeholder={cloneName(url) || '例: app'} onChange={(e) => setFolderName(e.target.value)} />
+              </label>
+              <span className="muted" style={{ fontSize: 12 }}>
+                非公開のリポジトリは、{remote ? 'そのマシン' : 'このPC'}の git に認証（SSH の鍵など）を設定しておく必要があります。
+              </span>
+            </div>
+          )}
           {mode === 'new' && (
             <div style={{ padding: '12px 16px 0', display: 'flex', flexDirection: 'column', gap: 10 }}>
               <label className="field">

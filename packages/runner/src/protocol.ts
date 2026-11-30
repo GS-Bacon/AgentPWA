@@ -36,6 +36,9 @@ export interface RunnerHello {
   /** Runner が起動するたびに変わる ID */
   instance: string;
   os: RunnerOs;
+  /** Runner のマシンのホームフォルダと一時フォルダ（Hub が添付ファイルの置き場所などを決めるのに使う） */
+  homeDir: string;
+  tmpDir: string;
   /** Hub から受け取った最後の通し番号 */
   recv: number;
   /** Hub が持っている状態（チャンネルと送り直しの控え）が使えないとき true。Hub はチャンネルをすべて失ったものとして扱う */
@@ -68,6 +71,25 @@ export interface SpawnArgs {
   env: Record<string, string | undefined>;
   /** 'replace' は env をそのまま使う（同じPC）。'merge' は Runner の環境変数に env を重ねる（SSH 先） */
   envMode: 'replace' | 'merge';
+  /** merge のとき、Runner の環境変数から消すもの（API キーなど） */
+  unset?: string[];
+  /**
+   * Hub の API の中継を使わせるか（SSH 先）。true なら Runner は CLI ごとの合言葉を作り、
+   * AGENTPWA_HUB_URL（Runner の中継）と AGENTPWA_HUB_TOKEN を渡す
+   */
+  hubRelay?: boolean;
+}
+
+/** ファイルの種類と大きさ */
+export interface StatValue {
+  type: 'file' | 'dir' | 'other';
+  size: number;
+  mtimeMs: number;
+}
+
+export interface DirEntryValue {
+  name: string;
+  type: 'file' | 'dir' | 'symlink' | 'other';
 }
 
 export interface RunArgs {
@@ -76,6 +98,7 @@ export interface RunArgs {
   cwd?: string;
   env?: Record<string, string | undefined>;
   envMode?: 'replace' | 'merge';
+  unset?: string[];
   timeoutMs?: number;
 }
 
@@ -109,24 +132,43 @@ export interface RunnerOps {
   list: { args: Record<string, never>; value: ChannelInfo[] };
   remove: { args: { paths: string[] }; value: null };
   readText: { args: { path: string }; value: string | null };
+  /** シンボリックリンクを解決した実パス（無ければ ENOENT） */
+  realpath: { args: { path: string }; value: string };
+  stat: { args: { path: string }; value: StatValue };
+  /** フォルダの中身（名前と種類） */
+  readdir: { args: { path: string }; value: DirEntryValue[] };
+  /** フォルダを1つ作る（親は作らない。既にあれば EEXIST） */
+  mkdir: { args: { path: string }; value: null };
+  /** ファイルの一部か全部を base64 で返す（end は含む。1回 16MB まで） */
+  readFile: { args: { path: string; start?: number; end?: number }; value: string };
+  /** 添付ファイルの置き場所（<tmp>/agentpwa-attachments/<sessionId>）を作ってパスを返す。続く枠より先に終える */
+  tempDir: { args: { sessionId: string }; value: string };
+  /** 添付ファイルを置き場所に書き、パスを返す。続く枠（CLI への指示）より先に書き終える */
+  writeTemp: { args: { sessionId: string; sub: string; name: string; data: string }; value: string };
 }
 export type RunnerOp = keyof RunnerOps;
+
+/** 1回の readFile で返せる大きさ */
+export const MAX_READ_BYTES = 16 * 1024 * 1024;
 
 /** Hub → Runner（通し番号つき） */
 export type ClientMsg =
   | { t: 'req'; id: number; op: RunnerOp; args: unknown }
   | { t: 'in'; ch: number; d: string }
   | { t: 'eof'; ch: number }
-  | { t: 'kill'; ch: number; sig?: string | number };
+  | { t: 'kill'; ch: number; sig?: string | number }
+  | { t: 'httpres'; id: number; status: number; contentType?: string; body: string };
 
 /** Runner → Hub（通し番号つき） */
 export type RunnerMsg =
   | { t: 'res'; id: number; ok: true; value: unknown }
-  | { t: 'res'; id: number; ok: false; error: string }
+  | { t: 'res'; id: number; ok: false; error: string; code?: string }
   | { t: 'out'; ch: number; d: string }
   | { t: 'err'; ch: number; d: string }
   | { t: 'exit'; ch: number; code: number | null; signal: string | null }
-  | { t: 'perr'; ch: number; message: string };
+  | { t: 'perr'; ch: number; message: string }
+  /** Hub の API の中継。sessionId は、そのリクエストを送った CLI のセッション（Hub はこれを送り元とみなす） */
+  | { t: 'http'; id: number; ch: number; sessionId?: string; method: string; path: string; contentType?: string; body: string };
 
 /** 通し番号つきの枠の共通部分 */
 export interface Sequenced {

@@ -231,6 +231,7 @@ iPhone / iPad / Web から、Claude と Codex の複数セッションを同時�
 ### 6.2 マシン
 
 - 持つ項目: ID（Hub が採番し、変えない）、表示名、接続方法（`local` / `ssh`）、SSH のホスト名、OS（`windows` / `linux` / `macos`）、プロジェクトを作ってよいルートフォルダ（複数可）、CLI の場所（省略時は PATH から探す）。`ssh` のマシンは、さらに Runner の起動コマンド（省略時は `agentpwa-runner`）と、切断を待つ時間（6.4。省略時は 24 時間）を持つ。`local` のマシンは、Runner を通すか（`runner`。省略時は通さない）を持つ。
+- いまの実装（2026-11-30）: マシンの保存先を SQLite に移すまでは、設定ファイルの `machines` に SSH のマシンを書きます（このPCは書かない。`local` で Runner を通すかは `localRunner`）。項目は `id`（英数字と `-` `_`、`local` 以外。ユーザーが決める）、`name`、`host`（`~/.ssh/config` の Host 名か `user@host`。`-` で始まるものは受け付けない）、`os`、`roots`（そのマシンの絶対パス）、`claudePath`、`runnerCommand`、`sshPath`、`sshArgs`（例: `["-p", "2222"]`）。型は packages/hub/src/api.ts の `MachineEntry`。切断を待つ時間は、そのマシンの Runner の起動オプション（`agentpwa-runner serve --disconnect-timeout <分>`）で決めます。誤りのあるマシンと、知らないマシンを指すプロジェクトは、Hub が警告を出して使いません（起動は止めない）。画面では、設定タブの「マシン」で追加・変更・削除と接続状態の確認ができます（`GET /api/machines`、`POST /api/machines`（同じ id なら置き換え）、`DELETE /api/machines/<id>`（そのマシンのプロジェクトが残っていれば 409））。
 - ID と接続方法を分けて持つのは、Hub を別のPCへ移すためです（6.5）。プロジェクトとセッションはマシンの ID だけを持ち、接続方法は持ちません。
 - SSH は、Hub のPCの OpenSSH クライアント（Windows 標準の `ssh.exe`）を使います。
   - ホストは `~/.ssh/config` の `Host` 名で指定します。認証は鍵と ssh-agent だけにし、Hub はパスワードや秘密鍵を保存しません。
@@ -242,8 +243,10 @@ iPhone / iPad / Web から、Claude と Codex の複数セッションを同時�
 ### 6.3 プロジェクト
 
 - 持つ項目: ID、名前、マシンの ID、フォルダ（そのマシン上の絶対パス）、使う AI（`claude` / `codex`。プロジェクトごとに固定。フォルダと AI の組で1つのプロジェクトなので、同じフォルダを AI ごとに1つずつ登録できる）、`full_auto` を許すか、既定の権限モード。
-- MVP では、Hub の設定ファイルの `folders` がプロジェクトにあたります（マシンはこのPCだけ）。フェーズ3で保存先を SQLite に移します。そのとき `folders` は読み込んで移します。
-- 先行して、このPCでは画面から作れます（作り方は「既存のフォルダを選ぶ」と「新しいフォルダを作る」。`git clone` と SSH 先のマシンはまだ）。ルートフォルダは設定ファイルの `projectRoots` に書き、作ったプロジェクトは Hub が `folders` に書き足します（API は `GET /api/fs/dirs` と `POST /api/projects`、型は packages/hub/src/api.ts）。
+- MVP では、Hub の設定ファイルの `folders` がプロジェクトにあたります。SSH のマシンのプロジェクトは `machine` にマシンの `id` を書きます（省略はこのPC）。フェーズ3で保存先を SQLite に移します。そのとき `folders` は読み込んで移します。
+  - セッションは、作業フォルダと AI からプロジェクトを1つに決めるので、マシンが違っても、同じパスと AI の組は1つだけ登録できます。
+- 画面から作れます（作り方は「既存のフォルダを選ぶ」「新しいフォルダを作る」（`git init` も選べる）「`git clone`」）。ルートフォルダは、このPCは設定ファイルの `projectRoots`、SSH のマシンは `machines` の `roots` に書き、作ったプロジェクトは Hub が `folders` に書き足します（API は `GET /api/fs/dirs?machine=<id>&path=<…>` と `POST /api/projects`（`machine`、`mode: 'clone'` と `url`）、型は packages/hub/src/api.ts）。SSH のマシンのフォルダは、Runner に頼んでそのマシンで見て・作ります（packages/hub/src/machine-fs.ts）。
+  - `git clone` の URL は `https://`・`ssh://`・`git://` か `user@host:path` だけ受け付け、`-` で始まるものは断ります。認証を聞かれて止まらないよう、対話を切って実行します（`GIT_TERMINAL_PROMPT=0`、ssh は `BatchMode=yes`）。非公開のリポジトリは、そのマシンの git に鍵などを設定しておきます。
 - 一覧の並び順は `folders` の順で、全端末で共有します。設定タブの「プロジェクト」の ↑↓ と、iPad / Web の左の一覧でプロジェクト名をドラッグして変えられます。Hub は設定ファイルの `folders` の順だけを入れ替えます（`PUT /api/projects/order`。登録済みのプロジェクトをすべて `{ path, agent }` で新しい順に渡し、過不足があれば 409）。登録外のプロジェクトは並べ替えず、名前順で最後に出します。
 - プロジェクトには色を付けられます（`folders` の `color`。`red` / `orange` / `yellow` / `green` / `teal` / `blue` / `purple` / `pink` / `gray` のパレットから選ぶ。省略時は色なし）。設定タブの「プロジェクト」で選ぶと、Hub が設定ファイルのその項目の `color` だけを書き換え（`PATCH /api/projects`、本文は `{ path, agent, color }`。`null` で外す。入力欄の `#` の候補の `tags` も同じ API で変える）、全端末で共有します。色を付けたプロジェクトは、セッションのペインの見出し（iPhone では会話画面の見出し）を左端の帯とその色の薄い塗りで示し、一覧のプロジェクト名の横に色見本を出します。
 - 作る場所: 設定タブの「プロジェクト」と、新規セッションの開始画面。
@@ -307,6 +310,22 @@ SSH 先の CLI から見ると、`127.0.0.1` は自分のマシンです。そ�
 - Runner は、そのマシンの `127.0.0.1` の空いているポートで HTTP を待ち受け、届いたリクエストを `http` の枠で Hub に送り、応答を返します。
 - 同じマシンのほかのユーザーからもこのポートには届くので、Runner は CLI ごとに乱数の合言葉を作り、環境変数 `AGENTPWA_HUB_TOKEN` で渡します。`X-AgentPWA-Token` が合わないリクエストは Runner が断ります。`AGENTPWA_HUB_URL` は Runner のポートを指します。AI への説明（`hubGuide`）の例にも、このヘッダーを入れます。
 - Hub は、中継で届いたリクエストを「そのマシンからのもの」として扱い、`X-AgentPWA-Session` のセッションがそのマシンのものかを確かめます。
+  - 実装では、Runner が合言葉を発行した CLI のセッション（起動時の `AGENTPWA_SESSION_ID`）を枠に入れて Hub に送り、Hub は `X-AgentPWA-Session` をそのセッションに置き換えてから自分の API に送ります（AI が別のセッションになりすませない）。そのセッションがそのマシンのプロジェクトでなければ 403 です。
+  - 中継するのは `/api/` だけで、本文は 2MB まで、Hub の返事を 60 秒待ちます。
+
+#### SSH 先の準備（マシンごとに一度）
+
+1. Node.js（現行 LTS）と git を入れ、このリポジトリを置いて `npm install` し、`packages/runner` で `npm link` します（`agentpwa-runner` が PATH から呼べるようになる。Windows は `.cmd` が作られる）。
+2. `claude` を入れてログインしておきます。
+3. Runner を常駐させます。Linux / macOS は、つないだときに `attach` が起動するので何もしなくてよい（`systemd --user` で常駐させてもよい）。Windows は、ログオン時のタスクで `agentpwa-runner serve` を起動します（packages/runner/README.md）。
+4. Hub のPCから、鍵だけで `ssh <host>` できるようにし、一度ターミナルで ssh してホスト鍵を登録します。
+5. 設定タブの「マシン」で、`id`・SSH の Host 名・OS・ルートフォルダを入れて足します。「● 接続中」になれば、新しいプロジェクトでそのマシンを選べます。
+
+#### いまの制限
+
+- SSH 先で使えるのは Claude だけです。Codex は Driver が起動役に対応するまで使えず（docs/protocol.md の「Codex への依頼」）、SSH 先の Codex のプロジェクトは作れません。
+- 入力欄の `@` のファイルの候補は、SSH 先のプロジェクトでは出しません。
+- ファイルビュワーで見られるのは、SSH 先ではプロジェクトのフォルダの下だけです（このPCの Google ドライブや `viewerRoots` は使わない）。
 
 #### そのほか
 
@@ -401,7 +420,7 @@ SSH 先の CLI から見ると、`127.0.0.1` は自分のマシンです。そ�
 
 ## 8. フェーズ
 
-いまの状態（2026-11-29）: 1 は済み。2 は再起動後の再開・差分表示・ファイルビュワーが済み、Web Push はまだ（アプリアイコンのバッジだけ）。3 は、このPCでのプロジェクトの作成（既存のフォルダ・新しいフォルダと `git init`）が済み、3-1 は Runner 本体（通し番号と送り直し・再接続・切断を待つ時間・合言葉・`attach`）と、このPCの Runner を通して Claude の CLI を起動すること（設定ファイルの `localRunner`。既定は使わない）まで済み（使い方は packages/runner/README.md）。SSH のマシン・起動役の共通化・`git clone` はまだ。4 は Windows のログオン時の自動起動（`npm run setup`）まで済み。
+いまの状態（2026-11-30）: 1 は済み。2 は再起動後の再開・差分表示・ファイルビュワーが済み、Web Push はまだ（アプリアイコンのバッジだけ）。3 は、Runner（このPCは設定ファイルの `localRunner` で任意）、SSH のマシン（設定ファイルの `machines`、設定タブの「マシン」）、SSH 先での Claude のセッション・添付ファイル・ファイルビュワー・Hub の API の中継、プロジェクトの作成（このPCと SSH 先。既存のフォルダ・新しいフォルダと `git init`・`git clone`）まで済み（下の TODO）。起動役の `packages/shared` への移動と、Codex の SSH 先対応はまだ。4 は Windows のログオン時の自動起動（`npm run setup`）まで済み。
 
 1. **MVP**: このPCのみ。Claude と Codex それぞれで、複数セッション・優先表示・許可操作ができる。iPhone 表示と、iPad/Web の複数ペイン表示。ペインの並びは端末ごとに自動保存し、次に開いたときに復元する。セッションは最初からプロジェクト（`local` のマシンだけ）で起動し、Driver も起動役を通して子プロセスを起動する（後で SSH を足すときに作り直さないため）。
 2. Web Push、再起動後の再開、差分表示、ファイルビュワー（5.1。`local` のマシンだけ）
@@ -410,6 +429,16 @@ SSH 先の CLI から見ると、`127.0.0.1` は自分のマシンです。そ�
    2. Hub の API の中継、添付ファイル（`writeTemp`）、ファイルビュワー（`readFile`）、Windows のマシン（ログオン時のタスクでの常駐）
    3. マシンとプロジェクトの管理画面（接続状態の表示、SSH 先でのプロジェクトの作成・`git init`・`git clone`）
    4. Codex の Driver を起動役に対応させる（Codex への依頼）
+
+   **TODO（フェーズ3の残り、2026-11-30 時点）**。済んだら `[x]` にする。
+   - [x] T1 設定: SSH のマシン（設定ファイルの `machines`）と、プロジェクトのマシン（`folders` の `machine`）。パスはマシンの OS に合わせて扱う
+   - [x] T2 Hub: マシンごとに `ssh … agentpwa-runner attach` でつなぎ、つなぎ直す。マシンごとに Claude の Driver を作り、セッションのプロジェクトのマシンで選ぶ。SSH 先には環境変数の差分だけを渡す。Runner は CLI の場所をログインシェルの PATH からも探す
+   - [x] T3 添付ファイル: Runner の `writeTemp` で SSH 先の一時フォルダに保存する
+   - [x] T4 Hub の API の中継: Runner が `127.0.0.1` で HTTP を受けて Hub へ送る（合言葉 `AGENTPWA_HUB_TOKEN`）。Hub の説明（`hubGuide`）の例に合言葉を入れる
+   - [x] T5 ファイルビュワー: Runner の `stat` / `readFile` で SSH 先のファイルを返す（ルートの外に出ていないかは SSH 先で確かめる）
+   - [x] T6 画面と API: マシンの一覧・接続状態・追加・削除（設定タブ）。SSH 先でのプロジェクトの作成（既存のフォルダ・新しいフォルダ・`git clone`）。このPCでも `git clone` を使えるようにする
+   - [x] T7 Codex: SSH 先の Codex のプロジェクトは、Driver が起動役に対応するまで作れないようにし、Codex への依頼を書く（Codex 側の対応待ち）
+   - [x] T8 試験（ssh の代わりに偽の ssh で、Hub から SSH 先の Runner までを通す）、設計書と README を実装に合わせる、取り込みと反映。本物の ssh での確認は、ユーザーがホスト鍵と鍵を登録してから
 4. 常駐化
 5. Hub の再起動をまたいで、動いている CLI につなぎ直す（Driver の再接続）。これで `local` で Runner を通したときも、Hub の再起動でこのPCのセッションが止まらなくなる。`local` の既定を Runner を通す方に変えるかは、その後にユーザーと決める（6.4「同じPCでの Runner」）
 

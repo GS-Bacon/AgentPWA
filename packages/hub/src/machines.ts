@@ -1,0 +1,194 @@
+// SSH でつなぐマシン（docs/architecture.md の 6.2、6.4）。
+// マシンごとに `ssh -T <host> -- agentpwa-runner attach` を1本張り、そのマシンで常駐する Runner に CLI を起動させる。
+// つながらなくても Hub は動き続け、裏でつなぎ直す。Runner のパッケージが無ければ、マシンは使えない（unavailable）。
+import type { AgentDriver, AgentKind } from '@agentpwa/shared';
+import { createClaudeDriver } from '@agentpwa/driver-claude';
+import type * as RunnerModule from '@agentpwa/runner';
+import type { MachineEntry, MachineStatus } from './api.ts';
+import type { HubConfig } from './config.ts';
+import { remoteFs, type MachineFs } from './machine-fs.ts';
+
+type RunnerClient = InstanceType<typeof RunnerModule.RunnerClient>;
+
+interface Conn {
+  entry: MachineEntry;
+  /** 設定が変わったかを見分ける */
+  key: string;
+  client: RunnerClient;
+  driver: AgentDriver;
+  fs: MachineFs;
+  lastError?: string;
+}
+
+export interface MachineManagerOptions {
+  /** Hub の URL（Hub の API の中継で、SSH 先からのリクエストを送る先） */
+  hubUrl: string;
+  /** そのセッションのプロジェクトのマシン（中継で届いたリクエストが、そのマシンのセッションからかを確かめる） */
+  machineOfSession: (sessionId: string) => string | undefined;
+  /** 接続状態が変わった（画面に知らせる） */
+  onChange?: () => void;
+  log?: (msg: string) => void;
+  /** 試験用: Runner のモジュールを差し替える */
+  runnerModule?: typeof RunnerModule;
+}
+
+function keyOf(m: MachineEntry): string {
+  return JSON.stringify(m);
+}
+
+/** ssh の引数（BatchMode でパスワードやホスト鍵の確認を求められたら失敗させ、ServerAlive で切断を早く知る） */
+export function sshArgs(m: MachineEntry): string[] {
+  return [
+    '-T',
+    '-o', 'BatchMode=yes',
+    '-o', 'ServerAliveInterval=15',
+    '-o', 'ServerAliveCountMax=3',
+    ...(m.sshArgs ?? []),
+    m.host,
+    '--',
+    m.runnerCommand || 'agentpwa-runner',
+    'attach',
+  ];
+}
+
+export class MachineManager {
+  private mod: typeof RunnerModule | null = null;
+  private loadError: string | undefined;
+  private conns = new Map<string, Conn>();
+  private readonly log: (msg: string) => void;
+
+  constructor(
+    private readonly config: HubConfig,
+    private readonly options: MachineManagerOptions,
+  ) {
+    this.log = options.log ?? ((m) => console.log(`[hub] ${m}`));
+  }
+
+  /** 設定のマシンにつなぎ始める */
+  async start(): Promise<void> {
+    if ((this.config.machines ?? []).length === 0 && !this.options.runnerModule) return this.sync();
+    await this.load();
+    this.sync();
+  }
+
+  private async load(): Promise<void> {
+    if (this.mod || this.loadError) return;
+    if (this.options.runnerModule) {
+      this.mod = this.options.runnerModule;
+      return;
+    }
+    try {
+      const name = '@agentpwa/runner';
+      this.mod = (await import(name)) as typeof RunnerModule;
+    } catch (e) {
+      this.loadError = `Runner のパッケージを読み込めません: ${(e as Error).message}`;
+      this.log(`${this.loadError}（SSH のマシンは使えません）`);
+    }
+  }
+
+  /** 設定に合わせて、つなぐマシンを増やしたり減らしたりする（設定の読み直しのたびに呼ぶ） */
+  sync(): void {
+    const want = new Map((this.config.machines ?? []).map((m) => [m.id, m]));
+    for (const [id, c] of this.conns) {
+      const m = want.get(id);
+      if (!m || keyOf(m) !== c.key) {
+        c.client.close();
+        this.conns.delete(id);
+        this.log(`マシン ${c.entry.name} との接続を閉じました`);
+      }
+    }
+    if ((this.config.machines ?? []).length > 0 && !this.mod && !this.loadError) {
+      void this.load().then(() => this.sync());
+      return;
+    }
+    if (!this.mod) return;
+    for (const m of want.values()) if (!this.conns.has(m.id)) this.connect(m);
+    this.options.onChange?.();
+  }
+
+  private connect(m: MachineEntry): void {
+    const mod = this.mod!;
+    const conn = {} as Conn;
+    const client = new mod.RunnerClient({
+      transport: mod.commandTransport(m.sshPath || 'ssh', sshArgs(m), (text) => {
+        const t = text.trim();
+        if (t) conn.lastError = t.split('\n').slice(-2).join('\n').slice(0, 300);
+      }),
+      log: (msg) => {
+        if (/つなげません|応答が無い|切れました/.test(msg)) conn.lastError = conn.lastError ?? msg;
+        this.log(`マシン ${m.name}: ${msg}`);
+      },
+      onHttp: (req) => this.relay(m.id, req),
+    });
+    const { launcher, attachments } = mod.createRemoteRunnerLauncher(client, { os: m.os, name: m.name });
+    Object.assign(conn, {
+      entry: m,
+      key: keyOf(m),
+      client,
+      driver: createClaudeDriver({ launcher, attachments, ...(m.claudePath ? { claudePath: m.claudePath } : {}) }),
+      fs: remoteFs(client, m),
+    });
+    client.on('ready', () => {
+      conn.lastError = undefined;
+      this.options.onChange?.();
+    });
+    client.on('disconnected', () => this.options.onChange?.());
+    this.conns.set(m.id, conn);
+    client.start();
+  }
+
+  /** Hub の API の中継（SSH 先の CLI から届いたリクエストを、Hub 自身に送る） */
+  private async relay(machineId: string, req: RunnerModule.RelayedRequest): Promise<RunnerModule.RelayedResponse> {
+    // 送り元は、そのリクエストを送った CLI のセッションに決める（AI が別のセッションになりすませないように）
+    if (!req.sessionId || this.options.machineOfSession(req.sessionId) !== machineId) {
+      return { status: 403, contentType: 'text/plain; charset=utf-8', body: 'このマシンのセッションからのリクエストではありません' };
+    }
+    const method = req.method.toUpperCase();
+    const headers: Record<string, string> = { 'x-agentpwa-session': req.sessionId };
+    if (req.contentType) headers['content-type'] = req.contentType;
+    const res = await fetch(this.options.hubUrl + req.path, {
+      method,
+      headers,
+      body: method === 'GET' || method === 'HEAD' ? undefined : req.body,
+    });
+    return { status: res.status, contentType: res.headers.get('content-type') ?? undefined, body: await res.text() };
+  }
+
+  /** そのマシンの Driver（マシンが無い・その AI に対応していなければ undefined） */
+  driverFor(machineId: string, agent: AgentKind): AgentDriver | undefined {
+    if (agent !== 'claude') return undefined;
+    return this.conns.get(machineId)?.driver;
+  }
+
+  fsFor(machineId: string): MachineFs | undefined {
+    return this.conns.get(machineId)?.fs;
+  }
+
+  /** そのマシンで使える AI */
+  agentsOf(machineId: string): AgentKind[] {
+    return this.conns.has(machineId) ? ['claude'] : [];
+  }
+
+  ready(machineId: string): boolean {
+    return this.conns.get(machineId)?.client.ready === true;
+  }
+
+  status(): MachineStatus[] {
+    return (this.config.machines ?? []).map((m) => {
+      const c = this.conns.get(m.id);
+      const base = { id: m.id, name: m.name, host: m.host, os: m.os, roots: m.roots ?? [], agents: this.agentsOf(m.id) };
+      if (!c) return { ...base, state: 'unavailable' as const, ...(this.loadError ? { error: this.loadError } : {}) };
+      return {
+        ...base,
+        state: c.client.ready ? ('ready' as const) : ('connecting' as const),
+        ...(c.client.version ? { runnerVersion: c.client.version } : {}),
+        ...(!c.client.ready && c.lastError ? { error: c.lastError } : {}),
+      };
+    });
+  }
+
+  close(): void {
+    for (const c of this.conns.values()) c.client.close();
+    this.conns.clear();
+  }
+}

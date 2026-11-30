@@ -80,6 +80,63 @@ export interface FolderEntry {
   color?: ProjectColor;
   /** 入力欄で # を打ったときに出す候補（例: 案件の記号 J01）。省略時は候補なし */
   tags?: ProjectTag[];
+  /** フォルダがあるマシン（設定ファイルの machines の id）。省略時は Hub と同じPC（docs/architecture.md の 6.2） */
+  machine?: string;
+}
+
+/** マシンの OS（パスの扱いに使う） */
+export type MachineOsName = 'windows' | 'linux' | 'macos';
+
+/**
+ * SSH でつなぐマシン（設定ファイルの machines。docs/architecture.md の 6.2、6.4）。
+ * Hub は `ssh -T <host> -- <runnerCommand> attach` で、そのマシンで常駐する Runner につなぐ
+ */
+export interface MachineEntry {
+  /** 英数字と - _ だけ（folders の machine で指す。'local' は使えない） */
+  id: string;
+  /** 表示名。省略時は id */
+  name: string;
+  /** ~/.ssh/config の Host 名（user@host でもよい）。認証は鍵と ssh-agent だけ */
+  host: string;
+  os: MachineOsName;
+  /** 画面からプロジェクトを作ってよいフォルダ（そのマシンの絶対パス）。空なら画面からは作れない */
+  roots?: string[];
+  /** claude CLI のパス（省略時は Runner が PATH とログインシェルから探す） */
+  claudePath?: string;
+  /** Runner のコマンド（省略時は agentpwa-runner） */
+  runnerCommand?: string;
+  /** ssh のパス（省略時は ssh） */
+  sshPath?: string;
+  /** ssh に足す引数（例: ["-p", "2222"]） */
+  sshArgs?: string[];
+}
+
+/** マシンの接続状態（GET /api/machines） */
+export interface MachineStatus {
+  id: string;
+  name: string;
+  host: string;
+  os: MachineOsName;
+  roots: string[];
+  /** 'connecting'（つないでいる・つなぎ直している）/ 'ready'（接続中）/ 'unavailable'（Runner のパッケージが無いなど） */
+  state: 'connecting' | 'ready' | 'unavailable';
+  /** Runner の版（つながったとき） */
+  runnerVersion?: string;
+  /** 最後に分かった問題（ssh のエラーなど） */
+  error?: string;
+  /** このマシンで使える AI（いまは Claude だけ。Codex は Driver の対応待ち） */
+  agents: AgentKind[];
+}
+
+/** POST /api/machines の本文（マシンの追加・置き換え） */
+export interface SaveMachineRequest {
+  id: string;
+  name?: string;
+  host: string;
+  os: MachineOsName;
+  roots?: string[];
+  claudePath?: string;
+  runnerCommand?: string;
 }
 
 /** 入力欄の # の候補。選ぶと「#名前」が入力欄に入る */
@@ -154,6 +211,8 @@ export interface HubInfo {
   access: AccessInfo;
   /** AI ごとの既定のモデルとエフォート（設定ファイルの agentDefaults）。新しいセッションで省いたときに使う */
   agentDefaults: Record<AgentKind, AgentDefaults>;
+  /** SSH でつなぐマシンと接続状態（docs/architecture.md の 6.2） */
+  machines: MachineStatus[];
 }
 
 /** 許可されていないのに開こうとした Tailscale ユーザー（Hub のメモリだけに覚える） */
@@ -227,10 +286,17 @@ export interface ReorderProjectsRequest {
  * - new: 親フォルダ（path）の下に folderName のフォルダを作って登録する。gitInit で git init もする
  */
 export interface CreateProjectRequest {
-  mode: 'existing' | 'new';
+  /** existing: 既存のフォルダ / new: 新しいフォルダ（gitInit で git init も） / clone: url を path の下に git clone する */
+  mode: 'existing' | 'new' | 'clone';
+  /** existing はそのフォルダ、new と clone は作る場所（親フォルダ） */
   path: string;
+  /** new と clone のフォルダ名（clone は省略時 URL から） */
   folderName?: string;
   gitInit?: boolean;
+  /** clone する URL（https:// か git@host:path） */
+  url?: string;
+  /** フォルダがあるマシン（machines の id）。省略時はこのPC */
+  machine?: string;
   /** 表示名。省略時はフォルダ名 */
   name?: string;
   agent: AgentKind;

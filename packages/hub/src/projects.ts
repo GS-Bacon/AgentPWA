@@ -1,47 +1,61 @@
-// 画面からのプロジェクト作成（このPCだけ。SSH 先のマシンは後のフェーズ）。
-// フォルダは設定ファイルの projectRoots の下に限る。作ったプロジェクトは設定ファイルの folders に書き足す
-// （docs/architecture.md の 6.3。保存先を SQLite に移すのはフェーズ3）。
-import { execFile } from 'node:child_process';
+// 画面からのプロジェクト作成（このPCと、SSH のマシン。docs/architecture.md の 6.3）。
+// フォルダはルートフォルダ（このPCは設定ファイルの projectRoots、SSH のマシンは machines の roots）の下に限る。
+// 作ったプロジェクトは設定ファイルの folders に書き足す（保存先を SQLite に移すのはフェーズ3）。
+// SSH のマシンのフォルダは、Runner に頼んで見る・作る（machine-fs.ts）。
 import fs from 'node:fs';
 import path from 'node:path';
-import { promisify } from 'node:util';
 import { DEFAULT_PERMISSION_MODE, PERMISSION_MODES, type AgentKind } from '@agentpwa/shared';
 import type { AgentDefaults, CreateProjectRequest, DirListing, FolderEntry, ProjectTag } from './api.ts';
 import { findAllowedFolder, normalizeAgentDefaults, normalizeTags, PROJECT_COLORS, type HubConfig } from './config.ts';
+import { localFs, type MachineFs } from './machine-fs.ts';
 import { HttpError } from './sessions.ts';
 
-const execFileAsync = promisify(execFile);
 const AGENTS: AgentKind[] = ['claude', 'codex'];
 
-function norm(p: string): string {
-  return process.platform === 'win32' ? p.toLowerCase() : p;
+/** フォルダを見る・作る先（このPCか SSH のマシン） */
+export interface FsTarget {
+  fs: MachineFs;
+  /** ルートフォルダ（そのマシンの絶対パス） */
+  roots: string[];
+  /** SSH のマシンの id（このPCなら undefined） */
+  machine?: string;
 }
 
-/** child が root と同じか、その下にあるか（どちらも実パスで渡す） */
-export function isInside(root: string, child: string): boolean {
-  const rel = path.relative(norm(root), norm(child));
-  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+export function localTarget(config: HubConfig): FsTarget {
+  return { fs: localFs, roots: config.projectRoots };
 }
 
-async function realDir(p: string): Promise<string> {
+function normWith(p: string, ci: boolean): string {
+  return ci ? p.toLowerCase() : p;
+}
+
+/** child が root と同じか、その下にあるか（どちらも実パスで渡す）。api と ci はマシンの OS に合わせる */
+export function isInside(root: string, child: string, api: path.PlatformPath = path, ci = process.platform === 'win32'): boolean {
+  const rel = api.relative(normWith(root, ci), normWith(child, ci));
+  return rel === '' || (!rel.startsWith('..') && !api.isAbsolute(rel));
+}
+
+async function realDir(t: FsTarget, p: string): Promise<string> {
   let real: string;
   try {
-    real = await fs.promises.realpath(p);
-  } catch {
+    real = await t.fs.realpath(p);
+  } catch (e) {
+    if ((e as { code?: string }).code === 'ENOTCONN') throw new HttpError(503, (e as Error).message);
     throw new HttpError(404, `フォルダが見つかりません: ${p}`);
   }
-  const st = await fs.promises.stat(real);
-  if (!st.isDirectory()) throw new HttpError(400, `フォルダではありません: ${p}`);
+  const st = await t.fs.stat(real);
+  if (st.type !== 'dir') throw new HttpError(400, `フォルダではありません: ${p}`);
   return real;
 }
 
 /** ルートフォルダの実パス（存在しないルートは除く） */
-async function realRoots(config: HubConfig): Promise<{ root: string; real: string }[]> {
+async function realRoots(t: FsTarget): Promise<{ root: string; real: string }[]> {
   const out: { root: string; real: string }[] = [];
-  for (const root of config.projectRoots) {
+  for (const root of t.roots) {
     try {
-      out.push({ root, real: await fs.promises.realpath(root) });
-    } catch {
+      out.push({ root, real: await t.fs.realpath(root) });
+    } catch (e) {
+      if ((e as { code?: string }).code === 'ENOTCONN') throw new HttpError(503, (e as Error).message);
       /* 無いルートは見せない */
     }
   }
@@ -52,41 +66,55 @@ async function realRoots(config: HubConfig): Promise<{ root: string; real: strin
  * パスを実パスにして（シンボリックリンクを解決して）、どれかのルートの下にあることを確かめる。
  * 戻り値は実パスと、それを含むルートの実パス。
  */
-export async function resolveInsideRoots(config: HubConfig, p: string): Promise<{ real: string; root: string }> {
-  if (config.projectRoots.length === 0) {
-    throw new HttpError(400, '画面からプロジェクトを作るには、設定ファイルの projectRoots にルートフォルダを書いてください');
+export async function resolveInsideRoots(config: HubConfig, p: string, t: FsTarget = localTarget(config)): Promise<{ real: string; root: string }> {
+  if (t.roots.length === 0) {
+    throw new HttpError(
+      400,
+      t.machine
+        ? '画面からプロジェクトを作るには、設定ファイルの machines の roots にルートフォルダを書いてください'
+        : '画面からプロジェクトを作るには、設定ファイルの projectRoots にルートフォルダを書いてください',
+    );
   }
-  if (typeof p !== 'string' || !path.isAbsolute(p)) throw new HttpError(400, 'フォルダは絶対パスで指定してください');
-  const real = await realDir(path.resolve(p));
-  const root = (await realRoots(config)).find((r) => isInside(r.real, real));
-  if (!root) throw new HttpError(403, `ルートフォルダ（projectRoots）の外のフォルダは使えません: ${p}`);
+  const api = t.fs.path;
+  if (typeof p !== 'string' || !api.isAbsolute(p)) throw new HttpError(400, 'フォルダは絶対パスで指定してください');
+  const real = await realDir(t, t.machine ? api.normalize(p) : path.resolve(p));
+  const root = (await realRoots(t)).find((r) => isInside(r.real, real, api, t.fs.caseInsensitive));
+  if (!root) throw new HttpError(403, `ルートフォルダの外のフォルダは使えません: ${p}`);
   return { real, root: root.real };
 }
 
+/** そのマシンで、そのフォルダをプロジェクトとして登録済みの AI */
+function registeredAgents(config: HubConfig, t: FsTarget, dir: string): AgentKind[] {
+  return AGENTS.filter((a) => {
+    const f = findAllowedFolder(config, dir, a);
+    return f !== undefined && (f.machine ?? undefined) === t.machine;
+  });
+}
+
 /** フォルダの中のサブフォルダを並べる。p を省くとルートフォルダの一覧 */
-export async function listDirs(config: HubConfig, p?: string): Promise<DirListing> {
-  const registered = (dir: string) => AGENTS.filter((a) => findAllowedFolder(config, dir, a) !== undefined);
+export async function listDirs(config: HubConfig, p?: string, t: FsTarget = localTarget(config)): Promise<DirListing> {
+  const api = t.fs.path;
   if (!p) {
-    const roots = await realRoots(config);
-    return { entries: roots.map((r) => ({ name: r.root, path: r.real, registeredAgents: registered(r.real) })) };
+    const roots = await realRoots(t);
+    return { entries: roots.map((r) => ({ name: r.root, path: r.real, registeredAgents: registeredAgents(config, t, r.real) })) };
   }
-  const { real, root } = await resolveInsideRoots(config, p);
-  let dirents: fs.Dirent[];
+  const { real, root } = await resolveInsideRoots(config, p, t);
+  let dirents: { name: string; type: string }[];
   try {
-    dirents = await fs.promises.readdir(real, { withFileTypes: true });
+    dirents = await t.fs.readdir(real);
   } catch (e) {
     throw new HttpError(403, `フォルダを読めません: ${(e as Error).message}`);
   }
   const entries = dirents
     // 隠しフォルダ（.git など）と Windows のシステムフォルダ（$RECYCLE.BIN など）は出さない。
     // シンボリックリンクは外に出られるので一覧に出さない（パスを直接指定した場合も resolveInsideRoots で弾く）
-    .filter((d) => d.isDirectory() && !d.name.startsWith('.') && !d.name.startsWith('$'))
+    .filter((d) => d.type === 'dir' && !d.name.startsWith('.') && !d.name.startsWith('$'))
     .map((d) => {
-      const full = path.join(real, d.name);
-      return { name: d.name, path: full, registeredAgents: registered(full) };
+      const full = api.join(real, d.name);
+      return { name: d.name, path: full, registeredAgents: registeredAgents(config, t, full) };
     })
     .sort((a, b) => a.name.localeCompare(b.name, 'ja'));
-  const parent = norm(root) !== norm(real) ? path.dirname(real) : undefined;
+  const parent = normWith(root, t.fs.caseInsensitive) !== normWith(real, t.fs.caseInsensitive) ? api.dirname(real) : undefined;
   return { path: real, parent, entries };
 }
 
@@ -99,13 +127,37 @@ export function validFolderName(name: string): boolean {
   return true;
 }
 
+/**
+ * git clone の URL として受け付けるか（https / ssh / git@host:path。- で始まるもの（オプションと取り違える）や
+ * ローカルのパス・ext:: などの危ない形式は受け付けない）
+ */
+export function validCloneUrl(url: unknown): url is string {
+  if (typeof url !== 'string' || url.length > 500 || /\s/.test(url) || url.startsWith('-')) return false;
+  return /^(https:\/\/|ssh:\/\/|git:\/\/)[^\s]+$/.test(url) || /^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+:[^\s]+$/.test(url);
+}
+
+/** clone の URL から、フォルダ名の既定（最後の部分から .git を除いたもの） */
+export function cloneFolderName(url: string): string {
+  const last = url.replace(/[\\/]+$/, '').split(/[\\/:]/).pop() ?? '';
+  return last.replace(/\.git$/i, '');
+}
+
 export interface ProjectDeps {
   config: HubConfig;
   configPath: string;
-  /** その AI が使えるか（CLI があってログイン済みか） */
-  agentAvailable: (agent: AgentKind) => Promise<boolean>;
+  /** その AI が、そのマシン（省略時はこのPC）で使えるか（CLI があってログイン済みか） */
+  agentAvailable: (agent: AgentKind, machine?: string) => Promise<boolean>;
+  /** マシンのフォルダを見る・作る先（無いマシンなら HttpError を投げる） */
+  targetFor?: (machine: string) => FsTarget;
   /** 設定が変わったことを各端末に知らせる */
   onChanged: () => void;
+}
+
+/** そのマシン（省略・'local' はこのPC）のフォルダを見る・作る先 */
+export function targetOf(deps: Pick<ProjectDeps, 'config' | 'targetFor'>, machine: unknown): FsTarget {
+  if (machine === undefined || machine === null || machine === '' || machine === 'local') return localTarget(deps.config);
+  if (typeof machine !== 'string' || !deps.targetFor) throw new HttpError(400, 'マシンが正しくありません');
+  return deps.targetFor(machine);
 }
 
 // 設定ファイルへの書き込みを1件ずつにする
@@ -119,36 +171,51 @@ export function createProject(deps: ProjectDeps, body: Partial<CreateProjectRequ
 
 async function doCreate(deps: ProjectDeps, b: Partial<CreateProjectRequest>): Promise<FolderEntry> {
   const { config } = deps;
-  if (b.mode !== 'existing' && b.mode !== 'new') throw new HttpError(400, '作り方（mode）が正しくありません');
+  if (b.mode !== 'existing' && b.mode !== 'new' && b.mode !== 'clone') throw new HttpError(400, '作り方（mode）が正しくありません');
   if (!b.agent || !AGENTS.includes(b.agent)) throw new HttpError(400, '使う AI を選んでください');
   if (b.defaultPermissionMode !== undefined && !PERMISSION_MODES.includes(b.defaultPermissionMode)) throw new HttpError(400, '既定の権限モードが正しくありません');
   if (b.allowFullAuto !== undefined && typeof b.allowFullAuto !== 'boolean') throw new HttpError(400, 'allowFullAuto が正しくありません');
   if (b.defaultPermissionMode === 'full_auto' && b.allowFullAuto !== true) throw new HttpError(400, '既定を「すべて自動」にするには、「すべて自動」を許可してください');
   if (b.name !== undefined && (typeof b.name !== 'string' || b.name.length > 100)) throw new HttpError(400, '名前が正しくありません');
   if (typeof b.path !== 'string') throw new HttpError(400, 'フォルダを指定してください');
-  if (!(await deps.agentAvailable(b.agent))) throw new HttpError(400, `${b.agent} はこのマシンで使えません（CLI が無いか、ログインしていません）`);
+  const t = targetOf(deps, b.machine);
+  const api = t.fs.path;
+  if (!(await deps.agentAvailable(b.agent, t.machine))) throw new HttpError(400, `${b.agent} はこのマシンで使えません（CLI が無いか、ログインしていません）`);
 
   let dir: string;
   if (b.mode === 'existing') {
-    dir = (await resolveInsideRoots(config, b.path)).real;
+    dir = (await resolveInsideRoots(config, b.path, t)).real;
   } else {
-    const folderName = typeof b.folderName === 'string' ? b.folderName : '';
+    if (b.mode === 'clone' && !validCloneUrl(b.url)) throw new HttpError(400, 'clone する URL が正しくありません（https:// か git@host:path の形）');
+    const folderName = typeof b.folderName === 'string' && b.folderName ? b.folderName : b.mode === 'clone' ? cloneFolderName(b.url as string) : '';
     if (!validFolderName(folderName)) throw new HttpError(400, `フォルダ名に使えない文字が含まれています: ${folderName}`);
-    const parent = (await resolveInsideRoots(config, b.path)).real;
-    dir = path.join(parent, folderName);
+    const parent = (await resolveInsideRoots(config, b.path, t)).real;
+    dir = api.join(parent, folderName);
     if (findAllowedFolder(config, dir, b.agent)) throw new HttpError(409, `すでに ${b.agent} のプロジェクトとして登録済みです: ${dir}`);
-    try {
-      await fs.promises.mkdir(dir); // recursive にしない（既にあれば失敗させる）
-    } catch (e) {
-      const code = (e as NodeJS.ErrnoException).code;
-      throw new HttpError(code === 'EEXIST' ? 409 : 500, code === 'EEXIST' ? `同じ名前のフォルダがすでにあります: ${dir}` : `フォルダを作れません: ${(e as Error).message}`);
-    }
-    if (b.gitInit) {
+    if (b.mode === 'clone') {
+      // clone は、無いフォルダに作らせる（既にあれば失敗させる）
+      const exists = await t.fs.stat(dir).then(
+        () => true,
+        () => false,
+      );
+      if (exists) throw new HttpError(409, `同じ名前のフォルダがすでにあります: ${dir}`);
+      // 認証を聞かれて止まらないように、対話を切る（非公開のリポジトリは、そのマシンの git に鍵などを設定しておく）
+      const r = await t.fs.run('git', ['-c', 'core.sshCommand=ssh -o BatchMode=yes', 'clone', '--', b.url as string, dir], parent, 10 * 60_000, { GIT_TERMINAL_PROMPT: '0' });
+      if (r.code !== 0) {
+        const detail = (r.stderr.trim() || r.stdout.trim()).split('\n').slice(-3).join('\n');
+        throw new HttpError(400, `git clone に失敗しました${detail ? `: ${detail}` : ''}`);
+      }
+    } else {
       try {
-        await execFileAsync('git', ['init'], { cwd: dir, windowsHide: true, timeout: 30_000 });
+        await t.fs.mkdir(dir); // recursive にしない（既にあれば失敗させる）
       } catch (e) {
+        const code = (e as NodeJS.ErrnoException).code;
+        throw new HttpError(code === 'EEXIST' ? 409 : 500, code === 'EEXIST' ? `同じ名前のフォルダがすでにあります: ${dir}` : `フォルダを作れません: ${(e as Error).message}`);
+      }
+      if (b.gitInit) {
+        const r = await t.fs.run('git', ['init'], dir, 30_000);
         // フォルダは作れたので、登録は続ける（git init はあとから自分でできる）
-        console.warn(`[hub] git init に失敗しました（${dir}）: ${(e as Error).message}`);
+        if (r.code !== 0) console.warn(`[hub] git init に失敗しました（${dir}）: ${r.stderr.trim()}`);
       }
     }
   }
@@ -156,11 +223,12 @@ async function doCreate(deps: ProjectDeps, b: Partial<CreateProjectRequest>): Pr
   if (findAllowedFolder(config, dir, b.agent)) throw new HttpError(409, `すでに ${b.agent} のプロジェクトとして登録済みです: ${dir}`);
 
   const entry: FolderEntry = {
-    name: b.name?.trim() || path.basename(dir),
+    name: b.name?.trim() || api.basename(dir),
     path: dir,
     agent: b.agent,
     allowFullAuto: b.allowFullAuto === true,
     defaultPermissionMode: b.defaultPermissionMode ?? DEFAULT_PERMISSION_MODE,
+    ...(t.machine ? { machine: t.machine } : {}),
   };
   await appendFolderToConfig(deps.configPath, entry);
   // 監視による読み直しを待たずに反映する（読み直しでも同じ内容になる）
@@ -176,6 +244,7 @@ export async function appendFolderToConfig(configPath: string, entry: FolderEntr
   const item: Record<string, unknown> = { name: entry.name, path: entry.path, agent: entry.agent };
   if (entry.allowFullAuto) item.allowFullAuto = true;
   if (entry.defaultPermissionMode && entry.defaultPermissionMode !== DEFAULT_PERMISSION_MODE) item.defaultPermissionMode = entry.defaultPermissionMode;
+  if (entry.machine) item.machine = entry.machine;
   raw.folders = [...folders, item];
   await writeConfig(configPath, raw);
 }
@@ -192,7 +261,7 @@ export function reorderProjects(deps: ProjectDeps, projects: unknown): Promise<F
 }
 
 /** パスを突き合わせるときの形（末尾の区切りなどをそろえる） */
-const pathKey = (p: string) => norm(path.resolve(p));
+const pathKey = (p: string) => normWith(path.resolve(p), process.platform === 'win32');
 /** プロジェクト（フォルダと AI の組）を突き合わせるときの形。設定ファイルで agent を省いたものは claude */
 const projectKey = (p: string, agent: unknown) => `${agent === 'codex' ? 'codex' : 'claude'}|${pathKey(p)}`;
 /** 設定ファイルの folders の生の項目のキー（パスが正しくなければ undefined） */

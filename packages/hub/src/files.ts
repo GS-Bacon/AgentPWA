@@ -1,12 +1,13 @@
 // ファイルビュワー用のファイル配信（docs/architecture.md の 5.1 と 6.7）。
 // セッションのプロジェクトのフォルダの下と、追加で見てよいフォルダ（Google ドライブ、設定の viewerRoots）の下の
 // ファイルだけを返す。フォルダの一覧は返さない。
-// いまは Hub と同じPC（local）のプロジェクトだけ。SSH 先のマシンは起動役を通して読む（フェーズ3）。
+// SSH 先のマシンのプロジェクトは、Runner に頼んでそのマシンで読む（machine-fs.ts。パスの確認もそのマシンの実パスで行う）。
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { FileInfo, FileKind } from './api.ts';
 import type { HubConfig } from './config.ts';
+import { localFs, type MachineFs } from './machine-fs.ts';
 import { isInside } from './projects.ts';
 import { HttpError } from './sessions.ts';
 
@@ -48,15 +49,9 @@ const TYPES: Record<string, { mime: string; kind: FileKind }> = {
 };
 
 /** 文字のファイルかを、先頭 8KB に NUL があるかで見分ける */
-async function looksText(file: string): Promise<boolean> {
-  const fh = await fs.promises.open(file, 'r');
-  try {
-    const buf = Buffer.alloc(8192);
-    const { bytesRead } = await fh.read(buf, 0, buf.length, 0);
-    return !buf.subarray(0, bytesRead).includes(0);
-  } finally {
-    await fh.close();
-  }
+async function looksText(mfs: MachineFs, file: string): Promise<boolean> {
+  const buf = await mfs.read(file, 0, 8191);
+  return !buf.includes(0);
 }
 
 const MY_DRIVE = ['マイドライブ', 'My Drive'];
@@ -98,49 +93,54 @@ export interface ResolvedFile {
   mtime: string;
   mime: string;
   kind: FileKind;
+  /** そのファイルがあるマシンのファイル操作（中身を流すのに使う） */
+  fs: MachineFs;
 }
 
 /**
  * プロジェクトのフォルダ（cwd）か extraRoots の下のファイルを探す。p は cwd からの相対パスか絶対パス。
  * シンボリックリンクを解決したうえで、どのフォルダの外にも出ていないかを確かめる。
  */
-export async function resolveProjectFile(cwd: string, p: string, extraRoots: string[] = []): Promise<ResolvedFile> {
+export async function resolveProjectFile(cwd: string, p: string, extraRoots: string[] = [], mfs: MachineFs = localFs): Promise<ResolvedFile> {
   if (typeof p !== 'string' || !p || p.includes('\0')) throw new HttpError(400, 'ファイルのパスを指定してください');
+  const api = mfs.path;
+  const ci = mfs.caseInsensitive;
+  const inside = (root: string, child: string) => isInside(root, child, api, ci);
   let realRoot: string;
   try {
-    realRoot = await fs.promises.realpath(cwd);
-  } catch {
+    realRoot = await mfs.realpath(cwd);
+  } catch (e) {
+    if ((e as { code?: string }).code === 'ENOTCONN') throw new HttpError(503, (e as Error).message);
     throw new HttpError(404, `プロジェクトのフォルダが見つかりません: ${cwd}`);
   }
   const extras: { given: string; real: string }[] = [];
   for (const r of extraRoots) {
     try {
-      extras.push({ given: path.resolve(r), real: await fs.promises.realpath(r) });
+      extras.push({ given: api.resolve(r), real: await mfs.realpath(r) });
     } catch {
       // 見つからないフォルダ（外したドライブなど）は使わない
     }
   }
   // 先に字面で確かめる（..、別のドライブ、UNC パスなど）
-  const target = path.resolve(cwd, p);
-  const allowed =
-    isInside(path.resolve(cwd), target) || isInside(realRoot, target) || extras.some((r) => isInside(r.given, target) || isInside(r.real, target));
+  const target = api.resolve(cwd, p);
+  const allowed = inside(api.resolve(cwd), target) || inside(realRoot, target) || extras.some((r) => inside(r.given, target) || inside(r.real, target));
   if (!allowed) throw new HttpError(403, `プロジェクトのフォルダの外のファイルは開けません: ${p}`);
   let real: string;
   try {
-    real = await fs.promises.realpath(target);
+    real = await mfs.realpath(target);
   } catch {
     throw new HttpError(404, `ファイルが見つかりません: ${p}`);
   }
-  const inProject = isInside(realRoot, real);
-  if (!inProject && !extras.some((r) => isInside(r.real, real))) throw new HttpError(403, `プロジェクトのフォルダの外のファイルは開けません: ${p}`);
-  const st = await fs.promises.stat(real);
-  if (!st.isFile()) throw new HttpError(400, `ファイルではありません: ${p}`);
+  const inProject = inside(realRoot, real);
+  if (!inProject && !extras.some((r) => inside(r.real, real))) throw new HttpError(403, `プロジェクトのフォルダの外のファイルは開けません: ${p}`);
+  const st = await mfs.stat(real);
+  if (st.type !== 'file') throw new HttpError(400, `ファイルではありません: ${p}`);
   // プロジェクトの外のファイルは、絶対パスのまま返す（Web はこれを /files/ の URL に使う）
-  const rel = (inProject ? path.relative(realRoot, real) : real).split(path.sep).join('/');
-  const ext = path.extname(real).toLowerCase();
+  const rel = (inProject ? api.relative(realRoot, real) : real).split(api.sep).join('/');
+  const ext = api.extname(real).toLowerCase();
   let t = TYPES[ext];
-  if (!t) t = (await looksText(real)) ? { mime: 'text/plain; charset=utf-8', kind: 'text' } : { mime: 'application/octet-stream', kind: 'binary' };
-  return { real, rel, size: st.size, mtime: st.mtime.toISOString(), mime: t.mime, kind: t.kind };
+  if (!t) t = (await looksText(mfs, real)) ? { mime: 'text/plain; charset=utf-8', kind: 'text' } : { mime: 'application/octet-stream', kind: 'binary' };
+  return { real, rel, size: st.size, mtime: new Date(st.mtimeMs).toISOString(), mime: t.mime, kind: t.kind, fs: mfs };
 }
 
 export function toInfo(f: ResolvedFile): FileInfo {

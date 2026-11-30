@@ -1,14 +1,15 @@
 // 設定（Hub の状態、認証、プロジェクト、表示）
 import { useState } from 'react';
 import { DEFAULT_PERMISSION_MODE, type AgentKind, type EffortLevel } from '@agentpwa/shared';
-import type { FolderEntry, ProjectColor, ProjectTag } from '@agentpwa/hub/api';
-import { askConfirm, changeAccess, moveProject, setAgentDefaults, setProjectColor, setProjectTags, useStore } from '../lib/store.ts';
+import type { FolderEntry, MachineOsName, MachineStatus, ProjectColor, ProjectTag } from '@agentpwa/hub/api';
+import { api } from '../lib/api.ts';
+import { askConfirm, changeAccess, moveProject, setAgentDefaults, setProjectColor, setProjectTags, showToast, useStore } from '../lib/store.ts';
 import { EFFORTS, EFFORT_LABEL, MODELS, knownDefault, modelLabel, resolvedModelLabel } from '../lib/models.ts';
 import { resetLayout } from '../lib/layout.ts';
 import { AGENT_COLOR, AGENT_LABEL, elapsed, MODE_LABEL, PROJECT_COLOR_HEX, PROJECT_COLOR_LABEL, PROJECT_COLORS } from '../lib/format.ts';
 import { UsageBars } from './common.tsx';
 import { AgentIcon, IconPlus } from './Icons.tsx';
-import { NewProjectForm } from './NewProject.tsx';
+import { machineState, NewProjectForm } from './NewProject.tsx';
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
@@ -245,6 +246,162 @@ function AgentDefaultsEditor({ agent }: { agent: AgentKind }) {
   );
 }
 
+interface MachineDraft {
+  /** 変えるときは元の id（id は変えられない） */
+  editing?: string;
+  id: string;
+  name: string;
+  host: string;
+  os: MachineOsName;
+  roots: string;
+  claudePath: string;
+}
+
+const EMPTY_MACHINE: MachineDraft = { id: '', name: '', host: '', os: 'linux', roots: '', claudePath: '' };
+
+/**
+ * SSH でつなぐマシン（設定ファイルの machines。docs/architecture.md の 6.2、6.4）。
+ * 追加・変更・削除と、接続状態の表示。つなぐ前に、そのマシンに Runner を入れ、このPCから鍵で ssh できるようにしておく
+ */
+function MachinesSection() {
+  const info = useStore((s) => s.info);
+  const machines = info?.machines ?? [];
+  const [draft, setDraft] = useState<MachineDraft | null>(null);
+  const [busy, setBusy] = useState(false);
+  const set = (patch: Partial<MachineDraft>) => setDraft((d) => (d ? { ...d, ...patch } : d));
+  const save = async () => {
+    if (!draft) return;
+    setBusy(true);
+    try {
+      const m = await api.saveMachine({
+        id: draft.id.trim(),
+        name: draft.name.trim() || undefined,
+        host: draft.host.trim(),
+        os: draft.os,
+        roots: draft.roots
+          .split('\n')
+          .map((r) => r.trim())
+          .filter(Boolean),
+        claudePath: draft.claudePath.trim() || undefined,
+      });
+      showToast(`マシン「${m.name}」を${draft.editing ? '変えました' : '足しました'}`);
+      setDraft(null);
+    } catch (e) {
+      showToast((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const remove = async (m: MachineStatus) => {
+    const ok = await askConfirm({
+      title: `マシン「${m.name}」を外しますか？`,
+      body: ['設定ファイルの machines から外します。そのマシンのフォルダやファイルは消しません。', 'そのマシンのプロジェクトが残っていると外せません。'],
+      confirmLabel: '外す',
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      await api.deleteMachine(m.id);
+      showToast(`マシン「${m.name}」を外しました`);
+    } catch (e) {
+      showToast((e as Error).message);
+    }
+  };
+  return (
+    <Section title="マシン">
+      <Row label="このPC">
+        <span className="st-running">● オンライン</span> <span className="muted" style={{ fontSize: 12 }}>{info?.machine}</span>
+      </Row>
+      {machines.map((m) => {
+        const st = machineState(m);
+        return (
+          <Row key={m.id} label={m.name}>
+            <span style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <span className={st.cls.replace(/^st /, '')}>{st.label}</span>
+              <span className="mono muted" style={{ fontSize: 12 }}>
+                {m.host} · {m.os}
+                {m.runnerVersion ? ` · Runner ${m.runnerVersion}` : ''}
+              </span>
+              <span style={{ marginLeft: 'auto', display: 'flex', gap: 6 }}>
+                <button
+                  className="btn btn-sm"
+                  onClick={() =>
+                    setDraft({ editing: m.id, id: m.id, name: m.name, host: m.host, os: m.os, roots: m.roots.join('\n'), claudePath: '' })
+                  }
+                >
+                  変更
+                </button>
+                <button className="btn btn-sm btn-danger" onClick={() => void remove(m)}>
+                  外す
+                </button>
+              </span>
+            </span>
+            {m.error && (
+              <span className="mono" style={{ display: 'block', fontSize: 12, color: 'var(--danger)', whiteSpace: 'pre-wrap' }}>
+                {m.error}
+              </span>
+            )}
+            <span className="muted" style={{ display: 'block', fontSize: 12 }}>
+              使える AI: {m.agents.length ? m.agents.map((a) => AGENT_LABEL[a]).join('・') : 'なし'} · ルートフォルダ:{' '}
+              {m.roots.length ? <span className="mono">{m.roots.join(' / ')}</span> : '未設定（画面からプロジェクトを作れません）'}
+            </span>
+          </Row>
+        );
+      })}
+      {draft ? (
+        <div style={{ padding: '12px 16px', borderBottom: '1px solid var(--border)', display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 10 }}>
+          <label className="field">
+            ID（英数字と - _）
+            <input className="input mono" value={draft.id} disabled={!!draft.editing} placeholder="例: ubuntu" onChange={(e) => set({ id: e.target.value })} />
+          </label>
+          <label className="field">
+            表示名
+            <input className="input" value={draft.name} placeholder={draft.id || '例: 開発用 Ubuntu'} onChange={(e) => set({ name: e.target.value })} />
+          </label>
+          <label className="field">
+            SSH の Host 名（~/.ssh/config）
+            <input className="input mono" value={draft.host} autoCapitalize="off" placeholder="例: ubuntu" onChange={(e) => set({ host: e.target.value })} />
+          </label>
+          <label className="field">
+            OS
+            <select className="select" value={draft.os} onChange={(e) => set({ os: e.target.value as MachineOsName })}>
+              <option value="linux">Linux</option>
+              <option value="macos">macOS</option>
+              <option value="windows">Windows</option>
+            </select>
+          </label>
+          <label className="field" style={{ gridColumn: '1 / -1' }}>
+            ルートフォルダ（そのマシンの絶対パス。1行に1つ。この下にだけプロジェクトを作れます）
+            <textarea className="input mono" rows={2} value={draft.roots} placeholder={draft.os === 'windows' ? 'C:\\Users\\you\\work' : '/home/you/work'} onChange={(e) => set({ roots: e.target.value })} />
+          </label>
+          <label className="field" style={{ gridColumn: '1 / -1' }}>
+            claude CLI の場所（省略時は Runner が探します）
+            <input className="input mono" value={draft.claudePath} autoCapitalize="off" placeholder="例: /home/you/.local/bin/claude" onChange={(e) => set({ claudePath: e.target.value })} />
+          </label>
+          <span style={{ gridColumn: '1 / -1', display: 'flex', gap: 8 }}>
+            <button className="btn btn-primary" disabled={busy || !draft.id.trim() || !draft.host.trim()} onClick={() => void save()}>
+              {busy ? '保存中…' : draft.editing ? '変更を保存' : 'マシンを足す'}
+            </button>
+            <button className="btn" onClick={() => setDraft(null)}>
+              やめる
+            </button>
+          </span>
+        </div>
+      ) : (
+        <div style={{ padding: '10px 16px', borderBottom: '1px solid var(--border)' }}>
+          <button className="btn" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }} onClick={() => setDraft({ ...EMPTY_MACHINE })}>
+            <IconPlus size={14} /> マシンを足す
+          </button>
+        </div>
+      )}
+      <p className="muted" style={{ padding: '10px 16px', fontSize: 12 }}>
+        SSH でつないだマシンでは、CLI がそのマシンで動きます（いまは Claude だけ）。つなぐ前に、そのマシンに Node.js と Runner（packages/runner）を入れて常駐させ、claude にログインしておき、このPCから鍵だけで ssh
+        できるようにしてください（初めてのホストは、ターミナルで一度 ssh してホスト鍵を登録します）。回線が切れても CLI は止まらず、つなぎ直すと続きから届きます。
+      </p>
+    </Section>
+  );
+}
+
 /** fullscreen: iPhone では「新しいプロジェクト」を全画面で開く */
 export function Settings({ fullscreen }: { fullscreen?: boolean } = {}) {
   const info = useStore((s) => s.info);
@@ -303,7 +460,10 @@ export function Settings({ fullscreen }: { fullscreen?: boolean } = {}) {
                 </button>
               </span>
             </span>
-            <span className="mono" style={{ fontSize: 12 }}>{f.path}</span>
+            <span className="mono" style={{ fontSize: 12 }}>
+              {f.machine ? `${info?.machines?.find((m) => m.id === f.machine)?.name ?? f.machine}: ` : ''}
+              {f.path}
+            </span>
             <span className="muted" style={{ display: 'block', fontSize: 12 }}>
               既定の権限モード: {MODE_LABEL[f.defaultPermissionMode ?? DEFAULT_PERMISSION_MODE]} ·{' '}
               {f.allowFullAuto ? <span style={{ color: 'var(--attention)' }}>「すべて自動」を許可</span> : '「すべて自動」は不可'}
@@ -324,6 +484,7 @@ export function Settings({ fullscreen }: { fullscreen?: boolean } = {}) {
           。作ったプロジェクトは設定ファイルの folders に書き足されます。並び順は ↑↓（iPad / Web では一覧のプロジェクト名のドラッグでも）で変えられ、全端末で共有されます。色はパレットから選べます（ペインの上部と一覧が、その色で塗られます）。# の候補は、入力欄で # を打ったときに出ます（そのプロジェクトの AI に頼んで書き換えてもらうこともできます）。そのほかの変更・削除は、設定ファイルの folders を編集して保存します（Hub が自動で読み直します）。
         </p>
       </Section>
+      <MachinesSection />
       <Section title="表示">
         <div style={{ padding: '10px 16px' }}>
           <button

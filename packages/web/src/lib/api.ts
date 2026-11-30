@@ -9,8 +9,11 @@ import type {
   FileInfo,
   FolderEntry,
   HubInfo,
+  MachineEntry,
+  MachineStatus,
   MentionItem,
   ReorderProjectsRequest,
+  SaveMachineRequest,
   SessionSummary,
   UpdateAgentDefaultsRequest,
   UpdateProjectRequest,
@@ -58,8 +61,20 @@ export const api = {
   update: (id: string, patch: UpdateSessionRequest) => req<SessionSummary>('PATCH', `/api/sessions/${id}`, patch),
   /** 1件ずつ削除する（元に戻せない） */
   remove: (id: string) => req<DeleteSessionResult>('DELETE', `/api/sessions/${id}`),
-  /** ルートフォルダ（projectRoots）の下のサブフォルダ。path を省くとルートの一覧 */
-  dirs: (path?: string) => req<DirListing>('GET', `/api/fs/dirs${path ? `?path=${encodeURIComponent(path)}` : ''}`),
+  /** ルートフォルダ（このPCは projectRoots、SSH のマシンは roots）の下のサブフォルダ。path を省くとルートの一覧 */
+  dirs: (path?: string, machine?: string) => {
+    const q = new URLSearchParams();
+    if (path) q.set('path', path);
+    if (machine) q.set('machine', machine);
+    const qs = q.toString();
+    return req<DirListing>('GET', `/api/fs/dirs${qs ? `?${qs}` : ''}`);
+  },
+  /** SSH のマシンと接続状態 */
+  machines: () => req<MachineStatus[]>('GET', '/api/machines'),
+  /** SSH のマシンを追加する（同じ id なら置き換え。Hub が設定ファイルの machines に書く） */
+  saveMachine: (body: SaveMachineRequest) => req<MachineEntry>('POST', '/api/machines', body),
+  /** SSH のマシンを外す（そのマシンのプロジェクトが残っていれば外せない） */
+  deleteMachine: (id: string) => req<{ ok: true }>('DELETE', `/api/machines/${encodeURIComponent(id)}`),
   /** プロジェクトを作る（Hub が設定ファイルの folders に書き足す） */
   createProject: (body: CreateProjectRequest) => req<FolderEntry>('POST', '/api/projects', body),
   /** プロジェクトの並び順を変える（登録済みのプロジェクトのパスを、すべて新しい順で渡す） */

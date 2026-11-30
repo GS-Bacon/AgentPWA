@@ -6,10 +6,11 @@ import type { AgentDriver, AgentKind } from '@agentpwa/shared';
 import { createClaudeDriver } from '@agentpwa/driver-claude';
 import { autoFillConfig } from './autoconfig.ts';
 import { withCodexPath } from './codex-path.ts';
-import { loadConfig, watchConfig } from './config.ts';
+import { findAllowedFolder, findMachine, loadConfig, watchConfig } from './config.ts';
 import { Store } from './db.ts';
 import { createFakeDriver } from './fake-driver.ts';
 import { setupLocalRunner } from './local-runner.ts';
+import { MachineManager } from './machines.ts';
 import { buildServer } from './server.ts';
 import { SessionManager } from './sessions.ts';
 
@@ -67,15 +68,30 @@ async function main(): Promise<void> {
     ['codex', codex.driver],
   ]);
   const manager = new SessionManager(store, drivers, config);
+  // SSH のマシン（設定ファイルの machines）。マシンのプロジェクトのセッションは、そのマシンの Runner で動かす
+  const machines = new MachineManager(config, {
+    hubUrl: `http://${HOST}:${config.port}`,
+    machineOfSession: (id) => manager.machineOfSession(id),
+    onChange: () => manager.emit('config'),
+  });
+  manager.setRemoteResolver((agent, cwd) => {
+    const folder = findAllowedFolder(config, cwd, agent);
+    const m = findMachine(config, folder?.machine);
+    return m ? { machine: m.id, name: m.name, driver: machines.driverFor(m.id, agent) } : null;
+  });
+  await machines.start().catch((e: Error) => console.warn(`[hub] SSH のマシンにつなげません: ${e.message}`));
   manager.init();
 
   const webDist = path.resolve(here, '../../web/dist');
-  const app = await buildServer({ manager, config, configPath, webDist, fakeAgents: codex.fake ? ['codex'] : [] });
+  const app = await buildServer({ manager, machines, config, configPath, webDist, fakeAgents: codex.fake ? ['codex'] : [] });
   await app.listen({ host: HOST, port: config.port });
   console.log(`[hub] http://${HOST}:${config.port} で待ち受けています（設定: ${configPath}）`);
   if (!fs.existsSync(path.join(webDist, 'index.html'))) console.log('[hub] Web は未ビルドです。開発中は npm run dev の Vite（http://127.0.0.1:5173）を開いてください');
 
-  const unwatch = watchConfig(configPath, config, () => manager.notifyConfigChanged());
+  const unwatch = watchConfig(configPath, config, () => {
+    machines.sync();
+    manager.notifyConfigChanged();
+  });
 
   let closing = false;
   const close = async () => {
@@ -85,6 +101,7 @@ async function main(): Promise<void> {
     unwatch();
     await manager.shutdown();
     localRunner?.close();
+    machines.close();
     await app.close();
     store.close();
     process.exit(0);

@@ -45,7 +45,7 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
   private live = new Map<string, DriverSession>();
   private starting = new Map<string, Promise<DriverSession>>();
   private usage = new Map<AgentKind, Map<string, UsageInfo>>();
-  private authCache = new Map<AgentKind, { at: number; value: AuthCheck }>();
+  private authCache = new Map<string, { at: number; value: AuthCheck }>();
   /** `${agent}|${cwd}` → スラッシュコマンドの一覧 */
   private commandCache = new Map<string, { at: number; value: SlashCommand[] }>();
   private commandLoads = new Map<string, Promise<SlashCommand[]>>();
@@ -107,7 +107,7 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
    */
   async commands(id: string): Promise<SlashCommand[]> {
     const rec = this.mustGet(id);
-    const driver = this.drivers.get(rec.agent);
+    const driver = this.driverFor(rec.agent, rec.cwd);
     if (!driver?.listCommands) return [];
     const key = `${rec.agent}|${rec.cwd}`;
     const cached = this.commandCache.get(key);
@@ -141,10 +141,43 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
     };
   }
 
-  async checkAuth(agent: AgentKind, force = false): Promise<AuthCheck> {
-    const driver = this.drivers.get(agent);
-    if (!driver) return { ok: false, auth: 'unknown', detail: `${agent} の Driver がありません` };
-    const cached = this.authCache.get(agent);
+  /**
+   * SSH 先のマシンのプロジェクトの Driver を選ぶ役（main.ts が MachineManager から渡す）。
+   * そのフォルダが SSH 先のマシンのプロジェクトなら { machine, driver }（その AI に未対応なら driver は undefined）、このPCなら null
+   */
+  private remoteResolver: ((agent: AgentKind, cwd: string) => { machine: string; name: string; driver: AgentDriver | undefined } | null) | null = null;
+
+  setRemoteResolver(fn: (agent: AgentKind, cwd: string) => { machine: string; name: string; driver: AgentDriver | undefined } | null): void {
+    this.remoteResolver = fn;
+  }
+
+  /** そのセッション（AI と作業フォルダ）の Driver。SSH 先のマシンのプロジェクトなら、そのマシンの Driver */
+  private driverFor(agent: AgentKind, cwd: string): AgentDriver | undefined {
+    const r = this.remoteResolver?.(agent, cwd);
+    if (r) return r.driver;
+    return this.drivers.get(agent);
+  }
+
+  /** SSH 先のマシンのプロジェクトなら、そのマシンの ID と表示名 */
+  remoteMachineOf(agent: AgentKind, cwd: string): { machine: string; name: string } | null {
+    const r = this.remoteResolver?.(agent, cwd);
+    return r ? { machine: r.machine, name: r.name } : null;
+  }
+
+  /** そのセッションのマシン（このPCなら undefined）。Hub の API の中継で、送り元を確かめるのに使う */
+  machineOfSession(id: string): string | undefined {
+    const rec = this.records.get(id);
+    return rec ? (this.remoteMachineOf(rec.agent, rec.cwd)?.machine ?? undefined) : undefined;
+  }
+
+  async checkAuth(agent: AgentKind, force = false, cwd?: string): Promise<AuthCheck> {
+    const remote = cwd ? this.remoteResolver?.(agent, cwd) : null;
+    const driver = remote ? remote.driver : this.drivers.get(agent);
+    if (!driver) {
+      return { ok: false, auth: 'unknown', detail: remote ? `マシン「${remote.name}」では ${agent} をまだ使えません` : `${agent} の Driver がありません` };
+    }
+    const cacheKey = remote ? `${agent}@${remote.machine}` : agent;
+    const cached = this.authCache.get(cacheKey);
     if (!force && cached && Date.now() - cached.at < AUTH_CACHE_MS) return cached.value;
     let value: AuthCheck;
     try {
@@ -152,7 +185,7 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
     } catch (e) {
       value = { ok: false, auth: 'unknown', detail: (e as Error).message };
     }
-    this.authCache.set(agent, { at: Date.now(), value });
+    this.authCache.set(cacheKey, { at: Date.now(), value });
     return value;
   }
 
@@ -190,8 +223,11 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
       throw new HttpError(403, 'このフォルダは許可リストに入っていません');
     }
     const agent = folder.agent;
-    const driver = this.drivers.get(agent);
-    if (!driver) throw new HttpError(400, `${agent} の Driver がありません`);
+    const driver = this.driverFor(agent, folder.path);
+    if (!driver) {
+      const remote = this.remoteMachineOf(agent, folder.path);
+      throw new HttpError(400, remote ? `マシン「${remote.name}」では ${agent} をまだ使えません` : `${agent} の Driver がありません`);
+    }
     const permissionMode = req.permissionMode ?? folder.defaultPermissionMode ?? DEFAULT_PERMISSION_MODE;
     if (!PERMISSION_MODES.includes(permissionMode)) throw new HttpError(400, '権限モードが正しくありません');
     if (!isModeAllowed(this.config, folder.path, agent, permissionMode)) throw new HttpError(403, FULL_AUTO_DENIED);
@@ -275,11 +311,11 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
     }
     if (action.type === 'set_permission_mode') return this.setPermissionMode(id, action.mode);
     if (action.type === 'set_model') return this.setModel(id, action);
-    if (action.type === 'send' && action.attachments?.length && !this.drivers.get(rec.agent)?.supportsAttachments) {
+    if (action.type === 'send' && action.attachments?.length && !this.driverFor(rec.agent, rec.cwd)?.supportsAttachments) {
       throw new HttpError(400, `${rec.agent} のセッションでは、まだファイルを添付できません`);
     }
     if (action.type === 'rewind') {
-      if (!this.drivers.get(rec.agent)?.supportsRewind) throw new HttpError(400, `${rec.agent} のセッションでは巻き戻せません`);
+      if (!this.driverFor(rec.agent, rec.cwd)?.supportsRewind) throw new HttpError(400, `${rec.agent} のセッションでは巻き戻せません`);
       if (isTurnActive(rec)) throw new HttpError(409, '作業中は巻き戻せません。中断してから巻き戻してください');
       if (!this.isRewindable(id, action.messageId)) throw new HttpError(400, 'この発言には巻き戻せません');
     }
@@ -392,7 +428,7 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
    */
   async fork(id: string, messageId: string): Promise<SessionSummary> {
     const src = this.mustGet(id);
-    const driver = this.drivers.get(src.agent);
+    const driver = this.driverFor(src.agent, src.cwd);
     if (!driver?.forkToken) throw new HttpError(400, `${src.agent} のセッションはフォークできません`);
     if (!src.resumeToken) throw new HttpError(409, 'フォークできる会話がありません');
     const events = effectiveEvents(this.store.eventsAfter(id, 0, Number.MAX_SAFE_INTEGER));
@@ -499,7 +535,7 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
     this.live.delete(id);
     this.store.deleteSession(id);
     this.emit('removed', id);
-    const driver = this.drivers.get(rec.agent);
+    const driver = this.driverFor(rec.agent, rec.cwd);
     if (driver?.deleteHistory && rec.resumeToken) {
       try {
         await driver.deleteHistory({ cwd: rec.cwd, resumeToken: rec.resumeToken });
@@ -542,7 +578,9 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
   }
 
   private summary(rec: SessionRecord): SessionSummary {
-    return toSummary(rec, { machine: this.config.machineName, live: this.live.has(rec.id) });
+    // SSH 先のマシンのプロジェクトなら、そのマシンの表示名
+    const machine = this.remoteMachineOf(rec.agent, rec.cwd)?.name ?? this.config.machineName;
+    return toSummary(rec, { machine, live: this.live.has(rec.id) });
   }
 
   private async ensureLive(id: string): Promise<DriverSession> {
@@ -555,11 +593,12 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
 
   private startDriver(id: string, initialPrompt: string | undefined): Promise<DriverSession> {
     const rec = this.mustGet(id);
-    const driver = this.drivers.get(rec.agent);
-    if (!driver) throw new HttpError(400, `${rec.agent} の Driver がありません`);
+    const driver = this.driverFor(rec.agent, rec.cwd);
+    const remote = this.remoteMachineOf(rec.agent, rec.cwd);
+    if (!driver) throw new HttpError(400, remote ? `マシン「${remote.name}」では ${rec.agent} をまだ使えません` : `${rec.agent} の Driver がありません`);
     const p = (async () => {
       if (rec.lastSeq > 0) {
-        const auth = await this.checkAuth(rec.agent);
+        const auth = await this.checkAuth(rec.agent, false, rec.cwd);
         if (!auth.ok || auth.auth === 'api_key') throw new HttpError(409, auth.detail ?? '認証を確認できないため起動しません');
       }
       // 設定の変更で full_auto の許可が外れたプロジェクトでは、Driver に full_auto を渡さない
@@ -581,7 +620,10 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
             permissionMode,
             initialPrompt,
             resumeToken: rec.resumeToken,
-            hubGuide: buildHubGuide(process.env.AGENTPWA_HUB_URL, id, rec.agent),
+            // SSH 先では、Hub の API は Runner の中継（AGENTPWA_HUB_URL）を通し、合言葉（AGENTPWA_HUB_TOKEN）を付ける
+            hubGuide: remote
+              ? buildHubGuide(process.env.AGENTPWA_HUB_URL ? '$AGENTPWA_HUB_URL' : undefined, id, rec.agent, { relayed: true })
+              : buildHubGuide(process.env.AGENTPWA_HUB_URL, id, rec.agent),
           },
           (ev) => {
             if (ev.type === 'error' && ev.fatal) fatalReported = true;

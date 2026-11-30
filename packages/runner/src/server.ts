@@ -3,7 +3,7 @@
 // - Hub とのつながりは1本だけ。新しい Hub がつないだら、前のつながりは切る。
 // - Hub から切れている間も CLI は動かし続け、出力は控えておく（ReliableLink）。つなぎ直したら続きから送る。
 // - 切れたまま disconnectTimeoutMs を過ぎたら、CLI をすべて終わらせて最初からやり直す。
-import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
@@ -11,6 +11,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { onLines, ReliableLink } from './link.ts';
+import { buildEnv, mkdirOp, OpError, readdirOp, readFileOp, realpathOp, resolveCommand, runCommand, statOp, tempDirSync, writeTempSync } from './ops.ts';
+import { HubRelay } from './relay.ts';
 import { sameToken } from './paths.ts';
 import {
   currentOs,
@@ -22,7 +24,6 @@ import {
   type RunArgs,
   type RunnerHello,
   type RunnerMsg,
-  type RunResult,
   type Sequenced,
   type SpawnArgs,
 } from './protocol.ts';
@@ -37,6 +38,8 @@ export interface RunnerServerOptions {
   /** 控えの上限（バイト） */
   maxBufferBytes?: number;
   log?: (msg: string) => void;
+  /** Hub の API の中継を使うか（既定は使う） */
+  relay?: boolean;
 }
 
 interface Child {
@@ -55,6 +58,7 @@ export class RunnerServer {
   private conn: net.Socket | null = null;
   private disconnectTimer: NodeJS.Timeout | null = null;
   private readonly log: (msg: string) => void;
+  private relay: HubRelay | null = null;
 
   constructor(private readonly options: RunnerServerOptions) {
     this.log = options.log ?? (() => {});
@@ -71,6 +75,11 @@ export class RunnerServer {
   }
 
   async listen(): Promise<void> {
+    if (this.options.relay !== false) {
+      const relay = new HubRelay((id, r) => this.link.send({ t: 'http', id, ...r }));
+      await relay.listen();
+      this.relay = relay;
+    }
     const server = net.createServer((sock) => this.accept(sock));
     this.server = server;
     await new Promise<void>((resolve, reject) => {
@@ -101,6 +110,8 @@ export class RunnerServer {
     const server = this.server;
     this.server = null;
     if (server) await new Promise<void>((resolve) => server.close(() => resolve()));
+    await this.relay?.close();
+    this.relay = null;
   }
 
   private accept(sock: net.Socket): void {
@@ -194,6 +205,8 @@ export class RunnerServer {
       version: RUNNER_VERSION,
       instance: this.instance,
       os: currentOs(),
+      homeDir: os.homedir(),
+      tmpDir: os.tmpdir(),
       recv: this.link.inRecv,
       reset,
     };
@@ -253,6 +266,9 @@ export class RunnerServer {
       case 'kill':
         this.children.get(msg.ch)?.proc.kill((msg.sig as NodeJS.Signals | undefined) ?? 'SIGTERM');
         return;
+      case 'httpres':
+        this.relay?.respond(msg.id, { status: msg.status, contentType: msg.contentType, body: msg.body });
+        return;
     }
   }
 
@@ -261,24 +277,55 @@ export class RunnerServer {
       .then(fn)
       .then(
         (value) => this.link.send({ t: 'res', id, ok: true, value: value ?? null }),
-        (e: Error) => this.link.send({ t: 'res', id, ok: false, error: e?.message ?? String(e) }),
+        (e: Error) => this.fail(id, e),
       );
+  }
+
+  private fail(id: number, e: unknown): void {
+    const err = e as Error & { code?: string };
+    this.link.send({ t: 'res', id, ok: false, error: err?.message ?? String(e), ...(err?.code ? { code: String(err.code) } : {}) });
+  }
+
+  /** 続く枠より先に終えたい要求（その場で実行して返事を送る） */
+  private now(id: number, fn: () => unknown): void {
+    let value: unknown;
+    try {
+      value = fn();
+    } catch (e) {
+      this.fail(id, e);
+      return;
+    }
+    this.link.send({ t: 'res', id, ok: true, value: value ?? null });
   }
 
   private request(id: number, op: string, args: unknown): void {
     switch (op) {
-      case 'spawn': {
+      case 'spawn':
         // 続けて届く in（標準入力）より先に起動しておくため、その場で起動する
-        let value: { pid?: number };
-        try {
-          value = this.spawnChild(args as SpawnArgs);
-        } catch (e) {
-          this.link.send({ t: 'res', id, ok: false, error: (e as Error).message });
-          return;
-        }
-        this.link.send({ t: 'res', id, ok: true, value });
+        this.now(id, () => this.spawnChild(args as SpawnArgs));
         return;
-      }
+      case 'tempDir':
+        this.now(id, () => tempDirSync((args as { sessionId: string }).sessionId));
+        return;
+      case 'writeTemp':
+        // 続けて届く指示（添付ファイルのパスを書いたもの）より先に書き終える
+        this.now(id, () => writeTempSync(args as { sessionId: string; sub: string; name: string; data: string }));
+        return;
+      case 'realpath':
+        this.reply(id, () => realpathOp(args as { path: string }));
+        return;
+      case 'stat':
+        this.reply(id, () => statOp(args as { path: string }));
+        return;
+      case 'readdir':
+        this.reply(id, () => readdirOp(args as { path: string }));
+        return;
+      case 'mkdir':
+        this.reply(id, () => mkdirOp(args as { path: string }));
+        return;
+      case 'readFile':
+        this.reply(id, () => readFileOp(args as { path: string; start?: number; end?: number }));
+        return;
       case 'run':
         this.reply(id, () => runCommand(args as RunArgs));
         return;
@@ -305,7 +352,7 @@ export class RunnerServer {
         });
         return;
       default:
-        this.link.send({ t: 'res', id, ok: false, error: `知らない要求です: ${op}` });
+        this.fail(id, new OpError(`知らない要求です: ${op}`, 'ENOSYS'));
     }
   }
 
@@ -315,8 +362,12 @@ export class RunnerServer {
 
   private spawnChild(a: SpawnArgs): { pid?: number } {
     if (this.children.has(a.ch)) throw new Error(`チャンネル ${a.ch} は使われています`);
-    const env = a.envMode === 'replace' ? a.env : { ...process.env, ...a.env };
-    const proc = spawn(a.command, a.args, { cwd: a.cwd, env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+    const env = buildEnv(a.env, a.envMode, a.unset);
+    if (a.hubRelay && this.relay) {
+      env.AGENTPWA_HUB_URL = this.relay.url;
+      env.AGENTPWA_HUB_TOKEN = this.relay.grant(a.ch, a.env.AGENTPWA_SESSION_ID);
+    }
+    const proc = spawn(resolveCommand(a.command, env), a.args, { cwd: a.cwd, env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
     const child: Child = { proc, command: a.command, startedAt: new Date().toISOString() };
     this.children.set(a.ch, child);
     this.log(`CLI を起動しました（チャンネル ${a.ch}、pid ${proc.pid ?? '?'}、${path.basename(a.command)}）`);
@@ -341,6 +392,7 @@ export class RunnerServer {
     proc.on('close', (code, signal) => {
       if (this.children.get(a.ch) !== child) return;
       this.children.delete(a.ch);
+      this.relay?.revoke(a.ch);
       const restOut = outDec.end();
       if (restOut) this.link.send({ t: 'out', ch: a.ch, d: restOut });
       const restErr = errDec.end();
@@ -352,6 +404,7 @@ export class RunnerServer {
   }
 
   private killAll(): void {
+    for (const ch of this.children.keys()) this.relay?.revoke(ch);
     for (const c of this.children.values()) {
       try {
         c.proc.kill();
@@ -363,14 +416,4 @@ export class RunnerServer {
   }
 }
 
-/** 短いコマンドを実行して、出力をまとめて返す（driver-claude の createLocalLauncher の run と同じ扱い） */
-export function runCommand(a: RunArgs): Promise<RunResult> {
-  const env = a.env === undefined ? process.env : a.envMode === 'replace' ? a.env : { ...process.env, ...a.env };
-  return new Promise((resolve) => {
-    execFile(a.command, a.args, { cwd: a.cwd, env, timeout: a.timeoutMs ?? 20_000, windowsHide: true }, (err, stdout, stderr) => {
-      const e = err as (NodeJS.ErrnoException & { code?: unknown }) | null;
-      const code = !e ? 0 : e.code === 'ENOENT' ? -1 : typeof e.code === 'number' ? e.code : 1;
-      resolve({ code, stdout: String(stdout), stderr: String(stderr) });
-    });
-  });
-}
+export { runCommand };
