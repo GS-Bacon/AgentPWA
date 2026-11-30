@@ -180,7 +180,7 @@ iPhone / iPad / Web から、Claude と Codex の複数セッションを同時�
 
 | 向き | type | 中身 |
 |---|---|---|
-| HTML → 画面 | `agentpwa:hello` | 読み込んだとき。添付できるセッションなら `agentpwa:ready` を返す（添付に対応していない AI では返さない） |
+| HTML → 画面 | `agentpwa:hello` | 読み込んだとき。`agentpwa:store-ready` を返し（下の「HTML の保存」）、添付できるセッションなら続けて `agentpwa:ready` を返す（添付に対応していない AI では返さない） |
 | HTML → 画面 | `agentpwa:attach` | `id`（200 文字まで）、`name`、`mime`（`image/png` だけ）、`dataUrl`（`data:image/png;base64,`。PNG の 10MB まで）、`caption`（2000 文字まで）、`meta`（JSON で 1MB まで）。同じ HTML から同じ `id` が来たら差し替える |
 | HTML → 画面 | `agentpwa:detach` | `id` の添付を外す |
 | 画面 → HTML | `agentpwa:ready` | `hello` への返事（`session` にセッション名） |
@@ -196,6 +196,23 @@ iPhone / iPad / Web から、Claude と Codex の複数セッションを同時�
   - `caption` は、本文の末尾に「[ビュワーで書き込んだ絵]」の段落を足し、1行ずつ「画像 N 枚目（<名前>。<HTML のパス> で書き込み）: <caption>」と書きます。
   - `meta` は、1回の送信ぶんを `viewer-markup-<時刻>.json`（`{"kind":"agentpwa-viewer-markup","v":1,"items":[{"image","imageIndex","id","html","caption","meta"}]}`）にまとめて添付します。`meta` が1つも無ければ付けません。Claude には、画像以外のほかの添付と同じく、保存したパスを本文に書き足して渡します。
 - iPhone では、会話に戻るとビュワーが閉じるので、`agentpwa:sent` と `agentpwa:detached` は HTML に届きません。
+
+**HTML の保存（書き込みを残す）**
+
+ビュワーの HTML はサンドボックスの iframe（オリジンが `null`）で動くので、`localStorage` などに触ると SecurityError になり、閉じると書き込みが消えます。URL も `/files/<セッションID>/…` でセッションごとに変わります。そこで画面が頼まれて、Hub に **HTML のファイルごと**（実パス。Windows では小文字にそろえる）に文字列を保存します。セッション・端末・開き方（相対パスか絶対パスか）が変わっても、同じファイルなら同じデータが戻ります。
+
+| 向き | type | 中身 |
+|---|---|---|
+| 画面 → HTML | `agentpwa:store-ready` | `hello` への返事。どの AI のセッションでも返す。これが来たら `localStorage` の代わりに下を使う |
+| HTML → 画面 | `agentpwa:store-get` | `req`（返事に付け返す任意の文字列）、`key`（200 文字まで） |
+| 画面 → HTML | `agentpwa:store-value` | `req`、`key`、`value`（文字列。無ければ `null`）。読めなかったときは `error` も付く |
+| HTML → 画面 | `agentpwa:store-set` | `req`、`key`、`value`（文字列で 4MB まで。JSON は文字列にして渡す。`null` で消す） |
+| 画面 → HTML | `agentpwa:store-saved` | `req`、`key`、`ok`（`false` なら `reason`） |
+
+- どの HTML のデータを読み書きするかは、画面がビュワーで開いているファイルで決めます。HTML からはほかのファイルのデータに触れません。1つの HTML が残せるキーは 50 個までです。
+- 同じキーへの保存は1つずつ Hub に送り、送っている間に来たものは最後の1つだけを次に送ります（線を引くたびに保存しても詰まらないように）。途中で飛ばしたものには `store-saved` を返しません。まだ送り終わっていない値は、`store-get` にそのまま返します。
+- Hub では `hub.db` の `viewer_store` 表に置き、API は `GET /api/sessions/:id/viewer-store?path=&key=` と `PUT /api/sessions/:id/viewer-store`（本文は `{ path, key, value }`）です。`path` はそのセッションのビュワーで開けるファイル（HTML だけ）に限ります。
+- 同じ HTML を2つの端末で同時に書き換えると、後から保存した方が残ります。
 
 ## 6. プロジェクトとマシン
 
@@ -378,7 +395,7 @@ SSH 先の CLI から見ると、`127.0.0.1` は自分のマシンです。そ�
   - iframe は `sandbox="allow-scripts allow-popups"` だけにし、`allow-same-origin` は付けません。中身は別のオリジン扱いになり、PWA の画面や保存データには触れません。`/files/` の応答にも `Content-Security-Policy: sandbox allow-scripts allow-popups` を付け、URL を直接開いたとき（「新しいタブで開く」）も同じ制限にします（PDF だけは除く。5.1 の表）。PWA の Service Worker は `/files/` に index.html を返さないようにします。
   - Hub は、`/api/` の GET 以外のリクエストと `/ws` への接続で `Origin` ヘッダーを確かめ、PWA 自身のオリジン（serve のホスト名）以外は 403 にします。`Origin` が `null`（サンドボックスの iframe から）のものも拒否します。本文のある `/api/` のリクエストは `application/json` だけを受け付けます。
   - `/api/` の GET の応答には CORS のヘッダーを付けません（別のオリジンからは読めない）。
-  - HTML から PWA の画面へは、`postMessage` で「入力欄に絵を添付して」と頼むことだけができます（5.1「HTML からの添付」）。画面は、そのビュワーの iframe から届いた `image/png` だけを、大きさと数の上限付きで入力欄に足し、ユーザーが押すまで送信しません。iframe の中で別のページへ移ったものも同じ iframe からとして扱いますが、できるのは送信前の添付を足すことだけです。
+  - HTML から PWA の画面へは、`postMessage` で「入力欄に絵を添付して」「この HTML のデータを残して」と頼むことだけができます（5.1「HTML からの添付」「HTML の保存」）。画面は、そのビュワーの iframe から届いた `image/png` だけを、大きさと数の上限付きで入力欄に足し、ユーザーが押すまで送信しません。データを残すときは、そのビュワーで開いている HTML 自身の分だけを読み書きし、ほかのファイルのデータには触れさせません。iframe の中で別のページへ移ったものも同じ iframe からとして扱いますが、できるのは送信前の添付を足すことだけです。
 - オリジンを完全に分けたい場合は、ファイルの配信だけを別のポートで待ち受け、`tailscale serve` で別に公開する方法もあります。設定が1つ増えるので、MVP では上の3つで足りるものとし、必要になったら移します。
 
 ## 8. フェーズ

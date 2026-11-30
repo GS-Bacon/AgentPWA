@@ -18,6 +18,13 @@ CREATE TABLE IF NOT EXISTS events (
   PRIMARY KEY (session_id, seq)
 );
 CREATE INDEX IF NOT EXISTS events_delta ON events (session_id, message_id) WHERE type = 'message_delta';
+CREATE TABLE IF NOT EXISTS viewer_store (
+  file TEXT NOT NULL,
+  key TEXT NOT NULL,
+  value TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (file, key)
+);
 `;
 
 export class Store {
@@ -39,6 +46,12 @@ export class Store {
       maxSeq: this.db.prepare('SELECT MAX(seq) AS m FROM events WHERE session_id = ?'),
       deleteSession: this.db.prepare('DELETE FROM sessions WHERE id = ?'),
       deleteEvents: this.db.prepare('DELETE FROM events WHERE session_id = ?'),
+      viewerGet: this.db.prepare('SELECT value FROM viewer_store WHERE file = ? AND key = ?'),
+      viewerSet: this.db.prepare(
+        'INSERT INTO viewer_store (file, key, value, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(file, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at',
+      ),
+      viewerDelete: this.db.prepare('DELETE FROM viewer_store WHERE file = ? AND key = ?'),
+      viewerCount: this.db.prepare('SELECT COUNT(*) AS n FROM viewer_store WHERE file = ? AND key <> ?'),
     };
   }
 
@@ -72,6 +85,23 @@ export class Store {
   maxSeq(sessionId: string): number {
     const row = this.stmts.maxSeq.get(sessionId) as { m: number | null } | undefined;
     return row?.m ?? 0;
+  }
+
+  /** ビュワーの HTML が残すデータ（docs/architecture.md の 5.1「HTML の保存」）。file は HTML の実パス（正規化済み） */
+  viewerValue(file: string, key: string): string | null {
+    const row = this.stmts.viewerGet.get(file, key) as { value: string } | undefined;
+    return row?.value ?? null;
+  }
+
+  /** value が null なら消す */
+  setViewerValue(file: string, key: string, value: string | null): void {
+    if (value === null) this.stmts.viewerDelete.run(file, key);
+    else this.stmts.viewerSet.run(file, key, value, new Date().toISOString());
+  }
+
+  /** その HTML が残しているキーの数（key 以外） */
+  viewerKeyCount(file: string, exceptKey: string): number {
+    return (this.stmts.viewerCount.get(file, exceptKey) as { n: number }).n;
   }
 
   transaction<T>(fn: () => T): T {

@@ -191,6 +191,15 @@ export interface FileInfo {
   mime: string;
 }
 
+/**
+ * GET /api/sessions/:id/viewer-store?path=&key= の応答と、PUT（本文は { path, key, value }）の応答。
+ * ビュワーで開いた HTML が残すデータ（docs/architecture.md の 5.1「HTML の保存」）。value が null なら無い（消した）
+ */
+export interface ViewerStoreValue {
+  key: string;
+  value: string | null;
+}
+
 /** GET /api/fs/dirs?path= の応答。path を省くとルートフォルダの一覧を返す */
 export interface DirListing {
   /** 見ているフォルダ（ルートの一覧のときは undefined） */

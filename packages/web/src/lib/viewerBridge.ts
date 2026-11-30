@@ -1,11 +1,13 @@
 // ファイルビュワーの HTML から、入力欄に絵を添付する受け口（docs/architecture.md の 5.1「HTML からの添付」）。
 //
 // HTML はサンドボックスの iframe（allow-same-origin なし）で動くので、Hub の API には触れない。
-// 代わりに postMessage で「この絵を入力欄に添付して」とだけ頼める。受け付けるのは次の3つだけで、
-// 送信・許可の操作・API の呼び出しはできない（送信はユーザーが入力欄で押す）。
-//   HTML → 画面: agentpwa:hello / agentpwa:attach / agentpwa:detach
-//   画面 → HTML: agentpwa:ready / agentpwa:attached / agentpwa:rejected / agentpwa:sent / agentpwa:detached
+// 代わりに postMessage で「この絵を入力欄に添付して」「この HTML のデータを残して」とだけ頼める。
+// 送信・許可の操作・ほかの API の呼び出しはできない（送信はユーザーが入力欄で押す）。
+//   HTML → 画面: agentpwa:hello / agentpwa:attach / agentpwa:detach / agentpwa:store-get / agentpwa:store-set
+//   画面 → HTML: agentpwa:ready / agentpwa:store-ready / agentpwa:attached / agentpwa:rejected / agentpwa:sent / agentpwa:detached
+//               / agentpwa:store-value / agentpwa:store-saved
 import { getPending, dropViewerFile, postTo, putViewerFile } from './pendingFiles.ts';
+import { storeGet, storeSet } from './viewerStore.ts';
 import { getState, showInfo } from './store.ts';
 
 /** 添付のファイル名: フォルダの部分と使えない文字を外し、.png で終わるようにする */
@@ -86,8 +88,17 @@ export function handleViewerMessage(sessionId: string, html: string, data: unkno
 
   switch (m.type) {
     case 'agentpwa:hello':
-      // 添付できない AI（やセッションが見つからない）ときは返事をしない。HTML は「未対応」と出す
+      if (!session) return;
+      // 保存（HTML のファイルごと）は、どの AI のセッションでも使える
+      postTo(source, { type: 'agentpwa:store-ready', v: 1 });
+      // 添付できない AI のときは ready を返さない。HTML は「未対応」と出す
       if (canAttach) postTo(source, { type: 'agentpwa:ready', v: 1, session: session.title });
+      return;
+    case 'agentpwa:store-get':
+      if (session) storeGet(sessionId, html, m, source);
+      return;
+    case 'agentpwa:store-set':
+      if (session) storeSet(sessionId, html, m, source);
       return;
     case 'agentpwa:attach': {
       const p = parseAttach(m);

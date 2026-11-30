@@ -15,6 +15,7 @@ import type {
   UpdateAgentDefaultsRequest,
   UpdateProjectRequest,
   UpdateSessionRequest,
+  ViewerStoreValue,
 } from '@agentpwa/hub/api';
 
 async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
@@ -75,4 +76,8 @@ export const api = {
   dismissUser: (login: string) => req<AccessInfo>('POST', '/api/access/dismiss', { login }),
   /** ファイルビュワー: プロジェクトのフォルダの下のファイルの情報（path は相対パスか絶対パス） */
   fileInfo: (id: string, path: string) => req<FileInfo>('GET', `/api/sessions/${id}/file-info?path=${encodeURIComponent(path)}`),
+  /** ビュワーの HTML が残すデータ（HTML のファイルごと。docs/architecture.md の 5.1「HTML の保存」） */
+  viewerStoreGet: (id: string, path: string, key: string) =>
+    req<ViewerStoreValue>('GET', `/api/sessions/${id}/viewer-store?path=${encodeURIComponent(path)}&key=${encodeURIComponent(key)}`),
+  viewerStoreSet: (id: string, path: string, key: string, value: string | null) => req<ViewerStoreValue>('PUT', `/api/sessions/${id}/viewer-store`, { path, key, value }),
 };
