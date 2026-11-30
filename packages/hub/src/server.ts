@@ -5,11 +5,12 @@ import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
 import fastifyWebsocket from '@fastify/websocket';
 import fastifyStatic from '@fastify/static';
 import { EFFORT_LEVELS, PERMISSION_MODES, PROTOCOL_VERSION, type AgentKind, type Attachment, type EffortLevel, type PermissionMode, type SessionEvent, type SlashCommand, type UserAction } from '@agentpwa/shared';
-import type { CreateProjectRequest, ReorderProjectsRequest, CreateSessionRequest, FileInfo, HubInfo, MentionItem, ServerMessage, SessionSummary, UpdateSessionRequest, UsageInfo } from './api.ts';
+import type { CreateProjectRequest, ReorderProjectsRequest, CreateSessionRequest, FileInfo, HubInfo, ViewerStoreValue, MentionItem, ServerMessage, SessionSummary, UpdateSessionRequest, UsageInfo } from './api.ts';
 import { AccessRequests, accessInfo, allowUser, deniedPage, dismissUser, revokeUser, type AccessDeps } from './access.ts';
 import { checkOrigin, checkRequest } from './auth.ts';
 import type { HubConfig } from './config.ts';
 import { extraViewerRoots, fileHeaders, resolveProjectFile, toInfo } from './files.ts';
+import { readViewerValue, writeViewerValue, MAX_VIEWER_VALUE } from './viewer-store.ts';
 import { filterMentions, listMentions } from './mentions.ts';
 import { createProject, listDirs, reorderProjects, updateAgentDefaults, updateProject, type ProjectDeps } from './projects.ts';
 import { HttpError, type SessionManager } from './sessions.ts';
@@ -291,6 +292,23 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
     const s = manager.get(req.params.id);
     return toInfo(await resolveProjectFile(s.cwd, req.query.path ?? '', extraViewerRoots(config)));
   });
+
+  // ビュワーで開いた HTML が残すデータ（docs/architecture.md の 5.1「HTML の保存」）。HTML のファイルごとに、セッションをまたいで残す
+  app.get<{ Params: { id: string }; Querystring: { path?: string; key?: string } }>('/api/sessions/:id/viewer-store', async (req): Promise<ViewerStoreValue> => {
+    const s = manager.get(req.params.id);
+    const f = await resolveProjectFile(s.cwd, req.query.path ?? '', extraViewerRoots(config));
+    return readViewerValue(manager.storage, f, req.query.key);
+  });
+  app.put<{ Params: { id: string }; Body: { path?: unknown; key?: unknown; value?: unknown } }>(
+    '/api/sessions/:id/viewer-store',
+    { bodyLimit: MAX_VIEWER_VALUE * 4 + 100_000 },
+    async (req): Promise<ViewerStoreValue> => {
+      const s = manager.get(req.params.id);
+      const b = req.body ?? {};
+      const f = await resolveProjectFile(s.cwd, typeof b.path === 'string' ? b.path : '', extraViewerRoots(config));
+      return writeViewerValue(manager.storage, f, b.key, b.value === undefined ? null : b.value);
+    },
+  );
 
   // HTML の中の相対パス（img/a.png など）がそのまま解決できるように、クエリではなくパスで指定する
   app.get<{ Params: { id: string; '*': string } }>('/files/:id/*', async (req, reply) => {

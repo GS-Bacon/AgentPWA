@@ -199,3 +199,31 @@ describe('AI からのセッション作成と空のセッション（HTTP）', 
     expect((await get(`/api/sessions/${sid}`)).statusCode).toBe(404);
   });
 });
+
+describe('ビュワーの HTML の保存（viewer-store）', () => {
+  const put = (id: string, body: unknown) => app.inject({ method: 'PUT', url: `/api/sessions/${id}/viewer-store`, headers: { ...H, origin: `https://${HOST}` }, payload: body as object });
+  const read = (id: string, p: string, key: string) => get(`/api/sessions/${id}/viewer-store?path=${encodeURIComponent(p)}&key=${encodeURIComponent(key)}`);
+
+  it('保存した値は、別のセッション・別の書き方のパスで開いても同じ HTML なら戻る', async () => {
+    expect((await read(sid, 'slides/index.html', 'swmarkup')).json()).toEqual({ key: 'swmarkup', value: null });
+    const r = await put(sid, { path: 'slides/index.html', key: 'swmarkup', value: '[{"no":1}]' });
+    expect(r.statusCode).toBe(200);
+    expect(r.json()).toEqual({ key: 'swmarkup', value: '[{"no":1}]' });
+    const sid2 = (await app.inject({ method: 'POST', url: '/api/sessions', headers: { ...H, origin: `https://${HOST}` }, payload: { agent: 'claude', cwd: proj } })).json().id as string;
+    expect(sid2).not.toBe(sid);
+    expect((await read(sid2, path.join(proj, 'slides', 'index.html'), 'swmarkup')).json().value).toBe('[{"no":1}]');
+    // キーが違えば別、null で消す
+    expect((await read(sid, 'slides/index.html', 'swmarkup:b')).json().value).toBeNull();
+    expect((await put(sid, { path: 'slides/index.html', key: 'swmarkup', value: null })).statusCode).toBe(200);
+    expect((await read(sid, 'slides/index.html', 'swmarkup')).json().value).toBeNull();
+  });
+
+  it('HTML 以外・開けないファイル・おかしな key や value は断る', async () => {
+    expect((await put(sid, { path: 'README.md', key: 'k', value: 'x' })).statusCode).toBe(400);
+    expect((await put(sid, { path: '../secret.txt', key: 'k', value: 'x' })).statusCode).toBe(403);
+    expect((await put(sid, { path: 'slides/index.html', key: '', value: 'x' })).statusCode).toBe(400);
+    expect((await put(sid, { path: 'slides/index.html', key: 'k'.repeat(201), value: 'x' })).statusCode).toBe(400);
+    expect((await put(sid, { path: 'slides/index.html', key: 'k', value: { a: 1 } })).statusCode).toBe(400);
+    expect((await read(sid, 'README.md', 'k')).statusCode).toBe(400);
+  });
+});

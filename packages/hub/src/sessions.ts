@@ -78,6 +78,11 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
 
   // ---- 参照 ----
 
+  /** 保存先（ビュワーの HTML が残すデータを server.ts から読み書きするのに使う） */
+  get storage(): Store {
+    return this.store;
+  }
+
   list(): SessionSummary[] {
     return sortRecords([...this.records.values()]).map((r) => this.summary(r));
   }
