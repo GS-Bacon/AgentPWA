@@ -18,6 +18,16 @@ function sizeLabel(n: number): string {
   return `${(n / 1024 / 1024).toFixed(1)} MB`;
 }
 
+/** 元のファイルを元のファイル名のまま保存させる URL（Hub の /files/…?download=1） */
+function downloadUrl(url: string): string {
+  return `${url}?download=1`;
+}
+
+/** パスの最後の名前（ダウンロードの既定のファイル名） */
+function baseName(p: string): string {
+  return p.split('/').pop() || p;
+}
+
 /** 先頭から limit バイトまでを文字として読む */
 async function readText(url: string, limit: number): Promise<{ text: string; truncated: boolean }> {
   const res = await fetch(url, { cache: 'no-store', credentials: 'same-origin' });
@@ -82,7 +92,7 @@ function TextBody({ url, markdown, sessionId }: { url: string; markdown: boolean
       {data.truncated && (
         <div className="empty">
           <span>先頭の {sizeLabel(TEXT_LIMIT)} だけを表示しています</span>
-          <a className="btn" href={url} download>全体をダウンロード</a>
+          <a className="btn" href={downloadUrl(url)} download>全体をダウンロード</a>
         </div>
       )}
     </div>
@@ -145,7 +155,7 @@ function Body({ sessionId, info, nonce }: { sessionId: string; info: FileInfo; n
       return (
         <div className="empty">
           <span>このファイルは表示できません（{sizeLabel(info.size)}）</span>
-          <a className="btn" href={url} download>ダウンロード</a>
+          <a className="btn" href={downloadUrl(url)} download>ダウンロード</a>
         </div>
       );
   }
@@ -232,6 +242,14 @@ export function FileViewer({ sessionId, path, lead, trail, onHeadDragStart }: { 
               <path d="M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7" />
             </svg>
           </button>
+        )}
+        {url && info && (
+          // 表示の中身ではなく、元のファイルをそのまま保存する（Hub が元のファイル名で Content-Disposition: attachment を付ける）
+          <a className="btn btn-ghost btn-icon-sm" href={downloadUrl(url)} download={baseName(info.path)} aria-label="ダウンロード" title="ダウンロード">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M12 4v11M7 10l5 5 5-5M5 20h14" />
+            </svg>
+          </a>
         )}
         {url && !isTouch && (
           <a className="btn btn-ghost btn-icon-sm" href={url} target="_blank" rel="noopener noreferrer" aria-label="新しいタブで開く" title="新しいタブで開く">

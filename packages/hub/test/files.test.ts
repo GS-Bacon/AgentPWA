@@ -130,6 +130,18 @@ describe('ファイルの配信', () => {
     expect(img.rawPayload.length).toBe(8);
   });
 
+  it('?download=1 を付けると、元のファイルを元のファイル名で保存させる', async () => {
+    const r = await get(`/files/${sid}/slides/index.html?download=1`);
+    expect(r.statusCode).toBe(200);
+    expect(r.headers['content-disposition']).toBe(`attachment; filename="index.html"; filename*=UTF-8''index.html`);
+    expect(r.body).toContain('img/a.png');
+    const ja = await get(`/files/${sid}/${encodeURIComponent('スライド 1.txt')}?download=1`);
+    expect(ja.headers['content-disposition']).toBe(`attachment; filename="____ 1.txt"; filename*=UTF-8''${encodeURIComponent('スライド 1.txt')}`);
+    expect(ja.body).toBe('あいう');
+    // 付けないときは、これまでどおり表示する
+    expect((await get(`/files/${sid}/slides/index.html`)).headers['content-disposition']).toBeUndefined();
+  });
+
   it('日本語や空白を含むファイル名も開ける', async () => {
     const r = await get(`/files/${sid}/${encodeURIComponent('スライド 1.txt')}`);
     expect(r.statusCode).toBe(200);

@@ -162,3 +162,14 @@ export function fileHeaders(f: ResolvedFile): Record<string, string> {
   if (f.kind !== 'pdf') h['content-security-policy'] = 'sandbox allow-scripts allow-popups';
   return h;
 }
+
+/**
+ * ダウンロード用の Content-Disposition（/files/…?download=1）。元のファイル名のまま保存されるように、
+ * 日本語などは RFC 5987 の filename* で渡し、古いブラウザ向けに ASCII だけの filename も添える。
+ */
+export function downloadDisposition(f: Pick<ResolvedFile, 'real'>): string {
+  const name = path.basename(f.real);
+  const ascii = name.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '_');
+  const encoded = encodeURIComponent(name).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+  return `attachment; filename="${ascii}"; filename*=UTF-8''${encoded}`;
+}

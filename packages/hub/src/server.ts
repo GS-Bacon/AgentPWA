@@ -9,7 +9,7 @@ import type { CreateProjectRequest, ReorderProjectsRequest, CreateSessionRequest
 import { AccessRequests, accessInfo, allowUser, deniedPage, dismissUser, revokeUser, type AccessDeps } from './access.ts';
 import { checkOrigin, checkRequest } from './auth.ts';
 import type { HubConfig } from './config.ts';
-import { extraViewerRoots, fileHeaders, resolveProjectFile, toInfo } from './files.ts';
+import { downloadDisposition, extraViewerRoots, fileHeaders, resolveProjectFile, toInfo } from './files.ts';
 import { readViewerValue, writeViewerValue, MAX_VIEWER_VALUE } from './viewer-store.ts';
 import { filterMentions, listMentions } from './mentions.ts';
 import { createProject, listDirs, reorderProjects, updateAgentDefaults, updateProject, type ProjectDeps } from './projects.ts';
@@ -311,10 +311,12 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
   );
 
   // HTML の中の相対パス（img/a.png など）がそのまま解決できるように、クエリではなくパスで指定する
-  app.get<{ Params: { id: string; '*': string } }>('/files/:id/*', async (req, reply) => {
+  // ?download=1 を付けると、元のファイルを元のファイル名のまま保存させる（ビュワーの「ダウンロード」）
+  app.get<{ Params: { id: string; '*': string }; Querystring: { download?: string } }>('/files/:id/*', async (req, reply) => {
     const s = manager.get(req.params.id);
     const f = await resolveProjectFile(s.cwd, req.params['*'] ?? '', extraViewerRoots(config));
     reply.headers(fileHeaders(f));
+    if (req.query.download !== undefined) reply.header('content-disposition', downloadDisposition(f));
     reply.header('accept-ranges', 'bytes');
     // iPhone / iPad の Safari は、動画を Range で読めないと再生しない
     const range = /^bytes=(\d*)-(\d*)$/.exec(String(req.headers.range ?? ''));
