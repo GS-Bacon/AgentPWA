@@ -231,7 +231,7 @@ iPhone / iPad / Web から、Claude と Codex の複数セッションを同時�
 ### 6.2 マシン
 
 - 持つ項目: ID（Hub が採番し、変えない）、表示名、接続方法（`local` / `ssh`）、SSH のホスト名、OS（`windows` / `linux` / `macos`）、プロジェクトを作ってよいルートフォルダ（複数可）、CLI の場所（省略時は PATH から探す）。`ssh` のマシンは、さらに Runner の起動コマンド（省略時は `agentpwa-runner`）と、切断を待つ時間（6.4。省略時は 24 時間）を持つ。`local` のマシンは、Runner を通すか（`runner`。省略時は通さない）を持つ。
-- いまの実装（2026-11-30）: マシンの保存先を SQLite に移すまでは、設定ファイルの `machines` に SSH のマシンを書きます（このPCは書かない。`local` で Runner を通すかは `localRunner`）。項目は `id`（英数字と `-` `_`、`local` 以外。ユーザーが決める）、`name`、`host`（`~/.ssh/config` の Host 名か `user@host`。`-` で始まるものは受け付けない）、`os`、`roots`（そのマシンの絶対パス）、`claudePath`、`runnerCommand`、`sshPath`、`sshArgs`（例: `["-p", "2222"]`）。型は packages/hub/src/api.ts の `MachineEntry`。切断を待つ時間は、そのマシンの Runner の起動オプション（`agentpwa-runner serve --disconnect-timeout <分>`）で決めます。誤りのあるマシンと、知らないマシンを指すプロジェクトは、Hub が警告を出して使いません（起動は止めない）。画面では、設定タブの「マシン」で追加・変更・削除と接続状態の確認ができます（`GET /api/machines`、`POST /api/machines`（同じ id なら置き換え）、`DELETE /api/machines/<id>`（そのマシンのプロジェクトが残っていれば 409））。
+- いまの実装（2026-11-30）: マシンの保存先を SQLite に移すまでは、設定ファイルの `machines` に SSH のマシンを書きます（このPCは書かない。`local` で Runner を通すかは `localRunner`）。項目は `id`（英数字と `-` `_`、`local` 以外。ユーザーが決める）、`name`、`host`（`~/.ssh/config` の Host 名か `user@host`。`-` で始まるものは受け付けない）、`os`、`roots`（そのマシンの絶対パス）、`claudePath`、`codexPath`、`runnerCommand`、`sshPath`、`sshArgs`（例: `["-p", "2222"]`）。型は packages/hub/src/api.ts の `MachineEntry`。切断を待つ時間は、そのマシンの Runner の起動オプション（`agentpwa-runner serve --disconnect-timeout <分>`）で決めます。誤りのあるマシンと、知らないマシンを指すプロジェクトは、Hub が警告を出して使いません（起動は止めない）。画面では、設定タブの「マシン」で追加・変更・削除と接続状態の確認ができます（`GET /api/machines`、`POST /api/machines`（同じ id なら置き換え）、`DELETE /api/machines/<id>`（そのマシンのプロジェクトが残っていれば 409））。
 - ID と接続方法を分けて持つのは、Hub を別のPCへ移すためです（6.5）。プロジェクトとセッションはマシンの ID だけを持ち、接続方法は持ちません。
 - SSH は、Hub のPCの OpenSSH クライアント（Windows 標準の `ssh.exe`）を使います。
   - ホストは `~/.ssh/config` の `Host` 名で指定します。認証は鍵と ssh-agent だけにし、Hub はパスワードや秘密鍵を保存しません。
@@ -323,7 +323,7 @@ SSH 先の CLI から見ると、`127.0.0.1` は自分のマシンです。そ�
 
 #### いまの制限
 
-- SSH 先で使えるのは Claude だけです。Codex は Driver が起動役に対応するまで使えず（docs/protocol.md の「Codex への依頼」）、SSH 先の Codex のプロジェクトは作れません。
+- SSH 先の Codex は、Codex の Driver が起動役に対応した版（`packages/driver-codex` が `SUPPORTS_LAUNCHER = true` を出す）のときだけ使えます。それより前の版では、Hub は SSH 先の Codex のプロジェクトを作らせません（起動役を無視して、このPCで codex を起動してしまうため）。codex の場所は、Runner が PATH・ログインシェル・対話シェル（nvm など）から探します。見つからなければマシンの `codexPath` に書きます。
 - 入力欄の `@` のファイルの候補は、SSH 先のプロジェクトでは出しません。
 - ファイルビュワーで見られるのは、SSH 先ではプロジェクトのフォルダの下だけです（このPCの Google ドライブや `viewerRoots` は使わない）。
 

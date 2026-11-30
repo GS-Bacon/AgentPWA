@@ -29,6 +29,7 @@ export async function saveMachine(deps: MachineConfigDeps, body: unknown): Promi
       ...(checked.roots?.length ? { roots: checked.roots } : {}),
       // 画面に出さない項目（省略したもの）は、設定ファイルに書いたものを残す
       ...(checked.claudePath ? { claudePath: checked.claudePath } : prev?.claudePath ? { claudePath: prev.claudePath } : {}),
+      ...(checked.codexPath ? { codexPath: checked.codexPath } : prev?.codexPath ? { codexPath: prev.codexPath } : {}),
       ...(checked.runnerCommand ? { runnerCommand: checked.runnerCommand } : prev?.runnerCommand ? { runnerCommand: prev.runnerCommand } : {}),
       ...(prev?.sshPath ? { sshPath: prev.sshPath } : {}),
       ...(prev?.sshArgs ? { sshArgs: prev.sshArgs } : {}),

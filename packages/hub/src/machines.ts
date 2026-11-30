@@ -10,12 +10,24 @@ import { remoteFs, type MachineFs } from './machine-fs.ts';
 
 type RunnerClient = InstanceType<typeof RunnerModule.RunnerClient>;
 
+/**
+ * Codex の Driver（packages/driver-codex、Codex 担当）のうち、SSH 先で使う部分。
+ * SUPPORTS_LAUNCHER が true の版だけが、起動役（launcher）と添付ファイルの置き場所を受け取る。
+ * それより前の版に launcher を渡すと、無視してこのPCで codex を起動してしまうので使わない
+ */
+export interface CodexDriverModule {
+  SUPPORTS_LAUNCHER?: boolean;
+  createCodexDriver: (options: { codexPath?: string; launcher?: unknown; attachments?: unknown }) => AgentDriver;
+}
+
 interface Conn {
   entry: MachineEntry;
   /** 設定が変わったかを見分ける */
   key: string;
   client: RunnerClient;
   driver: AgentDriver;
+  /** Codex の Driver（Codex の Driver が起動役に対応していなければ undefined） */
+  codex?: AgentDriver;
   fs: MachineFs;
   lastError?: string;
 }
@@ -30,6 +42,8 @@ export interface MachineManagerOptions {
   log?: (msg: string) => void;
   /** 試験用: Runner のモジュールを差し替える */
   runnerModule?: typeof RunnerModule;
+  /** 試験用: Codex の Driver のモジュールを差し替える（null で使わない） */
+  codexModule?: CodexDriverModule | null;
 }
 
 function keyOf(m: MachineEntry): string {
@@ -53,6 +67,7 @@ export function sshArgs(m: MachineEntry): string[] {
 
 export class MachineManager {
   private mod: typeof RunnerModule | null = null;
+  private codexMod: CodexDriverModule | null = null;
   private loadError: string | undefined;
   private conns = new Map<string, Conn>();
   private readonly log: (msg: string) => void;
@@ -73,6 +88,7 @@ export class MachineManager {
 
   private async load(): Promise<void> {
     if (this.mod || this.loadError) return;
+    await this.loadCodex();
     if (this.options.runnerModule) {
       this.mod = this.options.runnerModule;
       return;
@@ -83,6 +99,22 @@ export class MachineManager {
     } catch (e) {
       this.loadError = `Runner のパッケージを読み込めません: ${(e as Error).message}`;
       this.log(`${this.loadError}（SSH のマシンは使えません）`);
+    }
+  }
+
+  /** Codex の Driver を読む。起動役に対応していない版や、読めないときは、SSH 先では Codex を使わない */
+  private async loadCodex(): Promise<void> {
+    if (this.options.codexModule !== undefined) {
+      this.codexMod = this.options.codexModule?.SUPPORTS_LAUNCHER === true ? this.options.codexModule : null;
+      return;
+    }
+    try {
+      const name = '@agentpwa/driver-codex';
+      const mod = (await import(name)) as CodexDriverModule;
+      if (mod.SUPPORTS_LAUNCHER === true) this.codexMod = mod;
+      else this.log('Codex の Driver が起動役に対応していないため、SSH のマシンでは Codex を使いません');
+    } catch {
+      /* Codex の Driver が無い環境では、SSH のマシンでは Claude だけ */
     }
   }
 
@@ -126,6 +158,7 @@ export class MachineManager {
       key: keyOf(m),
       client,
       driver: createClaudeDriver({ launcher, attachments, ...(m.claudePath ? { claudePath: m.claudePath } : {}) }),
+      codex: this.codexMod?.createCodexDriver({ codexPath: m.codexPath || 'codex', launcher, attachments }),
       fs: remoteFs(client, m),
     });
     client.on('ready', () => {
@@ -156,8 +189,8 @@ export class MachineManager {
 
   /** そのマシンの Driver（マシンが無い・その AI に対応していなければ undefined） */
   driverFor(machineId: string, agent: AgentKind): AgentDriver | undefined {
-    if (agent !== 'claude') return undefined;
-    return this.conns.get(machineId)?.driver;
+    const c = this.conns.get(machineId);
+    return agent === 'claude' ? c?.driver : c?.codex;
   }
 
   fsFor(machineId: string): MachineFs | undefined {
@@ -166,7 +199,9 @@ export class MachineManager {
 
   /** そのマシンで使える AI */
   agentsOf(machineId: string): AgentKind[] {
-    return this.conns.has(machineId) ? ['claude'] : [];
+    const c = this.conns.get(machineId);
+    if (!c) return [];
+    return c.codex ? ['claude', 'codex'] : ['claude'];
   }
 
   ready(machineId: string): boolean {

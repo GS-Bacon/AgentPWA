@@ -176,7 +176,7 @@ export function normalizeMachine(value: unknown): MachineEntry | string {
   const api = pathApiFor(m.os);
   const roots = m.roots ?? [];
   if (!Array.isArray(roots) || roots.some((r) => typeof r !== 'string' || !api.isAbsolute(r))) return `マシン ${m.id} の roots は、そのマシンの絶対パスの配列にしてください`;
-  for (const k of ['name', 'claudePath', 'runnerCommand', 'sshPath'] as const) {
+  for (const k of ['name', 'claudePath', 'codexPath', 'runnerCommand', 'sshPath'] as const) {
     if (m[k] !== undefined && (typeof m[k] !== 'string' || !m[k])) return `マシン ${m.id} の ${k} は文字列にしてください`;
   }
   if (m.runnerCommand && /^-/.test(m.runnerCommand)) return `マシン ${m.id} の runnerCommand が正しくありません`;
@@ -188,6 +188,7 @@ export function normalizeMachine(value: unknown): MachineEntry | string {
     os: m.os as MachineOsName,
     roots: roots.map((r) => normalizeMachinePath(r, m.os)),
     ...(m.claudePath ? { claudePath: m.claudePath } : {}),
+    ...(m.codexPath ? { codexPath: m.codexPath } : {}),
     ...(m.runnerCommand ? { runnerCommand: m.runnerCommand } : {}),
     ...(m.sshPath ? { sshPath: m.sshPath } : {}),
     ...(m.sshArgs?.length ? { sshArgs: [...m.sshArgs] } : {}),

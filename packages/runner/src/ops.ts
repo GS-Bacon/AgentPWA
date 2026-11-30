@@ -156,9 +156,10 @@ export function resolveCommand(cmd: string, env: NodeJS.ProcessEnv = process.env
     }
   }
   if (/^[A-Za-z0-9._-]+$/.test(cmd)) {
-    for (const shell of [process.env.SHELL || '/bin/bash', '/bin/bash']) {
+    // ログインシェル（~/.profile）、対話シェル（~/.bashrc。nvm などはこちらで PATH を足す）の順に聞く
+    for (const [shell, flag] of [[process.env.SHELL || '/bin/bash', '-lc'], ['/bin/bash', '-lc'], ['/bin/bash', '-ic']] as const) {
       try {
-        const out = execFileSync(shell, ['-lc', `command -v ${cmd}`], { encoding: 'utf8', timeout: 10_000, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+        const out = execFileSync(shell, [flag, `command -v ${cmd}`], { encoding: 'utf8', timeout: 10_000, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
         const p = out.split('\n').pop()?.trim();
         if (p && path.isAbsolute(p)) {
           resolved.set(cmd, p);

@@ -103,6 +103,8 @@ export interface MachineEntry {
   roots?: string[];
   /** claude CLI のパス（省略時は Runner が PATH とログインシェルから探す） */
   claudePath?: string;
+  /** codex CLI のパス（省略時は Runner が PATH とシェルの設定から探す。nvm で入れたものも見つかる） */
+  codexPath?: string;
   /** Runner のコマンド（省略時は agentpwa-runner） */
   runnerCommand?: string;
   /** ssh のパス（省略時は ssh） */
@@ -124,7 +126,7 @@ export interface MachineStatus {
   runnerVersion?: string;
   /** 最後に分かった問題（ssh のエラーなど） */
   error?: string;
-  /** このマシンで使える AI（いまは Claude だけ。Codex は Driver の対応待ち） */
+  /** このマシンで使える AI（Codex は、Codex の Driver が起動役に対応しているときだけ） */
   agents: AgentKind[];
 }
 
@@ -136,6 +138,7 @@ export interface SaveMachineRequest {
   os: MachineOsName;
   roots?: string[];
   claudePath?: string;
+  codexPath?: string;
   runnerCommand?: string;
 }
 
