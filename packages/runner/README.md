@@ -3,7 +3,7 @@
 各マシンで常駐して、Hub の代わりに CLI（`claude` / `codex`）を起動し、標準入出力を中継するプロセスです。設計は [docs/architecture.md](../../docs/architecture.md) の 6.4 にあります。
 
 - Hub から切れても、CLI は止めずに動かし続けます。出力は控えておき、つなぎ直したら続きから送ります（Eternal Terminal と同じ考え方）。
-- そのマシンの中からだけつなげる口で待ち受けます。Windows は名前付きパイプ（`\\.\pipe\agentpwa-runner-<ユーザー名>`）、それ以外は Unix ドメインソケット（`$XDG_RUNTIME_DIR/agentpwa-runner.sock`）です。TCP では待ち受けません（Hub の API の中継だけ、`127.0.0.1` の空いているポートで受ける。CLI ごとの合言葉が無いものは断る）。
+- そのマシンの中からだけつなげる口で待ち受けます。Windows は名前付きパイプ（`\\.\pipe\agentpwa-runner-<ユーザー名>`）、それ以外は Unix ドメインソケット（`~/.agentpwa/runner/agentpwa-runner.sock`）です。TCP では待ち受けません（Hub の API の中継だけ、`127.0.0.1` の空いているポートで受ける。CLI ごとの合言葉が無いものは断る）。
 - つなぐには合言葉が要ります。合言葉は、最初の起動で `~/.agentpwa/runner/token` に作られます（そのユーザーだけが読める）。ログは同じフォルダの `runner.log` です。
 
 ## いまできること

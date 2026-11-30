@@ -270,7 +270,7 @@ iPhone / iPad / Web から、Claude と Codex の複数セッションを同時�
 #### 構成
 
 - Runner は `packages/runner`（Node.js + TypeScript）です。各マシンにユーザーの権限で1つだけ常駐させます。Node.js があれば Windows / Linux / macOS のどれでも動きます。
-- Runner は、そのマシンの中からだけつなげる口で待ち受けます。Linux / macOS は Unix ドメインソケット（`$XDG_RUNTIME_DIR/agentpwa-runner.sock`、権限 0600）、Windows は名前付きパイプ（`\\.\pipe\agentpwa-runner-<ユーザー名>`）です。TCP では待ち受けません（Hub の API の中継だけ例外。下記）。
+- Runner は、そのマシンの中からだけつなげる口で待ち受けます。Linux / macOS は Unix ドメインソケット（`~/.agentpwa/runner/agentpwa-runner.sock`、権限 0600。`$XDG_RUNTIME_DIR` はログインがすべて切れると消えるので使わない）、Windows は名前付きパイプ（`\\.\pipe\agentpwa-runner-<ユーザー名>`）です。TCP では待ち受けません（Hub の API の中継だけ例外。下記）。
   - つなぐには合言葉が要ります。Runner は最初の起動で `~/.agentpwa/runner/token`（そのユーザーだけが読める）に乱数の合言葉を作り、つないだ側は最初の1行でこれを送ります（Node.js では名前付きパイプの権限を絞れないため、同じPCのほかのユーザーからつながれても、合言葉で断る）。同じPCの Hub はこのファイルを読み、ssh 越しでは `attach` が SSH 先のファイルを読んで送ります（Hub は SSH 先の合言葉を知らなくてよい）。
 - Hub は、マシンごとに1本だけ `ssh -T <host> -- agentpwa-runner attach` を子プロセスとして起動します。`attach` は、標準入出力を Runner の口へつなぐだけの小さな中継です。そのマシンのすべてのセッションの入出力を、この1本に重ねて流します（チャンネル）。同じPC（`local` で Runner を通すとき）は、ssh を使わず、Hub が Runner の口に直接つなぎます（`net.connect`）。通り道が違うだけで、流すものは同じです。
   - Linux / macOS では、Runner が動いていなければ `attach` が起動します（`setsid` でセッションから切り離す）。`systemd --user`（`loginctl enable-linger`）で常駐させてもかまいません。
