@@ -5,7 +5,7 @@
 import type { AgentKind } from '@agentpwa/shared';
 
 /** 一行のリクエストを、エージェントのシェルに合わせた例にする */
-function request(agent: AgentKind, p: { method: 'GET' | 'POST' | 'PATCH'; url: string; me: string; body?: string }): string[] {
+function request(agent: AgentKind, p: { method: 'GET' | 'POST' | 'PATCH'; url: string; me: string; body?: string; relayed?: boolean }): string[] {
   if (agent === 'codex') {
     // Windows PowerShell 5.1 では、文字列の本文は UTF-8 で送られない。バイト列にして送る
     const lines = ['```powershell'];
@@ -18,25 +18,33 @@ function request(agent: AgentKind, p: { method: 'GET' | 'POST' | 'PATCH'; url: s
     );
     return lines;
   }
-  const lines = ['```bash', `curl -sS -X ${p.method} "${p.url}" -H "X-AgentPWA-Session: ${p.me}"` + (p.body ? ' \\' : '')];
+  // SSH 先では、Runner の中継に合言葉を付ける（docs/architecture.md の 6.4「Hub の API の中継」）
+  const token = p.relayed ? ' -H "X-AgentPWA-Token: $AGENTPWA_HUB_TOKEN"' : '';
+  const lines = ['```bash', `curl -sS -X ${p.method} "${p.url}" -H "X-AgentPWA-Session: ${p.me}"${token}` + (p.body ? ' \\' : '')];
   if (p.body) lines.push(`  -H "Content-Type: application/json" --data-binary @- <<'JSON'`, p.body, 'JSON');
   lines.push('```');
   return lines;
 }
 
-/** hubUrl が無ければ undefined（Hub の API を呼べないので何も伝えない） */
-export function buildHubGuide(hubUrl: string | undefined, sessionId: string, agent: AgentKind): string | undefined {
+/**
+ * hubUrl が無ければ undefined（Hub の API を呼べないので何も伝えない）。
+ * relayed は SSH 先のセッション（hubUrl は '$AGENTPWA_HUB_URL'。Runner の中継を通し、合言葉を付ける）
+ */
+export function buildHubGuide(hubUrl: string | undefined, sessionId: string, agent: AgentKind, opts: { relayed?: boolean } = {}): string | undefined {
   if (!hubUrl) return undefined;
   const me = sessionId;
+  const relayed = opts.relayed === true;
   return [
     '# AgentPWA',
     'このセッションは AgentPWA（スマホやブラウザから AI のセッションを操作するアプリ）の Hub から動いています。',
-    `Hub の API は ${hubUrl} にあります。このセッションの ID は \`${me}\` です。API を呼ぶときは、ヘッダー \`X-AgentPWA-Session: ${me}\` を付けます。`,
+    relayed
+      ? `このセッションは Hub とは別のマシンで動いています。Hub の API は、環境変数 AGENTPWA_HUB_URL の URL（このマシンの中継）から呼びます。このセッションの ID は \`${me}\` です。API を呼ぶときは、ヘッダー \`X-AgentPWA-Session: ${me}\` と、\`X-AgentPWA-Token: $AGENTPWA_HUB_TOKEN\`（環境変数の値）を付けます。`
+      : `Hub の API は ${hubUrl} にあります。このセッションの ID は \`${me}\` です。API を呼ぶときは、ヘッダー \`X-AgentPWA-Session: ${me}\` を付けます。`,
     '',
     '## 新しいセッションを作る',
     'ユーザーに頼まれたときや、独立した作業を別のセッションに任せたいときは、新しいセッションを作れます。作ったセッションは、ユーザーの画面で自動的に開きます。',
     '',
-    ...request(agent, {
+    ...request(agent, { relayed,
       method: 'POST',
       url: `${hubUrl}/api/sessions`,
       me,
@@ -54,11 +62,11 @@ export function buildHubGuide(hubUrl: string | undefined, sessionId: string, age
     '',
     '相手を探す（アーカイブしていないセッションの id・title・agent・project・cwd・status の一覧）:',
     '',
-    ...request(agent, { method: 'GET', url: `${hubUrl}/api/sessions?brief=1`, me }),
+    ...request(agent, { relayed, method: 'GET', url: `${hubUrl}/api/sessions?brief=1`, me }),
     '',
     '送る（`相手のID` を置き換える）:',
     '',
-    ...request(agent, {
+    ...request(agent, { relayed,
       method: 'POST',
       url: `${hubUrl}/api/sessions/相手のID/action`,
       me,
@@ -75,7 +83,7 @@ export function buildHubGuide(hubUrl: string | undefined, sessionId: string, age
     'ユーザーに頼まれたら、このプロジェクトの候補を書き換えられます（tags は全体を置き換えます。空の配列で外します）。',
     `いまの候補は \`GET ${hubUrl}/api/info\` の folders の tags にあります。`,
     '',
-    ...request(agent, {
+    ...request(agent, { relayed,
       method: 'PATCH',
       url: `${hubUrl}/api/projects`,
       me,

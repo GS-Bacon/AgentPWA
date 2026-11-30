@@ -3,13 +3,25 @@
 各マシンで常駐して、Hub の代わりに CLI（`claude` / `codex`）を起動し、標準入出力を中継するプロセスです。設計は [docs/architecture.md](../../docs/architecture.md) の 6.4 にあります。
 
 - Hub から切れても、CLI は止めずに動かし続けます。出力は控えておき、つなぎ直したら続きから送ります（Eternal Terminal と同じ考え方）。
-- そのマシンの中からだけつなげる口で待ち受けます。Windows は名前付きパイプ（`\\.\pipe\agentpwa-runner-<ユーザー名>`）、それ以外は Unix ドメインソケット（`$XDG_RUNTIME_DIR/agentpwa-runner.sock`）です。TCP では待ち受けません。
+- そのマシンの中からだけつなげる口で待ち受けます。Windows は名前付きパイプ（`\\.\pipe\agentpwa-runner-<ユーザー名>`）、それ以外は Unix ドメインソケット（`$XDG_RUNTIME_DIR/agentpwa-runner.sock`）です。TCP では待ち受けません（Hub の API の中継だけ、`127.0.0.1` の空いているポートで受ける。CLI ごとの合言葉が無いものは断る）。
 - つなぐには合言葉が要ります。合言葉は、最初の起動で `~/.agentpwa/runner/token` に作られます（そのユーザーだけが読める）。ログは同じフォルダの `runner.log` です。
 
-## いまできること（フェーズ 3-1 の途中）
+## いまできること
 
-- このPC（Hub と同じマシン）で、Claude の CLI を Runner を通して起動する。
-- `attach`（ssh 越しにつなぐための中継）。Hub から SSH 先のマシンにつなぐ部分はまだです。
+- SSH のマシン: Hub が `ssh -T <host> -- agentpwa-runner attach` でつなぎ、そのマシンで Claude の CLI を動かす。添付ファイル（そのマシンの一時フォルダに保存）、ファイルビュワー、プロジェクトの作成（フォルダを見る・作る・`git clone`）、Hub の API の中継（そのマシンの AI からのセッション作成・メッセージ）も Runner が受け持つ。
+- このPC（Hub と同じマシン）: 設定ファイルの `localRunner` で、Claude の CLI を Runner を通して起動する（任意）。
+
+## SSH のマシンで使う
+
+1. そのマシンに Node.js（現行 LTS）と git を入れ、このリポジトリを置いて `npm install` し、`packages/runner` で `npm link` する。`agentpwa-runner` が PATH から呼べるようになります（`agentpwa-runner status` で確かめる）。
+2. `claude` を入れてログインしておく。
+3. Runner を常駐させる。
+   - Linux / macOS: Hub がつないだとき、Runner が動いていなければ `attach` が起動します。`systemd --user` で `agentpwa-runner serve` を常駐させてもかまいません（`loginctl enable-linger` も）。
+   - Windows: OpenSSH サーバーを有効にし、下の「気をつけること」の例のように、ログオン時のタスクで `agentpwa-runner serve` を起動しておく（SSH のログインのセッションで起動すると、デスクトップのアプリに届かないため、`attach` は Runner を起動しません）。
+4. Hub のPCから、鍵だけで `ssh <host>` できるようにし、ターミナルで一度 ssh してホスト鍵を登録する。
+5. Hub の画面の設定タブ「マシン」で、`id`・SSH の Host 名・OS・ルートフォルダを入れて足す。「● 接続中」になれば、新しいプロジェクトでそのマシンを選べます。
+
+Hub から切れたまま CLI を動かしておく時間は、`agentpwa-runner serve --disconnect-timeout <分>` で変えられます（既定 24 時間）。
 
 ## このPCで使う
 

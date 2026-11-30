@@ -63,8 +63,25 @@ export function commandTransport(command: string, args: string[], onStderr?: (te
     });
 }
 
+/** Hub の API の中継で届いたリクエスト（SSH 先の CLI から） */
+export interface RelayedRequest {
+  sessionId?: string;
+  method: string;
+  path: string;
+  contentType?: string;
+  body: string;
+}
+
+export interface RelayedResponse {
+  status: number;
+  contentType?: string;
+  body: string;
+}
+
 export interface RunnerClientOptions {
   transport: TransportFactory;
+  /** Hub の API の中継で届いたリクエストを扱う（省略時は 503 を返す） */
+  onHttp?: (req: RelayedRequest) => Promise<RelayedResponse>;
   /** 合言葉。通り道が自分で送るとき（attach）は省く */
   token?: () => string | null;
   /** つなぎ直すまでの間（ミリ秒）。最後の値を繰り返す */
@@ -134,6 +151,8 @@ export class RunnerClient extends EventEmitter {
   private instance: string | undefined;
   private runnerOs: RunnerOs | undefined;
   private runnerVersion: string | undefined;
+  private runnerHome: string | undefined;
+  private runnerTmp: string | undefined;
   private channels = new Map<number, RunnerProcess>();
   private pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
   private nextCh = 0;
@@ -160,6 +179,21 @@ export class RunnerClient extends EventEmitter {
 
   get version(): string | undefined {
     return this.runnerVersion;
+  }
+
+  /** Runner のマシンのホームフォルダ（つながったことがなければ undefined） */
+  get homeDir(): string | undefined {
+    return this.runnerHome;
+  }
+
+  /** Runner のマシンの一時フォルダ（つながったことがなければ undefined） */
+  get tmpDir(): string | undefined {
+    return this.runnerTmp;
+  }
+
+  /** いまの状態（画面の「● 接続中」などに使う） */
+  get status(): 'connecting' | 'ready' | 'closed' | 'idle' {
+    return this.state;
   }
 
   /** つなぎ始める（切れたらつなぎ直し続ける） */
@@ -351,6 +385,8 @@ export class RunnerClient extends EventEmitter {
     this.instance = h.instance;
     this.runnerOs = h.os;
     this.runnerVersion = h.version;
+    this.runnerHome = h.homeDir;
+    this.runnerTmp = h.tmpDir;
     this.link.attach(write, h.recv);
     this.state = 'ready';
     this.attempt = 0;
@@ -389,7 +425,15 @@ export class RunnerClient extends EventEmitter {
         if (!p) return;
         this.pending.delete(msg.id);
         if (msg.ok) p.resolve(msg.value);
-        else p.reject(new Error(msg.error));
+        else p.reject(Object.assign(new Error(msg.error), msg.code ? { code: msg.code } : {}));
+        return;
+      }
+      case 'http': {
+        const handler = this.options.onHttp;
+        const req = { sessionId: msg.sessionId, method: msg.method, path: msg.path, contentType: msg.contentType, body: msg.body };
+        void (handler ? handler(req) : Promise.resolve<RelayedResponse>({ status: 503, body: 'この Hub は中継を受け付けていません' }))
+          .catch((e: Error): RelayedResponse => ({ status: 502, body: e.message }))
+          .then((r) => this.link.send({ t: 'httpres', id: msg.id, status: r.status, ...(r.contentType ? { contentType: r.contentType } : {}), body: r.body }));
         return;
       }
       case 'out':

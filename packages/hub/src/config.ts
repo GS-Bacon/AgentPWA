@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DEFAULT_PERMISSION_MODE, EFFORT_LEVELS, PERMISSION_MODES, type AgentKind, type PermissionMode } from '@agentpwa/shared';
-import type { AgentDefaults, FolderEntry, ProjectColor, ProjectTag } from './api.ts';
+import type { AgentDefaults, FolderEntry, MachineEntry, MachineOsName, ProjectColor, ProjectTag } from './api.ts';
 
 export const MODEL_INVALID = 'モデル名が正しくありません（英数字と . _ - : [ ] だけ、100文字まで）';
 
@@ -114,6 +114,8 @@ export interface HubConfig {
    * 変えたら Hub の再起動が必要
    */
   localRunner?: boolean;
+  /** SSH でつなぐマシン（docs/architecture.md の 6.2、6.4）。folders の machine で指す。読み込み時に誤りのあるものは除く */
+  machines?: MachineEntry[];
 }
 
 export interface LoadedConfig {
@@ -137,6 +139,58 @@ function defaults(configPath: string): HubConfig {
     codex: 'fake',
     dataDir: path.dirname(configPath),
     agentDefaults: { claude: {}, codex: {} },
+    machines: [],
+  };
+}
+
+const MACHINE_OS: readonly MachineOsName[] = ['linux', 'macos', 'windows'];
+
+/** マシンの OS に合わせた path（Hub が Windows でも、Linux のマシンのパスは POSIX として扱う） */
+export function pathApiFor(os: MachineOsName | undefined): path.PlatformPath {
+  if (!os) return path;
+  return os === 'windows' ? path.win32 : path.posix;
+}
+
+/** マシンの上のパスをそろえる（このPCなら path.resolve。ほかのマシンは区切りをそろえ、末尾の区切りを落とす） */
+export function normalizeMachinePath(p: string, os: MachineOsName | undefined): string {
+  if (!os) return path.resolve(p);
+  const api = pathApiFor(os);
+  const n = api.normalize(p);
+  const root = api.parse(n).root;
+  return n.length > root.length ? n.replace(/[\\/]+$/, '') : n;
+}
+
+/**
+ * マシンの項目を確かめて、そろえた形にする。誤りがあれば、その説明の文字列を返す
+ * （画面からの追加と、設定ファイルの読み込みで使う）
+ */
+export function normalizeMachine(value: unknown): MachineEntry | string {
+  const m = value as Partial<MachineEntry> | null;
+  if (!m || typeof m !== 'object') return 'マシンは { id, host, os, … } の形にしてください';
+  if (typeof m.id !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/.test(m.id) || m.id.toLowerCase() === 'local') {
+    return `マシンの id は英数字と - _ の 32 文字まで（local 以外）にしてください: ${JSON.stringify(m.id)}`;
+  }
+  // ssh の引数に渡すので、- で始まるもの（オプションと取り違える）や空白は受け付けない
+  if (typeof m.host !== 'string' || !/^[A-Za-z0-9_][A-Za-z0-9._@:%-]{0,253}$/.test(m.host)) return `マシン ${m.id} の host が正しくありません: ${JSON.stringify(m.host)}`;
+  if (!MACHINE_OS.includes(m.os as MachineOsName)) return `マシン ${m.id} の os は ${MACHINE_OS.map((o) => `'${o}'`).join(' / ')} のどれかにしてください`;
+  const api = pathApiFor(m.os);
+  const roots = m.roots ?? [];
+  if (!Array.isArray(roots) || roots.some((r) => typeof r !== 'string' || !api.isAbsolute(r))) return `マシン ${m.id} の roots は、そのマシンの絶対パスの配列にしてください`;
+  for (const k of ['name', 'claudePath', 'runnerCommand', 'sshPath'] as const) {
+    if (m[k] !== undefined && (typeof m[k] !== 'string' || !m[k])) return `マシン ${m.id} の ${k} は文字列にしてください`;
+  }
+  if (m.runnerCommand && /^-/.test(m.runnerCommand)) return `マシン ${m.id} の runnerCommand が正しくありません`;
+  if (m.sshArgs !== undefined && (!Array.isArray(m.sshArgs) || m.sshArgs.some((a) => typeof a !== 'string'))) return `マシン ${m.id} の sshArgs は文字列の配列にしてください`;
+  return {
+    id: m.id,
+    name: m.name?.trim() || m.id,
+    host: m.host,
+    os: m.os as MachineOsName,
+    roots: roots.map((r) => normalizeMachinePath(r, m.os)),
+    ...(m.claudePath ? { claudePath: m.claudePath } : {}),
+    ...(m.runnerCommand ? { runnerCommand: m.runnerCommand } : {}),
+    ...(m.sshPath ? { sshPath: m.sshPath } : {}),
+    ...(m.sshArgs?.length ? { sshArgs: [...m.sshArgs] } : {}),
   };
 }
 
@@ -145,8 +199,28 @@ function validate(c: HubConfig, file: string): HubConfig {
   if (!Number.isInteger(c.port) || c.port <= 0 || c.port > 65535) errors.push('port が不正です');
   if (!Array.isArray(c.allowedUsers)) errors.push('allowedUsers は配列にしてください');
   if (!Array.isArray(c.folders)) errors.push('folders は配列にしてください');
+  // マシン: 誤りのあるものは警告して除く（マシンの設定の誤りで Hub が起動できなくならないように）
+  const machines: MachineEntry[] = [];
+  if (c.machines !== undefined && !Array.isArray(c.machines)) console.warn(`[hub] 設定ファイル ${file} の machines は配列にしてください（使いません）`);
+  for (const raw of Array.isArray(c.machines) ? c.machines : []) {
+    const m = normalizeMachine(raw);
+    if (typeof m === 'string') console.warn(`[hub] 設定ファイル ${file} の machines の誤り（このマシンは使いません）: ${m}`);
+    else if (machines.some((x) => x.id === m.id)) console.warn(`[hub] 設定ファイル ${file} の machines に同じ id が2つあります（後のものは使いません）: ${m.id}`);
+    else machines.push(m);
+  }
+  c.machines = machines;
+  // 知らないマシンのプロジェクトは警告して除く
+  if (Array.isArray(c.folders)) {
+    c.folders = c.folders.filter((f) => {
+      if (!f?.machine || f.machine === 'local') return true;
+      if (machines.some((m) => m.id === f.machine)) return true;
+      console.warn(`[hub] 設定ファイル ${file} の folders のマシン ${f.machine} が machines にありません（このプロジェクトは使いません）: ${f.name ?? f.path}`);
+      return false;
+    });
+  }
   for (const f of c.folders ?? []) {
-    if (!f || typeof f.path !== 'string' || !path.isAbsolute(f.path)) errors.push(`folders のパスは絶対パスにしてください: ${JSON.stringify(f)}`);
+    const api = pathApiFor(f ? machineOsOf(c, f.machine) : undefined);
+    if (!f || typeof f.path !== 'string' || !api.isAbsolute(f.path)) errors.push(`folders のパスは絶対パスにしてください: ${JSON.stringify(f)}`);
   }
   if (!Array.isArray(c.projectRoots)) errors.push('projectRoots は配列にしてください');
   for (const r of c.projectRoots ?? []) {
@@ -188,20 +262,22 @@ function validate(c: HubConfig, file: string): HubConfig {
   // 同じフォルダは AI ごとに1つまで（Claude と Codex で1つずつは登録できる）
   const seen = new Set<string>();
   for (const f of c.folders ?? []) {
-    const key = `${f.agent ?? 'claude'}|${norm(f.path)}`;
+    // マシンが違っても、同じパスと AI の組は1つまで（セッションのフォルダからプロジェクトを1つに決めるため）
+    const key = `${f.agent ?? 'claude'}|${normFor(f.path, machineOsOf(c, f.machine))}`;
     if (seen.has(key)) errors.push(`folders に同じフォルダと AI の組が2つあります: ${f.name ?? f.path}（${f.agent ?? 'claude'}）`);
     seen.add(key);
   }
   if (errors.length) throw new Error(`設定ファイル ${file} の誤り:\n- ${errors.join('\n- ')}`);
   // agent を省略したプロジェクトは Claude、full_auto は許さない、既定の権限モードは DEFAULT_PERMISSION_MODE（自動承認）とする
   c.folders = c.folders.map((f) => ({
-    name: f.name || path.basename(f.path),
-    path: path.resolve(f.path),
+    name: f.name || pathApiFor(machineOsOf(c, f.machine)).basename(f.path),
+    path: normalizeMachinePath(f.path, machineOsOf(c, f.machine)),
     agent: f.agent ?? 'claude',
     allowFullAuto: f.allowFullAuto === true,
     defaultPermissionMode: f.defaultPermissionMode ?? DEFAULT_PERMISSION_MODE,
     ...(f.color ? { color: f.color } : {}),
     ...(f.tags?.length ? { tags: f.tags } : {}),
+    ...(f.machine && f.machine !== 'local' ? { machine: f.machine } : {}),
   }));
   c.projectRoots = c.projectRoots.map((r) => path.resolve(r));
   return c;
@@ -227,14 +303,36 @@ function norm(p: string): string {
   return process.platform === 'win32' ? r.toLowerCase() : r;
 }
 
+/** マシンの OS（このPCなら undefined） */
+export function machineOsOf(config: Pick<HubConfig, 'machines'>, machineId: string | undefined): MachineOsName | undefined {
+  if (!machineId || machineId === 'local') return undefined;
+  return config.machines?.find((m) => m.id === machineId)?.os;
+}
+
+/** マシンの項目（このPCなら undefined） */
+export function findMachine(config: Pick<HubConfig, 'machines'>, machineId: string | undefined): MachineEntry | undefined {
+  if (!machineId || machineId === 'local') return undefined;
+  return config.machines?.find((m) => m.id === machineId);
+}
+
+/** パスを比べるための形（このPCは norm。ほかのマシンは OS に合わせ、Windows なら大文字小文字を区別しない） */
+function normFor(p: string, os: MachineOsName | undefined): string {
+  if (!os) return norm(p);
+  const r = normalizeMachinePath(p, os);
+  return os === 'windows' ? r.toLowerCase() : r;
+}
+
 /**
  * 許可リストに入っているフォルダなら、その項目を返す（完全一致のみ。サブフォルダは不可）。
  * 同じフォルダを Claude と Codex の両方のプロジェクトとして登録できるので、agent を渡すとその AI のプロジェクトだけを探す。
  * agent を省くと、そのフォルダの最初のプロジェクト。
  */
 export function findAllowedFolder(config: HubConfig, cwd: string, agent?: AgentKind): FolderEntry | undefined {
-  const target = norm(cwd);
-  return config.folders.find((f) => norm(f.path) === target && (!agent || f.agent === agent));
+  return config.folders.find((f) => {
+    if (agent && f.agent !== agent) return false;
+    const os = machineOsOf(config, f.machine);
+    return normFor(f.path, os) === normFor(cwd, os);
+  });
 }
 
 /**
@@ -261,6 +359,7 @@ export function watchConfig(file: string, config: HubConfig, onChange: () => voi
       config.allowLocalhost = next.allowLocalhost;
       config.machineName = next.machineName;
       config.agentDefaults = next.agentDefaults;
+      config.machines = next.machines;
       console.log(`[hub] 設定を読み直しました（フォルダ ${config.folders.length} 件）`);
       onChange();
     } catch (e) {

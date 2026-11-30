@@ -70,7 +70,8 @@ async function serve(args: string[]): Promise<number> {
 /** Runner を切り離して起動する（Linux / macOS の attach から）。Windows では、デスクトップのセッションの外になるので起動しない */
 async function startDetached(): Promise<boolean> {
   if (process.platform === 'win32') return false;
-  const self = fileURLToPath(import.meta.url);
+  // 入り口（bin/agentpwa-runner.mjs か src/bin.ts）を、同じ node の引数（tsx の読み込みなど）で起動し直す
+  const self = process.argv[1] ?? fileURLToPath(import.meta.url);
   const child = spawn(process.execPath, [...process.execArgv, self, 'serve'], { detached: true, stdio: 'ignore' });
   child.unref();
   return true;

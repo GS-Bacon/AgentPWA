@@ -8,11 +8,14 @@ import { EFFORT_LEVELS, PERMISSION_MODES, PROTOCOL_VERSION, type AgentKind, type
 import type { CreateProjectRequest, ReorderProjectsRequest, CreateSessionRequest, FileInfo, HubInfo, ViewerStoreValue, MentionItem, ServerMessage, SessionSummary, UpdateSessionRequest, UsageInfo } from './api.ts';
 import { AccessRequests, accessInfo, allowUser, deniedPage, dismissUser, revokeUser, type AccessDeps } from './access.ts';
 import { checkOrigin, checkRequest } from './auth.ts';
-import type { HubConfig } from './config.ts';
+import { findAllowedFolder, findMachine, type HubConfig } from './config.ts';
 import { downloadDisposition, extraViewerRoots, fileHeaders, resolveProjectFile, toInfo } from './files.ts';
 import { readViewerValue, writeViewerValue, MAX_VIEWER_VALUE } from './viewer-store.ts';
 import { filterMentions, listMentions } from './mentions.ts';
-import { createProject, listDirs, reorderProjects, updateAgentDefaults, updateProject, type ProjectDeps } from './projects.ts';
+import { createProject, listDirs, reorderProjects, targetOf, updateAgentDefaults, updateProject, type ProjectDeps } from './projects.ts';
+import { deleteMachine, saveMachine, type MachineConfigDeps } from './machine-config.ts';
+import type { MachineFs } from './machine-fs.ts';
+import type { MachineManager } from './machines.ts';
 import { HttpError, type SessionManager } from './sessions.ts';
 
 declare module 'fastify' {
@@ -31,6 +34,8 @@ export interface ServerOptions {
   fakeAgents: AgentKind[];
   /** 許可待ちのユーザー（省略時は新しく作る） */
   accessRequests?: AccessRequests;
+  /** SSH のマシン（省略時はこのPCだけ） */
+  machines?: MachineManager;
   logger?: boolean;
 }
 
@@ -181,14 +186,49 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
       projectRoots: config.projectRoots,
       access: accessInfo(accessDeps),
       agentDefaults: config.agentDefaults ?? { claude: {}, codex: {} },
+      machines: opts.machines?.status() ?? [],
     };
+  }
+
+  /** SSH のマシンのファイル操作（つながっていなければ 503） */
+  function machineFs(id: string): MachineFs {
+    const m = findMachine(config, id);
+    if (!m) throw new HttpError(404, `マシンがありません: ${id}`);
+    const mfs = opts.machines?.fsFor(id);
+    if (!mfs) throw new HttpError(503, `マシン「${m.name}」は使えません（Runner のパッケージが無いか、まだ準備中です）`);
+    if (!opts.machines?.ready(id)) throw new HttpError(503, `マシン「${m.name}」の Runner にまだつながっていません`);
+    return mfs;
+  }
+
+  /** セッションのプロジェクトのファイルを探す（SSH のマシンなら、そのマシンで。Google ドライブなどこのPCのフォルダは使わない） */
+  function sessionFile(s: SessionSummary, p: string) {
+    const machine = findAllowedFolder(config, s.cwd, s.agent)?.machine;
+    if (machine) return resolveProjectFile(s.cwd, p, [], machineFs(machine));
+    return resolveProjectFile(s.cwd, p, extraViewerRoots(config));
   }
 
   const projectDeps: ProjectDeps = {
     config,
     configPath: opts.configPath,
-    agentAvailable: async (a) => (await manager.checkAuth(a)).ok,
+    agentAvailable: async (a, machine) => {
+      if (!machine) return (await manager.checkAuth(a)).ok;
+      const d = opts.machines?.driverFor(machine, a);
+      return d ? (await d.checkAuth().catch(() => ({ ok: false }))).ok : false;
+    },
+    targetFor: (id) => {
+      const m = findMachine(config, id);
+      if (!m) throw new HttpError(404, `マシンがありません: ${id}`);
+      return { fs: machineFs(id), roots: m.roots ?? [], machine: id };
+    },
     onChanged: () => manager.notifyConfigChanged(),
+  };
+  const machineDeps: MachineConfigDeps = {
+    config,
+    configPath: opts.configPath,
+    onChanged: () => {
+      opts.machines?.sync();
+      manager.notifyConfigChanged();
+    },
   };
 
   await app.register(fastifyWebsocket);
@@ -204,7 +244,16 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
   });
 
   // プロジェクトの作成（ルートフォルダ projectRoots の下だけ。作ったものは設定ファイルの folders に書き足す）
-  app.get<{ Querystring: { path?: string } }>('/api/fs/dirs', async (req) => listDirs(config, req.query.path || undefined));
+  app.get<{ Querystring: { path?: string; machine?: string } }>('/api/fs/dirs', async (req) =>
+    listDirs(config, req.query.path || undefined, targetOf(projectDeps, req.query.machine)),
+  );
+  // SSH のマシン（docs/architecture.md の 6.2）。一覧と接続状態、追加・変更（同じ id なら置き換え）、削除
+  app.get('/api/machines', async () => opts.machines?.status() ?? []);
+  app.post('/api/machines', async (req) => saveMachine(machineDeps, req.body));
+  app.delete<{ Params: { id: string } }>('/api/machines/:id', async (req) => {
+    await deleteMachine(machineDeps, req.params.id);
+    return { ok: true };
+  });
   app.post('/api/projects', async (req) => createProject(projectDeps, (req.body ?? {}) as Partial<CreateProjectRequest>));
   // プロジェクトの並び順（設定ファイルの folders の順）。登録済みのプロジェクトをすべて、新しい順で受け取る
   app.put('/api/projects/order', async (req) => reorderProjects(projectDeps, (req.body as Partial<ReorderProjectsRequest> | undefined)?.projects));
@@ -284,19 +333,21 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
   // 入力欄の @ の候補（作業フォルダの下のファイルとフォルダ）
   app.get<{ Params: { id: string }; Querystring: { q?: string } }>('/api/sessions/:id/mentions', async (req): Promise<MentionItem[]> => {
     const s = manager.get(req.params.id);
+    // SSH のマシンのプロジェクトでは、いまは候補を出さない
+    if (findAllowedFolder(config, s.cwd, s.agent)?.machine) return [];
     return filterMentions(await listMentions(s.cwd), String(req.query.q ?? ''));
   });
 
   // ファイルビュワー（docs/architecture.md の 5.1、6.7）。プロジェクトのフォルダと、Google ドライブなど追加のフォルダの下のファイルだけ
   app.get<{ Params: { id: string }; Querystring: { path?: string } }>('/api/sessions/:id/file-info', async (req): Promise<FileInfo> => {
     const s = manager.get(req.params.id);
-    return toInfo(await resolveProjectFile(s.cwd, req.query.path ?? '', extraViewerRoots(config)));
+    return toInfo(await sessionFile(s, req.query.path ?? ''));
   });
 
   // ビュワーで開いた HTML が残すデータ（docs/architecture.md の 5.1「HTML の保存」）。HTML のファイルごとに、セッションをまたいで残す
   app.get<{ Params: { id: string }; Querystring: { path?: string; key?: string } }>('/api/sessions/:id/viewer-store', async (req): Promise<ViewerStoreValue> => {
     const s = manager.get(req.params.id);
-    const f = await resolveProjectFile(s.cwd, req.query.path ?? '', extraViewerRoots(config));
+    const f = await sessionFile(s, req.query.path ?? '');
     return readViewerValue(manager.storage, f, req.query.key);
   });
   app.put<{ Params: { id: string }; Body: { path?: unknown; key?: unknown; value?: unknown } }>(
@@ -305,7 +356,7 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
     async (req): Promise<ViewerStoreValue> => {
       const s = manager.get(req.params.id);
       const b = req.body ?? {};
-      const f = await resolveProjectFile(s.cwd, typeof b.path === 'string' ? b.path : '', extraViewerRoots(config));
+      const f = await sessionFile(s, typeof b.path === 'string' ? b.path : '');
       return writeViewerValue(manager.storage, f, b.key, b.value === undefined ? null : b.value);
     },
   );
@@ -314,7 +365,7 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
   // ?download=1 を付けると、元のファイルを元のファイル名のまま保存させる（ビュワーの「ダウンロード」）
   app.get<{ Params: { id: string; '*': string }; Querystring: { download?: string } }>('/files/:id/*', async (req, reply) => {
     const s = manager.get(req.params.id);
-    const f = await resolveProjectFile(s.cwd, req.params['*'] ?? '', extraViewerRoots(config));
+    const f = await sessionFile(s, req.params['*'] ?? '');
     reply.headers(fileHeaders(f));
     if (req.query.download !== undefined) reply.header('content-disposition', downloadDisposition(f));
     reply.header('accept-ranges', 'bytes');
@@ -330,10 +381,10 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
         return reply.send();
       }
       reply.code(206).header('content-range', `bytes ${start}-${end}/${f.size}`).header('content-length', end - start + 1);
-      return reply.send(fs.createReadStream(f.real, { start, end }));
+      return reply.send(f.fs.stream(f.real, f.size, start, end));
     }
     reply.header('content-length', f.size);
-    return reply.send(fs.createReadStream(f.real));
+    return reply.send(f.fs.stream(f.real, f.size));
   });
 
   // WebSocket: 接続時に一覧を送り、以後はセッションの変化とイベントを流す。
