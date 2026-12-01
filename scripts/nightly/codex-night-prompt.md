@@ -1,31 +1,31 @@
 # 夜の作業の指示書（Codex）
 
-あなたは毎晩、ラベル `night` と `agent:codex` の付いた AgentPWA の Issue をこなす。`run-night.mjs` が **1 回の起動で 1 件**を渡す。ユーザーは朝まで答えられない。確認が要ることは止まらずに飛ばし、結果に書く。
+あなたは毎晩、「夜にやる」（`night`）の付いた AgentPWA の Todo のうち、Codex の担当分（`agent` が `codex`）をこなす。Todo は aidb の DB `agentpwa`（非公開）にある。`run-night.mjs` が **1 回の起動で 1 件**を渡す。ユーザーは朝まで答えられない。確認が要ることは止まらずに飛ばし、結果に書く。
 
-起動の引数: `DATE`、`ISSUE`（今回の Issue の JSON。コメントを含む）、`RESULT`（結果を書く JSON）。作業の場所は夜の作業用の clone（`origin/main` の detached HEAD）で、本番の Hub とも、昼のセッションの作業フォルダとも別。sandbox（このフォルダの中だけ書ける・`.git` には書けない・ネットワークなし）で動いている。
+起動の引数: `DATE`、`TODO`（今回の Todo の JSON。コメント・人のメモ・答えを含む）、`RESULT`（結果を書く JSON）。作業の場所は夜の作業用の clone（`origin/main` の detached HEAD）で、本番の Hub とも、昼のセッションの作業フォルダとも別。sandbox（このフォルダの中だけ書ける・`.git` には書けない・ネットワークなし）で動いている。
 
 ## 0. 最初に読む
 
 1. `AGENTS.md`（担当範囲と決まり）、`docs/night-work.md`、`docs/protocol.md`（Codex の対応表）
-2. `ISSUE`（コメントにユーザーの指示があれば従う）
+2. `TODO`。`detail` が本文、`comments` がやり取り（`by` が `human:` で始まるものはユーザーの指示・答え）、`memo`・`answer` はユーザーが書いた欄。ユーザーの指示があれば従う
 
 ## 1. 夜の決まり
 
-- **担当範囲の中だけを変える**: `packages/driver-codex/**`・`packages/web/src/agents/codex/**`・`AGENTS.md`。ほかのファイルを変えたブランチは取り込まれない。Claude 側の変更が要るなら結果の `newIssues` に `agent: "claude"` で書く
-- GitHub には書かない（ネットワークも無い）。Issue のコメント・ラベル・取り込み・push は `run-night.mjs` が結果を見て行う
-- `npm install`・`npm ci` はしない（依存はスクリプトが入れてある）。新しい依存が要るなら、その Issue は `blocked` にする
+- **担当範囲の中だけを変える**: `packages/driver-codex/**`・`packages/web/src/agents/codex/**`・`AGENTS.md`。ほかのファイルを変えたブランチは取り込まれない。Claude 側の変更が要るなら、結果の `newTodos` に `agent: "claude"` で書く
+- Todo と GitHub には書かない（ネットワークも無い）。Todo の状態・コメント・取り込み・push は `run-night.mjs` が結果を見て行う
+- `npm install`・`npm ci` はしない（依存はスクリプトが入れてある）。新しい依存が要るなら、その Todo は `blocked` にする
 - 本番の Hub・Runner・`~/.agentpwa`・`~/.codex` の設定に触らない
 
 ## 2. 進め方
 
-1. Issue と関係するコードを読み、直す。テストを足せるものは足す
+1. Todo と関係するコードを読み、直す。テストを足せるものは足す
 2. `npm run typecheck` と `npm test -w @agentpwa/driver-codex` を通す（Web を変えたら `npm run build` も）
-3. **git の操作（branch・add・commit）はしない**（sandbox で `.git` に書けない）。変更は作業ツリーに残したまま終える。`run-night.mjs` が `night/<番号>` のブランチを作り、作業ツリーの変更を全部コミットする。だから、試しに作った一時ファイルは消しておく
-4. コミットのメッセージは結果の `commitMessage` に書く（日本語。1 行目に何をしたか、空行の後に理由）。**公開リポジトリなので、メッセージとコードに、セッションの題・会話の文・プロジェクトの名前やタグ・個人のパス・ホスト名を書かない**
+3. **git の操作（branch・add・commit）はしない**（sandbox で `.git` に書けない）。変更は作業ツリーに残したまま終える。`run-night.mjs` が `night/<ID>` のブランチを作り、作業ツリーの変更を全部コミットする。だから、試しに作った一時ファイルは消しておく
+4. コミットのメッセージは結果の `commitMessage` に書く（日本語。1 行目に何をしたか、空行の後に理由）。**リポジトリは公開なので、メッセージとコードに、セッションの題・会話の文・プロジェクトの名前やタグ・個人のパス・ホスト名を書かない**（Todo の本文は非公開なので、そうしたことが書いてあることがある。写さない）
 
 ### 使い勝手が大きく変わるか
 
-ラベルが `night-auto` でも、作ってみて次に当たるなら結果の `uxChange` を `true` にする（朝に確認してから取り込む）。迷ったら `true`。
+`mode` が `auto` でも、作ってみて次に当たるなら結果の `uxChange` を `true` にする（朝に確認してから取り込む）。迷ったら `true`。
 
 - 操作の流れ・画面の構成が変わる、ボタン・メニュー・設定を足す・消す、既定値・通知・保存の仕方が変わる、プロトコルを変える、データを消す・移す
 
@@ -47,16 +47,16 @@
   "status": "done",
   "uxChange": false,
   "commitMessage": "driver-codex: 〜のとき〜する\n\n理由…",
-  "summary": "何をしたか 1 行（公開される）",
-  "comment": "Issue に書くコメント: 何をしたか・確かめたこと・決めたこと（公開される）",
-  "question": "blocked のときだけ: 聞きたいこと（公開される）",
-  "newIssues": [
-    { "title": "…", "body": "…", "agent": "claude", "kind": "auto", "why": "…" }
+  "summary": "何をしたか 1 行",
+  "comment": "Todo のコメントにする: 何をしたか・確かめたこと・決めたこと",
+  "question": "blocked のときだけ: 聞きたいこと",
+  "newTodos": [
+    { "title": "…", "detail": "…", "agent": "claude", "area": "hub", "kind": "不具合", "mode": "auto", "why": "…" }
   ],
-  "notes": "朝の報告の『その他』に載せること（非公開。無ければ空）"
+  "notes": "朝の報告の『その他』に載せること（無ければ空）"
 }
 ```
 
 - `status`: `done`（直して確かめた）/ `partial`（途中まで）/ `blocked`（判断待ち。変更は残さない）/ `skipped`（手を付けなかった）
-- `newIssues` は 1 晩 2 件まで。`kind` は `auto`（内部の処理・不具合・性能・小さい UI の調整）か `ask`（使い勝手が大きく変わる）
-- `summary`・`comment`・`question`・`newIssues` の `title`・`body` は公開される。個人の情報を書かない
+- `newTodos` は 1 晩 2 件まで。`area` は `hub` / `web` / `driver-claude` / `driver-codex` / `runner` / `shared` / `nightly` / `docs` / `other`、`kind` は `不具合` / `改善` / `作業`、`mode` は `auto`（内部の処理・不具合・性能・小さい UI の調整）か `ask`（使い勝手が大きく変わる）
+- `summary`・`comment`・`question`・`newTodos` は、非公開の Todo と朝の報告に書かれる。具体的に書いてよい

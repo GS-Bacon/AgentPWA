@@ -1,6 +1,8 @@
-# 夜の自動作業
+# 夜の自動作業と Todo
 
 ユーザーが使っていない夜のあいだに、AgentPWA のログを解析して、不具合・性能・使い勝手を直す仕組み（2026-11-30、ユーザーの指示）。SolidWorks MCP の夜の作業と同じ形にしている。スクリプトと AI への指示書は `scripts/nightly/`。
+
+作業（後回しの直し・不具合・改善・夜の作業）は、GitHub の Issue ではなく、aidb の DB `agentpwa` の Todo に置く（2026-12-01 から）。
 
 ## 決まり（ユーザーが決めたこと）
 
@@ -9,7 +11,47 @@
 - 本番の Hub に自動で反映してよい。ただし**使い勝手が大きく変わるものは、取り込む前にユーザーに確認する**。内部の処理・小さい不具合の修正・UI の調整は自動で取り込む
 - Claude と Codex がそれぞれの担当範囲（CLAUDE.md・AGENTS.md の担当表）をこなす
 - 朝の報告は PWA の上で行う（AgentPWA のプロジェクトに「夜の作業 MM/DD」のセッションができる）
-- GS-Bacon/AgentPWA は公開リポジトリ。ログ・会話の中身（セッションの題・会話の文・プロジェクトの名前やタグ・個人のパス・ホスト名）は Issue・コミット・コメントに書かない
+- GS-Bacon/AgentPWA は公開リポジトリ。ログ・会話の中身（セッションの題・会話の文・プロジェクトの名前やタグ・個人のパス・ホスト名）はコミット・コードに書かない（Todo は非公開なので書いてよい）
+
+## Todo（aidb の DB `agentpwa`）
+
+### なぜ Issue をやめたか
+
+- Todo は非公開の場所にあるので、本文に会話の文脈・ログ・パスをそのまま書ける（Issue は公開で、漏れを避けて書く手間と、漏れの確かめが要った）
+- PWA の Todo のペイン（docs/architecture.md の 5.2）で、スマホから見て直せる。夜の判断待ち・確認待ちは「人に聞くもの」に出て、Web Push で知らせる
+- `blocked_by`・親子・コメントの往復を持てる
+
+### 置き場所
+
+- DB は非公開の同期フォルダにあり、`~/.aidb/registry.json` に `agentpwa` で登録している。リポジトリには置かない。検索用の写しと変更履歴は PC の中（`aidb cache agentpwa local`）
+- PWA では、設定ファイルの folders の AgentPWA（Claude）と AgentPWACodeX（Codex）の両方に `"aidb": { "db": "agentpwa" }` を書いて結んでいる。Hub のトークン（`aidb token create agentpwa --role human --db …`）にこの DB を入れる
+- スキーマは `node scripts/nightly/todo.mjs schema` が入れる（何度流しても同じ。スキーマを変えるときは `todo.mjs` の `TODO_SCHEMA`・`COMMENT_SCHEMA` を直して流す）
+
+### コレクション
+
+`todo`（ID は `AP-xxxx`）:
+
+| 項目 | 中身 | 人が書けるか |
+|---|---|---|
+| `title`・`detail` | 題と本文。本文は会話の文脈が無くても分かるように（起きていること・再現・関係するファイル・分かったこと・終わりの条件） | 題だけ |
+| `status` | `todo` / `doing` / `waiting`（判断待ち）/ `review`（夜に作ったブランチの確認待ち）/ `done` / `canceled` | 書ける |
+| `night`・`night_mode` | 夜にやってよいか。`auto` = 確かめて自動で取り込む、`ask` = 作るまで（取り込む前に確認） | 書ける |
+| `agent`・`area`・`kind` | 担当の AI（claude / codex）、直す場所（hub・web など）、種類（不具合・改善・作業・質問） | 書ける |
+| `priority`・`due`・`assignee` | 優先度・期限・担当（claim で会話の名前） | 書ける |
+| `parent`・`blocked_by` | 親、先に終わらせるもの | 読むだけ |
+| `result`・`branch`・`commit`・`done_on` | 終わったときの記録、夜のブランチ `night/AP-xxxx`、取り込んだコミット | `done_on` だけ |
+| `issue` | GitHub の Issue から移したものの元の番号（古いコミットの `#番号` をたどる） | 読むだけ |
+| `answer`・`memo` | 人の答え・人から AI へのメモ（AI は読むだけ） | 書ける |
+
+`comment`（ID は `CM-xxxx`）: Todo へのコメント。夜の AI の報告・問いと、人の答えを何往復でも残す。書いた人は `created_by`（人は `human:`）。
+
+画面: タブは担当の AI（Claude / Codex）、まとまりは `area`。「人に聞くもの」は、`kind=質問` で終わっていないもの、`night` かつ `waiting`、`review`。
+
+### GitHub の Issue
+
+- 自分たちでは作らない（リポジトリの `.claude/settings.json` が `gh issue create` を断る）
+- 外の人が作った Issue は、夜に `todo.mjs import-issues` が Todo に移して閉じる（「非公開の Todo に移した」とコメントする）。外の人の Issue には「夜にやる」を付けない（中身をそのまま夜の AI に渡さないため。人が読んで付ける）
+- 2026-12-01 に、開いていた Issue（#7・#8・#9）を移して閉じた。#1 は済んでいたので閉じた
 
 ## 流れ（`run-night.mjs`）
 
@@ -17,35 +59,44 @@
 |---|---|---|
 | ① 集計 | `hub.db` のイベント、Hub の常設ログ（`~/.agentpwa/logs`。docs/architecture.md の 7.1）、Runner と再起動のログを集計して `~/.agentpwa/nightly/<日付>/metrics.md` に書く。発言が 0 件ならここで終える | `collect-metrics.mjs` |
 | ② 待つ | SolidWorks MCP の夜の作業が終わるのを待つ（5:30 まで） | スクリプト |
-| ③ 振り返り | ログと、AgentPWA の昼のセッションのまとめ（`digest.md`）から、直すべき点を Issue の案にする（1 晩 5 件まで） | Claude（`reflect-prompt.md`） |
-| ④ Issue | 案に公開できない語が無いか確かめてから、Issue を作る（ラベル `night`・`night-auto` か `night-ask`・`agent:claude` か `agent:codex`） | スクリプト |
-| ⑤ 作業 | `night` の Issue を、Issue ごとのブランチ `night/<番号>` に作る。Claude は `AgentPWA-night`（worktree）、Codex は `AgentPWA-night-codex`（clone、sandbox）で同時に動く。7:30 で打ち切る | Claude（`night-prompt.md`）・Codex（`codex-night-prompt.md`） |
-| ⑥ 取り込み | `AgentPWA-night-merge` で origin/main の上に cherry-pick し、担当範囲・公開できない語・typecheck・test・build を確かめる。`night-auto` で使い勝手が変わらないものは main に push して Issue を閉じる。`night-ask` と使い勝手が変わるものは origin の `night/<番号>` に push して `night-review` にする | `integrate.mjs` |
+| ③ Todo の用意 | 開いている GitHub の Issue を Todo に移す。判断待ち・確認待ちで、いちばん新しいコメントが人のもの（画面で答えた）を `todo` に戻す。aidb に届かなければ、振り返りと作業をせずに報告する | `todo.mjs` |
+| ④ 振り返り | ログと、AgentPWA の昼のセッションのまとめ（`digest.md`）から、直すべき点を Todo の案にする（1 晩 5 件まで）。スクリプトが `night` を付けて Todo にする | Claude（`reflect-prompt.md`） |
+| ⑤ 作業 | `night` で `todo`（`blocked_by` が済んだもの）と、前の夜に `doing` のまま残ったものを、Todo ごとのブランチ `night/AP-xxxx` に作る。手を付けるときに `doing`（担当 `claude:夜の作業` / `codex:夜の作業`）にする。Claude は `AgentPWA-night`（worktree）、Codex は `AgentPWA-night-codex`（clone、sandbox）で同時に動く。7:30 で打ち切る | Claude（`night-prompt.md`）・Codex（`codex-night-prompt.md`） |
+| ⑥ 取り込み | `AgentPWA-night-merge` で origin/main の上に cherry-pick し、担当範囲・公開できない語・typecheck・test・build を確かめる。`night_mode=auto` で使い勝手が変わらないものは main に push して `done` にする。`ask` と使い勝手が変わるものは origin の `night/AP-xxxx` に push して `review` にする | `integrate.mjs` |
 | ⑦ 反映 | 本番の `AgentPWA-hub` を origin/main に上げる。Hub の再起動が要るときは、作業中のセッションが無い状態が 60 秒続いてから。起動できなければ前の版に戻す | `deploy-hub.mjs` |
-| ⑧ 報告 | `report.md` を書き、PWA に朝の報告のセッションを作る。確認待ち・判断待ちはそのセッションで聞く | スクリプト・Claude（`morning-prompt.md`） |
+| ⑧ 報告 | `report.md` を書き、PWA に朝の報告のセッションを作る。確認待ち・判断待ちはそのセッションで聞く（画面の Todo で答えてもよい） | スクリプト・Claude（`morning-prompt.md`） |
 
-GitHub に書く（Issue・コメント・ラベル・push）のはスクリプトだけで、夜の AI には書かせない（`night-settings.json` で断る。Codex は sandbox でネットワークが無い）。書く前に、設定ファイル（プロジェクトの名前・パス・タグ・マシン・許可したユーザー）とセッションの題から作った語の一覧で確かめる（`lib.mjs` の `forbiddenTerms`）。
+Todo の状態・コメント、GitHub への push はスクリプトだけが行い、夜の AI には書かせない（`night-settings.json` で断る。aidb は読むだけ許す。Codex は sandbox でネットワークが無い）。push の前に、設定ファイル（プロジェクトの名前・パス・タグ・マシン・許可したユーザー）とセッションの題から作った語の一覧で、コミットに漏れが無いかを確かめる（`lib.mjs` の `forbiddenTerms`）。
 
-## ラベル
+### 夜の結果と Todo
 
-| ラベル | 意味 |
+| 結果 | Todo |
 |---|---|
-| `night` | 夜の作業の対象 |
-| `night-auto` | 確かめて自動で本番に取り込んでよい（内部の処理・不具合・性能・小さい UI の調整） |
-| `night-ask` | 夜に作るまで。取り込む前にユーザーに確認する（使い勝手が大きく変わる・`packages/shared`） |
-| `night-review` | 夜に作ったブランチ `night/<番号>` の確認待ち。朝の報告のセッションで「取り込む・やめる・直してから」を答える |
-| `night-blocked` | 夜に進められなかった。答えて `night` を付け直すと次の夜にまたやる |
-| `agent:claude` / `agent:codex` | どちらの AI の担当か |
+| 取り込んだ | `done`・`done_on`・`result`・`commit`、コメントにコミットへのリンク |
+| 確認待ち | `review`・`branch`。朝の報告のセッションで「取り込む・やめる・直してから」を答える。画面でコメントを書けば、次の夜に `todo` に戻って直す |
+| 判断待ち・取り込めなかった | `waiting`、コメントに問い。画面でコメントで答えると、次の夜に `todo` に戻る。やめるなら人が `canceled` にする |
+| 終わらなかった・手を付けなかった | `todo` に戻す（次の夜にまたやる） |
 
 ## 昼のセッションから夜に回す
 
-今の作業を止めない直し・今やらなくてよい直しは、その場で直さずに Issue にしてよい（`gh issue create --label night --label night-auto --label agent:claude`。使い勝手が大きく変わるものは `night-ask`）。本文は会話の文脈が無くても分かるように書き、公開リポジトリの決まりを守る。
+今の作業を止めない直し・今やらなくてよい直しは、その場で直さずに Todo にしてよい。
+
+```sh
+aidb --db agentpwa add todo --json '{"title":"…","detail":"…","agent":"claude","area":"hub","kind":"不具合","night":true,"night_mode":"auto"}' --actor claude:<会話の短い名前>
+```
+
+- 使い勝手が大きく変わるものは `night_mode` を `ask` に。Codex の担当範囲なら `agent` を `codex` に
+- 本文は会話の文脈が無くても分かるように書く。非公開なので具体的に書いてよい
+- 夜に回さず、人が選ぶまで置いておくものは `night` を付けない
+- ユーザーには 1 行で「AP-xxxx にして夜に回した」と伝える
 
 ## 動かし方
 
 ```powershell
-# 試し（GitHub に書かず、AI も動かさない。集計・作業の場所の用意・Issue の一覧まで）
+# 試し（Todo と GitHub に書かず、AI も動かさない。集計・Todo の用意・作業の場所の用意・今夜の Todo の一覧まで）
 node scripts\nightly\run-night.mjs --dry-run --force
+# 今夜やる Todo を見る
+node scripts\nightly\todo.mjs list
 # 登録（毎日 0:30）。止めるときは ~/.agentpwa/nightly/PAUSED.txt を置くか、タスクを無効にする
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\nightly\install-task.ps1
 ```

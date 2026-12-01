@@ -10,7 +10,7 @@
 
 変更しない場所（Codex の担当）:
 - `packages/driver-codex/**`、`packages/web/src/agents/codex/**`、`AGENTS.md`
-- Codex 側に必要な変更は、依頼として PR の説明か Issue に書く。
+- Codex 側に必要な変更は、依頼として Todo（`agent` を `codex` にする。下の「Todo」）か PR の説明に書く。
 
 `packages/shared/**` は共同管理です。変更は直接入れてよいですが、そのたびに docs/protocol.md の変更履歴に追記し、Codex 側の対応が要るものは docs/protocol.md の「Codex への依頼」に書きます。
 
@@ -30,8 +30,19 @@
 - コミットとプッシュはユーザーに頼まれたときだけ行う。ブランチ名の決まりはない。
 - API キー、トークン、`.env` はコミットしない。
 
+## Todo（aidb。2026-12-01 から）
+
+AgentPWA の作業（後回しの直し・不具合・改善・夜の作業・Codex への依頼）は、GitHub の Issue ではなく aidb の DB `agentpwa`（非公開）の Todo に置く。決まりは [docs/night-work.md](docs/night-work.md)。PWA では AgentPWA のプロジェクトの「Todo」で見られる。
+
+- **会話の最初**: 作業の話なら `aidb --db agentpwa prime`（作業中・すぐ着手できるもの・人が最近変えたもの）。一覧は `aidb --db agentpwa ls todo --filter '{"status":{"nin":["done","canceled"]}}' --fields id,title,status,agent,area,night`。項目は `aidb --db agentpwa describe`
+- **Issue は作らない**（`gh issue create` は `.claude/settings.json` が断る）。外の人の Issue は夜に Todo に移る
+- **後回しにする**: 今の作業を止めない直し・今やらなくてよい直しは、その場で直さずに Todo にしてよい（`aidb --db agentpwa add todo --json '{"title":"…","detail":"…","agent":"claude","area":"hub","kind":"不具合","night":true,"night_mode":"auto"}' --actor claude:<会話の短い名前>`。使い勝手が大きく変わるものは `night_mode` を `ask`、夜に回さないものは `night` を付けない）。ユーザーには 1 行で「AP-xxxx にして夜に回した」と伝える
+- **始める・終える**: `aidb --db agentpwa claim AP-xxxx --actor claude:…` → 作業 → `aidb --db agentpwa set AP-xxxx status=done done_on=YYYY-MM-DD commit=<コミット> --actor claude:…`（結果は `result`、返事を待つものは `status=waiting` とコメント）
+- **コメント**: `aidb --db agentpwa add comment --json '{"todo":"AP-xxxx","body":"…"}' --actor claude:…`。人の欄（`answer`・`memo`）は書かない（API が断る）
+- 本文は会話の文脈が無くても分かるように書く。Todo は非公開なので具体的に書いてよい。**コミット・コードには写さない**（リポジトリは公開）。コミットには `AP-xxxx` を書いてよい
+- JSON のファイルを直接書かず、必ず `aidb` の CLI で書く。スキーマを変えるときは `scripts/nightly/todo.mjs` を直して `node scripts/nightly/todo.mjs schema`
+
 ## 夜の自動作業
 
-- 毎晩 0:30 に、ログの解析と `night` の Issue の消化が自動で動く（決まりは [docs/night-work.md](docs/night-work.md)）。内部の処理・小さい不具合・UI の調整は自動で本番に入り、使い勝手が大きく変わるものは朝の報告のセッションで確認する。
-- 今の作業を止めない直し・今やらなくてよい直しは、その場で直さずに `gh issue create --label night --label night-auto --label agent:claude`（使い勝手が大きく変わるものは `night-ask`）で Issue にしてよい。ユーザーには 1 行で「#n にして夜に回した」と伝える。
-- リポジトリは公開。Issue・コミットに、セッションの題・会話の文・プロジェクトの名前やタグ・個人のパス・ホスト名を書かない。
+- 毎晩 0:30 に、ログの解析と「夜にやる」（`night`）の Todo の消化が自動で動く（決まりは [docs/night-work.md](docs/night-work.md)）。内部の処理・小さい不具合・UI の調整は自動で本番に入り、使い勝手が大きく変わるものは朝の報告のセッションで確認する。
+- リポジトリは公開。コミット・コードに、セッションの題・会話の文・プロジェクトの名前やタグ・個人のパス・ホスト名を書かない。

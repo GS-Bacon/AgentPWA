@@ -4,12 +4,14 @@
 //
 //  ① ログの集計（collect-metrics.mjs）。前の夜からユーザーの発言が 0 件なら、ここで終える（報告もしない）
 //  ② SolidWorks MCP の夜の作業（\SwMcp\night-work）が動いていれば、終わるまで待つ（同じ Claude の利用枠を使うため）
-//  ③ 振り返り（Claude、reflect-prompt.md）: ログと昼のセッションから不具合・性能・使い勝手の Issue の案を出す → このスクリプトが Issue にする
-//  ④ 夜の作業（Claude: night-prompt.md / Codex: codex-night-prompt.md を同時に）: ラベル night の Issue をブランチ night/<番号> に作る
-//  ⑤ 取り込み（integrate.mjs）: night-auto は確かめて main へ、night-ask・使い勝手が大きく変わるものは origin の night/<番号> へ（朝に確認）
-//  ⑥ 本番への反映（deploy-hub.mjs）。起動できなければ切り戻す
-//  ⑦ 朝の報告: PWA に「夜の作業 MM-DD」のセッションを作る（morning-prompt.md）
-// GitHub に書く（Issue・コメント・ラベル・push）のはこのスクリプトだけ。AI には書かせない（公開リポジトリなので、書く前に漏れを確かめる）。
+//  ③ Todo の用意（todo.mjs）: GitHub の Issue（外の人が作ったもの）を Todo に移し、人が答えた判断待ち・確認待ちを todo に戻す
+//  ④ 振り返り（Claude、reflect-prompt.md）: ログと昼のセッションから不具合・性能・使い勝手の Todo の案を出す → このスクリプトが Todo にする
+//  ⑤ 夜の作業（Claude: night-prompt.md / Codex: codex-night-prompt.md を同時に）: night の Todo をブランチ night/<ID> に作る
+//  ⑥ 取り込み（integrate.mjs）: night_mode=auto は確かめて main へ、ask・使い勝手が大きく変わるものは origin の night/<ID> へ（朝に確認）
+//  ⑦ 本番への反映（deploy-hub.mjs）。起動できなければ切り戻す
+//  ⑧ 朝の報告: PWA に「夜の作業 MM-DD」のセッションを作る（morning-prompt.md）
+// Todo は aidb の DB agentpwa（非公開）。Todo の更新と GitHub への push はこのスクリプトだけが行い、夜の AI には書かせない。
+// push の前に、コミットに公開できない語が無いかを確かめる（integrate.mjs）。
 //
 //   node scripts/nightly/run-night.mjs [--dry-run] [--force] [--skip-reflect] [--skip-work] [--skip-deploy] [--no-report]
 //                                       [--deadline HH:MM] [--wait-sw-until HH:MM]
@@ -24,18 +26,10 @@ import {
   NIGHT_ROOT,
   SCRIPT_REPO,
   ensureDeps,
-  ensureLabels,
   findClaude,
   findCodex,
-  findLeaks,
-  forbiddenTerms,
-  ghComment,
-  ghCreateIssue,
-  ghEditLabels,
-  ghJson,
   git,
   gitTry,
-  gh,
   localDate,
   makeLogger,
   nightDir,
@@ -47,6 +41,7 @@ import {
   writeUtf8,
 } from './lib.mjs';
 import { integrate } from './integrate.mjs';
+import { addComment, cmdImportIssues, cmdWake, createTodo, ensureServer, nightActor, nightTodos, query, updateTodo } from './todo.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const argv = process.argv.slice(2);
@@ -56,7 +51,7 @@ const opt = (n, d) => {
   return i >= 0 ? argv[i + 1] : d;
 };
 const dryRun = flag('dry-run');
-const MAX_NEW_ISSUES = 5;
+const MAX_NEW_TODOS = 5;
 
 const started = new Date();
 const date = localDate(started);
@@ -77,7 +72,7 @@ function at(hhmm) {
 const deadline = at(opt('deadline', '07:30'));
 
 /** 報告に書く材料（report.md） */
-const R = { merged: [], review: [], blocked: [], unfinished: [], newIssues: [], highlights: [], other: [], deploy: null };
+const R = { merged: [], review: [], blocked: [], unfinished: [], newTodos: [], highlights: [], other: [], deploy: null };
 
 function setState(s) {
   if (!dryRun) writeUtf8(stateFile, s);
@@ -152,7 +147,7 @@ function digest(since, until, file) {
     `SELECT type, data FROM events WHERE session_id = ? AND type IN ('message', 'error', 'status')
        AND json_extract(data, '$.at') >= ? AND json_extract(data, '$.at') < ? ORDER BY seq`,
   );
-  const out = [`# AgentPWA の昼のセッション（${since.toISOString()} 〜 ${until.toISOString()}）`, '', '中身は非公開。Issue に写すときは、会話の文・題・パスを書かずに、技術的な症状だけにする。', ''];
+  const out = [`# AgentPWA の昼のセッション（${since.toISOString()} 〜 ${until.toISOString()}）`, '', '中身は非公開。Todo（非公開）には書いてよいが、コミット・コード（公開）には会話の文・題・パスを書かない。', ''];
   let count = 0;
   for (const s of own) {
     const ev = q.all(s.id, since.toISOString(), until.toISOString()).map((r) => JSON.parse(r.data));
@@ -202,12 +197,15 @@ function cleanEnv() {
 
 async function reflect(metricsMd, digestFile, sessions) {
   const nd = nightDir(p.claude);
-  const open = ghJson(['issue', 'list', '--repo', GH_REPO, '--state', 'open', '--limit', '100', '--json', 'number,title,labels']);
-  writeUtf8(path.join(nd, 'open-issues.json'), JSON.stringify(open, null, 2));
+  const open = await query('todo', { status: { nin: ['done', 'canceled'] } }, { sort: 'created_at' });
+  writeUtf8(
+    path.join(nd, 'open-todos.json'),
+    JSON.stringify(open.map((t) => ({ id: t.id, title: t.title, status: t.status, area: t.area, agent: t.agent, night: !!t.night })), null, 2),
+  );
   const out = path.join(nd, 'reflect.json');
   const prompt =
     `scripts/nightly/reflect-prompt.md を読み、その指示どおりに振り返って。DATE=${date} METRICS=${metricsMd} DIGEST=${digestFile} ` +
-    `OPEN_ISSUES=${path.join(nd, 'open-issues.json')} OUT=${out} 昼のセッションは ${sessions} 件。`;
+    `OPEN_TODOS=${path.join(nd, 'open-todos.json')} OUT=${out} 昼のセッションは ${sessions} 件。`;
   const r = await runUntil(findClaude(), claudeArgs(prompt, `night-reflect-${date}`, p.claude), {
     cwd: p.claude,
     logFile: path.join(dir, 'reflect.log'),
@@ -220,63 +218,49 @@ async function reflect(metricsMd, digestFile, sessions) {
   return res;
 }
 
-/** AI が出した Issue の案を、漏れを確かめてから作る */
-function createIssues(list, from, terms) {
-  for (const it of list ?? []) {
-    if (R.newIssues.length >= MAX_NEW_ISSUES) {
-      R.other.push(`Issue の案が多すぎるので作らなかった: ${it.title}`);
-      continue;
-    }
-    if (!it?.title || !it?.body) continue;
-    const agent = it.agent === 'codex' ? 'codex' : 'claude';
-    const kind = it.kind === 'auto' ? 'night-auto' : 'night-ask';
-    const leaks = findLeaks(`${it.title}\n${it.body}`, terms);
-    if (leaks.length) {
-      R.other.push(`Issue の案に公開できない語（${leaks.join(' / ')}）が入っていたので作らなかった: ${it.title}`);
-      continue;
-    }
-    if (dryRun) {
-      R.newIssues.push({ title: it.title, url: '(dry-run)', kind, agent, from });
-      continue;
-    }
-    const body = `${it.body}\n\n---\n夜の自動作業（${from}、${date}）が作った Issue。`;
-    const r = ghCreateIssue(it.title, body, ['night', kind, `agent:${agent}`]);
-    if (r.code === 0) R.newIssues.push({ title: it.title, url: r.out.trim(), kind, agent, from });
-    else R.other.push(`Issue を作れなかった: ${it.title}（${r.err.trim().slice(0, 200)}）`);
-  }
-}
+const AREAS = ['hub', 'web', 'driver-claude', 'driver-codex', 'runner', 'shared', 'nightly', 'docs', 'other'];
+const KINDS = ['不具合', '改善', '作業'];
 
-function nightIssues() {
-  const list = ghJson(['issue', 'list', '--repo', GH_REPO, '--state', 'open', '--label', 'night', '--limit', '50', '--json', 'number,title,body,labels,createdAt,comments,url']);
-  return list
-    .map((i) => {
-      const labels = i.labels.map((l) => l.name);
-      return {
-        number: i.number,
-        title: i.title,
-        url: i.url,
-        body: i.body,
-        createdAt: i.createdAt,
-        comments: (i.comments ?? []).map((c) => ({ author: c.author?.login, body: c.body, createdAt: c.createdAt })),
-        agent: labels.includes('agent:codex') ? 'codex' : 'claude',
-        kind: labels.includes('night-auto') ? 'auto' : 'ask',
-        labels,
-      };
-    })
-    .filter((i) => !i.labels.includes('night-review') && !i.labels.includes('night-blocked'))
-    .sort((a, b) => a.number - b.number);
+/** AI が出した Todo の案を作る（night を付けて、夜の作業の対象にする。やめるなら人が画面で外す） */
+async function createTodos(list, from) {
+  for (const it of list ?? []) {
+    if (!it?.title || !it?.detail) continue;
+    if (R.newTodos.length >= MAX_NEW_TODOS) {
+      R.other.push(`Todo の案が多すぎるので作らなかった: ${it.title}`);
+      continue;
+    }
+    const v = {
+      title: String(it.title).slice(0, 200),
+      detail: `${it.detail}\n\n---\n夜の自動作業（${from}、${date}）が作った Todo。${it.why ? `\n選んだ理由: ${it.why}` : ''}`,
+      agent: it.agent === 'codex' ? 'codex' : 'claude',
+      area: AREAS.includes(it.area) ? it.area : 'other',
+      kind: KINDS.includes(it.kind) ? it.kind : '不具合',
+      night: true,
+      night_mode: it.mode === 'auto' ? 'auto' : 'ask',
+    };
+    if (dryRun) {
+      R.newTodos.push({ id: '(dry-run)', ...v, from });
+      continue;
+    }
+    try {
+      const rec = await createTodo(v, `${from}:夜の作業`);
+      R.newTodos.push({ id: rec.id, ...v, from });
+    } catch (e) {
+      R.other.push(`Todo を作れなかった: ${it.title}（${e.message.slice(0, 200)}）`);
+    }
+  }
 }
 
 const hhmm = (d) => d.toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' });
 
-/** Claude: 1 回の起動で、担当の Issue を全部こなす（ブランチとコミットも Claude が作る） */
+/** Claude: 1 回の起動で、担当の Todo を全部こなす（ブランチとコミットも Claude が作る） */
 async function workClaude(mine) {
   const tree = p.claude;
   const nd = nightDir(tree);
-  writeUtf8(path.join(nd, 'issues.json'), JSON.stringify(mine, null, 2));
+  writeUtf8(path.join(nd, 'todos.json'), JSON.stringify(mine, null, 2));
   const prompt =
-    `scripts/nightly/night-prompt.md を読み、その指示どおりに今夜の作業をして。DATE=${date} ISSUES=.night/issues.json RESULTS=.night/results.json ` +
-    `今夜の Issue は ${mine.length} 件。新しい Issue に手を付けてよいのは ${hhmm(new Date(deadline.getTime() - 60 * 60 * 1000))} まで。`;
+    `scripts/nightly/night-prompt.md を読み、その指示どおりに今夜の作業をして。DATE=${date} TODOS=.night/todos.json RESULTS=.night/results.json ` +
+    `今夜の Todo は ${mine.length} 件。新しい Todo に手を付けてよいのは ${hhmm(new Date(deadline.getTime() - 60 * 60 * 1000))} まで。`;
   const r = await runUntil(findClaude(), claudeArgs(prompt, `night-${date}`, tree), { cwd: tree, logFile: path.join(dir, 'claude.log'), deadline, env: cleanEnv() });
   log(`work: claude exit ${r.code}${r.timedOut ? '（時間切れで打ち切り）' : ''}`);
   if (r.timedOut) R.other.push(`claude の作業を ${opt('deadline', '07:30')} で打ち切った`);
@@ -284,47 +268,47 @@ async function workClaude(mine) {
 }
 
 /**
- * Codex: sandbox（workspace-write）は .git に書けないので、Issue を 1 件ずつ渡してファイルの変更だけをさせ、
- * このスクリプトが night/<番号> のブランチにコミットする
+ * Codex: sandbox（workspace-write）は .git に書けないので、Todo を 1 件ずつ渡してファイルの変更だけをさせ、
+ * このスクリプトが night/<ID> のブランチにコミットする
  */
 async function workCodex(mine) {
   const tree = p.codex;
-  const issues = [];
-  const newIssues = [];
+  const items = [];
+  const newTodos = [];
   const notes = [];
-  for (const issue of mine) {
+  for (const todo of mine) {
     if (Date.now() > deadline.getTime() - 60 * 60 * 1000) {
-      notes.push(`#${issue.number} は時間が無いので手を付けなかった`);
+      notes.push(`${todo.id} は時間が無いので手を付けなかった`);
       continue;
     }
-    // 前の Issue の変更を混ぜない（night/* のブランチは消さない。取り込みで使う）
+    // 前の Todo の変更を混ぜない（night/* のブランチは消さない。取り込みで使う）
     git(tree, 'reset', '-q', '--hard');
     git(tree, 'clean', '-fdq', '-e', '.night');
     git(tree, 'switch', '-q', '--detach', 'origin/main');
     const nd = nightDir(tree);
     fs.rmSync(path.join(nd, 'result.json'), { force: true });
-    writeUtf8(path.join(nd, 'issue.json'), JSON.stringify(issue, null, 2));
+    writeUtf8(path.join(nd, 'todo.json'), JSON.stringify(todo, null, 2));
     const resultFile = path.join(nd, 'result.json');
     const prompt =
-      `scripts/nightly/codex-night-prompt.md を読み、その指示どおりに今夜の作業をして。DATE=${date} ISSUE=.night/issue.json RESULT=.night/result.json ` +
-      `今夜の Issue は #${issue.number} の 1 件。作業は ${hhmm(new Date(deadline.getTime() - 30 * 60 * 1000))} までに終える。`;
+      `scripts/nightly/codex-night-prompt.md を読み、その指示どおりに今夜の作業をして。DATE=${date} TODO=.night/todo.json RESULT=.night/result.json ` +
+      `今夜の Todo は ${todo.id} の 1 件。作業は ${hhmm(new Date(deadline.getTime() - 30 * 60 * 1000))} までに終える。`;
     const r = await runUntil(
       findCodex(),
-      ['exec', '-C', tree, '-s', 'workspace-write', '-c', 'approval_policy="never"', '--json', '-o', path.join(dir, `codex-${issue.number}.md`), '-'],
+      ['exec', '-C', tree, '-s', 'workspace-write', '-c', 'approval_policy="never"', '--json', '-o', path.join(dir, `codex-${todo.id}.md`), '-'],
       { cwd: tree, logFile: path.join(dir, 'codex.log'), deadline, env: cleanEnv(), stdin: prompt },
     );
-    log(`work: codex #${issue.number} exit ${r.code}${r.timedOut ? '（時間切れで打ち切り）' : ''}`);
+    log(`work: codex ${todo.id} exit ${r.code}${r.timedOut ? '（時間切れで打ち切り）' : ''}`);
     const res = readJson(resultFile, null);
     if (!res) {
-      notes.push(`#${issue.number}: 結果（.night/result.json）が無い（exit ${r.code}${r.timedOut ? '、打ち切り' : ''}）`);
+      notes.push(`${todo.id}: 結果（.night/result.json）が無い（exit ${r.code}${r.timedOut ? '、打ち切り' : ''}）`);
       continue;
     }
-    for (const n of res.newIssues ?? []) newIssues.push(n);
-    if (res.notes) notes.push(`#${issue.number}: ${res.notes}`);
-    const entry = { ...res, number: issue.number };
+    for (const n of res.newTodos ?? []) newTodos.push(n);
+    if (res.notes) notes.push(`${todo.id}: ${res.notes}`);
+    const entry = { ...res, id: todo.id };
     if (['done', 'partial'].includes(res.status)) {
       // 変更をブランチにコミットする（.night/ は exclude 済み）
-      const branch = `night/${issue.number}`;
+      const branch = `night/${todo.id}`;
       git(tree, 'switch', '-q', '-c', branch);
       git(tree, 'add', '-A');
       const staged = gitTry(tree, 'diff', '--cached', '--name-only').out.trim();
@@ -332,14 +316,14 @@ async function workCodex(mine) {
         entry.status = 'skipped';
         entry.summary = res.summary || '変更が無かった';
       } else {
-        const msg = `${String(res.commitMessage || res.summary || `#${issue.number} の対応`).trim()}
+        const msg = `${String(res.commitMessage || res.summary || `${todo.id} の対応`).trim()}
 
-#${issue.number}（夜の作業、Codex）`;
+${todo.id}（夜の作業、Codex）`;
         const c = run('git', ['-C', tree, 'commit', '-q', '-F', '-'], { input: msg });
         if (c.code !== 0) {
           entry.status = 'blocked';
           entry.question = 'コミットできなかった';
-          notes.push(`#${issue.number}: git commit に失敗: ${c.err.slice(-300)}`);
+          notes.push(`${todo.id}: git commit に失敗: ${c.err.slice(-300)}`);
         } else {
           entry.branch = branch;
           // 途中までのものは取り込まない（次の夜にまたやる）
@@ -347,82 +331,105 @@ async function workCodex(mine) {
         }
       }
     }
-    issues.push(entry);
+    items.push(entry);
   }
-  return { agent: 'codex', tree, mine, results: { issues, newIssues, notes: notes.join(' / ') }, code: 0 };
+  return { agent: 'codex', tree, mine, results: { todos: items, newTodos, notes: notes.join(' / ') }, code: 0 };
 }
 
-async function work(issues) {
+async function work(todos) {
   const jobs = [];
   for (const agent of ['claude', 'codex']) {
-    const mine = issues.filter((i) => i.agent === agent);
+    const mine = todos.filter((t) => t.agent === agent);
     if (mine.length === 0) continue;
-    log(`work: ${agent} ${mine.map((i) => `#${i.number}`).join(' ')}`);
+    log(`work: ${agent} ${mine.map((t) => t.id).join(' ')}`);
     if (dryRun) continue;
+    // 手を付けたことを Todo に残す（画面で作業中に見える。打ち切られても次の夜に続きとして拾う）
+    for (const t of mine) {
+      await updateTodo(t.id, { status: 'doing', assignee: nightActor(agent) }, nightActor(agent)).catch((e) => log(`${t.id} を doing にできない: ${e.message}`));
+    }
     jobs.push(agent === 'claude' ? workClaude(mine) : workCodex(mine));
   }
   return Promise.all(jobs);
 }
 
-/** 公開してよいか確かめた文（だめなら差し替える） */
-function safeText(text, terms, fallback) {
-  const t = String(text ?? '').trim();
-  if (!t) return fallback;
-  return findLeaks(t, terms).length ? fallback : t;
+/** Todo にコメントを足して項目を直す。失敗しても夜の作業は止めず、報告に残す */
+async function touch(id, values, comment, agent) {
+  if (dryRun) return;
+  const actor = nightActor(agent);
+  try {
+    if (comment) await addComment(id, comment, actor);
+    await updateTodo(id, values, actor);
+  } catch (e) {
+    R.other.push(`${id} を更新できなかった: ${e.message.slice(0, 200)}`);
+  }
 }
 
-function handleResults(done, terms) {
+const fence = (t) => '```\n' + t + '\n```\n\n';
+
+async function handleResults(done) {
   for (const { agent, tree, mine, results } of done) {
     if (!results) {
       R.other.push(`${agent} の結果（.night/results.json）が無い。ログ: ${path.join(dir, `${agent}.log`)}`);
-      for (const i of mine) R.unfinished.push({ ...i, why: '結果が書かれなかった' });
+      for (const t of mine) {
+        R.unfinished.push({ ...t, why: '結果が書かれなかった' });
+        await touch(t.id, { status: 'todo', assignee: null }, null, agent);
+      }
       continue;
     }
-    createIssues(results.newIssues, agent, terms);
+    await createTodos(results.newTodos, agent);
     if (results.notes) R.other.push(`${agent}: ${String(results.notes).slice(0, 500)}`);
-    const byNumber = new Map((results.issues ?? []).map((r) => [Number(r.number), r]));
-    for (const issue of mine) {
-      const res = byNumber.get(issue.number);
+    const byId = new Map((results.todos ?? []).map((r) => [String(r.id), r]));
+    for (const todo of mine) {
+      const res = byId.get(todo.id);
       if (!res) {
-        R.unfinished.push({ ...issue, why: '手を付けなかった' });
+        R.unfinished.push({ ...todo, why: '手を付けなかった' });
+        await touch(todo.id, { status: 'todo', assignee: null }, null, agent);
         continue;
       }
-      const summary = safeText(res.summary, terms, '（要約に公開できない語があったので省いた）');
-      const comment = safeText(res.comment, terms, summary);
+      const summary = String(res.summary ?? '').trim() || '（要約なし）';
+      const comment = String(res.comment ?? '').trim() || summary;
       if (res.status === 'blocked') {
-        R.blocked.push({ ...issue, summary, question: res.question ?? '' });
-        if (!dryRun) {
-          ghComment(issue.number, `夜の作業（${agent}）で進められなかった。\n\n${comment}`);
-          ghEditLabels(issue.number, ['night-blocked'], ['night']);
-        }
+        R.blocked.push({ ...todo, summary, question: res.question ?? '' });
+        const q = res.question ? `**聞きたいこと**: ${res.question}\n\n` : '';
+        await touch(todo.id, { status: 'waiting', assignee: null }, `夜の作業（${agent}）で進められなかった。\n\n${q}${comment}`, agent);
         continue;
       }
       if (res.status !== 'done') {
-        R.unfinished.push({ ...issue, why: summary });
+        R.unfinished.push({ ...todo, why: summary });
+        await touch(todo.id, { status: 'todo', assignee: null }, `夜の作業（${agent}）: 終わらなかった（${res.status ?? '?'}）。次の夜にまたやる。\n\n${comment}`, agent);
         continue;
       }
-      const toReview = issue.kind === 'ask' || res.uxChange === true;
+      const toReview = todo.mode !== 'auto' || res.uxChange === true;
       if (dryRun) {
-        (toReview ? R.review : R.merged).push({ ...issue, summary, commit: '(dry-run)' });
+        (toReview ? R.review : R.merged).push({ ...todo, summary, commit: '(dry-run)' });
         continue;
       }
-      const r = integrate({ issue: issue.number, agent, branch: res.branch || `night/${issue.number}`, source: tree, review: toReview }, log);
+      const r = integrate({ todo: todo.id, agent, branch: res.branch || `night/${todo.id}`, source: tree, review: toReview }, log);
       if (!r.ok) {
-        R.blocked.push({ ...issue, summary, question: `取り込めなかった: ${r.reason}` });
-        if (r.detail) R.other.push(`#${issue.number} の取り込みの詳細: ${r.detail.slice(0, 800)}`);
-        ghComment(issue.number, `夜の作業（${agent}）で作ったが、取り込めなかった: ${r.reason}\n\n${comment}`);
-        ghEditLabels(issue.number, ['night-blocked'], ['night']);
+        R.blocked.push({ ...todo, summary, question: `取り込めなかった: ${r.reason}` });
+        if (r.detail) R.other.push(`${todo.id} の取り込みの詳細: ${r.detail.slice(0, 800)}`);
+        const detail = r.detail ? fence(r.detail.slice(0, 1500)) : '';
+        await touch(todo.id, { status: 'waiting', assignee: null }, `夜の作業（${agent}）で作ったが、取り込めなかった: ${r.reason}\n\n${detail}${comment}`, agent);
         continue;
       }
       const link = `https://github.com/${GH_REPO}/commit/${r.commit}`;
       if (toReview) {
-        R.review.push({ ...issue, summary, branch: r.branch, uxChange: !!res.uxChange, files: r.files });
-        ghComment(issue.number, `夜の作業（${agent}）でブランチ \`${r.branch}\` に作った（${link}）。取り込む前に確認する（${res.uxChange ? '使い勝手が変わるため' : 'night-ask のため'}）。\n\n${comment}`);
-        ghEditLabels(issue.number, ['night-review'], ['night']);
+        R.review.push({ ...todo, summary, branch: r.branch, uxChange: !!res.uxChange, files: r.files });
+        const why = res.uxChange ? '使い勝手が変わるため' : 'night_mode=ask のため';
+        await touch(
+          todo.id,
+          { status: 'review', assignee: null, branch: r.branch },
+          `夜の作業（${agent}）でブランチ \`${r.branch}\` に作った（${link}）。取り込む前に確認する（${why}）。\n\n${comment}`,
+          agent,
+        );
       } else {
-        R.merged.push({ ...issue, summary, commit: r.commit, files: r.files });
-        ghComment(issue.number, `夜の作業（${agent}）で直して main に取り込んだ（${link}）。\n\n${comment}`);
-        gh(['issue', 'close', String(issue.number), '--repo', GH_REPO]);
+        R.merged.push({ ...todo, summary, commit: r.commit, files: r.files });
+        await touch(
+          todo.id,
+          { status: 'done', assignee: null, done_on: date, result: summary, commit: r.commit.slice(0, 12) },
+          `夜の作業（${agent}）で直して main に取り込んだ（${link}）。\n\n${comment}`,
+          agent,
+        );
       }
     }
   }
@@ -443,7 +450,7 @@ function report(metrics) {
   const short = (d) => d.slice(5).replace('-', '/');
   L.push(`# 夜の作業 ${short(date)}`, '');
   L.push(
-    `取り込み ${R.merged.length} 件 / 確認待ち ${R.review.length} 件 / 判断待ち ${R.blocked.length} 件 / 終わらず ${R.unfinished.length} 件 / 新しい Issue ${R.newIssues.length} 件`,
+    `取り込み ${R.merged.length} 件 / 確認待ち ${R.review.length} 件 / 判断待ち ${R.blocked.length} 件 / 終わらず ${R.unfinished.length} 件 / 新しい Todo ${R.newTodos.length} 件`,
     '',
   );
   const deployText = {
@@ -456,7 +463,7 @@ function report(metrics) {
     failed: '**反映に失敗**',
   };
   if (R.deploy) L.push(`反映: ${deployText[R.deploy.result] ?? R.deploy.result}${R.deploy.notes?.length ? `（${R.deploy.notes.join(' / ')}）` : ''}`, '');
-  const item = (i, extra = '') => `- [#${i.number}](${i.url}) ${i.title}${extra}`;
+  const item = (t, extra = '') => `- ${t.id} ${t.title}${extra}`;
   if (R.merged.length) {
     L.push('## 取り込んで反映した', '');
     for (const i of R.merged) L.push(item(i, ` — ${i.summary}（${i.commit.slice(0, 7)}）`));
@@ -464,7 +471,7 @@ function report(metrics) {
   }
   if (R.review.length) {
     L.push('## 確認待ち（取り込んでいいか答えてほしい）', '');
-    for (const i of R.review) L.push(item(i, ` — ${i.summary}（ブランチ \`${i.branch}\`、${i.uxChange ? '使い勝手が変わる' : 'night-ask'}、agent: ${i.agent}）`));
+    for (const i of R.review) L.push(item(i, ` — ${i.summary}（ブランチ \`${i.branch}\`、${i.uxChange ? '使い勝手が変わる' : 'night_mode=ask'}、agent: ${i.agent}）`));
     L.push('');
   }
   if (R.blocked.length) {
@@ -477,9 +484,9 @@ function report(metrics) {
     for (const i of R.unfinished) L.push(item(i, ` — ${i.why}`));
     L.push('');
   }
-  if (R.newIssues.length) {
-    L.push('## 新しい Issue（今夜から夜の作業の対象）', '');
-    for (const i of R.newIssues) L.push(`- ${i.url} ${i.title}（${i.kind}、${i.agent}、${i.from}）`);
+  if (R.newTodos.length) {
+    L.push('## 新しい Todo（次の夜から夜の作業の対象。やめるなら画面で「夜にやる」を外す）', '');
+    for (const t of R.newTodos) L.push(`- ${t.id} ${t.title}（${t.night_mode}、${t.agent}、${t.from}）`);
     L.push('');
   }
   L.push('## ログで目立ったこと', '');
@@ -540,11 +547,22 @@ async function main() {
   const metrics = readJson(path.join(dir, 'metrics.json'), {});
 
   await waitSolidworksNight();
-  if (!dryRun) ensureLabels(log);
+  let todoOk = true;
+  try {
+    await ensureServer();
+    for (const l of await cmdImportIssues({ dryRun })) {
+      log(`import: ${l}`);
+      R.other.push(`GitHub の Issue を Todo に移した: ${l}`);
+    }
+    for (const l of await cmdWake({ dryRun })) log(`wake: ${l}`);
+  } catch (e) {
+    if (e.code === 'AIDB_DOWN') todoOk = false;
+    log(`Todo の用意に失敗: ${e.message}`);
+    R.other.push(`**Todo の用意に失敗**: ${e.message.slice(0, 300)}${todoOk ? '' : '（今夜の振り返りと作業はしなかった）'}`);
+  }
   prepareTrees();
-  const terms = forbiddenTerms();
 
-  if (!flag('skip-reflect')) {
+  if (todoOk && !flag('skip-reflect')) {
     const digestFile = path.join(dir, 'digest.md');
     const n = digest(since, until, digestFile);
     log(`digest: ${n} セッション`);
@@ -552,16 +570,16 @@ async function main() {
       const res = await reflect(path.join(dir, 'metrics.md'), digestFile, n);
       if (res) {
         for (const h of res.highlights ?? []) R.highlights.push(String(h).slice(0, 400));
-        createIssues(res.newIssues, 'reflect', terms);
+        await createTodos(res.newTodos, 'reflect');
       }
     }
   }
 
-  if (!flag('skip-work')) {
-    // 振り返りが作った Issue も入るよう、ここで取り直す
-    const issues = nightIssues();
-    log(`issues: ${issues.map((i) => `#${i.number}(${i.agent},${i.kind})`).join(' ') || 'なし'}`);
-    if (issues.length) {
+  if (todoOk && !flag('skip-work')) {
+    // 振り返りが作った Todo も入るよう、ここで取り直す
+    const todos = await nightTodos();
+    log(`todos: ${todos.map((t) => `${t.id}(${t.agent},${t.mode})`).join(' ') || 'なし'}`);
+    if (todos.length) {
       // 振り返りのあいだに main が進んでいるかもしれないので、作業の場所を合わせ直す
       if (!dryRun) {
         git(p.claude, 'fetch', '-q', 'origin');
@@ -571,7 +589,7 @@ async function main() {
         ensureDeps(p.claude, log);
         ensureDeps(p.codex, log);
       }
-      handleResults(await work(issues), terms);
+      await handleResults(await work(todos));
     }
   }
 

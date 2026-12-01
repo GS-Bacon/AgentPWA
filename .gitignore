@@ -8,4 +8,5 @@ dist/
 .env.*
 *.log
 packages/web/dev-dist/
-.claude/
+.claude/*
+!.claude/settings.json

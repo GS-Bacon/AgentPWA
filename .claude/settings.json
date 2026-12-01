@@ -1,0 +1,8 @@
+{
+  "permissions": {
+    "deny": [
+      "Bash(gh issue create:*)",
+      "PowerShell(gh issue create*)"
+    ]
+  }
+}
