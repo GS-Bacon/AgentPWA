@@ -12,7 +12,7 @@
     "build": "npm run build -w @agentpwa/web",
     "start": "npm run build && npm run start -w @agentpwa/hub",
     "typecheck": "tsc -p packages/shared && tsc -p packages/driver-claude && tsc -p packages/driver-codex && tsc -p packages/runner && tsc -p packages/hub && tsc -p packages/web",
-    "test": "npm test -w @agentpwa/hub -w @agentpwa/driver-claude -w @agentpwa/driver-codex -w @agentpwa/runner"
+    "test": "npm test -w @agentpwa/hub -w @agentpwa/driver-claude -w @agentpwa/driver-codex -w @agentpwa/runner -w @agentpwa/web"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
