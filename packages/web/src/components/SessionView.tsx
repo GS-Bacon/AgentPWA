@@ -164,8 +164,9 @@ const MIN_SPLIT_HEIGHT = 360;
 
 /**
  * サブエージェントの一覧と、サブペインの開け閉め。
- * 新しいサブエージェントが動き出したら開いてそのタブにし、全部終わったら畳んでタブの帯だけ残す。
- * full（スマホ）では自動では開かない（画面を奪わないため）。
+ * 新しいサブエージェントが動き出したら、タブの帯だけを出す（中身はタブを押したときに開く）。
+ * 中身を開いているときは、そのまま見ているタブを変えない。終わっても勝手には畳まない。
+ * full（スマホ）では自動では出さない（画面を奪わないため）。
  */
 function useSubagents(session: SessionSummary, events: Parameters<typeof buildSubagents>[0] | undefined, full: boolean) {
   const subs = useMemo(() => {
@@ -176,29 +177,25 @@ function useSubagents(session: SessionSummary, events: Parameters<typeof buildSu
   }, [events, session.status]);
   const [ui, setUi] = useState<SubPaneState>({ visible: false, active: null, body: false });
   const known = useRef<{ sessionId: string; ids: Set<string> } | null>(null);
-  const anyRunning = subs.some((s) => s.state === 'running');
-  const wasRunning = useRef(anyRunning);
 
   useEffect(() => {
     if (!events) return;
     if (known.current?.sessionId !== session.id) {
-      // 開いたときは、動いているものがあればそれを出す
+      // 開いたときは、動いているものがあればタブの帯を出す
       known.current = { sessionId: session.id, ids: new Set(subs.map((s) => s.toolId)) };
       const running = subs.filter((s) => s.state === 'running');
-      setUi(running.length > 0 && !full ? { visible: true, active: running[running.length - 1].toolId, body: true } : { visible: false, active: null, body: false });
+      setUi(running.length > 0 && !full ? { visible: true, active: running[running.length - 1].toolId, body: false } : { visible: false, active: null, body: false });
       return;
     }
     const ids = known.current.ids;
     const fresh = subs.filter((s) => !ids.has(s.toolId));
     for (const s of fresh) ids.add(s.toolId);
     const started = fresh.filter((s) => s.state === 'running');
-    if (started.length > 0 && !full) setUi({ visible: true, active: started[started.length - 1].toolId, body: true });
+    if (started.length === 0 || full) return;
+    const last = started[started.length - 1].toolId;
+    // 中身を開いて見ているときはそのまま。それ以外は帯だけ出し、▴ で開いたときに新しいものを見せる
+    setUi((u) => (u.visible && u.body ? u : { visible: true, active: last, body: false }));
   }, [subs, events, session.id, full]);
-
-  useEffect(() => {
-    if (wasRunning.current && !anyRunning && !full) setUi((u) => ({ ...u, body: false }));
-    wasRunning.current = anyRunning;
-  }, [anyRunning, full]);
 
   return { subs, ui, setUi };
 }
