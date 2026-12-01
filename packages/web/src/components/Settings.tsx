@@ -439,7 +439,7 @@ export function Settings({ fullscreen }: { fullscreen?: boolean } = {}) {
               <AgentDefaultsEditor agent={a} />
               {usage[a].length > 0 && (
                 <div style={{ marginTop: 8, maxWidth: 320 }}>
-                  <UsageBars usage={usage[a]} />
+                  <UsageBars usage={usage[a]} now={Date.now()} />
                 </div>
               )}
             </Row>
