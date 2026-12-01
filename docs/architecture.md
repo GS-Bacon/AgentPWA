@@ -46,7 +46,7 @@ iPhone / iPad / Web から、Claude と Codex の複数セッションを同時�
 | `docs/` | 設計文書 | 共同（自分の担当部分を書く） |
 
 運用のルール:
-- 自分の担当外のファイルは変更しない。必要な変更は、相手への依頼として PR の説明か Issue に書く。
+- 自分の担当外のファイルは変更しない。必要な変更は、相手への依頼として Todo（aidb の DB `agentpwa`。docs/night-work.md）か PR の説明に書く。
 - `packages/shared/` は直接変えてよい。変えたら docs/protocol.md の変更履歴に追記し、相手側の対応が要るものは docs/protocol.md の依頼の節に書く。
 - ブランチ名の決まりはない（専用のブランチや PR を作らなくてよい）。
 - 各担当は相手の作業を待たなくてよい。Driver はフィクスチャ（JSONL）と `scripts/try.ts` で単体で開発し、Web はフィクスチャを流し込んで表示を作る。
@@ -521,7 +521,7 @@ Hub は不具合と性能の手がかりを `dataDir/logs`（既定 `~/.agentpwa
 | `stats-YYYY-MM-DD.jsonl` | 1 時間ごとの API の応答時間（ルートのパターンごと。ID は残さない）、メモリ、イベントループの遅れ、DB の大きさ、状態ごとのセッションの数 |
 | `client-YYYY-MM-DD.jsonl` | ブラウザのエラー・失敗の知らせ（トースト）・読み込みと接続にかかった時間（`POST /api/client-log`、`packages/web/src/lib/clientLog.ts`）。会話の中身は送らない |
 
-夜の自動作業（`scripts/nightly/`）が、これと `hub.db` のイベント・Runner と再起動のログを `collect-metrics.mjs` で集計し、非公開の `~/.agentpwa/nightly/<日付>/metrics.md` に書きます。中身にはセッションの題やパスが入りうるので、公開リポジトリの Issue・コミットには写しません。
+夜の自動作業（`scripts/nightly/`）が、これと `hub.db` のイベント・Runner と再起動のログを `collect-metrics.mjs` で集計し、非公開の `~/.agentpwa/nightly/<日付>/metrics.md` に書きます。中身にはセッションの題やパスが入りうるので、公開リポジトリのコミット・コードには写しません（非公開の Todo には書いてよい）。
 
 ## 8. フェーズ
 

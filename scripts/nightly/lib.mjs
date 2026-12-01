@@ -30,16 +30,6 @@ export function places(base = path.dirname(SCRIPT_REPO)) {
   };
 }
 
-export const LABELS = {
-  night: { color: '5319e7', description: '夜の自動作業でこなす' },
-  'night-auto': { color: '0e8a16', description: '夜: 確かめて自動で本番に取り込んでよい（内部の処理・小さい不具合・UI の調整）' },
-  'night-ask': { color: 'fbca04', description: '夜: 作るまで。取り込む前にユーザーに確認する（使い勝手が大きく変わる）' },
-  'night-review': { color: 'c5def5', description: '夜に作ったブランチの確認待ち（朝の報告のセッションで答える）' },
-  'night-blocked': { color: 'b60205', description: '夜に進められなかった。判断が要る' },
-  'agent:claude': { color: 'd4c5f9', description: 'Claude の担当範囲' },
-  'agent:codex': { color: 'bfdadc', description: 'Codex の担当範囲（driver-codex・web/src/agents/codex・AGENTS.md）' },
-};
-
 /** Codex の担当範囲（CLAUDE.md・AGENTS.md の担当表） */
 export const CODEX_PATHS = [/^packages\/driver-codex\//, /^packages\/web\/src\/agents\/codex\//, /^AGENTS\.md$/];
 /** 共同管理（夜は自動で取り込まない。変えるなら night-ask） */
@@ -174,53 +164,6 @@ export function runUntil(cmd, args, { cwd, logFile, deadline, env, stdin }) {
       resolve({ code: code ?? -1, timedOut });
     });
   });
-}
-
-// ---- GitHub（夜の作業で GitHub に書くのはこのスクリプトだけ。AI には書かせない） ----
-
-export function gh(args, opts = {}) {
-  return run('gh', args, opts);
-}
-
-export function ghJson(args) {
-  const r = gh(args);
-  if (r.code !== 0) throw new Error(`gh ${args.join(' ')} が失敗: ${r.err.slice(-1000)}`);
-  return JSON.parse(r.out || 'null');
-}
-
-export function ensureLabels(log) {
-  const have = new Set(ghJson(['label', 'list', '--repo', GH_REPO, '--limit', '200', '--json', 'name']).map((l) => l.name));
-  for (const [name, l] of Object.entries(LABELS)) {
-    if (have.has(name)) continue;
-    const r = gh(['label', 'create', name, '--repo', GH_REPO, '--color', l.color, '--description', l.description]);
-    log?.(`label ${name}: ${r.code === 0 ? '作った' : r.err.trim()}`);
-  }
-}
-
-/** 本文を一時ファイルに書いて渡す（長い本文と改行のため） */
-function withBodyFile(body, fn) {
-  const f = path.join(os.tmpdir(), `agentpwa-night-${process.pid}-${Date.now()}.md`);
-  fs.writeFileSync(f, body, 'utf8');
-  try {
-    return fn(f);
-  } finally {
-    fs.rmSync(f, { force: true });
-  }
-}
-
-export function ghComment(number, body) {
-  return withBodyFile(body, (f) => gh(['issue', 'comment', String(number), '--repo', GH_REPO, '--body-file', f]));
-}
-
-export function ghCreateIssue(title, body, labels) {
-  return withBodyFile(body, (f) => gh(['issue', 'create', '--repo', GH_REPO, '--title', title, '--body-file', f, ...labels.flatMap((l) => ['--label', l])]));
-}
-
-export function ghEditLabels(number, add = [], remove = []) {
-  const args = ['issue', 'edit', String(number), '--repo', GH_REPO];
-  for (const l of add) args.push('--add-label', l);
-  for (const l of remove) args.push('--remove-label', l);
-  return gh(args);
 }
 
 // ---- 公開リポジトリへの漏れの確かめ ----
