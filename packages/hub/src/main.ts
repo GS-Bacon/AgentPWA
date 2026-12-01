@@ -1,4 +1,5 @@
 // Hub の起動。127.0.0.1 でだけ待ち受ける（外への公開は tailscale serve に任せる）。
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -32,6 +33,15 @@ async function loadCodexDriver(mode: 'fake' | 'driver', codexPath?: string): Pro
     }
   }
   return { driver: createFakeDriver({ kind: 'codex', fixturesDir: path.resolve(here, '../fixtures/codex') }), fake: true };
+}
+
+/** 起動したときのリポジトリのコミット（夜の反映が、動いている版と origin/main を比べるのに使う） */
+function gitCommit(): string | undefined {
+  try {
+    return execFileSync('git', ['-C', here, 'rev-parse', 'HEAD'], { encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000 }).trim() || undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 async function main(): Promise<void> {
@@ -103,7 +113,7 @@ async function main(): Promise<void> {
   };
 
   const webDist = path.resolve(here, '../../web/dist');
-  const app = await buildServer({ manager, machines, config, configPath, webDist, log: hubLog, fakeAgents: codex.fake ? ['codex'] : [] });
+  const app = await buildServer({ manager, machines, config, configPath, webDist, log: hubLog, hubCommit: gitCommit(), fakeAgents: codex.fake ? ['codex'] : [] });
   await app.listen({ host: HOST, port: config.port });
   console.log(`[hub] http://${HOST}:${config.port} で待ち受けています（設定: ${configPath}）`);
   if (!fs.existsSync(path.join(webDist, 'index.html'))) console.log('[hub] Web は未ビルドです。開発中は npm run dev の Vite（http://127.0.0.1:5173）を開いてください');

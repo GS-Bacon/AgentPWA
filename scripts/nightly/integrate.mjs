@@ -68,6 +68,11 @@ export function integrate({ issue, agent, branch, source = 'origin', review = fa
   if (!check.ok) return fail(`確かめに失敗（${check.step}）`, check.tail, files);
 
   const head = git(tree, 'rev-parse', 'HEAD');
+  // 試すとき用: push せずに、確かめまでで終える
+  if (process.env.NIGHT_NO_PUSH === '1') {
+    log(`no-push: #${issue}（${head.slice(0, 7)}）`);
+    return { ok: true, commit: head, branch: review ? `night/${issue}` : undefined, files, dryRun: true };
+  }
   if (review) {
     const name = `night/${issue}`;
     // night/* は夜の作業だけが使うので、作り直しのときは上書きする

@@ -37,6 +37,8 @@ export interface ServerOptions {
   accessRequests?: AccessRequests;
   /** SSH のマシン（省略時はこのPCだけ） */
   machines?: MachineManager;
+  /** Hub が起動したときのリポジトリのコミット（/api/info の hubCommit） */
+  hubCommit?: string;
   /** 常設ログ（応答時間の集計と、ブラウザからのログ）。省略時は数えない */
   log?: HubLog;
   logger?: boolean;
@@ -201,6 +203,7 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
       access: accessInfo(accessDeps),
       agentDefaults: config.agentDefaults ?? { claude: {}, codex: {} },
       machines: opts.machines?.status() ?? [],
+      ...(opts.hubCommit ? { hubCommit: opts.hubCommit } : {}),
     };
   }
 

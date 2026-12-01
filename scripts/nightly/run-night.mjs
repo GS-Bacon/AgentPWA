@@ -133,6 +133,11 @@ function prepareTrees() {
     const r = run('git', ['clone', '-q', url, p.codex]);
     if (r.code !== 0) throw new Error(`Codex の clone を作れない: ${r.err}`);
   } else git(p.codex, 'fetch', '-q', 'origin');
+  // コミットの名前は本体のリポジトリと同じにする（スクリプトが Codex の変更をコミットするため）
+  for (const k of ['user.name', 'user.email']) {
+    const v = gitTry(p.hub, 'config', k).out.trim();
+    if (v) git(p.codex, 'config', k, v);
+  }
   resetTree(p.codex);
   ensureDeps(p.claude, log);
   ensureDeps(p.codex, log);
@@ -262,37 +267,99 @@ function nightIssues() {
     .sort((a, b) => a.number - b.number);
 }
 
+const hhmm = (d) => d.toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' });
+
+/** Claude: 1 回の起動で、担当の Issue を全部こなす（ブランチとコミットも Claude が作る） */
+async function workClaude(mine) {
+  const tree = p.claude;
+  const nd = nightDir(tree);
+  writeUtf8(path.join(nd, 'issues.json'), JSON.stringify(mine, null, 2));
+  const prompt =
+    `scripts/nightly/night-prompt.md を読み、その指示どおりに今夜の作業をして。DATE=${date} ISSUES=.night/issues.json RESULTS=.night/results.json ` +
+    `今夜の Issue は ${mine.length} 件。新しい Issue に手を付けてよいのは ${hhmm(new Date(deadline.getTime() - 60 * 60 * 1000))} まで。`;
+  const r = await runUntil(findClaude(), claudeArgs(prompt, `night-${date}`, tree), { cwd: tree, logFile: path.join(dir, 'claude.log'), deadline, env: cleanEnv() });
+  log(`work: claude exit ${r.code}${r.timedOut ? '（時間切れで打ち切り）' : ''}`);
+  if (r.timedOut) R.other.push(`claude の作業を ${opt('deadline', '07:30')} で打ち切った`);
+  return { agent: 'claude', tree, mine, results: readJson(path.join(nd, 'results.json'), null), code: r.code };
+}
+
+/**
+ * Codex: sandbox（workspace-write）は .git に書けないので、Issue を 1 件ずつ渡してファイルの変更だけをさせ、
+ * このスクリプトが night/<番号> のブランチにコミットする
+ */
+async function workCodex(mine) {
+  const tree = p.codex;
+  const issues = [];
+  const newIssues = [];
+  const notes = [];
+  for (const issue of mine) {
+    if (Date.now() > deadline.getTime() - 60 * 60 * 1000) {
+      notes.push(`#${issue.number} は時間が無いので手を付けなかった`);
+      continue;
+    }
+    // 前の Issue の変更を混ぜない（night/* のブランチは消さない。取り込みで使う）
+    git(tree, 'reset', '-q', '--hard');
+    git(tree, 'clean', '-fdq', '-e', '.night');
+    git(tree, 'switch', '-q', '--detach', 'origin/main');
+    const nd = nightDir(tree);
+    fs.rmSync(path.join(nd, 'result.json'), { force: true });
+    writeUtf8(path.join(nd, 'issue.json'), JSON.stringify(issue, null, 2));
+    const resultFile = path.join(nd, 'result.json');
+    const prompt =
+      `scripts/nightly/codex-night-prompt.md を読み、その指示どおりに今夜の作業をして。DATE=${date} ISSUE=.night/issue.json RESULT=.night/result.json ` +
+      `今夜の Issue は #${issue.number} の 1 件。作業は ${hhmm(new Date(deadline.getTime() - 30 * 60 * 1000))} までに終える。`;
+    const r = await runUntil(
+      findCodex(),
+      ['exec', '-C', tree, '-s', 'workspace-write', '-c', 'approval_policy="never"', '--json', '-o', path.join(dir, `codex-${issue.number}.md`), '-'],
+      { cwd: tree, logFile: path.join(dir, 'codex.log'), deadline, env: cleanEnv(), stdin: prompt },
+    );
+    log(`work: codex #${issue.number} exit ${r.code}${r.timedOut ? '（時間切れで打ち切り）' : ''}`);
+    const res = readJson(resultFile, null);
+    if (!res) {
+      notes.push(`#${issue.number}: 結果（.night/result.json）が無い（exit ${r.code}${r.timedOut ? '、打ち切り' : ''}）`);
+      continue;
+    }
+    for (const n of res.newIssues ?? []) newIssues.push(n);
+    if (res.notes) notes.push(`#${issue.number}: ${res.notes}`);
+    const entry = { ...res, number: issue.number };
+    if (['done', 'partial'].includes(res.status)) {
+      // 変更をブランチにコミットする（.night/ は exclude 済み）
+      const branch = `night/${issue.number}`;
+      git(tree, 'switch', '-q', '-c', branch);
+      git(tree, 'add', '-A');
+      const staged = gitTry(tree, 'diff', '--cached', '--name-only').out.trim();
+      if (!staged) {
+        entry.status = 'skipped';
+        entry.summary = res.summary || '変更が無かった';
+      } else {
+        const msg = `${String(res.commitMessage || res.summary || `#${issue.number} の対応`).trim()}
+
+#${issue.number}（夜の作業、Codex）`;
+        const c = run('git', ['-C', tree, 'commit', '-q', '-F', '-'], { input: msg });
+        if (c.code !== 0) {
+          entry.status = 'blocked';
+          entry.question = 'コミットできなかった';
+          notes.push(`#${issue.number}: git commit に失敗: ${c.err.slice(-300)}`);
+        } else {
+          entry.branch = branch;
+          // 途中までのものは取り込まない（次の夜にまたやる）
+          if (res.status === 'partial') entry.status = 'partial';
+        }
+      }
+    }
+    issues.push(entry);
+  }
+  return { agent: 'codex', tree, mine, results: { issues, newIssues, notes: notes.join(' / ') }, code: 0 };
+}
+
 async function work(issues) {
   const jobs = [];
   for (const agent of ['claude', 'codex']) {
     const mine = issues.filter((i) => i.agent === agent);
     if (mine.length === 0) continue;
-    const tree = agent === 'claude' ? p.claude : p.codex;
-    const nd = nightDir(tree);
-    writeUtf8(path.join(nd, 'issues.json'), JSON.stringify(mine, null, 2));
-    const results = path.join(nd, 'results.json');
-    const promptFile = agent === 'claude' ? 'scripts/nightly/night-prompt.md' : 'scripts/nightly/codex-night-prompt.md';
-    const prompt =
-      `${promptFile} を読み、その指示どおりに今夜の作業をして。DATE=${date} ISSUES=.night/issues.json RESULTS=.night/results.json ` +
-      `今夜の Issue は ${mine.length} 件。新しい Issue に手を付けてよいのは ${new Date(deadline.getTime() - 60 * 60 * 1000).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' })} まで。`;
     log(`work: ${agent} ${mine.map((i) => `#${i.number}`).join(' ')}`);
     if (dryRun) continue;
-    const logFile = path.join(dir, `${agent}.log`);
-    const job =
-      agent === 'claude'
-        ? runUntil(findClaude(), claudeArgs(prompt, `night-${date}`, tree), { cwd: tree, logFile, deadline, env: cleanEnv() })
-        : runUntil(
-            findCodex(),
-            ['exec', '-C', tree, '-s', 'workspace-write', '-c', 'approval_policy="never"', '--json', '-o', path.join(dir, 'codex-last.md'), '-'],
-            { cwd: tree, logFile, deadline, env: cleanEnv(), stdin: prompt },
-          );
-    jobs.push(
-      job.then((r) => {
-        log(`work: ${agent} exit ${r.code}${r.timedOut ? '（時間切れで打ち切り）' : ''}`);
-        if (r.timedOut) R.other.push(`${agent} の作業を ${opt('deadline', '07:30')} で打ち切った`);
-        return { agent, tree, mine, results: readJson(results, null), code: r.code };
-      }),
-    );
+    jobs.push(agent === 'claude' ? workClaude(mine) : workCodex(mine));
   }
   return Promise.all(jobs);
 }

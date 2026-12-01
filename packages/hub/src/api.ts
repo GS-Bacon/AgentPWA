@@ -216,6 +216,8 @@ export interface HubInfo {
   agentDefaults: Record<AgentKind, AgentDefaults>;
   /** SSH でつなぐマシンと接続状態（docs/architecture.md の 6.2） */
   machines: MachineStatus[];
+  /** Hub が起動したときのリポジトリのコミット（分からなければ undefined）。夜の反映（scripts/nightly/deploy-hub.mjs）が、動いている版を知るのに使う */
+  hubCommit?: string;
 }
 
 /** 許可されていないのに開こうとした Tailscale ユーザー（Hub のメモリだけに覚える） */
