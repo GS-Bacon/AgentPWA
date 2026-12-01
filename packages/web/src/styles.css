@@ -648,6 +648,29 @@ body.dragging iframe, body.dragging embed, body.dragging object { pointer-events
 .todo-panel-row { display: flex; flex-direction: row; align-items: center; justify-content: flex-start; gap: 8px 10px; flex-wrap: wrap; font-size: 12px; color: var(--fg-muted); text-align: left; }
 .todo-panel-row .todo-sumbar { flex: 1 1 100%; height: 22px; }
 .todo-panel .select { height: 32px; font-size: 13px; padding: 0 8px; }
+/* 混ぜて出すほかのコレクションの行（部品ツリーの下の Todo など。段階3） */
+.todo-child-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; flex: none; vertical-align: 0; }
+.todo-table tr.child td { background: var(--bg-inset); color: var(--fg-muted); cursor: pointer; }
+.todo-table tr.child td.title { font-weight: 400; color: var(--fg); }
+.todo-table tr.child.sel td { background: #4493f81a; }
+.todo-table tr.child.done td.title { color: var(--fg-muted); text-decoration: line-through; text-decoration-color: var(--fg-faint); }
+.todo-childlist { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+.todo-childitem { all: unset; box-sizing: border-box; cursor: pointer; display: flex; align-items: center; gap: 4px; padding: 6px 8px; font-size: 13px; border-bottom: 1px solid #3d444d80; min-width: 0; }
+.todo-childitem:last-child { border-bottom: none; }
+.todo-childitem:hover { background: var(--btn-bg); }
+.todo-childitem.done { color: var(--fg-muted); }
+/* 質問の箱 */
+.todo-qbox { display: flex; flex-direction: column; gap: 10px; padding: 10px; max-width: 900px; }
+.todo-qcard { border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; background: var(--bg-muted); }
+.todo-qcard.sel { border-color: var(--link); }
+.todo-qcard header { display: flex; align-items: baseline; gap: 4px; min-width: 0; }
+.todo-qtext { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; }
+.todo-qcard textarea { min-height: 64px; }
+/* 列の選び方 */
+.todo-colmenu { right: auto; left: 0; top: calc(100% + 4px); width: 260px; max-height: 60vh; overflow-y: auto; z-index: 6; }
+.todo-colrow { display: flex; align-items: center; gap: 2px; padding: 2px 6px 2px 10px; }
+.todo-colrow label { display: flex; align-items: center; gap: 6px; flex: 1 1 auto; min-width: 0; font-size: 13px; cursor: pointer; }
+.todo-colrow .btn-x:disabled { opacity: .3; cursor: default; }
 /* 「← 戻る」の帯 */
 .todo-backbar { flex: none; display: flex; align-items: center; gap: 10px; padding: 2px 8px; background: #4493f81a; border-bottom: 1px solid var(--link); font-size: 12px; color: var(--fg-muted); }
 .todo-backbar .btn { height: 24px; font-size: 12px; max-width: 100%; }

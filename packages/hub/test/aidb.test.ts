@@ -366,6 +366,27 @@ describe('Hub の API', () => {
     expect(r.body).not.toContain(TOKEN);
   });
 
+  it('見た目の好みを Hub に残し、形の誤りと結び付いていない DB を断る', async () => {
+    const got: unknown[] = [];
+    hub.on('prefs', (db: string, col: string, p: unknown) => got.push([db, col, p]));
+    const empty = await app.inject({ method: 'GET', url: '/api/aidb-prefs/alpha/todo', headers: as });
+    expect(empty.json()).toEqual({ prefs: null });
+    const prefs = { columns: ['title', 'status'], hidden: ['memo'], group: null, tree: false, mixed: true };
+    const put = await app.inject({ method: 'PUT', url: '/api/aidb-prefs/alpha/todo', headers: { ...as, 'content-type': 'application/json', origin: `https://${HOST}` }, payload: { prefs } });
+    expect(put.statusCode).toBe(200);
+    expect((await app.inject({ method: 'GET', url: '/api/aidb-prefs/alpha/todo', headers: as })).json()).toEqual({ prefs });
+    expect(got).toEqual([['alpha', 'todo', prefs]]);
+    const bad = await app.inject({ method: 'PUT', url: '/api/aidb-prefs/alpha/todo', headers: { ...as, 'content-type': 'application/json' }, payload: { prefs: { columns: 'x' } } });
+    expect(bad.statusCode).toBe(400);
+    const other = await app.inject({ method: 'GET', url: '/api/aidb-prefs/other/todo', headers: as });
+    expect(other.statusCode).toBe(404);
+    const badName = await app.inject({ method: 'GET', url: '/api/aidb-prefs/alpha/Bad..', headers: as });
+    expect(badName.statusCode).toBe(400);
+    // 消すと null に戻る
+    await app.inject({ method: 'PUT', url: '/api/aidb-prefs/alpha/todo', headers: { ...as, 'content-type': 'application/json' }, payload: { prefs: null } });
+    expect((await app.inject({ method: 'GET', url: '/api/aidb-prefs/alpha/todo', headers: as })).json()).toEqual({ prefs: null });
+  });
+
   it('/api/aidb/<db>/... を中継する。別のオリジンからの書き込みは断る', async () => {
     const d = await app.inject({ method: 'GET', url: '/api/aidb/alpha/describe', headers: as });
     expect(d.statusCode).toBe(200);

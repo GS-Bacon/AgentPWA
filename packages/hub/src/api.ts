@@ -341,6 +341,23 @@ export interface AidbRecord {
   [field: string]: unknown;
 }
 
+/**
+ * aidb の Todo の、コレクションごとの見た目の好み（Hub に残し、全端末で共有する。docs/architecture.md の 5.2）。
+ * 中身は Web が決める（Hub は形だけ確かめる）
+ */
+export interface AidbViewPrefs {
+  /** 列の並び（項目名とメタ項目） */
+  columns?: string[];
+  /** 隠す列 */
+  hidden?: string[];
+  /** まとめ方（項目名。null はまとめない。省略は ui.group_by） */
+  group?: string | null;
+  /** 親子の字下げにするか（省略は ui.tree があればする） */
+  tree?: boolean;
+  /** ui.children のレコード（部品ツリーの下の Todo など）を混ぜるか（省略はする） */
+  mixed?: boolean;
+}
+
 /** aidb の変更の通知（レコードの中身は含まない） */
 export interface AidbChange {
   type: 'created' | 'updated' | 'deleted' | 'external' | 'schema';
@@ -491,4 +508,6 @@ export type ServerMessage =
   /** aidb の DB のレコードが変わったとき（開いている Todo のペインが読み直す） */
   | { type: 'aidb_change'; db: string; change: AidbChange }
   /** aidb の DB の変更を送り直せなかったとき（開いている Todo のペインは全部読み直す） */
-  | { type: 'aidb_reset'; db: string };
+  | { type: 'aidb_reset'; db: string }
+  /** aidb の Todo の見た目の好みが変わったとき（ほかの端末で変えたものも届く） */
+  | { type: 'aidb_prefs'; db: string; collection: string; prefs: AidbViewPrefs | null };

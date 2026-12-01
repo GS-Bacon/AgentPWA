@@ -1,6 +1,6 @@
 // aidb の Todo（docs/architecture.md の 5.2）。Hub の中継（/api/aidb/<db>/...）を呼ぶ関数と、表示のための小さな関数。
 // トークンは Hub が付けるので、ここでは扱わない。書けるかどうかは aidb が判定する（画面の表示は便利のためだけ）。
-import type { AidbCollection, AidbDescribe, AidbField, AidbRecord, HubInfo } from '@agentpwa/hub/api';
+import type { AidbCollection, AidbDescribe, AidbField, AidbRecord, AidbViewPrefs, HubInfo } from '@agentpwa/hub/api';
 
 /** aidb の誤り（Hub の中継の誤りも同じ形） */
 export class AidbError extends Error {
@@ -66,6 +66,23 @@ export const aidbApi = {
     call<AidbRecord>('PATCH', db, `r/${encodeURIComponent(id)}?if_rev=${rev}`, values),
   create: (db: string, collection: string, values: Record<string, unknown>) => call<AidbRecord>('POST', db, `c/${encodeURIComponent(collection)}`, values),
 };
+
+/** 見た目の好み（Hub に残し、全端末で共有する） */
+export async function loadViewPrefs(db: string, collection: string): Promise<AidbViewPrefs | null> {
+  const res = await fetch(`/api/aidb-prefs/${encodeURIComponent(db)}/${encodeURIComponent(collection)}`, { credentials: 'same-origin' });
+  if (!res.ok) return null;
+  return ((await res.json()) as { prefs: AidbViewPrefs | null }).prefs;
+}
+
+export async function saveViewPrefs(db: string, collection: string, prefs: AidbViewPrefs | null): Promise<void> {
+  const res = await fetch(`/api/aidb-prefs/${encodeURIComponent(db)}/${encodeURIComponent(collection)}`, {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ prefs }),
+    credentials: 'same-origin',
+  });
+  if (!res.ok) throw new AidbError(res.status, 'prefs', `表示の設定を残せませんでした（${res.status}）`);
+}
 
 /** コレクションの全件を読む（aidb の上限を超えるときは分けて読む） */
 export async function listAll(db: string, collection: string, sort?: string, fields?: string[]): Promise<AidbRecord[]> {

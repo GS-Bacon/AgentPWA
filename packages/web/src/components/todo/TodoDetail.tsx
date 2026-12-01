@@ -3,7 +3,7 @@
 import { useRef, useState } from 'react';
 import type { AidbCollection, AidbRecord } from '@agentpwa/hub/api';
 import { fieldLabel, humanWritable, shortTime, titleField } from '../../lib/aidb.ts';
-import { IconClose } from '../Icons.tsx';
+import { IconBack, IconClose } from '../Icons.tsx';
 import { FieldValue, LongInput, PropInput } from './fields.tsx';
 
 function AiMark() {
@@ -22,6 +22,9 @@ export function TodoDetail({
   onClose,
   onOpenRecord,
   onJump,
+  extra,
+  onBack,
+  backLabel,
 }: {
   c: AidbCollection;
   record: AidbRecord;
@@ -32,6 +35,11 @@ export function TodoDetail({
   onOpenRecord: (id: string) => void;
   /** ほかのコレクションのレコードへ移る（「← 戻る」で戻れる） */
   onJump: (collection: string, id: string) => void;
+  /** 項目の一覧の下に足すもの（部品の詳細の中の Todo の一覧など） */
+  extra?: React.ReactNode;
+  /** 親の詳細へ戻る（部品の詳細の中で Todo を開いたとき） */
+  onBack?: () => void;
+  backLabel?: string;
 }) {
   /** relation の値を、相手の見出しのリンクにする（同じコレクションはその場で開き、ほかのコレクションへは移る） */
   const relLinks = (f: AidbCollection['fields'][string], v: unknown) =>
@@ -59,6 +67,12 @@ export function TodoDetail({
   return (
     <>
       <div className="todo-detail-head">
+        {onBack && (
+          <button className="btn btn-ghost btn-sm ellipsis" style={{ maxWidth: '50%', paddingLeft: 4 }} onClick={onBack} title={`${backLabel ?? ''} に戻る`}>
+            <IconBack size={14} />
+            {backLabel}
+          </button>
+        )}
         <span className="mono muted" style={{ fontSize: 12, flex: '1 1 auto' }}>
           {record.id}
           <span style={{ color: 'var(--fg-faint)' }}> · 版 {record.rev}</span>
@@ -105,6 +119,7 @@ export function TodoDetail({
             );
           })}
         </dl>
+        {extra}
         {longs.map(([k, f]) => {
           const label = fieldLabel(c, k);
           const rw = humanWritable(f);

@@ -2,7 +2,7 @@
 // useSyncExternalStore で購読する小さなストア。
 import { useSyncExternalStore } from 'react';
 import type { AgentKind, EffortLevel, SessionEvent } from '@agentpwa/shared';
-import type { AidbChange, AidbDbStatus, HubInfo, ProjectColor, ProjectTag, ServerMessage, SessionSummary, UsageInfo } from '@agentpwa/hub/api';
+import type { AidbChange, AidbDbStatus, AidbViewPrefs, HubInfo, ProjectColor, ProjectTag, ServerMessage, SessionSummary, UsageInfo } from '@agentpwa/hub/api';
 import { api } from './api.ts';
 import { logClientError, logClientPerf } from './clientLog.ts';
 
@@ -159,6 +159,15 @@ function notifyAidb(db: string, change: AidbChange | null): void {
   for (const l of aidbListeners) l(db, change);
 }
 
+type AidbPrefsListener = (db: string, collection: string, prefs: AidbViewPrefs | null) => void;
+const aidbPrefsListeners = new Set<AidbPrefsListener>();
+
+/** aidb の Todo の見た目の好みが変わったとき（ほかの端末で変えたものも届く） */
+export function onAidbPrefs(cb: AidbPrefsListener): () => void {
+  aidbPrefsListeners.add(cb);
+  return () => aidbPrefsListeners.delete(cb);
+}
+
 function aidbMap(dbs: AidbDbStatus[] | undefined): Record<string, AidbDbStatus> {
   return Object.fromEntries((dbs ?? []).map((d) => [d.db, d]));
 }
@@ -275,6 +284,9 @@ function onMessage(m: ServerMessage): void {
       break;
     case 'aidb_reset':
       notifyAidb(m.db, null);
+      break;
+    case 'aidb_prefs':
+      for (const l of aidbPrefsListeners) l(m.db, m.collection, m.prefs);
       break;
   }
 }

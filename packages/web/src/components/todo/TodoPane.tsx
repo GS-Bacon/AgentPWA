@@ -3,7 +3,7 @@
 // - 詳細は、ペインの幅で形を変える: 1100 以上は右に並べる、760〜1100 は右に重ねる、760 未満は下から出す
 // - Hub が中継する変更の通知で、開いている全端末の行がすぐ変わる（変わった行は光る）
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { AidbChange, AidbCollection, AidbDescribe, AidbRecord } from '@agentpwa/hub/api';
+import type { AidbChange, AidbCollection, AidbDescribe, AidbRecord, AidbViewPrefs } from '@agentpwa/hub/api';
 import {
   AidbError,
   aidbApi,
@@ -12,13 +12,16 @@ import {
   fieldLabel,
   isDone,
   listAll,
+  loadViewPrefs,
   sameValue,
+  saveViewPrefs,
   sortedCollections,
   titleField,
   cellText,
 } from '../../lib/aidb.ts';
-import { buildDisplay, countBy, groupableFields, isQuestion, summaryField, treeField } from '../../lib/aidbView.ts';
-import { onAidbChange, showInfo, showToast, showUndo, useStore } from '../../lib/store.ts';
+import { buildDisplay, childSet, columnLayout, countBy, groupableFields, isQuestion, summaryField, treeField, type ChildSet } from '../../lib/aidbView.ts';
+import { onAidbChange, onAidbPrefs, showInfo, showToast, showUndo, useStore } from '../../lib/store.ts';
+import { ChildList, ColumnMenu, QuestionBox } from './extras.tsx';
 import { IconMore, IconPlus, IconRefresh, IconSearch, IconTodo } from '../Icons.tsx';
 import { TodoCreate, TodoDetail } from './TodoDetail.tsx';
 import { TodoTable } from './TodoTable.tsx';
@@ -29,8 +32,6 @@ interface Prefs {
   showDone?: boolean;
   detailWidth?: number;
   sheet?: number;
-  /** コレクションごとのまとめ方（項目名。null はまとめない）とツリーにするか */
-  views?: Record<string, { group?: string | null; tree?: boolean }>;
 }
 
 /** 画面の移動で戻れるようにする、コレクションごとの見え方（開き具合・絞り込み） */
@@ -143,6 +144,16 @@ export function TodoPane({
   const [sheet, setSheet] = useState(() => prefs.sheet ?? 55);
   const [sheetDrag, setSheetDrag] = useState<number | null>(null);
   const [views, setViews] = useState<Record<string, ViewState>>({});
+  /** Hub に残した見た目の好み（コレクションごと。全端末で共有） */
+  const [hubPrefs, setHubPrefs] = useState<Record<string, AidbViewPrefs | null>>({});
+  /** ui.children で混ぜるほかのコレクションのレコード */
+  const [childRecords, setChildRecords] = useState<Record<string, AidbRecord[]>>({});
+  /** 開いている、混ぜて出したレコード（部品の詳細の中の Todo など） */
+  const [childSel, setChildSel] = useState<{ collection: string; id: string } | null>(null);
+  /** 混ぜて出すコレクションに新しく作る形（「＋ Todo を足す」） */
+  const [childNew, setChildNew] = useState<{ collection: string; initial: Record<string, unknown> } | null>(null);
+  const childRef = useRef(childRecords);
+  childRef.current = childRecords;
   const [back, setBack] = useState<BackEntry[]>([]);
   const [panelOpen, setPanelOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -213,9 +224,20 @@ export function TodoPane({
         setRecords([]);
         return;
       }
+      void loadViewPrefs(db, col.name)
+        .then((p) => setHubPrefs((h) => ({ ...h, [col.name]: p })))
+        .catch(() => {});
       const rs = await listAll(db, col.name);
       if (seq !== loadSeq.current) return;
+      // ui.children のレコード（部品ツリーの下に混ぜる Todo など）
+      const kids: Record<string, AidbRecord[]> = {};
+      for (const ch of col.ui?.children ?? []) {
+        if (kids[ch.collection] || !d.collections.some((x) => x.name === ch.collection)) continue;
+        kids[ch.collection] = await listAll(db, ch.collection).catch(() => [] as AidbRecord[]);
+      }
+      if (seq !== loadSeq.current) return;
       setRecords(rs);
+      setChildRecords(kids);
       void loadTitles(d, col, seq);
     } catch (e) {
       if (seq === loadSeq.current) setError((e as Error).message);
@@ -245,6 +267,25 @@ export function TodoPane({
           void reload();
           return;
         }
+        if (ch.collection !== col.name && childRef.current[ch.collection] && ch.id) {
+          // 混ぜて出しているコレクションの変更
+          const coll = ch.collection;
+          const id = ch.id;
+          if (ch.type === 'deleted') {
+            setChildRecords((m) => ({ ...m, [coll]: (m[coll] ?? []).filter((r) => r.id !== id) }));
+            return;
+          }
+          const local = childRef.current[coll]?.find((r) => r.id === id);
+          if (local && ch.rev !== undefined && ch.rev <= local.rev) return;
+          aidbApi
+            .get(db, id)
+            .then((r) => {
+              setChildRecords((m) => ({ ...m, [coll]: (m[coll] ?? []).some((x) => x.id === id) ? (m[coll] ?? []).map((x) => (x.id === id ? r : x)) : [...(m[coll] ?? []), r] }));
+              if (!pending.current.has(id)) flashRow(id);
+            })
+            .catch(() => {});
+          return;
+        }
         if (ch.collection !== col.name) {
           // relation の先の見出しが変わったかもしれない
           if (describe && Object.values(col.fields).some((f) => f.target === ch.collection)) void loadTitles(describe, col, loadSeq.current);
@@ -267,6 +308,51 @@ export function TodoPane({
           .catch(() => {});
       }),
     [db, describe, reload, loadTitles, upsert, remove, flashRow],
+  );
+
+  // ほかの端末で見た目の好みを変えたら、こちらも合わせる
+  useEffect(
+    () =>
+      onAidbPrefs((d, coll, p) => {
+        if (d === db) setHubPrefs((h) => ({ ...h, [coll]: p }));
+      }),
+    [db],
+  );
+
+  /** 混ぜて出したレコード（ほかのコレクション）の1項目を保存する。表の保存と同じく、版付きで順番に送る */
+  const saveChild = useCallback(
+    (coll: AidbCollection) =>
+      (r: AidbRecord, key: string, value: unknown): void => {
+        const put = (x: AidbRecord) =>
+          setChildRecords((m) => ({ ...m, [coll.name]: (m[coll.name] ?? []).map((y) => (y.id === x.id ? x : y)) }));
+        const run = async () => {
+          const cur = childRef.current[coll.name]?.find((x) => x.id === r.id) ?? r;
+          if (sameValue(cur[key], value)) return;
+          const before = cur[key] ?? null;
+          put({ ...cur, [key]: value ?? undefined });
+          try {
+            const next = await aidbApi.patch(db, cur.id, cur.rev, { [key]: value });
+            put(next);
+            showUndo(`保存しました: ${fieldLabel(coll, key)}`, () => saveChild(coll)(next, key, before));
+          } catch (e) {
+            if (e instanceof AidbError && e.status === 409) {
+              const latest = await aidbApi.get(db, cur.id).catch(() => null);
+              if (latest) put(latest);
+              showToast('ほかで先に変わっていたので、最新の内容に戻しました。もう一度直してください');
+            } else {
+              put(cur);
+              showToast(`保存できませんでした: ${(e as Error).message}`);
+            }
+          }
+        };
+        const prev = pending.current.get(r.id) ?? Promise.resolve();
+        const p = prev.then(run);
+        pending.current.set(r.id, p);
+        void p.finally(() => {
+          if (pending.current.get(r.id) === p) pending.current.delete(r.id);
+        });
+      },
+    [db],
   );
 
   /** 1項目を保存する。同じレコードの保存は順番に行う（前の保存の版を使うため） */
@@ -327,7 +413,14 @@ export function TodoPane({
     if (tk) for (const r of records) if (r[tk]) m.set(r.id, String(r[tk]));
     return m;
   }, [records, otherTitles, c]);
-  const columns = useMemo(() => (c ? defaultColumns(c) : []), [c]);
+  // 列の並びと見せる列（Hub に残した好み。見出しの列はいつも出す）
+  const allColumns = useMemo(() => (c ? [...new Set([...defaultColumns(c), 'id', ...Object.keys(c.fields), 'updated_at', 'updated_by', 'created_at'])] : []), [c]);
+  const colLayout = useMemo(() => (c ? columnLayout(c, defaultColumns(c), allColumns, hubPrefs[c.name]) : { order: [], shown: [] }), [c, allColumns, hubPrefs]);
+  const columns = useMemo(() => {
+    const tk = c && titleField(c);
+    const shown = colLayout.shown.length ? colLayout.shown : c ? defaultColumns(c) : [];
+    return tk && !shown.includes(tk) ? [tk, ...shown] : shown;
+  }, [c, colLayout]);
   const doneCount = c?.workflow ? records.filter((r) => isDone(c, r)).length : 0;
   const showDone = prefs.showDone ?? false;
   const view = (c && views[c.name]) || EMPTY_VIEW;
@@ -335,15 +428,28 @@ export function TodoPane({
     if (!c) return;
     setViews((v) => ({ ...v, [c.name]: { ...(v[c.name] ?? EMPTY_VIEW), ...patch } }));
   };
-  // まとめ方とツリー（端末ごとに覚える。既定は ui.group_by と ui.tree）
+  // まとめ方・ツリー・混ぜるか（Hub に残し、全端末で共有する。既定は ui.group_by と ui.tree）
   const tKey = c ? treeField(c) : undefined;
-  const vp = (c && prefs.views?.[c.name]) || {};
+  const vp: AidbViewPrefs = (c && hubPrefs[c.name]) || {};
   const groupKey = c ? (vp.group === null ? undefined : vp.group && c.fields[vp.group] ? vp.group : c.ui?.group_by && c.fields[c.ui.group_by] ? c.ui.group_by : undefined) : undefined;
   const treeOn = !!tKey && vp.tree !== false;
-  const setViewPref = (patch: { group?: string | null; tree?: boolean }) => {
+  const setViewPref = (patch: Partial<AidbViewPrefs>) => {
     if (!c) return;
-    setPrefs({ views: { ...(prefs.views ?? {}), [c.name]: { ...vp, ...patch } } });
+    const next = { ...vp, ...patch };
+    setHubPrefs((h) => ({ ...h, [c.name]: next }));
+    const name = c.name;
+    void saveViewPrefs(db, name, next).catch((e: Error) => showToast(e.message));
   };
+  // ui.children（部品ツリーの各行の下に Todo を混ぜる）
+  const childDefs = useMemo(
+    () =>
+      (c?.ui?.children ?? [])
+        .map((ch) => ({ ...ch, coll: describe?.collections.find((x) => x.name === ch.collection) }))
+        .filter((ch): ch is { collection: string; via: string; coll: AidbCollection } => !!ch.coll && !!ch.coll.fields[ch.via]),
+    [c, describe],
+  );
+  const mixedOn = vp.mixed !== false;
+  const childSets = useMemo<ChildSet[]>(() => (mixedOn ? childDefs.map((ch) => childSet(ch.coll, ch.via, childRecords[ch.collection] ?? [])) : []), [mixedOn, childDefs, childRecords]);
   const sumKey = c ? summaryField(c) : undefined;
   const questionCount = c?.ui?.questions ? records.filter((r) => isQuestion(c, r)).length : 0;
   const filtering = !!(q.trim() || view.value || view.questions);
@@ -372,13 +478,23 @@ export function TodoPane({
       collapsed: new Set(view.collapsed),
       groupsClosed: new Set(view.groupsClosed),
       expandAll: filtering,
+      children: childSets,
+      childVisible: (cc, r) => showDone || !isDone(cc, r) || childSel?.id === r.id,
+      childSearch: terms.length
+        ? (cc, r) => {
+            const text = [r.id, ...Object.entries(cc.fields).map(([k, f]) => cellText(f, r[k], titles))].join(' ').toLowerCase();
+            return terms.every((t) => text.includes(t));
+          }
+        : undefined,
     });
-  }, [records, c, showDone, q, titles, selected, view, sumKey, treeOn, tKey, groupKey, filtering]);
+  }, [records, c, showDone, q, titles, selected, view, sumKey, treeOn, tKey, groupKey, filtering, childSets, childSel]);
   const rowCount = items.filter((x) => x.kind === 'row').length;
 
   const remaining = c ? records.length - doneCount : 0;
   const selRecord = selected ? records.find((r) => r.id === selected) : undefined;
-  const detailShown = detail === 'new' || (detail === 'view' && !!selRecord);
+  const childColl = (name: string) => describe?.collections.find((x) => x.name === name);
+  const childRec = childSel ? childRecords[childSel.collection]?.find((r) => r.id === childSel.id) : undefined;
+  const detailShown = detail === 'new' || !!childNew || (detail === 'view' && (!!selRecord || !!childRec));
 
   // 狭い幅: 選んだ行が下からの詳細に隠れないよう送る
   useEffect(() => {
@@ -405,6 +521,9 @@ export function TodoPane({
     const label = `${c.label || c.name}${sel && tk && sel[tk] ? `（${String(sel[tk]).slice(0, 16)}）` : ''}`;
     setBack((b) => [...b.slice(-19), { collection: c.name, selected, detail, view, scrollTop: scrollRef.current?.scrollTop ?? 0, label }]);
     setRecords([]);
+    setChildRecords({});
+    setChildSel(null);
+    setChildNew(null);
     setLoading(true);
     setSelected(select);
     setDetail(select ? 'view' : null);
@@ -420,6 +539,8 @@ export function TodoPane({
       setLoading(true);
     }
     setViews((v) => ({ ...v, [b.collection]: b.view }));
+    setChildSel(null);
+    setChildNew(null);
     setSelected(b.selected);
     setDetail(b.detail);
     pendingScroll.current = b.scrollTop;
@@ -454,7 +575,35 @@ export function TodoPane({
   const toggleRow = (id: string) => setView({ collapsed: view.collapsed.includes(id) ? view.collapsed.filter((x) => x !== id) : [...view.collapsed, id] });
   const toggleGroup = (key: string) => setView({ groupsClosed: view.groupsClosed.includes(key) ? view.groupsClosed.filter((x) => x !== key) : [...view.groupsClosed, key] });
 
+  /** 混ぜて出したレコードを開く（親の行も選ぶ。詳細に「← 親」が出る） */
+  const onSelectChild = (collection: string, id: string) => {
+    const def = childDefs.find((ch) => ch.collection === collection);
+    const r = childRecords[collection]?.find((x) => x.id === id);
+    const parent = def && r ? r[def.via] : undefined;
+    const pid = Array.isArray(parent) ? parent.find((x) => records.some((y) => y.id === x)) : parent;
+    if (typeof pid === 'string' && records.some((y) => y.id === pid)) setSelected(pid);
+    setChildNew(null);
+    setChildSel({ collection, id });
+    setDetail('view');
+  };
+  const createChild = async (collection: string, values: Record<string, unknown>): Promise<boolean> => {
+    try {
+      const r = await aidbApi.create(db, collection, values);
+      setChildRecords((m) => ({ ...m, [collection]: [...(m[collection] ?? []), r] }));
+      setChildNew(null);
+      setChildSel({ collection, id: r.id });
+      setDetail('view');
+      showInfo(`作りました: ${r.id}`);
+      return true;
+    } catch (e) {
+      showToast(`作れませんでした: ${(e as Error).message}`);
+      return false;
+    }
+  };
+
   const onSelect = (id: string, open: boolean) => {
+    setChildSel(null);
+    setChildNew(null);
     setSelected(id);
     if (open) setDetail('view');
     else if (detail === 'new') setDetail(null);
@@ -511,7 +660,7 @@ export function TodoPane({
   // ---- 表示 ----
   const narrow = mode === 'narrow';
   const compactTop = mode !== 'wide';
-  const activeFilters = [view.value !== null, view.questions, showDone, groupKey !== (c?.ui?.group_by && c.fields[c.ui.group_by] ? c.ui.group_by : undefined), !!tKey && !treeOn].filter(Boolean).length;
+  const activeFilters = [view.value !== null, view.questions, showDone, groupKey !== (c?.ui?.group_by && c.fields[c.ui.group_by] ? c.ui.group_by : undefined), !!tKey && !treeOn, childDefs.length > 0 && !mixedOn].filter(Boolean).length;
   const collectionSelect =
     collections.length > 1 && c ? (
       <select className="select" aria-label="コレクション" value={c.name} onChange={(e) => navigate(e.target.value)}>
@@ -636,6 +785,23 @@ export function TodoPane({
           完了 {doneCount}
         </button>
       )}
+      <ColumnMenu
+        c={c}
+        order={colLayout.order}
+        shown={columns}
+        onChange={(order, shown) => setViewPref({ columns: order, hidden: order.filter((k) => !shown.includes(k)) })}
+        onReset={() => setViewPref({ columns: undefined, hidden: undefined })}
+      />
+      {childDefs.length > 0 && (
+        <button
+          className={`btn btn-ghost todo-toggle${mixedOn ? ' on' : ''}`}
+          aria-pressed={mixedOn}
+          title={`各行の下に、結び付いた${childDefs.map((ch) => ch.coll.label || ch.coll.name).join('・')}を出す`}
+          onClick={() => setViewPref({ mixed: !mixedOn })}
+        >
+          {childDefs.map((ch) => ch.coll.label || ch.coll.name).join('・')}も出す
+        </button>
+      )}
       {!compactTop && expandButtons}
     </>
   ) : null;
@@ -739,11 +905,56 @@ export function TodoPane({
   } else if (loading && !describe) body = <div className="empty">読み込み中…</div>;
   else if (!c) body = <div className="empty">この DB にはコレクションがありません</div>;
   else {
+    const tk = titleField(c);
+    const parentTitle = selRecord && tk ? String(selRecord[tk] ?? selRecord.id) : selRecord?.id ?? '';
+    const nc = childNew ? childColl(childNew.collection) : undefined;
+    const cc = childSel ? childColl(childSel.collection) : undefined;
+    // 混ぜて出したレコードの詳細では、親のコレクションと自分のコレクションの見出しを使う
+    const childTitles = new Map(titles);
+    if (cc) {
+      const ctk = titleField(cc);
+      if (ctk) for (const r of childRecords[cc.name] ?? []) if (r[ctk]) childTitles.set(r.id, String(r[ctk]));
+    }
     const detailEl =
-      detail === 'new' ? (
+      childNew && nc ? (
+        <TodoCreate key={`new-${nc.name}-${JSON.stringify(childNew.initial)}`} c={nc} initial={childNew.initial} onCreate={(v) => createChild(nc.name, v)} onClose={() => setChildNew(null)} />
+      ) : detail === 'new' ? (
         <TodoCreate key={`new-${c.name}`} c={c} onCreate={create} onClose={() => setDetail(null)} />
+      ) : childRec && cc ? (
+        <TodoDetail
+          c={cc}
+          record={childRec}
+          titles={childTitles}
+          onSave={saveChild(cc)}
+          onClose={() => {
+            setChildSel(null);
+            setDetail(null);
+          }}
+          onBack={selRecord ? () => setChildSel(null) : undefined}
+          backLabel={parentTitle}
+          onOpenRecord={(id) => setChildSel({ collection: cc.name, id })}
+          onJump={(col, id) => (col === c.name ? onSelect(id, true) : navigate(col, id))}
+        />
       ) : selRecord ? (
-        <TodoDetail c={c} record={selRecord} titles={titles} onSave={save} onClose={() => setDetail(null)} onOpenRecord={(id) => onSelect(id, true)} onJump={(col, id) => navigate(col, id)} />
+        <TodoDetail
+          c={c}
+          record={selRecord}
+          titles={titles}
+          onSave={save}
+          onClose={() => setDetail(null)}
+          onOpenRecord={(id) => onSelect(id, true)}
+          onJump={(col, id) => navigate(col, id)}
+          extra={childDefs.map((ch) => (
+            <ChildList
+              key={ch.collection}
+              coll={ch.coll}
+              records={(childRecords[ch.collection] ?? []).filter((r) => (Array.isArray(r[ch.via]) ? (r[ch.via] as unknown[]).includes(selRecord.id) : r[ch.via] === selRecord.id))}
+              onOpen={(id) => setChildSel({ collection: ch.collection, id })}
+              onAdd={ch.coll.human_create ? () => setChildNew({ collection: ch.collection, initial: { [ch.via]: ch.coll.fields[ch.via].multiple ? [selRecord.id] : selRecord.id } }) : undefined}
+              parentLabel={parentTitle}
+            />
+          ))}
+        />
       ) : null;
     const sheetPct = sheetDrag ?? sheet;
     body = (
@@ -751,6 +962,8 @@ export function TodoPane({
         <div ref={scrollRef} className="todo-scroll" onScroll={onScroll} style={narrow && detailShown ? { paddingBottom: `${sheetPct}%` } : undefined}>
           {loading && records.length === 0 ? (
             <div className="empty">読み込み中…</div>
+          ) : view.questions && c.ui?.questions ? (
+            <QuestionBox c={c} records={records} titles={titles} onSave={save} onOpen={(id) => onSelect(id, true)} selectedId={selected} />
           ) : rowCount === 0 ? (
             <div className="empty">{filtering ? '見つかりません' : records.length > 0 ? 'すべて完了しています' : 'まだありません'}</div>
           ) : (
@@ -768,6 +981,8 @@ export function TodoPane({
               onSave={save}
               onToggle={toggleRow}
               onToggleGroup={toggleGroup}
+              onSelectChild={onSelectChild}
+              selectedChild={childSel}
             />
           )}
         </div>

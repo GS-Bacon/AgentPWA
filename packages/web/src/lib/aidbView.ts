@@ -142,10 +142,64 @@ export function countBy(c: AidbCollection, key: string, records: AidbRecord[]): 
   return order.filter((v) => counts.get(v)).map((v) => ({ value: v, n: counts.get(v)!, color: valueColor(c, key, v) }));
 }
 
-/** 表に出す1行（まとまりの見出しか、レコード） */
+/** 表に出す1行（まとまりの見出しか、レコードか、混ぜて出すほかのコレクションのレコード） */
 export type DisplayItem =
   | { kind: 'group'; key: string; label: string; records: AidbRecord[]; closed: boolean }
-  | { kind: 'row'; rec: AidbRecord; depth: number; hasKids: boolean; open: boolean; dim: boolean };
+  | { kind: 'row'; rec: AidbRecord; depth: number; hasKids: boolean; open: boolean; dim: boolean }
+  | { kind: 'child'; rec: AidbRecord; coll: AidbCollection; depth: number };
+
+/** 各行の下に混ぜるほかのコレクションのレコード（ui.children。親の ID → レコード） */
+export interface ChildSet {
+  coll: AidbCollection;
+  via: string;
+  byParent: Map<string, AidbRecord[]>;
+}
+
+/** ui.children の1つ分を、親の ID ごとにまとめる（via が複数を指せる relation なら、それぞれの親の下に出す） */
+export function childSet(coll: AidbCollection, via: string, records: AidbRecord[], sort?: string): ChildSet {
+  const byParent = new Map<string, AidbRecord[]>();
+  for (const r of sortRecords(records, coll, sort ?? coll.workflow?.sort)) {
+    const v = r[via];
+    for (const p of Array.isArray(v) ? v : v ? [v] : []) {
+      if (typeof p !== 'string') continue;
+      const list = byParent.get(p) ?? [];
+      list.push(r);
+      byParent.set(p, list);
+    }
+  }
+  return { coll, via, byParent };
+}
+
+/**
+ * 人が答えを書く項目: ui の x-agentpwa.answer、無ければ人が書ける answer、それも無ければ人が書ける最初の longtext
+ */
+export function answerField(c: AidbCollection): string | undefined {
+  const own = c.ui?.['x-agentpwa']?.answer;
+  if (typeof own === 'string' && c.fields[own]?.human === 'rw') return own;
+  if (c.fields.answer?.human === 'rw') return 'answer';
+  return Object.entries(c.fields).find(([, f]) => f.human === 'rw' && f.type === 'longtext')?.[0];
+}
+
+/** 質問の文: ui の x-agentpwa.question、無ければ AI が書く最初の longtext（detail など） */
+export function questionTextField(c: AidbCollection): string | undefined {
+  const own = c.ui?.['x-agentpwa']?.question;
+  if (typeof own === 'string' && c.fields[own]) return own;
+  return Object.entries(c.fields).find(([, f]) => f.type === 'longtext' && f.human !== 'rw')?.[0];
+}
+
+/**
+ * 列の並びと見せる列。好み（Hub に残したもの）の並びを先にし、残りは既定の並び。
+ * 既定で見せるのは ui.columns（無ければ全部）、好みの hidden は隠す
+ */
+export function columnLayout(c: AidbCollection, defaults: string[], all: string[], prefs?: { columns?: string[]; hidden?: string[] } | null): { order: string[]; shown: string[] } {
+  const known = new Set(all);
+  const order = [...new Set([...(prefs?.columns ?? []).filter((k) => known.has(k)), ...defaults, ...all])];
+  const listed = new Set(prefs?.columns ?? []);
+  const hidden = new Set(prefs?.hidden ?? []);
+  // 好みで隠したものと、好みに無い（あとから増えた）列のうち既定に入っていないものを隠す
+  const isHidden = (k: string) => hidden.has(k) || (!listed.has(k) && !defaults.includes(k));
+  return { order, shown: order.filter((k) => !isHidden(k)) };
+}
 
 /** まとまりの見出しの文字（relation は相手の見出し） */
 function groupLabel(c: AidbCollection, key: string, v: string, titles: Map<string, string>): string {
@@ -170,12 +224,22 @@ export function buildDisplay(opts: {
   collapsed: Set<string>;
   groupsClosed: Set<string>;
   expandAll: boolean;
+  /** 各行の下に混ぜるほかのコレクションのレコード（ui.children） */
+  children?: ChildSet[];
+  /** 混ぜるレコードのうち出すもの（完了を隠す・検索など） */
+  childVisible?: (coll: AidbCollection, r: AidbRecord) => boolean;
+  /** 検索の最中なら、混ぜるレコードが合う行も合うとみなす */
+  childSearch?: (coll: AidbCollection, r: AidbRecord) => boolean;
 }): DisplayItem[] {
-  const { c, visible, tree, group, titles, collapsed, groupsClosed, expandAll } = opts;
+  const { c, tree, group, titles, collapsed, groupsClosed, expandAll } = opts;
   const sorted = sortRecords(opts.records, c, opts.sort);
+  const children = opts.children ?? [];
+  const kidsOf = (r: AidbRecord) => children.flatMap((cs) => (cs.byParent.get(r.id) ?? []).filter((x) => !opts.childVisible || opts.childVisible(cs.coll, x)).map((x) => ({ coll: cs.coll, rec: x })));
+  const visible = opts.childSearch ? (r: AidbRecord) => opts.visible(r) || kidsOf(r).some((k) => opts.childSearch!(k.coll, k.rec)) : opts.visible;
+  const withChildren = (row: DisplayItem & { kind: 'row' }): DisplayItem[] => [row, ...kidsOf(row.rec).map((k) => ({ kind: 'child' as const, rec: k.rec, coll: k.coll, depth: row.depth + 1 }))];
 
   const rowsOf = (list: AidbRecord[]): DisplayItem[] => {
-    if (!tree) return list.filter(visible).map((rec) => ({ kind: 'row' as const, rec, depth: 0, hasKids: false, open: false, dim: false }));
+    if (!tree) return list.filter(visible).flatMap((rec) => withChildren({ kind: 'row', rec, depth: 0, hasKids: false, open: false, dim: false }));
     const ids = new Set(list.map((r) => r.id));
     const kids = new Map<string, AidbRecord[]>();
     const roots: AidbRecord[] = [];
@@ -207,7 +271,7 @@ export function buildDisplay(opts: {
       placed.add(r.id);
       const ks = kids.get(r.id) ?? [];
       const open = expandAll || !collapsed.has(r.id);
-      res.push({ kind: 'row', rec: r, depth, hasKids: ks.length > 0, open, dim: !visible(r) });
+      res.push(...withChildren({ kind: 'row', rec: r, depth, hasKids: ks.length > 0, open, dim: !visible(r) }));
       if (open) for (const k of ks) walk(k, depth + 1);
       else for (const k of ks) markPlaced(k);
     };
