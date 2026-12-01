@@ -4,6 +4,7 @@ import { useSyncExternalStore } from 'react';
 import type { AgentKind, EffortLevel, SessionEvent } from '@agentpwa/shared';
 import type { HubInfo, ProjectColor, ProjectTag, ServerMessage, SessionSummary, UsageInfo } from '@agentpwa/hub/api';
 import { api } from './api.ts';
+import { logClientError, logClientPerf } from './clientLog.ts';
 
 export interface State {
   connected: boolean;
@@ -120,6 +121,9 @@ export function loadEvents(id: string): Promise<void> {
 
 let ws: WebSocket | null = null;
 let retry = 0;
+/** 接続を始めた時刻と、切れた時刻（hello までの時間・切れていた時間を clientLog に送る） */
+let connectStart = 0;
+let downSince = 0;
 
 // ---- アーカイブ・削除で閉じたセッション ----
 // 一覧から外れた（アーカイブした・削除した）セッションを知らせる。ペインを閉じる・詳細画面から戻るのに使う。
@@ -177,6 +181,11 @@ export function discardIfEmpty(ids: Iterable<string>): void {
 function onMessage(m: ServerMessage): void {
   switch (m.type) {
     case 'hello': {
+      logClientPerf('ws_hello', performance.now() - connectStart);
+      if (downSince) {
+        logClientPerf('ws_reconnect', Date.now() - downSince, document.visibilityState);
+        downSince = 0;
+      }
       const sessions: Record<string, SessionSummary> = {};
       for (const s of m.sessions) sessions[s.id] = s;
       // 再接続時: 切れている間にアーカイブ・削除されたセッションも閉じる
@@ -238,6 +247,7 @@ function onMessage(m: ServerMessage): void {
 
 export function connect(): void {
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  connectStart = performance.now();
   const sock = new WebSocket(`${proto}//${location.host}/ws`);
   ws = sock;
   sock.onopen = () => {
@@ -253,6 +263,7 @@ export function connect(): void {
   sock.onclose = () => {
     if (ws !== sock) return;
     ws = null;
+    if (!downSince) downSince = Date.now();
     set({ connected: false });
     const delay = Math.min(10_000, 500 * 2 ** retry++);
     setTimeout(connect, delay);
@@ -285,6 +296,7 @@ function putToast(t: Omit<Toast, 'id'>, ms: number): void {
 
 /** 失敗などの知らせ（エラー色の枠） */
 export function showToast(msg: string): void {
+  logClientError(msg, undefined, 'toast');
   putToast({ text: msg, tone: 'error' }, 5000);
 }
 

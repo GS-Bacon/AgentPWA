@@ -8,6 +8,7 @@ import { autoFillConfig } from './autoconfig.ts';
 import { withCodexPath } from './codex-path.ts';
 import { findAllowedFolder, findMachine, loadConfig, watchConfig } from './config.ts';
 import { Store } from './db.ts';
+import { HubLog } from './hub-log.ts';
 import { createFakeDriver } from './fake-driver.ts';
 import { setupLocalRunner } from './local-runner.ts';
 import { MachineManager } from './machines.ts';
@@ -50,7 +51,20 @@ async function main(): Promise<void> {
   }
 
   fs.mkdirSync(config.dataDir, { recursive: true });
-  const store = new Store(path.join(config.dataDir, 'hub.db'));
+  const dbPath = path.join(config.dataDir, 'hub.db');
+  // 常設ログ（dataDir/logs）。ここから後の console の出力はファイルにも残る。夜の自動作業が集計する（scripts/nightly）
+  const fileSize = (p: string) => {
+    try {
+      return fs.statSync(p).size;
+    } catch {
+      return 0;
+    }
+  };
+  let sessionCounts: () => Record<string, number> = () => ({});
+  const hubLog = new HubLog(path.join(config.dataDir, 'logs'), {
+    extra: () => ({ dbMb: Math.round((fileSize(dbPath) + fileSize(`${dbPath}-wal`)) / 1048576), sessions: sessionCounts() }),
+  }).start();
+  const store = new Store(dbPath);
 
   // セッションの中の AI が Hub の API を呼べるよう、子プロセスに URL を伝える（driver-claude の hub-guide.ts）
   process.env.AGENTPWA_HUB_URL = `http://${HOST}:${config.port}`;
@@ -81,9 +95,15 @@ async function main(): Promise<void> {
   });
   await machines.start().catch((e: Error) => console.warn(`[hub] SSH のマシンにつなげません: ${e.message}`));
   manager.init();
+  // 集計の時点のセッションの数（状態ごと。アーカイブしたものは数えない）
+  sessionCounts = () => {
+    const counts: Record<string, number> = {};
+    for (const s of manager.list()) if (!s.archived) counts[s.status] = (counts[s.status] ?? 0) + 1;
+    return counts;
+  };
 
   const webDist = path.resolve(here, '../../web/dist');
-  const app = await buildServer({ manager, machines, config, configPath, webDist, fakeAgents: codex.fake ? ['codex'] : [] });
+  const app = await buildServer({ manager, machines, config, configPath, webDist, log: hubLog, fakeAgents: codex.fake ? ['codex'] : [] });
   await app.listen({ host: HOST, port: config.port });
   console.log(`[hub] http://${HOST}:${config.port} で待ち受けています（設定: ${configPath}）`);
   if (!fs.existsSync(path.join(webDist, 'index.html'))) console.log('[hub] Web は未ビルドです。開発中は npm run dev の Vite（http://127.0.0.1:5173）を開いてください');
@@ -104,6 +124,7 @@ async function main(): Promise<void> {
     machines.close();
     await app.close();
     store.close();
+    hubLog.stop();
     process.exit(0);
   };
   process.on('SIGINT', close);

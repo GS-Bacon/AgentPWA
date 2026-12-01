@@ -17,6 +17,7 @@ import { deleteMachine, saveMachine, type MachineConfigDeps } from './machine-co
 import type { MachineFs } from './machine-fs.ts';
 import type { MachineManager } from './machines.ts';
 import { HttpError, type SessionManager } from './sessions.ts';
+import type { HubLog } from './hub-log.ts';
 
 declare module 'fastify' {
   interface FastifyRequest {
@@ -36,6 +37,8 @@ export interface ServerOptions {
   accessRequests?: AccessRequests;
   /** SSH のマシン（省略時はこのPCだけ） */
   machines?: MachineManager;
+  /** 常設ログ（応答時間の集計と、ブラウザからのログ）。省略時は数えない */
+  log?: HubLog;
   logger?: boolean;
 }
 
@@ -163,15 +166,26 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
   // 本文のある API は JSON だけを受け付ける（text/plain の本文は、別のオリジンのフォームなどから送れてしまうため）
   app.removeContentTypeParser('text/plain');
 
-  app.setErrorHandler((err, _req, reply) => {
+  app.setErrorHandler((err, req, reply) => {
     if (err instanceof HttpError) {
       reply.code(err.status).send({ error: err.message });
       return;
     }
     const status = (err as { statusCode?: number }).statusCode ?? 500;
-    if (status >= 500) app.log.error(err);
+    // 5xx は Hub の不具合の手がかりなので、常設ログ（console を写す）に残す
+    if (status >= 500) console.error(`[hub] ${status} ${req.method} ${req.routeOptions?.url ?? '?'}: ${(err as Error).stack ?? String(err)}`);
     reply.code(status).send({ error: (err as Error).message });
   });
+
+  // 応答時間を数える（WebSocket はつながっているあいだずっとなので数えない。route はパターンで、ID は残さない）
+  const hubLog = opts.log;
+  if (hubLog) {
+    app.addHook('onResponse', async (req, reply) => {
+      const route = req.routeOptions?.url;
+      if (!route || route === '/ws') return;
+      hubLog.record(req.method, route, reply.statusCode, reply.elapsedTime);
+    });
+  }
 
   async function info(req: FastifyRequest): Promise<HubInfo> {
     const auths = await Promise.all(AGENTS.map((a) => manager.checkAuth(a)));
@@ -234,6 +248,11 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
   await app.register(fastifyWebsocket);
 
   app.get('/api/info', async (req) => info(req));
+  // ブラウザで起きたエラーと表示の速さ（packages/web/src/lib/clientLog.ts）。夜の自動作業が集計する
+  app.post('/api/client-log', async (req, reply) => {
+    const accepted = hubLog?.client(req.body, header(req.headers['user-agent'])) ?? false;
+    return reply.code(accepted ? 204 : 202).send();
+  });
   // brief=1 は、AI がメッセージの宛先を探すための短い一覧（アーカイブしていないものだけ。hub-guide.ts）
   app.get<{ Querystring: { brief?: string } }>('/api/sessions', async (req) => {
     const list = manager.list();
