@@ -1086,7 +1086,15 @@ export function TodoPane({
           ) : view.questions && c.ui?.questions ? (
             <QuestionBox c={c} records={scoped} titles={titles} onSave={save} onOpen={(id) => onSelect(id, true)} selectedId={selected} />
           ) : rowCount === 0 ? (
-            <div className="empty">{filtering ? '見つかりません' : records.length > 0 ? 'すべて完了しています' : 'まだありません'}</div>
+            <div className="empty">
+              {tabValue !== null && scoped.length === 0
+                ? `「${tabLabel(tabValue)}」の${c.label || c.name}はありません`
+                : filtering
+                  ? '見つかりません'
+                  : scoped.length > 0
+                    ? 'すべて完了しています'
+                    : 'まだありません'}
+            </div>
           ) : (
             <TodoTable
               c={c}
