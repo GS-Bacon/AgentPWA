@@ -407,6 +407,27 @@ kbd {
 }
 .toast-error { border-color: var(--danger); padding-right: 14px; }
 
+/* ---- 通知のトースト（docs/architecture.md の 5.3。画面を見ているときの、ほかのセッションの出来事） ---- */
+.notice-stack {
+  position: fixed; top: calc(44px + var(--safe-top)); right: 8px; z-index: 61; width: 340px; max-width: calc(100% - 16px);
+  display: flex; flex-direction: column; gap: 6px;
+}
+.notice-toast {
+  display: flex; align-items: flex-start; gap: 4px; background: var(--bg-muted); border: 1px solid var(--border);
+  border-left-width: 3px; padding: 4px 4px 4px 0;
+}
+.notice-main {
+  all: unset; box-sizing: border-box; cursor: pointer; flex: 1; min-width: 0; padding: 4px 4px 4px 10px;
+  display: flex; flex-direction: column; gap: 2px; font-size: 13px;
+}
+.notice-main:focus-visible { outline: 2px solid var(--link); outline-offset: -2px; }
+.notice-kind { font-size: 11px; font-weight: 600; }
+.notice-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.notice-body { color: var(--fg-muted); font-size: 12px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+@media (max-width: 699px) {
+  .notice-stack { left: 8px; right: 8px; width: auto; }
+}
+
 /* ---- アーカイブ済み（一覧の末尾に畳んで入れる） ---- */
 .archive-head {
   all: unset; box-sizing: border-box; cursor: pointer; width: 100%; display: flex; align-items: center; gap: 6px;

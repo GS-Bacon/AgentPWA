@@ -5,14 +5,14 @@ import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
 import fastifyWebsocket from '@fastify/websocket';
 import fastifyStatic from '@fastify/static';
 import { EFFORT_LEVELS, PERMISSION_MODES, PROTOCOL_VERSION, type AgentKind, type Attachment, type EffortLevel, type PermissionMode, type SessionEvent, type SlashCommand, type UserAction } from '@agentpwa/shared';
-import type { AidbChange, AidbDbStatus, AidbViewPrefs, CreateProjectRequest, ReorderProjectsRequest, CreateSessionRequest, FileInfo, HubInfo, ViewerStoreValue, MentionItem, ServerMessage, SessionSummary, UpdateSessionRequest, UsageInfo } from './api.ts';
+import type { AidbChange, AidbDbStatus, AidbViewPrefs, ClientMessage, CreateProjectRequest, ReorderProjectsRequest, CreateSessionRequest, FileInfo, HubInfo, Notice, ViewerStoreValue, MentionItem, ServerMessage, SessionSummary, UpdateSessionRequest, UsageInfo } from './api.ts';
 import { AccessRequests, accessInfo, allowUser, deniedPage, dismissUser, revokeUser, type AccessDeps } from './access.ts';
 import { checkOrigin, checkRequest } from './auth.ts';
-import { findAllowedFolder, findMachine, type HubConfig } from './config.ts';
+import { findAllowedFolder, findMachine, normalizeNoticeKinds, NOTICE_KINDS, type HubConfig } from './config.ts';
 import { downloadDisposition, extraViewerRoots, fileHeaders, resolveProjectFile, toInfo } from './files.ts';
 import { readViewerValue, writeViewerValue, MAX_VIEWER_VALUE } from './viewer-store.ts';
 import { filterMentions, listMentions } from './mentions.ts';
-import { createProject, listDirs, reorderProjects, targetOf, updateAgentDefaults, updateProject, type ProjectDeps } from './projects.ts';
+import { createProject, listDirs, reorderProjects, targetOf, updateAgentDefaults, updateDesktopNotify, updateProject, type ProjectDeps } from './projects.ts';
 import { deleteMachine, saveMachine, type MachineConfigDeps } from './machine-config.ts';
 import type { MachineFs } from './machine-fs.ts';
 import type { MachineManager } from './machines.ts';
@@ -20,6 +20,8 @@ import { HttpError, type SessionManager } from './sessions.ts';
 import type { HubLog } from './hub-log.ts';
 import type { AidbHub } from './aidb.ts';
 import { checkSubscription, type PushService } from './push.ts';
+import type { DesktopNotifier } from './desktop-notify.ts';
+import { isLocalClient, type Notifier, type Presence } from './notifier.ts';
 
 declare module 'fastify' {
   interface FastifyRequest {
@@ -47,6 +49,12 @@ export interface ServerOptions {
   aidb?: AidbHub;
   /** Web Push（docs/architecture.md の 5.3）。省略時は使わない */
   push?: PushService;
+  /** 通知を配る（docs/architecture.md の 5.3）。省略時は notice を送らない */
+  notifier?: Notifier;
+  /** 画面を見ているか（WebSocket の presence）。省略時は覚えない */
+  presence?: Presence;
+  /** Hub のPCに直接出すデスクトップ通知。省略時は出せない */
+  desktop?: DesktopNotifier;
   logger?: boolean;
 }
 
@@ -211,6 +219,7 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
       machines: opts.machines?.status() ?? [],
       ...(opts.hubCommit ? { hubCommit: opts.hubCommit } : {}),
       ...(opts.aidb?.info() ? { aidb: opts.aidb.info() } : {}),
+      notify: { desktopAvailable: !!opts.desktop?.available, desktop: config.desktopNotify ?? { enabled: false, events: [...NOTICE_KINDS] } },
     };
   }
 
@@ -290,6 +299,14 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
   app.patch('/api/projects', async (req) => updateProject(projectDeps, req.body));
   // AI ごとの既定のモデルとエフォート（設定ファイルの agentDefaults。UpdateAgentDefaultsRequest）
   app.patch('/api/agent-defaults', async (req) => updateAgentDefaults(projectDeps, req.body));
+  // Hub のPCに直接出すデスクトップ通知（設定ファイルの desktopNotify。UpdateNotifyRequest）と、その試し
+  app.patch('/api/notify', async (req) => ({ desktop: await updateDesktopNotify(projectDeps, req.body) }));
+  app.post('/api/notify/test-desktop', async () => {
+    if (!opts.desktop?.available || !opts.notifier) throw new HttpError(503, 'このPCではデスクトップ通知を出せません（Hub が Windows で動いているときだけ使えます）');
+    const ok = await opts.desktop.show({ title: 'AgentPWA の通知の試し', body: 'Hub のPCに Windows の通知が届きます', url: opts.notifier.toastUrl('/'), tag: 'agentpwa-test' });
+    if (!ok) throw new HttpError(502, 'Windows の通知を出せませんでした（Hub のログを見てください）');
+    return { ok: true };
+  });
 
   // アクセスの許可（設定ファイルの allowedUsers）。許可待ちは、許可されていないユーザーが開こうとしたときに覚える
   app.post('/api/access/allow', async (req) => allowUser(accessDeps, req.body));
@@ -447,16 +464,27 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
     if (!opts.push) throw pushOff();
     return { publicKey: opts.push.publicKey, subscribed: req.query.endpoint ? opts.push.has(req.query.endpoint) : false, devices: opts.push.list().length };
   });
-  app.post<{ Body: { subscription?: unknown } }>('/api/push/subscribe', async (req) => {
+  app.post<{ Body: { subscription?: unknown; events?: unknown } }>('/api/push/subscribe', async (req) => {
     if (!opts.push) throw pushOff();
     const sub = checkSubscription(req.body?.subscription);
     if (typeof sub === 'string') throw new HttpError(400, sub);
+    const events = req.body?.events === undefined ? undefined : normalizeNoticeKinds(req.body.events, 'events');
+    if (typeof events === 'string') throw new HttpError(400, events);
     // VAPID の sub には PWA のオリジンを使う（メールアドレスは送らない）
     const host = header(req.headers['x-forwarded-host']) ?? header(req.headers.host) ?? '127.0.0.1';
     const origin = header(req.headers.origin) ?? `https://${host}`;
     const ua = header(req.headers['user-agent']) ?? '';
     const label = /iPhone/.test(ua) ? 'iPhone' : /iPad|Macintosh.*Mobile/.test(ua) ? 'iPad' : /Android/.test(ua) ? 'Android' : /Windows/.test(ua) ? 'Windows' : /Mac/.test(ua) ? 'Mac' : 'ブラウザ';
-    opts.push.subscribe({ subscription: sub, origin: /^https:\/\//.test(origin) ? origin : `https://${host}`, user: req.tailscaleUser, label, createdAt: new Date().toISOString() });
+    opts.push.subscribe({ subscription: sub, origin: /^https:\/\//.test(origin) ? origin : `https://${host}`, user: req.tailscaleUser, label, createdAt: new Date().toISOString(), ...(events ? { events } : {}) });
+    return { ok: true };
+  });
+  // この端末に届ける通知の種類を変える
+  app.post<{ Body: { endpoint?: unknown; events?: unknown } }>('/api/push/events', async (req) => {
+    if (!opts.push) throw pushOff();
+    if (typeof req.body?.endpoint !== 'string') throw new HttpError(400, 'endpoint を指定してください');
+    const events = normalizeNoticeKinds(req.body.events, 'events');
+    if (typeof events === 'string') throw new HttpError(400, events);
+    if (!opts.push.setEvents(req.body.endpoint, events)) throw new HttpError(404, 'この端末は通知に登録されていません');
     return { ok: true };
   });
   app.post<{ Body: { endpoint?: unknown } }>('/api/push/unsubscribe', async (req) => {
@@ -509,6 +537,12 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
     opts.aidb?.on('status', onAidbStatus);
     opts.aidb?.on('change', onAidbChange);
     opts.aidb?.on('reset', onAidbReset);
+    const onNotice = (notice: Notice) => send({ type: 'notice', notice });
+    opts.notifier?.on('notice', onNotice);
+    // この画面を見ているか（presence）。このPCのブラウザなら、デスクトップ通知を押したときに開くオリジンも覚える
+    const local = isLocalClient(header(req.headers['x-forwarded-for']), req.socket.remoteAddress);
+    const wsOrigin = header(req.headers.origin);
+    if (local && opts.presence && wsOrigin?.startsWith('http')) opts.presence.localOrigin = wsOrigin;
     const ping = setInterval(() => socket.ping(), 25_000);
     socket.on('close', () => {
       clearInterval(ping);
@@ -521,9 +555,20 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
       opts.aidb?.off('change', onAidbChange);
       opts.aidb?.off('reset', onAidbReset);
       opts.aidb?.off('prefs', onAidbPrefs);
+      opts.notifier?.off('notice', onNotice);
+      opts.presence?.delete(socket);
     });
-    socket.on('message', () => {
-      /* Web からの送信は REST で受ける */
+    // Web からの送信は REST で受ける。WebSocket で受けるのは presence だけ
+    socket.on('message', (data: Buffer) => {
+      let m: ClientMessage;
+      try {
+        m = JSON.parse(data.toString()) as ClientMessage;
+      } catch {
+        return;
+      }
+      if (m?.type !== 'presence' || !opts.presence) return;
+      const sessions = Array.isArray(m.sessions) ? m.sessions.filter((s): s is string => typeof s === 'string').slice(0, 100) : [];
+      opts.presence.set(socket, { active: m.active === true, sessions, endpoint: typeof m.endpoint === 'string' ? m.endpoint : undefined, local });
     });
     send({ type: 'hello', sessions: manager.list(), info: await info(req) });
   });

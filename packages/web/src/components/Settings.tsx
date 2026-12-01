@@ -1,8 +1,9 @@
 // 設定（Hub の状態、認証、プロジェクト、表示）
 import { useEffect, useState } from 'react';
 import { disablePush, enablePush, pushState, testPush, type PushState } from '../lib/push.ts';
+import { enableSystemNotify, NOTICE_KINDS, NOTICE_LABEL, setNotifyPrefs, showSystemNotice, systemNotifyState, useNotifyPrefs, type SystemNotifyState } from '../lib/notify.ts';
 import { DEFAULT_PERMISSION_MODE, type AgentKind, type EffortLevel } from '@agentpwa/shared';
-import type { FolderEntry, MachineOsName, MachineStatus, ProjectColor, ProjectTag } from '@agentpwa/hub/api';
+import type { FolderEntry, MachineOsName, MachineStatus, NoticeKind, ProjectColor, ProjectTag } from '@agentpwa/hub/api';
 import { api } from '../lib/api.ts';
 import { askConfirm, changeAccess, moveProject, setAgentDefaults, setProjectColor, setProjectTags, showInfo, showToast, useStore } from '../lib/store.ts';
 import { EFFORTS, EFFORT_LABEL, MODELS, knownDefault, modelLabel, resolvedModelLabel } from '../lib/models.ts';
@@ -410,13 +411,41 @@ function MachinesSection() {
 }
 
 /** fullscreen: iPhone では「新しいプロジェクト」を全画面で開く */
-/** 通知（Web Push。docs/architecture.md の 5.3）。この端末を Hub の通知の送り先に登録する・外す */
+/** 種類のチェックボックス（許可待ち・質問・完了・エラー・Todo） */
+function KindChecks({ value, onChange, disabled }: { value: NoticeKind[]; onChange: (v: NoticeKind[]) => void; disabled?: boolean }) {
+  return (
+    <span style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 14px' }}>
+      {NOTICE_KINDS.map((k) => (
+        <label key={k} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13 }}>
+          <input
+            type="checkbox"
+            disabled={disabled}
+            checked={value.includes(k)}
+            onChange={(e) => onChange(NOTICE_KINDS.filter((x) => (x === k ? e.target.checked : value.includes(x))))}
+          />
+          {NOTICE_LABEL[k]}
+        </label>
+      ))}
+    </span>
+  );
+}
+
+/**
+ * 通知（docs/architecture.md の 5.3）。知らせる種類と、届け方（画面の中のトースト・ブラウザの通知・Web Push・Hub のPCの Windows の通知）。
+ * Hub のPCの Windows の通知だけは Hub の設定（全端末で共有）で、ほかは端末ごと
+ */
 function NotificationsSection() {
+  const info = useStore((s) => s.info);
+  const prefs = useNotifyPrefs();
   const [state, setState] = useState<PushState | null>(null);
+  const [sys, setSys] = useState<SystemNotifyState>(() => systemNotifyState());
   const [busy, setBusy] = useState(false);
-  const refresh = () => void pushState().then(setState).catch(() => setState('unsupported'));
+  const refresh = () => {
+    setSys(systemNotifyState());
+    void pushState().then(setState).catch(() => setState('unsupported'));
+  };
   useEffect(refresh, []);
-  const run = async (fn: () => Promise<void>, done?: string) => {
+  const run = async (fn: () => Promise<unknown>, done?: string) => {
     setBusy(true);
     try {
       await fn();
@@ -429,19 +458,74 @@ function NotificationsSection() {
     }
   };
   const label: Record<PushState, string> = {
-    unsupported: 'このブラウザは通知に対応していません',
+    unsupported: 'このブラウザは Web Push に対応していません',
     'needs-install': 'iPhone / iPad は、Safari の共有メニューから「ホーム画面に追加」した AgentPWA の中で使えます',
     denied: '通知が拒否されています（ブラウザや OS の設定で、このサイトの通知を許可してください）',
     off: 'この端末には届きません',
     on: 'この端末に届きます',
   };
+  const notify = info?.notify;
+  const desktop = notify?.desktop;
+  const saveDesktop = (patch: { enabled?: boolean; events?: NoticeKind[] }, done?: string) =>
+    run(async () => {
+      await api.updateNotify({ desktop: patch });
+    }, done);
+  const btnRow = { display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap' } as const;
+  const note = { display: 'block', fontSize: 12, marginTop: 4 } as const;
+  const testSystem = () => showSystemNotice({ title: 'AgentPWA の通知の試し', body: 'ブラウザの通知が届きます', url: '/', tag: 'agentpwa-test' });
   return (
     <Section title="通知">
-      <Row label="この端末">
+      <Row label="知らせる種類">
+        <KindChecks value={prefs.events} onChange={(events) => void run(() => setNotifyPrefs({ events }))} />
+        <span className="muted" style={note}>
+          この端末の、画面の中のトースト・ブラウザの通知・Web Push に使います。見ているセッションの出来事は知らせません。
+        </span>
+      </Row>
+      <Row label="画面の中">
+        <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13 }}>
+          <input type="checkbox" checked={prefs.inApp} onChange={(e) => void setNotifyPrefs({ inApp: e.target.checked })} />
+          画面を見ているとき、画面の上にトーストを出す
+        </label>
+        <span className="muted" style={note}>
+          ほかのセッションが許可や返事を待ったとき・返答が終わったときに出します。押すとそのセッションを開きます。
+        </span>
+      </Row>
+      <Row label="ブラウザの通知">
+        {sys === 'unsupported' ? (
+          <span className="muted">このブラウザは通知に対応していません</span>
+        ) : sys === 'denied' ? (
+          <span className="st-error">通知が拒否されています（ブラウザや OS の設定で、このサイトの通知を許可してください）</span>
+        ) : prefs.system && sys === 'granted' ? (
+          <>
+            <span className="st-running">画面を開いている間、OS の通知で知らせます</span>
+            <span style={btnRow}>
+              <button className="btn" disabled={busy} onClick={() => void run(testSystem, '試しの通知を出しました')}>
+                試しに出す
+              </button>
+              <button className="btn" disabled={busy} onClick={() => void run(() => setNotifyPrefs({ system: false }), 'ブラウザの通知をやめました')}>
+                やめる
+              </button>
+            </span>
+          </>
+        ) : (
+          <>
+            <span>使っていません</span>
+            <span style={btnRow}>
+              <button className="btn" disabled={busy} onClick={() => void run(enableSystemNotify, 'ブラウザの通知を使うようにしました')}>
+                ブラウザの通知を使う
+              </button>
+            </span>
+          </>
+        )}
+        <span className="muted" style={note}>
+          画面を開いたまま別のウィンドウを見ているときに、Windows のトーストや macOS の通知で知らせます。Web Push の登録は要りません（その代わり、画面を閉じると届きません）。Web Push に登録した端末では、Web Push で届きます。
+        </span>
+      </Row>
+      <Row label="Web Push">
         <span className={state === 'on' ? 'st-running' : undefined}>{state ? label[state] : '確かめています…'}</span>
-        <span style={{ display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
+        <span style={btnRow}>
           {state === 'off' && (
-            <button className="btn btn-primary" disabled={busy} onClick={() => void run(enablePush, '通知を受けるようにしました')}>
+            <button className="btn btn-primary" disabled={busy} onClick={() => void run(() => enablePush(prefs.events), '通知を受けるようにしました')}>
               通知を受ける
             </button>
           )}
@@ -456,10 +540,38 @@ function NotificationsSection() {
             </>
           )}
         </span>
+        <span className="muted" style={note}>
+          画面を閉じていても届きます（パソコンはブラウザが動いている間。iPhone / iPad はホーム画面の AgentPWA）。押すとそのセッションや Todo を開きます。登録は端末ごとです。
+        </span>
       </Row>
-      <p className="muted" style={{ padding: '10px 16px', fontSize: 12 }}>
-        届くもの: aidb の Todo で、人に聞くもの（スキーマの ui.questions に合うもの）が新しくできたとき、AI が担当を人にしたとき。押すとその Todo を開きます。通知の登録は端末ごとです。
-      </p>
+      {notify?.desktopAvailable && desktop && (
+        <Row label="Hub のPC">
+          <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13 }}>
+            <input
+              type="checkbox"
+              disabled={busy}
+              checked={desktop.enabled}
+              onChange={(e) => void saveDesktop({ enabled: e.target.checked }, e.target.checked ? 'Hub のPCに Windows の通知を出すようにしました' : 'Hub のPCの Windows の通知をやめました')}
+            />
+            Hub のPC（{info?.machine}）に Windows の通知を出す
+          </label>
+          {desktop.enabled && (
+            <>
+              <span style={{ display: 'block', marginTop: 8 }}>
+                <KindChecks value={desktop.events} disabled={busy} onChange={(events) => void saveDesktop({ events })} />
+              </span>
+              <span style={btnRow}>
+                <button className="btn" disabled={busy} onClick={() => void run(() => api.testDesktopNotify(), '試しの通知を出しました')}>
+                  試しに出す
+                </button>
+              </span>
+            </>
+          )}
+          <span className="muted" style={note}>
+            Hub が直接 Windows のトーストを出します。ブラウザを開いていなくても届き、押すと既定のブラウザで AgentPWA を開きます。このPCで AgentPWA の画面を見ている間は出しません。設定は全端末で共通です（設定ファイルの desktopNotify）。
+          </span>
+        </Row>
+      )}
     </Section>
   );
 }

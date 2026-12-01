@@ -4,6 +4,7 @@ import { useStore } from './lib/store.ts';
 import { PhoneApp } from './phone/PhoneApp.tsx';
 import { DesktopApp } from './desktop/DesktopApp.tsx';
 import { ConfirmHost, Toast } from './components/common.tsx';
+import { NoticeToasts } from './components/NoticeToasts.tsx';
 
 const PHONE_MAX = 700;
 /** 一覧の末尾の「アーカイブ済み」を開いているか（端末ごとに覚える） */
@@ -106,6 +107,7 @@ export function App() {
     <>
       {phone ? <PhoneApp archivedOpen={archivedOpen} setArchivedOpen={setArchivedOpen} /> : <DesktopApp archivedOpen={archivedOpen} setArchivedOpen={setArchivedOpen} />}
       <Toast />
+      <NoticeToasts />
       <ConfirmHost />
     </>
   );

@@ -16,6 +16,8 @@ import type {
   SaveMachineRequest,
   SessionSummary,
   UpdateAgentDefaultsRequest,
+  UpdateNotifyRequest,
+  DesktopNotifySettings,
   UpdateProjectRequest,
   UpdateSessionRequest,
   ViewerStoreValue,
@@ -83,6 +85,10 @@ export const api = {
   updateProject: (body: UpdateProjectRequest) => req<FolderEntry>('PATCH', '/api/projects', body),
   /** AI ごとの既定のモデルとエフォートを変える（Hub が設定ファイルの agentDefaults に書く）。応答は両方の AI の既定 */
   updateAgentDefaults: (body: UpdateAgentDefaultsRequest) => req<HubInfo['agentDefaults']>('PATCH', '/api/agent-defaults', body),
+  /** Hub のPCに直接出すデスクトップ通知の設定を変える（Hub が設定ファイルの desktopNotify に書く） */
+  updateNotify: (body: UpdateNotifyRequest) => req<{ desktop: DesktopNotifySettings }>('PATCH', '/api/notify', body),
+  /** Hub のPCに試しのデスクトップ通知を出す */
+  testDesktopNotify: () => req<{ ok: true }>('POST', '/api/notify/test-desktop'),
   /** Tailscale ユーザーを許可する（設定ファイルの allowedUsers に書き足す） */
   allowUser: (login: string) => req<AccessInfo>('POST', '/api/access/allow', { login }),
   /** 許可を取り消す（自分自身は取り消せない） */

@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DEFAULT_PERMISSION_MODE, EFFORT_LEVELS, PERMISSION_MODES, type AgentKind, type PermissionMode } from '@agentpwa/shared';
-import type { AgentDefaults, FolderEntry, MachineEntry, MachineOsName, ProjectColor, ProjectTag } from './api.ts';
+import type { AgentDefaults, DesktopNotifySettings, FolderEntry, MachineEntry, MachineOsName, NoticeKind, ProjectColor, ProjectTag } from './api.ts';
 
 export const MODEL_INVALID = 'モデル名が正しくありません（英数字と . _ - : [ ] だけ、100文字まで）';
 
@@ -122,6 +122,34 @@ export interface HubConfig {
    * ブラウザには出さず、Hub だけが持つ。url は Hub と同じPCの aidb サーバー（省略時は http://127.0.0.1:7621）
    */
   aidb?: AidbConfig;
+  /**
+   * Hub のPCに直接出すデスクトップ通知（docs/architecture.md の 5.3。いまは Windows のトーストだけ）。
+   * 省略時は出さない。設定タブの「通知」から変えられる
+   */
+  desktopNotify?: DesktopNotifySettings;
+}
+
+/** 通知の種類（docs/architecture.md の 5.3） */
+export const NOTICE_KINDS: readonly NoticeKind[] = ['approval', 'question', 'done', 'error', 'todo'];
+
+/** 通知の種類の一覧を確かめる（正しくなければ誤りの説明）。重なりを除き、NOTICE_KINDS の順にそろえる */
+export function normalizeNoticeKinds(value: unknown, label: string): NoticeKind[] | string {
+  if (!Array.isArray(value) || value.some((v) => !NOTICE_KINDS.includes(v as NoticeKind))) {
+    return `${label} は ${NOTICE_KINDS.map((k) => `'${k}'`).join(' / ')} の配列にしてください`;
+  }
+  return NOTICE_KINDS.filter((k) => value.includes(k));
+}
+
+/** desktopNotify を確かめる。誤りは警告にして出さない（Hub の起動は止めない） */
+export function normalizeDesktopNotify(value: unknown, file: string): DesktopNotifySettings | undefined {
+  if (value === undefined) return undefined;
+  const v = value as Partial<DesktopNotifySettings> | null;
+  const events = v && typeof v === 'object' ? (v.events === undefined ? [...NOTICE_KINDS] : normalizeNoticeKinds(v.events, 'desktopNotify.events')) : 'x';
+  if (!v || typeof v !== 'object' || typeof v.enabled !== 'boolean' || typeof events === 'string') {
+    console.warn(`[hub] 設定ファイル ${file} の desktopNotify は { "enabled": true, "events": [...] } の形にしてください（デスクトップ通知は出しません）`);
+    return undefined;
+  }
+  return { enabled: v.enabled, events };
 }
 
 export interface AidbConfig {
@@ -329,6 +357,8 @@ function validate(c: HubConfig, file: string): HubConfig {
     ...(f.aidb ? { aidb: { db: f.aidb.db } } : {}),
   }));
   c.aidb = normalizeAidb(c.aidb, file);
+  c.desktopNotify = normalizeDesktopNotify(c.desktopNotify, file);
+  if (c.desktopNotify === undefined) delete c.desktopNotify;
   c.projectRoots = c.projectRoots.map((r) => path.resolve(r));
   return c;
 }
@@ -395,7 +425,7 @@ export function isModeAllowed(config: HubConfig, cwd: string, agent: AgentKind, 
 }
 
 /**
- * 設定ファイルの変更を見張り、再起動なしで反映できる項目（folders / projectRoots / allowedUsers / allowLocalhost / machineName / agentDefaults / aidb）を
+ * 設定ファイルの変更を見張り、再起動なしで反映できる項目（folders / projectRoots / allowedUsers / allowLocalhost / machineName / agentDefaults / aidb / desktopNotify）を
  * config に書き戻す。port・claudePath・codex・codexPath・dataDir・localRunner の変更は Hub の再起動が必要。
  */
 export function watchConfig(file: string, config: HubConfig, onChange: () => void): () => void {
@@ -411,6 +441,7 @@ export function watchConfig(file: string, config: HubConfig, onChange: () => voi
       config.agentDefaults = next.agentDefaults;
       config.machines = next.machines;
       config.aidb = next.aidb;
+      config.desktopNotify = next.desktopNotify;
       console.log(`[hub] 設定を読み直しました（フォルダ ${config.folders.length} 件）`);
       onChange();
     } catch (e) {

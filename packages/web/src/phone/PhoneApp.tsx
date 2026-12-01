@@ -18,7 +18,7 @@ import { Settings } from '../components/Settings.tsx';
 import { FileViewer } from '../components/FileViewer.tsx';
 import { TodoCounts, TodoPane } from '../components/todo/TodoPane.tsx';
 import { aidbDbFor } from '../lib/aidb.ts';
-import { onPushOpen, parseTodoUrl } from '../lib/push.ts';
+import { onPushOpen, parseSessionUrl, parseTodoUrl } from '../lib/push.ts';
 import { requestTodoFocus } from '../lib/store.ts';
 import { onOpenFile } from '../lib/viewer.ts';
 import { AgentIcon, IconBack, IconGear, IconPlus, IconTodo, ProjectSwatch } from '../components/Icons.tsx';
@@ -505,12 +505,13 @@ export function PhoneApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProps)
   );
   // 会話の中のパスをタップしたら、全画面のビュワーを重ねて開く（戻るで会話に戻る）
   useEffect(() => onOpenFile((sid, path) => goRef.current(`#/f/${sid}?path=${encodeURIComponent(path)}`)), []);
-  // 通知を押したとき: その Todo を全画面で開く（Service Worker から届く）
+  // 通知を押したとき: そのセッション・Todo を全画面で開く（Service Worker と画面の中のトーストから届く）
   useEffect(
     () =>
       onPushOpen((url) => {
-        const t = parseTodoUrl(url);
-        if (t) goRef.current(url.slice(url.indexOf('#')));
+        const sid = parseSessionUrl(url);
+        if (sid) goRef.current(`#/s/${sid}`);
+        else if (parseTodoUrl(url)) goRef.current(url.slice(url.indexOf('#')));
       }),
     [],
   );
