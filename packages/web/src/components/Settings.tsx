@@ -1,9 +1,10 @@
 // 設定（Hub の状態、認証、プロジェクト、表示）
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { disablePush, enablePush, pushState, testPush, type PushState } from '../lib/push.ts';
 import { DEFAULT_PERMISSION_MODE, type AgentKind, type EffortLevel } from '@agentpwa/shared';
 import type { FolderEntry, MachineOsName, MachineStatus, ProjectColor, ProjectTag } from '@agentpwa/hub/api';
 import { api } from '../lib/api.ts';
-import { askConfirm, changeAccess, moveProject, setAgentDefaults, setProjectColor, setProjectTags, showToast, useStore } from '../lib/store.ts';
+import { askConfirm, changeAccess, moveProject, setAgentDefaults, setProjectColor, setProjectTags, showInfo, showToast, useStore } from '../lib/store.ts';
 import { EFFORTS, EFFORT_LABEL, MODELS, knownDefault, modelLabel, resolvedModelLabel } from '../lib/models.ts';
 import { resetLayout } from '../lib/layout.ts';
 import { AGENT_COLOR, AGENT_LABEL, elapsed, MODE_LABEL, PROJECT_COLOR_HEX, PROJECT_COLOR_LABEL, PROJECT_COLORS } from '../lib/format.ts';
@@ -409,6 +410,60 @@ function MachinesSection() {
 }
 
 /** fullscreen: iPhone では「新しいプロジェクト」を全画面で開く */
+/** 通知（Web Push。docs/architecture.md の 5.3）。この端末を Hub の通知の送り先に登録する・外す */
+function NotificationsSection() {
+  const [state, setState] = useState<PushState | null>(null);
+  const [busy, setBusy] = useState(false);
+  const refresh = () => void pushState().then(setState).catch(() => setState('unsupported'));
+  useEffect(refresh, []);
+  const run = async (fn: () => Promise<void>, done?: string) => {
+    setBusy(true);
+    try {
+      await fn();
+      if (done) showInfo(done);
+    } catch (e) {
+      showToast((e as Error).message);
+    } finally {
+      setBusy(false);
+      refresh();
+    }
+  };
+  const label: Record<PushState, string> = {
+    unsupported: 'このブラウザは通知に対応していません',
+    'needs-install': 'iPhone / iPad は、Safari の共有メニューから「ホーム画面に追加」した AgentPWA の中で使えます',
+    denied: '通知が拒否されています（ブラウザや OS の設定で、このサイトの通知を許可してください）',
+    off: 'この端末には届きません',
+    on: 'この端末に届きます',
+  };
+  return (
+    <Section title="通知">
+      <Row label="この端末">
+        <span className={state === 'on' ? 'st-running' : undefined}>{state ? label[state] : '確かめています…'}</span>
+        <span style={{ display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
+          {state === 'off' && (
+            <button className="btn btn-primary" disabled={busy} onClick={() => void run(enablePush, '通知を受けるようにしました')}>
+              通知を受ける
+            </button>
+          )}
+          {state === 'on' && (
+            <>
+              <button className="btn" disabled={busy} onClick={() => void run(testPush, '試しの通知を送りました')}>
+                試しに送る
+              </button>
+              <button className="btn" disabled={busy} onClick={() => void run(disablePush, '通知をやめました')}>
+                通知をやめる
+              </button>
+            </>
+          )}
+        </span>
+      </Row>
+      <p className="muted" style={{ padding: '10px 16px', fontSize: 12 }}>
+        届くもの: aidb の Todo で、人に聞くもの（スキーマの ui.questions に合うもの）が新しくできたとき、AI が担当を人にしたとき。押すとその Todo を開きます。通知の登録は端末ごとです。
+      </p>
+    </Section>
+  );
+}
+
 export function Settings({ fullscreen }: { fullscreen?: boolean } = {}) {
   const info = useStore((s) => s.info);
   const connected = useStore((s) => s.connected);
@@ -425,6 +480,7 @@ export function Settings({ fullscreen }: { fullscreen?: boolean } = {}) {
         </Row>
       </Section>
       <AccessSection />
+      <NotificationsSection />
       <Section title="エージェント">
         {(['claude', 'codex'] as AgentKind[]).map((a) => {
           const ag = info?.agents[a];

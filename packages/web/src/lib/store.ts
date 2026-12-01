@@ -22,6 +22,8 @@ export interface State {
   draft: { sessionId: string; text: string; n: number } | null;
   /** aidb の DB ごとの状態と件数（docs/architecture.md の 5.2。Hub の aidb_status で更新） */
   aidb: Record<string, AidbDbStatus>;
+  /** 開いてほしい Todo（通知を押したとき。Todo のペインが受け取って消す） */
+  todoFocus: { db: string; coll?: string; id?: string; n: number } | null;
 }
 
 /** 画面下の通知。action があれば「元に戻す」などのボタンを添える */
@@ -56,6 +58,7 @@ let state: State = {
   confirm: null,
   draft: null,
   aidb: {},
+  todoFocus: null,
 };
 
 const listeners = new Set<() => void>();
@@ -142,6 +145,19 @@ export function onSessionsClosed(cb: (ids: string[]) => void): () => void {
 function notifyClosed(ids: string[]): void {
   if (ids.length === 0) return;
   for (const l of closeListeners) l(ids);
+}
+
+// ---- 通知から Todo を開く ----
+
+let focusN = 0;
+
+/** Todo のペインに、そのレコードを開いてもらう（通知を押したとき） */
+export function requestTodoFocus(db: string, coll?: string, id?: string): void {
+  set({ todoFocus: { db, coll, id, n: ++focusN } });
+}
+
+export function clearTodoFocus(n: number): void {
+  if (state.todoFocus?.n === n) set({ todoFocus: null });
 }
 
 // ---- aidb の変更の通知 ----

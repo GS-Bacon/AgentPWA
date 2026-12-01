@@ -127,6 +127,11 @@ export interface HubConfig {
 export interface AidbConfig {
   token: string;
   url: string;
+  /**
+   * 人の名前（担当が人になったときに通知する。docs/architecture.md の 5.3）。
+   * 省略時は、claude・codex・ai などに見えない名前を人とみなす
+   */
+  people?: string[];
 }
 
 /** aidb の DB 名（aidb の登録の名前。英数字と . _ - ） */
@@ -153,7 +158,8 @@ function normalizeAidb(value: unknown, file: string): AidbConfig | undefined {
     console.warn(`[hub] 設定ファイル ${file} の aidb の url は、このPCの aidb サーバー（http://127.0.0.1:<port>）にしてください（aidb の Todo は使いません）`);
     return undefined;
   }
-  return { token: a.token.trim(), url };
+  const people = Array.isArray(a.people) ? a.people.filter((p): p is string => typeof p === 'string' && !!p.trim()).slice(0, 100) : undefined;
+  return { token: a.token.trim(), url, ...(people?.length ? { people } : {}) };
 }
 
 export interface LoadedConfig {

@@ -26,9 +26,11 @@ export default defineConfig({
         ],
       },
       workbox: {
+        // Web Push の受け取り（public/push-sw.js。docs/architecture.md の 5.3）
+        importScripts: ['push-sw.js'],
         navigateFallback: '/index.html',
         // /files/ はファイルビュワーの iframe が開く。index.html を返さないようにする
-        navigateFallbackDenylist: [/^\/api\//, /^\/ws/, /^\/files\//],
+        navigateFallbackDenylist: [/^\/api\//, /^\/ws/, /^\/files\//, /^\/aidb-files\//],
       },
     }),
   ],

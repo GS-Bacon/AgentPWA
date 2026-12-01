@@ -18,6 +18,8 @@ import { Settings } from '../components/Settings.tsx';
 import { FileViewer } from '../components/FileViewer.tsx';
 import { TodoCounts, TodoPane } from '../components/todo/TodoPane.tsx';
 import { aidbDbFor } from '../lib/aidb.ts';
+import { onPushOpen, parseTodoUrl } from '../lib/push.ts';
+import { requestTodoFocus } from '../lib/store.ts';
 import { onOpenFile } from '../lib/viewer.ts';
 import { AgentIcon, IconBack, IconGear, IconPlus, IconTodo, ProjectSwatch } from '../components/Icons.tsx';
 
@@ -503,6 +505,22 @@ export function PhoneApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProps)
   );
   // 会話の中のパスをタップしたら、全画面のビュワーを重ねて開く（戻るで会話に戻る）
   useEffect(() => onOpenFile((sid, path) => goRef.current(`#/f/${sid}?path=${encodeURIComponent(path)}`)), []);
+  // 通知を押したとき: その Todo を全画面で開く（Service Worker から届く）
+  useEffect(
+    () =>
+      onPushOpen((url) => {
+        const t = parseTodoUrl(url);
+        if (t) goRef.current(url.slice(url.indexOf('#')));
+      }),
+    [],
+  );
+  // Todo の URL にレコードがあれば（通知から開いたとき）、ペインに開いてもらう
+  const todoTarget = route.name === 'todo' ? parseTodoUrl(location.hash) : null;
+  const focusKey = todoTarget?.id ? `${todoTarget.db}:${todoTarget.coll}:${todoTarget.id}` : '';
+  useEffect(() => {
+    if (todoTarget?.id) requestTodoFocus(todoTarget.db, todoTarget.coll, todoTarget.id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusKey]);
   // AI が作ったセッションは、その会話の画面を開く（戻るで元の画面に戻る）
   useEffect(() => onSessionCreatedByAgent((id) => goRef.current(`#/s/${id}`)), []);
   // 表示していたセッションから離れたとき（一覧に戻った・別のセッションを開いた）、空なら消す

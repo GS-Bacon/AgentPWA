@@ -19,6 +19,7 @@ import type { MachineManager } from './machines.ts';
 import { HttpError, type SessionManager } from './sessions.ts';
 import type { HubLog } from './hub-log.ts';
 import type { AidbHub } from './aidb.ts';
+import { checkSubscription, type PushService } from './push.ts';
 
 declare module 'fastify' {
   interface FastifyRequest {
@@ -44,6 +45,8 @@ export interface ServerOptions {
   log?: HubLog;
   /** aidb の Todo（docs/architecture.md の 5.2）。省略時は使わない */
   aidb?: AidbHub;
+  /** Web Push（docs/architecture.md の 5.3）。省略時は使わない */
+  push?: PushService;
   logger?: boolean;
 }
 
@@ -387,6 +390,17 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
     },
   );
 
+  // aidb の Todo のペインで開くプロジェクトの HTML（docs/architecture.md の 5.2「プロジェクトの HTML」）。
+  // DB を結び付けたプロジェクトのフォルダ（と Google ドライブなど追加のフォルダ）の下だけ。ビュワーと同じく sandbox の CSP を付ける
+  app.get<{ Params: { db: string; '*': string } }>('/aidb-files/:db/*', async (req, reply) => {
+    const base = opts.aidb?.linkPath(req.params.db);
+    if (!base) throw new HttpError(404, 'プロジェクトに結び付いた DB ではありません');
+    const f = await resolveProjectFile(base, req.params['*'] ?? '', extraViewerRoots(config));
+    reply.headers(fileHeaders(f));
+    reply.header('content-length', f.size);
+    return reply.send(f.fs.stream(f.real, f.size));
+  });
+
   // HTML の中の相対パス（img/a.png など）がそのまま解決できるように、クエリではなくパスで指定する
   // ?download=1 を付けると、元のファイルを元のファイル名のまま保存させる（ビュワーの「ダウンロード」）
   app.get<{ Params: { id: string; '*': string }; Querystring: { download?: string } }>('/files/:id/*', async (req, reply) => {
@@ -426,6 +440,38 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
       },
     });
   }
+
+  // Web Push（docs/architecture.md の 5.3）。公開鍵とこの端末が登録済みか、登録・解除、試しの通知
+  const pushOff = () => new HttpError(503, 'Web Push は使えません');
+  app.get<{ Querystring: { endpoint?: string } }>('/api/push', async (req) => {
+    if (!opts.push) throw pushOff();
+    return { publicKey: opts.push.publicKey, subscribed: req.query.endpoint ? opts.push.has(req.query.endpoint) : false, devices: opts.push.list().length };
+  });
+  app.post<{ Body: { subscription?: unknown } }>('/api/push/subscribe', async (req) => {
+    if (!opts.push) throw pushOff();
+    const sub = checkSubscription(req.body?.subscription);
+    if (typeof sub === 'string') throw new HttpError(400, sub);
+    // VAPID の sub には PWA のオリジンを使う（メールアドレスは送らない）
+    const host = header(req.headers['x-forwarded-host']) ?? header(req.headers.host) ?? '127.0.0.1';
+    const origin = header(req.headers.origin) ?? `https://${host}`;
+    const ua = header(req.headers['user-agent']) ?? '';
+    const label = /iPhone/.test(ua) ? 'iPhone' : /iPad|Macintosh.*Mobile/.test(ua) ? 'iPad' : /Android/.test(ua) ? 'Android' : /Windows/.test(ua) ? 'Windows' : /Mac/.test(ua) ? 'Mac' : 'ブラウザ';
+    opts.push.subscribe({ subscription: sub, origin: /^https:\/\//.test(origin) ? origin : `https://${host}`, user: req.tailscaleUser, label, createdAt: new Date().toISOString() });
+    return { ok: true };
+  });
+  app.post<{ Body: { endpoint?: unknown } }>('/api/push/unsubscribe', async (req) => {
+    if (!opts.push) throw pushOff();
+    if (typeof req.body?.endpoint !== 'string') throw new HttpError(400, 'endpoint を指定してください');
+    return { ok: opts.push.unsubscribe(req.body.endpoint) };
+  });
+  app.post<{ Body: { endpoint?: unknown } }>('/api/push/test', async (req) => {
+    if (!opts.push) throw pushOff();
+    const rec = opts.push.list().find((s) => s.subscription.endpoint === req.body?.endpoint);
+    if (!rec) throw new HttpError(404, 'この端末は通知に登録されていません');
+    const r = await opts.push.sendTo(rec, { title: 'AgentPWA の通知の試し', body: 'この端末に通知が届きます', url: '/', tag: 'agentpwa-test' }, { ttl: 60 });
+    if (!r.ok) throw new HttpError(502, `通知を送れませんでした（${r.status || '接続できません'}）`);
+    return { ok: true };
+  });
 
   // aidb の Todo の見た目の好み（列の並び・隠す列・まとめ方）。DB とコレクションごとに Hub に残し、全端末で共有する
   app.get<{ Params: { db: string; collection: string } }>('/api/aidb-prefs/:db/:collection', async (req, reply) => {
