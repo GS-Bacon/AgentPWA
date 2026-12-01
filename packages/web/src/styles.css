@@ -620,10 +620,37 @@ body.dragging iframe, body.dragging embed, body.dragging object { pointer-events
 .todo-pop { position: absolute; z-index: 5; left: 0; top: 100%; width: max(100%, 320px); background: var(--bg-muted); border: 1px solid var(--border); border-radius: var(--radius); padding: 6px; display: flex; flex-direction: column; gap: 6px; white-space: normal; }
 .todo-pop textarea { min-height: 120px; font-size: 13px; }
 .tone { display: inline-flex; align-items: center; gap: 6px; }
-.tone::before { content: ''; width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--fg-faint); }
-.tone-open::before { background: var(--fg-muted); }
-.tone-active::before { background: var(--running); }
-.tone-done::before { background: var(--link); }
+.tone::before { content: ''; width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--tone, var(--fg-faint)); }
+/* ツリーとまとまり（段階2） */
+.todo-tw { all: unset; display: inline-block; width: 16px; text-align: center; color: var(--fg-faint); font-size: 10px; cursor: pointer; flex: none; }
+.todo-tw:hover { color: var(--fg); }
+.todo-tw:focus-visible { outline: 2px solid var(--link); }
+.todo-q { display: inline-block; width: 14px; margin-right: 4px; text-align: center; color: var(--question); font-weight: 700; }
+.todo-table tr.dim td { color: var(--fg-faint); }
+.todo-table tr.grp td { background: var(--bg-muted); cursor: pointer; height: 30px; }
+.todo-grp { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.todo-roll { display: flex; width: 120px; height: 6px; flex: none; overflow: hidden; background: var(--btn-bg); }
+.todo-roll i { display: block; height: 100%; }
+/* 集計の帯 */
+.todo-tools { flex: none; display: flex; align-items: center; gap: 10px; padding: 4px 8px; border-bottom: 1px solid var(--border); background: var(--bg); flex-wrap: wrap; }
+.todo-sumbar { display: flex; flex: 1 1 200px; min-width: 120px; height: 20px; overflow: hidden; border-radius: 3px; }
+.todo-sumbar button { all: unset; box-sizing: border-box; cursor: pointer; display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; color: var(--bg); min-width: 18px; overflow: hidden; }
+.todo-sumbar button.off { opacity: 0.35; }
+.todo-sumbar button:focus-visible { outline: 2px solid var(--fg); outline-offset: -2px; }
+.todo-legend { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: 12px; color: var(--fg-muted); }
+.todo-legend button { all: unset; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; }
+.todo-legend button.on { color: var(--fg); font-weight: 600; }
+.todo-legend i { width: 9px; height: 9px; border-radius: 2px; display: inline-block; }
+.todo-tools .select { height: 28px; padding: 0 6px; font-size: 12px; }
+/* 縮めた上の帯（1100 未満）: 下へ送ると隠し、上へ戻すと出す */
+.todo-top { flex: none; position: relative; z-index: 4; transition: margin-top .18s ease; }
+.todo-panel { position: absolute; left: 0; right: 0; top: 100%; background: var(--bg-muted); border-bottom: 1px solid var(--border); padding: 10px 12px; display: flex; flex-direction: column; gap: 10px; z-index: 5; }
+.todo-panel-row { display: flex; flex-direction: row; align-items: center; justify-content: flex-start; gap: 8px 10px; flex-wrap: wrap; font-size: 12px; color: var(--fg-muted); text-align: left; }
+.todo-panel-row .todo-sumbar { flex: 1 1 100%; height: 22px; }
+.todo-panel .select { height: 32px; font-size: 13px; padding: 0 8px; }
+/* 「← 戻る」の帯 */
+.todo-backbar { flex: none; display: flex; align-items: center; gap: 10px; padding: 2px 8px; background: #4493f81a; border-bottom: 1px solid var(--link); font-size: 12px; color: var(--fg-muted); }
+.todo-backbar .btn { height: 24px; font-size: 12px; max-width: 100%; }
 .ai-mark { font-size: 10px; font-weight: 700; color: var(--fg-muted); border: 1px solid var(--border); border-radius: 3px; padding: 0 3px; line-height: 14px; flex: none; }
 /* 詳細（PC は右に並べ、タブレットの幅は右に重ね、狭い幅は下から出す） */
 .todo-detail { background: var(--bg); display: flex; flex-direction: column; min-height: 0; }

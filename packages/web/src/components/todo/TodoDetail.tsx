@@ -21,6 +21,7 @@ export function TodoDetail({
   onSave,
   onClose,
   onOpenRecord,
+  onJump,
 }: {
   c: AidbCollection;
   record: AidbRecord;
@@ -29,7 +30,27 @@ export function TodoDetail({
   onClose: () => void;
   /** relation の先のレコードを開く（同じコレクションのものだけ） */
   onOpenRecord: (id: string) => void;
+  /** ほかのコレクションのレコードへ移る（「← 戻る」で戻れる） */
+  onJump: (collection: string, id: string) => void;
 }) {
+  /** relation の値を、相手の見出しのリンクにする（同じコレクションはその場で開き、ほかのコレクションへは移る） */
+  const relLinks = (f: AidbCollection['fields'][string], v: unknown) =>
+    (Array.isArray(v) ? v : [v]).map((id, i) => (
+      <span key={String(id)}>
+        {i > 0 && ', '}
+        {f.target ? (
+          <button
+            className="todo-rel"
+            onClick={() => (f.target === c.name ? onOpenRecord(String(id)) : onJump(f.target as string, String(id)))}
+            title={f.target === c.name ? String(id) : `${String(id)}（${f.target} へ移る）`}
+          >
+            {titles.get(String(id)) ?? String(id)}
+          </button>
+        ) : (
+          <span title={String(id)}>{titles.get(String(id)) ?? String(id)}</span>
+        )}
+      </span>
+    ));
   const tKey = titleField(c);
   const entries = Object.entries(c.fields);
   const props = entries.filter(([k, f]) => k !== tKey && f.type !== 'longtext');
@@ -64,23 +85,15 @@ export function TodoDetail({
                   {!rw && <AiMark />}
                 </dt>
                 <dd>
-                  {rw ? (
+                  {rw && f.type === 'relation' && v ? (
+                    <div style={{ display: 'flex', flexDirection: 'column', width: '100%', minWidth: 0 }}>
+                      <span className="todo-prop-ro">{relLinks(f, v)}</span>
+                      <PropInput key={`${record.id}-${k}`} f={f} value={v} label={label} onSave={(nv) => onSave(record, k, nv)} />
+                    </div>
+                  ) : rw ? (
                     <PropInput key={`${record.id}-${k}`} f={f} value={v} label={label} onSave={(nv) => onSave(record, k, nv)} />
                   ) : f.type === 'relation' && v ? (
-                    <span className="todo-prop-ro">
-                      {(Array.isArray(v) ? v : [v]).map((id, i) => (
-                        <span key={String(id)}>
-                          {i > 0 && ', '}
-                          {f.target === c.name ? (
-                            <button className="todo-rel" onClick={() => onOpenRecord(String(id))} title={String(id)}>
-                              {titles.get(String(id)) ?? String(id)}
-                            </button>
-                          ) : (
-                            <span title={String(id)}>{titles.get(String(id)) ?? String(id)}</span>
-                          )}
-                        </span>
-                      ))}
-                    </span>
+                    <span className="todo-prop-ro">{relLinks(f, v)}</span>
                   ) : (
                     <span className="todo-prop-ro">
                       <FieldValue c={c} k={k} f={f} v={v} titles={titles} />

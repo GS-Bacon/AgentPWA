@@ -1,13 +1,21 @@
 // aidb の Todo の項目の表示と入力部品（表のマスと詳細で使う）。
 import { useEffect, useRef, useState } from 'react';
 import type { AidbCollection, AidbField } from '@agentpwa/hub/api';
-import { cellText, parseInput, shortTime, statusTone, toInput } from '../../lib/aidb.ts';
+import { cellText, parseInput, shortTime, toInput } from '../../lib/aidb.ts';
+import { summaryField, valueColor } from '../../lib/aidbView.ts';
 
 /** 項目の値の表示（状態は workflow の段階の色の点を付ける） */
 export function FieldValue({ c, k, f, v, titles }: { c: AidbCollection; k: string; f: AidbField | undefined; v: unknown; titles: Map<string, string> }) {
   if (k === 'created_at' || k === 'updated_at') return <>{shortTime(v)}</>;
   const text = cellText(f, v, titles);
-  if (c.workflow && k === c.workflow.status && text) return <span className={`tone tone-${statusTone(c, v)}`}>{text}</span>;
+  // 状態（集計の帯の項目）は、帯と同じ色の点を付ける
+  if (text && k === summaryField(c)) {
+    return (
+      <span className="tone" style={{ ['--tone' as string]: valueColor(c, k, v) }}>
+        {text}
+      </span>
+    );
+  }
   if (f?.type === 'url' && typeof v === 'string' && /^(https?:|mailto:)/i.test(v)) {
     return (
       <a href={v} target="_blank" rel="noreferrer noopener" onClick={(e) => e.stopPropagation()}>

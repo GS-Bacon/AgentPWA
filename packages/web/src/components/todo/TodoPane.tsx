@@ -13,13 +13,13 @@ import {
   isDone,
   listAll,
   sameValue,
-  sortRecords,
   sortedCollections,
   titleField,
   cellText,
 } from '../../lib/aidb.ts';
+import { buildDisplay, countBy, groupableFields, isQuestion, summaryField, treeField } from '../../lib/aidbView.ts';
 import { onAidbChange, showInfo, showToast, showUndo, useStore } from '../../lib/store.ts';
-import { IconPlus, IconRefresh, IconSearch, IconTodo } from '../Icons.tsx';
+import { IconMore, IconPlus, IconRefresh, IconSearch, IconTodo } from '../Icons.tsx';
 import { TodoCreate, TodoDetail } from './TodoDetail.tsx';
 import { TodoTable } from './TodoTable.tsx';
 
@@ -29,6 +29,32 @@ interface Prefs {
   showDone?: boolean;
   detailWidth?: number;
   sheet?: number;
+  /** コレクションごとのまとめ方（項目名。null はまとめない）とツリーにするか */
+  views?: Record<string, { group?: string | null; tree?: boolean }>;
+}
+
+/** 画面の移動で戻れるようにする、コレクションごとの見え方（開き具合・絞り込み） */
+interface ViewState {
+  /** 集計の帯で選んだ値（状態など） */
+  value: string | null;
+  /** 人に聞くものだけ */
+  questions: boolean;
+  /** 畳んだツリーの行 */
+  collapsed: string[];
+  /** 畳んだまとまり */
+  groupsClosed: string[];
+}
+
+const EMPTY_VIEW: ViewState = { value: null, questions: false, collapsed: [], groupsClosed: [] };
+
+/** 「← 戻る」で戻る先 */
+interface BackEntry {
+  collection: string;
+  selected: string | null;
+  detail: 'view' | 'new' | null;
+  view: ViewState;
+  scrollTop: number;
+  label: string;
 }
 
 const PREFS_KEY = 'agentpwa.todo.v1';
@@ -116,6 +142,15 @@ export function TodoPane({
   const [searchOpen, setSearchOpen] = useState(false);
   const [sheet, setSheet] = useState(() => prefs.sheet ?? 55);
   const [sheetDrag, setSheetDrag] = useState<number | null>(null);
+  const [views, setViews] = useState<Record<string, ViewState>>({});
+  const [back, setBack] = useState<BackEntry[]>([]);
+  const [panelOpen, setPanelOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [topHidden, setTopHidden] = useState(false);
+  const topRef = useRef<HTMLDivElement>(null);
+  const lastScroll = useRef(0);
+  /** 戻ったあと、行を読み終えたら戻すスクロールの位置 */
+  const pendingScroll = useRef<number | null>(null);
 
   const collections = useMemo(() => (describe ? sortedCollections(describe) : []), [describe]);
   const c: AidbCollection | undefined = useMemo(() => {
@@ -295,21 +330,53 @@ export function TodoPane({
   const columns = useMemo(() => (c ? defaultColumns(c) : []), [c]);
   const doneCount = c?.workflow ? records.filter((r) => isDone(c, r)).length : 0;
   const showDone = prefs.showDone ?? false;
-  const rows = useMemo(() => {
+  const view = (c && views[c.name]) || EMPTY_VIEW;
+  const setView = (patch: Partial<ViewState>) => {
+    if (!c) return;
+    setViews((v) => ({ ...v, [c.name]: { ...(v[c.name] ?? EMPTY_VIEW), ...patch } }));
+  };
+  // まとめ方とツリー（端末ごとに覚える。既定は ui.group_by と ui.tree）
+  const tKey = c ? treeField(c) : undefined;
+  const vp = (c && prefs.views?.[c.name]) || {};
+  const groupKey = c ? (vp.group === null ? undefined : vp.group && c.fields[vp.group] ? vp.group : c.ui?.group_by && c.fields[c.ui.group_by] ? c.ui.group_by : undefined) : undefined;
+  const treeOn = !!tKey && vp.tree !== false;
+  const setViewPref = (patch: { group?: string | null; tree?: boolean }) => {
+    if (!c) return;
+    setPrefs({ views: { ...(prefs.views ?? {}), [c.name]: { ...vp, ...patch } } });
+  };
+  const sumKey = c ? summaryField(c) : undefined;
+  const questionCount = c?.ui?.questions ? records.filter((r) => isQuestion(c, r)).length : 0;
+  const filtering = !!(q.trim() || view.value || view.questions);
+  const items = useMemo(() => {
     if (!c) return [];
-    let rs = c.workflow && !showDone ? records.filter((r) => !isDone(c, r) || r.id === selected) : records;
     const terms = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    if (terms.length) {
-      rs = rs.filter((r) => {
+    const visible = (r: AidbRecord) => {
+      if (view.questions && !isQuestion(c, r)) return false;
+      if (view.value !== null && sumKey && r[sumKey] !== view.value) return false;
+      // 完了したものは隠す（選んでいるものと、状態で絞り込んだときは出す）
+      if (c.workflow && !showDone && !view.value && isDone(c, r) && r.id !== selected) return false;
+      if (terms.length) {
         const text = [r.id, ...Object.entries(c.fields).map(([k, f]) => cellText(f, r[k], titles))].join(' ').toLowerCase();
-        return terms.every((t) => text.includes(t));
-      });
-    }
-    return sortRecords(rs, c, c.workflow?.sort);
-  }, [records, c, showDone, q, titles, selected]);
+        if (!terms.every((t) => text.includes(t))) return false;
+      }
+      return true;
+    };
+    return buildDisplay({
+      c,
+      records,
+      visible,
+      sort: c.workflow?.sort,
+      tree: treeOn ? tKey : undefined,
+      group: groupKey,
+      titles,
+      collapsed: new Set(view.collapsed),
+      groupsClosed: new Set(view.groupsClosed),
+      expandAll: filtering,
+    });
+  }, [records, c, showDone, q, titles, selected, view, sumKey, treeOn, tKey, groupKey, filtering]);
+  const rowCount = items.filter((x) => x.kind === 'row').length;
 
   const remaining = c ? records.length - doneCount : 0;
-  const questions = status?.collection === c?.name ? status?.questions : undefined;
   const selRecord = selected ? records.find((r) => r.id === selected) : undefined;
   const detailShown = detail === 'new' || (detail === 'view' && !!selRecord);
 
@@ -323,6 +390,69 @@ export function TodoPane({
     const top = row.offsetTop - 28;
     if (top < sc.scrollTop || row.offsetTop + row.offsetHeight > sc.scrollTop + visible) sc.scrollTo({ top: Math.max(0, top - 8), behavior: 'smooth' });
   }, [mode, detailShown, selected, sheet]);
+
+  /** 別のコレクションへ移る（「← 戻る」の帯で、開き具合・選んだ行・スクロールごと戻れる） */
+  const navigate = (collection: string, select: string | null = null) => {
+    if (!c || collection === c.name) {
+      if (select) {
+        setSelected(select);
+        setDetail('view');
+      }
+      return;
+    }
+    const sel = selected ? records.find((r) => r.id === selected) : undefined;
+    const tk = titleField(c);
+    const label = `${c.label || c.name}${sel && tk && sel[tk] ? `（${String(sel[tk]).slice(0, 16)}）` : ''}`;
+    setBack((b) => [...b.slice(-19), { collection: c.name, selected, detail, view, scrollTop: scrollRef.current?.scrollTop ?? 0, label }]);
+    setRecords([]);
+    setLoading(true);
+    setSelected(select);
+    setDetail(select ? 'view' : null);
+    setPanelOpen(false);
+    setPrefs({ collection });
+  };
+  const goBack = () => {
+    const b = back[back.length - 1];
+    if (!b) return;
+    setBack((x) => x.slice(0, -1));
+    if (b.collection !== c?.name) {
+      setRecords([]);
+      setLoading(true);
+    }
+    setViews((v) => ({ ...v, [b.collection]: b.view }));
+    setSelected(b.selected);
+    setDetail(b.detail);
+    pendingScroll.current = b.scrollTop;
+    setPrefs({ collection: b.collection });
+  };
+  // 戻ったら、行を読み終えてからスクロールを戻す
+  useLayoutEffect(() => {
+    if (pendingScroll.current === null || loading || records.length === 0) return;
+    if (scrollRef.current) scrollRef.current.scrollTop = pendingScroll.current;
+    pendingScroll.current = null;
+  }, [loading, records, items]);
+
+  /** 縮めた上の帯（1100 未満）: 下へ送ると隠し、上へ戻すと出す */
+  const onScroll = (e: React.UIEvent<HTMLDivElement>) => {
+    const top = e.currentTarget.scrollTop;
+    const d = top - lastScroll.current;
+    lastScroll.current = top;
+    if (mode === 'wide' || panelOpen || menuOpen) return;
+    if (d > 4 && top > 40) setTopHidden(true);
+    else if (d < -4 || top <= 0) setTopHidden(false);
+  };
+  useEffect(() => {
+    if (mode === 'wide') setTopHidden(false);
+  }, [mode]);
+
+  /** ツリーをすべて開く・畳む */
+  const parentsWithKids = () => {
+    if (!tKey) return [];
+    const ids = new Set(records.map((r) => r.id));
+    return [...new Set(records.map((r) => r[tKey]).filter((p): p is string => typeof p === 'string' && ids.has(p)))];
+  };
+  const toggleRow = (id: string) => setView({ collapsed: view.collapsed.includes(id) ? view.collapsed.filter((x) => x !== id) : [...view.collapsed, id] });
+  const toggleGroup = (key: string) => setView({ groupsClosed: view.groupsClosed.includes(key) ? view.groupsClosed.filter((x) => x !== key) : [...view.groupsClosed, key] });
 
   const onSelect = (id: string, open: boolean) => {
     setSelected(id);
@@ -380,90 +510,218 @@ export function TodoPane({
 
   // ---- 表示 ----
   const narrow = mode === 'narrow';
+  const compactTop = mode !== 'wide';
+  const activeFilters = [view.value !== null, view.questions, showDone, groupKey !== (c?.ui?.group_by && c.fields[c.ui.group_by] ? c.ui.group_by : undefined), !!tKey && !treeOn].filter(Boolean).length;
+  const collectionSelect =
+    collections.length > 1 && c ? (
+      <select className="select" aria-label="コレクション" value={c.name} onChange={(e) => navigate(e.target.value)}>
+        {collections.map((x) => (
+          <option key={x.name} value={x.name}>
+            {x.label || x.name}
+          </option>
+        ))}
+      </select>
+    ) : (
+      <span style={{ fontSize: 13, fontWeight: 600, flex: 'none' }}>{c?.label || c?.name || 'Todo'}</span>
+    );
+  const searchEl =
+    !compactTop || searchOpen ? (
+      <input
+        className="input"
+        type="search"
+        aria-label="Todo を検索"
+        placeholder="検索…"
+        value={q}
+        autoFocus={compactTop && searchOpen}
+        onChange={(e) => setQ(e.target.value)}
+        onBlur={() => !q && setSearchOpen(false)}
+        style={{ width: narrow ? 120 : 160, flex: '0 1 auto' }}
+      />
+    ) : (
+      <button className={`btn btn-ghost btn-icon-sm${q ? ' todo-toggle on' : ''}`} aria-label="検索" title="検索" onClick={() => setSearchOpen(true)}>
+        <IconSearch size={14} />
+      </button>
+    );
+  const questionBtn = c?.ui?.questions ? (
+    <button
+      className={`btn btn-ghost todo-toggle${view.questions ? ' on' : ''}`}
+      aria-pressed={view.questions}
+      title={view.questions ? '人に聞くものの絞り込みをやめる' : '人に聞くものだけ出す'}
+      onClick={() => setView({ questions: !view.questions })}
+      style={{ color: questionCount > 0 ? 'var(--question)' : undefined, fontWeight: 600 }}
+    >
+      ? {questionCount}
+    </button>
+  ) : null;
+  const plusBtn = c?.human_create ? (
+    <button
+      className="btn btn-ghost btn-icon-sm"
+      aria-label={`新しい${c.label || c.name}`}
+      title={`新しい${c.label || c.name}`}
+      onClick={() => {
+        setSelected(null);
+        setDetail('new');
+      }}
+    >
+      <IconPlus size={14} />
+    </button>
+  ) : null;
+  const expandButtons = treeOn && tKey ? (
+    <>
+      <button className="btn btn-sm" onClick={() => setView({ collapsed: [] })}>
+        全部開く
+      </button>
+      <button className="btn btn-sm" onClick={() => setView({ collapsed: parentsWithKids() })}>
+        全部閉じる
+      </button>
+    </>
+  ) : null;
+
+  // 集計の帯（状態ごとの数。押すと絞り込む）と、まとめ方・完了の出し方
+  const sumSegs = c && sumKey ? countBy(c, sumKey, records) : [];
+  const active = c?.workflow;
+  const claimers = c && active?.assignee
+    ? [...records.filter((r) => r[active.status] === active.active && typeof r[active.assignee!] === 'string' && r[active.assignee!]).reduce((m, r) => m.set(String(r[active.assignee!]), (m.get(String(r[active.assignee!])) ?? 0) + 1), new Map<string, number>())]
+    : [];
+  const toolsInner = c ? (
+    <>
+      {sumSegs.length > 0 && (
+        <div className="todo-sumbar" role="group" aria-label={`${fieldLabel(c, sumKey!)}ごとの数`}>
+          {sumSegs.map((x) => (
+            <button
+              key={x.value}
+              className={view.value !== null && view.value !== x.value ? 'off' : ''}
+              style={{ flex: x.n, background: x.color }}
+              title={`${x.value || '（なし）'} ${x.n}（押すと絞り込む）`}
+              aria-pressed={view.value === x.value}
+              onClick={() => setView({ value: view.value === x.value ? null : x.value })}
+            >
+              {x.n}
+            </button>
+          ))}
+        </div>
+      )}
+      <div className="todo-legend">
+        {sumSegs.map((x) => (
+          <button key={x.value} className={view.value === x.value ? 'on' : ''} onClick={() => setView({ value: view.value === x.value ? null : x.value })}>
+            <i style={{ background: x.color }} />
+            {x.value || '（なし）'} {x.n}
+          </button>
+        ))}
+        {claimers.length > 0 && (
+          <span title="作業中の担当">
+            作業中: {claimers.map(([name, n]) => `${name} ${n}`).join(' · ')}
+          </span>
+        )}
+      </div>
+      <span style={{ flex: '1 1 auto' }} />
+      <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--fg-muted)' }}>
+        まとめ方
+        <select className="select" value={groupKey ?? ''} onChange={(e) => setViewPref({ group: e.target.value || null })}>
+          <option value="">まとめない</option>
+          {groupableFields(c).map((k) => (
+            <option key={k} value={k}>
+              {fieldLabel(c, k)}
+            </option>
+          ))}
+        </select>
+      </label>
+      {tKey && (
+        <button className={`btn btn-ghost todo-toggle${treeOn ? ' on' : ''}`} aria-pressed={treeOn} title="親子の字下げで出す" onClick={() => setViewPref({ tree: !treeOn })}>
+          ツリー
+        </button>
+      )}
+      {c.workflow && (
+        <button className={`btn btn-ghost todo-toggle${showDone ? ' on' : ''}`} aria-pressed={showDone} title={showDone ? '完了したものを隠す' : '完了したものも出す'} onClick={() => setPrefs({ showDone: !showDone })}>
+          完了 {doneCount}
+        </button>
+      )}
+      {!compactTop && expandButtons}
+    </>
+  ) : null;
+
   const head = (
     <header className="todo-head" draggable={!!onHeadDragStart} onDragStart={onHeadDragStart} title={onHeadDragStart ? 'ドラッグしてペインを移動・分割' : undefined}>
       {lead}
       <span style={{ color: 'var(--fg-muted)', display: 'inline-flex', flex: 'none' }}>
         <IconTodo size={14} />
       </span>
-      {collections.length > 1 && c ? (
-        <select className="select" aria-label="コレクション" value={c.name} onChange={(e) => {
-            setSelected(null);
-            setDetail(null);
-            setPrefs({ collection: e.target.value });
-          }}>
-          {collections.map((x) => (
-            <option key={x.name} value={x.name}>
-              {x.label || x.name}
-            </option>
-          ))}
-        </select>
-      ) : (
-        <span style={{ fontSize: 13, fontWeight: 600, flex: 'none' }}>{c?.label || c?.name || 'Todo'}</span>
-      )}
-      {!narrow && (
+      {collectionSelect}
+      {!compactTop && (
         <span className="ellipsis muted" style={{ fontSize: 12, flex: '0 1 auto' }} title={path}>
           {projectName}
         </span>
       )}
-      {c && (
+      {c && !compactTop && (
         <span className="todo-stat" title={c.workflow ? '残り（完了以外）の件数' : '件数'}>
           <b>{c.workflow ? remaining : records.length}</b>
           {c.workflow ? ' 残り' : ' 件'}
-          {questions !== undefined && questions > 0 && (
-            <span className="q" title="人に聞くもの">
-              {' '}
-              · ? {questions}
-            </span>
-          )}
         </span>
       )}
       <span style={{ flex: '1 1 auto' }} />
-      {!narrow || searchOpen ? (
-        <input
-          className="input"
-          type="search"
-          aria-label="Todo を検索"
-          placeholder="検索…"
-          value={q}
-          autoFocus={narrow && searchOpen}
-          onChange={(e) => setQ(e.target.value)}
-          onBlur={() => !q && setSearchOpen(false)}
-          style={{ width: narrow ? 120 : 160, flex: '0 1 auto' }}
-        />
-      ) : (
-        <button className="btn btn-ghost btn-icon-sm" aria-label="検索" title="検索" onClick={() => setSearchOpen(true)}>
-          <IconSearch size={14} />
-        </button>
-      )}
-      {c?.workflow && (
+      {searchEl}
+      {questionBtn}
+      {compactTop && c && (
         <button
-          className={`btn btn-ghost todo-toggle${showDone ? ' on' : ''}`}
-          aria-pressed={showDone}
-          title={showDone ? '完了したものを隠す' : '完了したものも出す'}
-          onClick={() => setPrefs({ showDone: !showDone })}
-        >
-          完了 {doneCount}
-        </button>
-      )}
-      {c?.human_create && (
-        <button
-          className="btn btn-ghost btn-icon-sm"
-          aria-label={`新しい${c.label || c.name}`}
-          title={`新しい${c.label || c.name}`}
+          className={`btn btn-ghost todo-toggle${panelOpen || activeFilters > 0 ? ' on' : ''}`}
+          aria-expanded={panelOpen}
+          aria-label="集計と絞り込み"
+          title="集計と絞り込み"
           onClick={() => {
-            setSelected(null);
-            setDetail('new');
+            setPanelOpen(!panelOpen);
+            setMenuOpen(false);
           }}
         >
-          <IconPlus size={14} />
+          ≡{activeFilters > 0 && <span style={{ color: 'var(--link)', marginLeft: 3 }}>{activeFilters}</span>}
         </button>
       )}
-      <button className="btn btn-ghost btn-icon-sm" aria-label="読み直す" title="読み直す" onClick={() => void reload()}>
-        <IconRefresh size={14} />
-      </button>
+      {plusBtn}
+      {compactTop ? (
+        <span className="menu-wrap">
+          <button
+            className="btn btn-ghost btn-icon-sm"
+            aria-label="そのほかの操作"
+            aria-expanded={menuOpen}
+            title="そのほかの操作"
+            onClick={() => {
+              setMenuOpen(!menuOpen);
+              setPanelOpen(false);
+            }}
+          >
+            <IconMore size={14} />
+          </button>
+          {menuOpen && (
+            <div className="menu" role="menu" style={{ right: 0, top: 'calc(100% + 4px)', minWidth: 180 }} onClick={() => setMenuOpen(false)}>
+              {treeOn && tKey && (
+                <>
+                  <button role="menuitem" onClick={() => setView({ collapsed: [] })}>ツリーを全部開く</button>
+                  <button role="menuitem" onClick={() => setView({ collapsed: parentsWithKids() })}>ツリーを全部閉じる</button>
+                </>
+              )}
+              <button role="menuitem" onClick={() => void reload()}>読み直す</button>
+            </div>
+          )}
+        </span>
+      ) : (
+        <button className="btn btn-ghost btn-icon-sm" aria-label="読み直す" title="読み直す" onClick={() => void reload()}>
+          <IconRefresh size={14} />
+        </button>
+      )}
       {trail}
     </header>
+  );
+  const topH = topRef.current?.offsetHeight ?? 40;
+  const top = (
+    <div ref={topRef} className="todo-top" style={{ marginTop: topHidden ? -topH : 0 }}>
+      {head}
+      {!compactTop && toolsInner && <div className="todo-tools">{toolsInner}</div>}
+      {compactTop && panelOpen && toolsInner && (
+        <div className="todo-panel">
+          <div className="todo-panel-row">{toolsInner}</div>
+          {expandButtons && <div className="todo-panel-row">{expandButtons}</div>}
+        </div>
+      )}
+    </div>
   );
 
   let body: React.ReactNode;
@@ -485,16 +743,32 @@ export function TodoPane({
       detail === 'new' ? (
         <TodoCreate key={`new-${c.name}`} c={c} onCreate={create} onClose={() => setDetail(null)} />
       ) : selRecord ? (
-        <TodoDetail c={c} record={selRecord} titles={titles} onSave={save} onClose={() => setDetail(null)} onOpenRecord={(id) => onSelect(id, true)} />
+        <TodoDetail c={c} record={selRecord} titles={titles} onSave={save} onClose={() => setDetail(null)} onOpenRecord={(id) => onSelect(id, true)} onJump={(col, id) => navigate(col, id)} />
       ) : null;
     const sheetPct = sheetDrag ?? sheet;
     body = (
       <div className="todo-body">
-        <div ref={scrollRef} className="todo-scroll" style={narrow && detailShown ? { paddingBottom: `${sheetPct}%` } : undefined}>
-          {rows.length === 0 ? (
-            <div className="empty">{q ? '見つかりません' : records.length > 0 ? 'すべて完了しています' : 'まだありません'}</div>
+        <div ref={scrollRef} className="todo-scroll" onScroll={onScroll} style={narrow && detailShown ? { paddingBottom: `${sheetPct}%` } : undefined}>
+          {loading && records.length === 0 ? (
+            <div className="empty">読み込み中…</div>
+          ) : rowCount === 0 ? (
+            <div className="empty">{filtering ? '見つかりません' : records.length > 0 ? 'すべて完了しています' : 'まだありません'}</div>
           ) : (
-            <TodoTable c={c} rows={rows} columns={columns} titles={titles} selectedId={selected} flash={flash} rowHeight={mode === 'wide' ? 32 : 28} compact={narrow} onSelect={onSelect} onSave={save} />
+            <TodoTable
+              c={c}
+              items={items}
+              columns={columns}
+              titles={titles}
+              selectedId={selected}
+              flash={flash}
+              rowHeight={mode === 'wide' ? 32 : 28}
+              compact={narrow}
+              summaryKey={sumKey}
+              onSelect={onSelect}
+              onSave={save}
+              onToggle={toggleRow}
+              onToggleGroup={toggleGroup}
+            />
           )}
         </div>
         {detailShown && detailEl && mode === 'wide' && (
@@ -520,7 +794,14 @@ export function TodoPane({
 
   return (
     <div ref={rootRef} className="todo-root">
-      {head}
+      {top}
+      {back.length > 0 && (
+        <div className="todo-backbar">
+          <button className="btn btn-sm ellipsis" onClick={goBack} title="開き具合・選んだ行・スクロールも戻ります">
+            ← {back[back.length - 1].label} に戻る
+          </button>
+        </div>
+      )}
       {status?.state === 'error' && describe && (
         <div style={{ flex: 'none', padding: '4px 10px', fontSize: 12, color: 'var(--attention)', background: 'var(--attention-bg)', borderBottom: '1px solid var(--border)', display: 'flex', alignItems: 'center', gap: 6 }}>
           <span className="ellipsis" style={{ flex: 1 }}>

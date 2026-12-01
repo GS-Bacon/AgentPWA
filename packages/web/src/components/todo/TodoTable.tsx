@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { AidbCollection, AidbField, AidbRecord } from '@agentpwa/hub/api';
 import { fieldLabel, humanWritable, isDone, titleField, toInput } from '../../lib/aidb.ts';
+import { countBy, isQuestion, type DisplayItem } from '../../lib/aidbView.ts';
 import { FieldValue, LineInput, SelectOptions } from './fields.tsx';
 
 /** 項目の型ごとの列の幅（px） */
@@ -35,18 +36,22 @@ function lineEditable(f: AidbField | undefined): boolean {
 
 export function TodoTable({
   c,
-  rows,
+  items,
   columns,
   titles,
   selectedId,
   flash,
   rowHeight,
   compact,
+  summaryKey,
   onSelect,
   onSave,
+  onToggle,
+  onToggleGroup,
 }: {
   c: AidbCollection;
-  rows: AidbRecord[];
+  /** まとまりの見出しとレコードの行（buildDisplay で組み立てたもの） */
+  items: DisplayItem[];
   columns: string[];
   titles: Map<string, string>;
   selectedId: string | null;
@@ -57,13 +62,19 @@ export function TodoTable({
   /** open: 詳細も開く（見出しや ID のマス、AI だけが書く項目のマスを押したとき） */
   onSelect: (id: string, open: boolean) => void;
   onSave: (r: AidbRecord, key: string, value: unknown) => void;
+  /** まとまりの見出しの色の帯に使う項目（集計の帯と同じ） */
+  summaryKey?: string;
+  /** ツリーの行を開く・畳む */
+  onToggle: (id: string) => void;
+  /** まとまりを開く・畳む */
+  onToggleGroup: (key: string) => void;
 }) {
   const [editing, setEditing] = useState<{ id: string; key: string } | null>(null);
   const tKey = titleField(c);
   // 編集中のレコードが消えたら（ほかで消された・絞り込みから外れた）編集をやめる
   useEffect(() => {
-    if (editing && !rows.some((r) => r.id === editing.id)) setEditing(null);
-  }, [rows, editing]);
+    if (editing && !items.some((x) => x.kind === 'row' && x.rec.id === editing.id)) setEditing(null);
+  }, [items, editing]);
 
   const nextEditable = (key: string, back: boolean): string | undefined => {
     const editable = columns.filter((k) => lineEditable(c.fields[k]));
@@ -71,6 +82,8 @@ export function TodoTable({
     return editable[back ? i - 1 : i + 1];
   };
 
+  // ツリーの行が1つでもあれば、見出しの列に開く・畳むの印の場所を取る
+  const anyKids = items.some((x) => x.kind === 'row' && (x.hasKids || x.depth > 0));
   const width = columns.reduce((n, k) => n + colWidth(c, k, c.fields[k], compact), 0);
   return (
     <table className="todo-table" style={{ width, ['--todo-row' as string]: `${rowHeight}px` }}>
@@ -89,8 +102,11 @@ export function TodoTable({
         </tr>
       </thead>
       <tbody>
-        {rows.map((r) => (
-          <tr key={r.id} data-row={r.id} className={[r.id === selectedId ? 'sel' : '', isDone(c, r) ? 'done' : '', flash.has(r.id) ? 'flash' : ''].filter(Boolean).join(' ')}>
+        {items.map((item) => {
+          if (item.kind === 'group') return <GroupRow key={`g:${item.key}`} c={c} item={item} span={columns.length} summaryKey={summaryKey} onToggle={onToggleGroup} />;
+          const r = item.rec;
+          return (
+          <tr key={r.id} data-row={r.id} className={[r.id === selectedId ? 'sel' : '', isDone(c, r) ? 'done' : '', item.dim ? 'dim' : '', flash.has(r.id) ? 'flash' : ''].filter(Boolean).join(' ')}>
             {columns.map((k) => {
               const f = c.fields[k];
               const v = r[k];
@@ -188,13 +204,30 @@ export function TodoTable({
                     // 見出しが人も書ける項目なら、ダブルクリックで直す（1回の押しは詳細を開く）
                     if (rw && k === tKey) setEditing({ id: r.id, key: k });
                   }}
+                  style={k === tKey && (item.depth > 0 || item.hasKids || anyKids) ? { paddingLeft: 4 + item.depth * 16 } : undefined}
                 >
+                  {k === tKey && (item.hasKids || anyKids) && (
+                    <button
+                      className="todo-tw"
+                      aria-label={item.open ? '畳む' : '開く'}
+                      aria-expanded={item.hasKids ? item.open : undefined}
+                      tabIndex={item.hasKids ? 0 : -1}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (item.hasKids) onToggle(r.id);
+                      }}
+                    >
+                      {item.hasKids ? (item.open ? '▼' : '▶') : ''}
+                    </button>
+                  )}
+                  {k === tKey && isQuestion(c, r) && <span className="todo-q" title="人に聞くもの">?</span>}
                   {value}
                 </td>
               );
             })}
           </tr>
-        ))}
+          );
+        })}
       </tbody>
     </table>
   );
@@ -238,5 +271,37 @@ function LongPop({ value, label, onSave, onClose }: { value: unknown; label: str
         </button>
       </div>
     </div>
+  );
+}
+
+/** まとまりの見出しの行（押すと開く・畳む。残りの件数と、状態の色の帯） */
+function GroupRow({ c, item, span, summaryKey, onToggle }: { c: AidbCollection; item: Extract<DisplayItem, { kind: 'group' }>; span: number; summaryKey?: string; onToggle: (key: string) => void }) {
+  const list = item.records;
+  const open = c.workflow ? list.filter((r) => !isDone(c, r)).length : list.length;
+  const segs = summaryKey ? countBy(c, summaryKey, list) : [];
+  const q = list.filter((r) => isQuestion(c, r)).length;
+  return (
+    <tr className="grp" onClick={() => onToggle(item.key)}>
+      <td colSpan={span}>
+        <div className="todo-grp">
+          <span className="todo-tw" aria-hidden="true">{item.closed ? '▶' : '▼'}</span>
+          <span className="ellipsis" style={{ fontWeight: 600, flex: '0 1 auto' }} title={item.label}>{item.label}</span>
+          {segs.length > 0 && (
+            <span className="todo-roll" aria-hidden="true">
+              {segs.map((x) => (
+                <i key={x.value} style={{ width: `${(x.n / list.length) * 100}%`, background: x.color }} title={`${x.value} ${x.n}`} />
+              ))}
+            </span>
+          )}
+          <small className="muted" style={{ flex: 'none' }}>
+            {c.workflow ? `残り ${open} / ${list.length}` : `${list.length} 件`}
+          </small>
+          {q > 0 && <small style={{ color: 'var(--question)', fontWeight: 600, flex: 'none' }}>? {q}</small>}
+          <button className="sr-only" aria-expanded={!item.closed} onClick={(e) => { e.stopPropagation(); onToggle(item.key); }}>
+            {item.label} を{item.closed ? '開く' : '畳む'}
+          </button>
+        </div>
+      </td>
+    </tr>
   );
 }
