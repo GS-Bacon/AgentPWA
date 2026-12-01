@@ -52,6 +52,15 @@ async function healthy() {
   return false;
 }
 
+async function runningCommit() {
+  try {
+    const info = await (await fetch(`${HUB_URL}/api/info`, { signal: AbortSignal.timeout(10_000) })).json();
+    return typeof info?.hubCommit === 'string' ? info.hubCommit : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function hubPid() {
   const r = run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `(Get-NetTCPConnection -State Listen -LocalPort ${new URL(HUB_URL).port || 80} -ErrorAction SilentlyContinue | Select-Object -First 1).OwningProcess`]);
   const pid = Number(r.out.trim());
@@ -98,15 +107,19 @@ async function main() {
   const to = git(hubTree, 'rev-parse', 'origin/main');
   const dirty = gitTry(hubTree, 'status', '--porcelain', '--untracked-files=no').out.trim();
   if (dirty) return { result: 'failed', from, to, notes: [`AgentPWA-hub に未コミットの変更がある: ${dirty.slice(0, 300)}`] };
-  if (from === to) return { result: 'none', from, to, notes };
   if (gitTry(hubTree, 'merge-base', '--is-ancestor', from, to).code !== 0) return { result: 'failed', from, to, notes: ['origin/main が今の版の先にない（fast-forward できない）'] };
+  // 動いている Hub の版（/api/info の hubCommit）。worktree は上げたが再起動していない Hub を見逃さないよう、こちらと比べる。
+  // 分からない（古い Hub で hubCommit が無い・知らない版）ときは、Hub の再起動が要るものとして扱う
+  const running = await runningCommit();
+  const since = running ? (gitTry(hubTree, 'merge-base', '--is-ancestor', running, to).code === 0 ? running : null) : null;
+  if (from === to && since === to) return { result: 'none', from, to, notes };
 
-  const files = gitTry(hubTree, 'diff', '--name-only', `${from}..${to}`).out.split('\n').filter(Boolean);
+  const files = since ? gitTry(hubTree, 'diff', '--name-only', `${since}..${to}`).out.split('\n').filter(Boolean) : ['packages/hub/（動いている版が分からない）'];
   const onlyFiles = files.every((f) => /^(docs\/|scripts\/)|\.md$/.test(f));
   const webOnly = files.every((f) => /^(docs\/|scripts\/)|\.md$/.test(f) || f.startsWith('packages/web/'));
   const lockChanged = files.includes('package-lock.json');
   if (files.some((f) => f.startsWith('packages/runner/'))) notes.push('Runner（packages/runner）が変わった。Runner の再起動は CLI を全部止めるので、使っていないときに手で（~/.agentpwa/start-runner.ps1）');
-  log(`deploy ${from.slice(0, 7)} → ${to.slice(0, 7)}（${files.length} ファイル、${onlyFiles ? 'ファイルだけ' : webOnly ? 'Web だけ' : 'Hub の再起動が要る'}）`);
+  log(`deploy ${since ? since.slice(0, 7) : '?'} → ${to.slice(0, 7)}（${files.length} ファイル、${onlyFiles ? 'ファイルだけ' : webOnly ? 'Web だけ' : 'Hub の再起動が要る'}）`);
   if (dryRun) return { result: 'dry-run', from, to, notes: [...notes, files.join(', ')] };
 
   if (onlyFiles) {
