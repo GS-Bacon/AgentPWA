@@ -154,7 +154,7 @@ kbd {
 }
 
 /* ---- 会話（トランスクリプト） ---- */
-.transcript { display: flex; flex-direction: column; gap: 12px; padding: 14px 16px; }
+.transcript { display: flex; flex-direction: column; gap: 10px; padding: 10px 12px; }
 .msg-user {
   background: var(--bg-muted); border: 1px solid var(--border); border-radius: var(--radius);
   padding: 8px 12px; white-space: pre-wrap; word-break: break-word; align-self: stretch;
@@ -302,17 +302,10 @@ kbd {
 
 /* ---- 入力欄 ---- */
 .composer {
-  position: relative; flex: none; padding: 8px 10px; background: var(--bg-muted); border-top: 1px solid var(--border);
+  position: relative; flex: none; padding: 6px 8px; background: var(--bg-muted); border-top: 1px solid var(--border);
   display: flex; flex-direction: column; gap: 6px;
 }
-.composer-meta { display: flex; gap: 8px; align-items: center; font-size: 12px; color: var(--fg-muted); flex-wrap: wrap; }
-/* モデルとエフォートのボタン（入力欄の上） */
-.meta-btn { height: 24px; padding: 0 8px; font-size: 12px; gap: 4px; max-width: 100%; color: var(--fg-muted); }
-/* コンテキストの使用量（モデルとエフォートのボタンの横） */
-.ctx-meter { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--fg-muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
-.ctx-bar { position: relative; width: 40px; height: 4px; background: var(--btn-bg); overflow: hidden; }
-.ctx-bar > span { position: absolute; left: 0; top: 0; bottom: 0; }
-.composer-row { display: flex; gap: 8px; align-items: flex-end; }
+.composer-row { display: flex; gap: 6px; align-items: flex-end; }
 /* 添付ファイル（送信前） */
 .attach-list { display: flex; gap: 6px; flex-wrap: wrap; }
 .attach-chip {
@@ -345,7 +338,7 @@ kbd {
 .slash-hint { font-family: var(--mono); font-size: 12px; color: var(--fg-faint); flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .slash-desc { color: var(--fg-muted); font-size: 12px; flex: 1 1 auto; }
 .slash-empty { padding: 6px 12px; font-size: 12px; color: var(--fg-muted); }
-.composer-row .textarea { flex: 1 1 auto; min-height: 40px; max-height: 160px; padding: 9px 12px; }
+.composer-row .textarea { flex: 1 1 auto; min-height: 36px; max-height: 160px; padding: 5px 10px; }
 
 /* ---- 状態のバナー ---- */
 .banner { padding: 8px 12px; font-size: 12px; border-bottom: 1px solid var(--border); display: flex; gap: 8px; align-items: center; justify-content: space-between; }
@@ -403,13 +396,12 @@ kbd {
 .menu-foot { padding: 6px 14px 4px; margin-top: 4px; border-top: 1px solid var(--border); font-size: 11px; color: var(--fg-muted); }
 
 /* 権限モードのボタン（入力欄の左） */
-.mode-btn { height: 40px; padding: 0 10px; font-size: 12px; gap: 4px; }
 /* 「すべて自動」のセッションの印（文字だけ。ラベルの囲みは付けない） */
 .auto-warn { color: var(--attention); font-size: 11px; font-weight: 600; white-space: nowrap; flex: none; }
 
 /* ---- 画面下の通知 ---- */
 .toast {
-  position: fixed; left: 50%; bottom: calc(96px + var(--safe-bottom)); transform: translateX(-50%); z-index: 60;
+  position: fixed; left: 50%; bottom: calc(60px + var(--safe-bottom)); transform: translateX(-50%); z-index: 60;
   background: var(--bg-muted); border: 1px solid var(--border); color: var(--fg); padding: 6px 8px 6px 14px;
   width: max-content; max-width: calc(100% - 32px); font-size: 13px; display: flex; align-items: center; gap: 12px;
 }
@@ -554,3 +546,35 @@ body.dragging iframe, body.dragging embed, body.dragging object { pointer-events
 .show-more:focus-visible { outline: 2px solid var(--link); outline-offset: -2px; }
 .pin-mark { color: var(--fg-muted); flex: none; display: inline-flex; }
 .show-more-lg { min-height: 44px; font-size: 14px; }
+
+/* ---- セッションの見出し（スマホの詳細画面と、iPad / Web のペイン） ----
+   1行にまとめ、権限モード・モデル・エフォートの小さなボタンを置く。下端の線がコンテキストの使用量 */
+.session-head { flex: none; position: relative; background: var(--bg-muted); display: flex; flex-direction: column; }
+.session-head-row { display: flex; align-items: center; min-width: 0; }
+.ctx-line { position: relative; flex: none; height: 2px; background: var(--border); overflow: hidden; }
+.ctx-line > span { position: absolute; left: 0; top: 0; bottom: 0; }
+.head-btn { height: 22px; padding: 0 6px; font-size: 11px; gap: 3px; max-width: 100%; color: var(--fg-muted); }
+.pane-head .head-btn { height: 20px; }
+.head-btn[data-full-auto] { color: var(--attention); border-color: var(--attention-border); background: var(--attention-bg); }
+.head-caret { font-size: 8px; color: var(--fg-muted); flex: none; }
+.pane-head .pane-tag { height: 18px; min-width: 18px; }
+.pane-head .btn-icon-sm { width: 24px; height: 24px; }
+/* 状態（色の点と経過時間） */
+.st-dot { display: inline-flex; align-items: center; gap: 3px; flex: none; font-size: 10px; }
+.st-dot .st-time { font-size: 11px; font-weight: 500; color: var(--fg-muted); font-variant-numeric: tabular-nums; }
+/* 1つにまとめたボタンのメニューは、見出しの右端に揃える */
+.menu-wrap-static { position: static; }
+.menu-controls { right: 4px; width: 290px; max-width: calc(100vw - 8px); }
+/* メニューの中の横並びの選択（権限モード・エフォート） */
+.menu-seg { display: flex; margin: 2px 12px 6px; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+.menu .menu-seg button { flex: 1 1 0; min-width: 0; padding: 5px 0; text-align: center; font-size: 12px; color: var(--fg-muted); border-left: 1px solid var(--border); white-space: nowrap; }
+.menu .menu-seg button:first-child { border-left: none; }
+.menu .menu-seg button.on { background: var(--btn-bg-hover); color: var(--fg); font-weight: 600; }
+.menu .menu-seg button.seg-attention { color: var(--attention); }
+.menu .menu-seg button:disabled { color: var(--fg-faint); }
+/* メニューの中のコンテキストの使用量 */
+.ctx-detail { display: flex; align-items: center; gap: 8px; padding: 2px 14px 6px; font-size: 12px; color: var(--fg-muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ctx-bar { position: relative; flex: none; width: 100px; height: 4px; background: var(--btn-bg); overflow: hidden; }
+.ctx-bar > span { position: absolute; left: 0; top: 0; bottom: 0; }
+/* 「⋯」のメニューの先頭の説明（題名の全文・プロジェクト） */
+.menu-info { padding: 6px 14px 8px; margin-bottom: 4px; border-bottom: 1px solid var(--border); display: flex; flex-direction: column; gap: 2px; font-size: 12px; max-width: 280px; white-space: normal; word-break: break-word; }

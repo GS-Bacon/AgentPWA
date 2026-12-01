@@ -1,4 +1,5 @@
-// コンテキスト（会話の文脈）の使用量。ペインの入力欄の上、モデルとエフォートのボタンの横に出す。
+// コンテキスト（会話の文脈）の使用量。
+// セッションの見出しの下端の線（ContextLine）と、モデルのメニューの中の数字（ContextDetail）で示す。
 // Driver が context イベントで送った値（直近の API 呼び出しのトークン数と、モデルの上限）を割合で示す。
 import type { SessionSummary } from '@agentpwa/hub/api';
 import { usageColor } from './common.tsx';
@@ -10,34 +11,74 @@ function shortTokens(n: number): string {
   return String(n);
 }
 
-export function ContextMeter({ session: s }: { session: SessionSummary }) {
-  const c = s.context;
+interface Usage {
+  used: number;
+  window: number | undefined;
+  /** 上限が分かるときの割合（0〜100） */
+  percent: number | undefined;
+}
+
+function usageOf(s: SessionSummary | undefined): Usage | null {
+  const c = s?.context;
   if (!c || c.usedTokens <= 0) return null;
-  const used = c.usedTokens.toLocaleString();
-  if (!c.windowTokens) {
-    return (
-      <span className="ctx-meter" title={`コンテキスト: ${used} トークン（上限はターンが終わると分かります）`}>
-        <span>コンテキスト {shortTokens(c.usedTokens)}</span>
-      </span>
-    );
-  }
-  const percent = Math.min(100, (c.usedTokens / c.windowTokens) * 100);
-  const shown = percent > 0 && percent < 1 ? '<1' : String(Math.round(percent));
-  const color = usageColor(percent);
+  const percent = c.windowTokens ? Math.min(100, (c.usedTokens / c.windowTokens) * 100) : undefined;
+  return { used: c.usedTokens, window: c.windowTokens || undefined, percent };
+}
+
+function percentText(p: number): string {
+  return p > 0 && p < 1 ? '<1' : String(Math.round(p));
+}
+
+function usageTitle(u: Usage): string {
+  if (u.percent === undefined) return `コンテキスト: ${u.used.toLocaleString()} トークン（上限はターンが終わると分かります）`;
+  return `コンテキスト: ${u.used.toLocaleString()} / ${u.window!.toLocaleString()} トークン（${percentText(u.percent)}%）`;
+}
+
+/**
+ * 見出しの下端の線（高さ 2px）。使った割合だけ色を塗る。見出しの下の境界線を兼ねるので、値が無くても線は出す。
+ */
+export function ContextLine({ session }: { session?: SessionSummary }) {
+  const u = usageOf(session);
+  if (!u || u.percent === undefined) return <div className="ctx-line" aria-hidden="true" title={u ? usageTitle(u) : undefined} />;
   return (
-    <span
-      className="ctx-meter"
+    <div
+      className="ctx-line"
       role="meter"
       aria-label="コンテキストの使用量"
       aria-valuemin={0}
       aria-valuemax={100}
-      aria-valuenow={Math.round(percent)}
-      title={`コンテキスト: ${used} / ${c.windowTokens.toLocaleString()} トークン（${shortTokens(c.windowTokens)}）`}
+      aria-valuenow={Math.round(u.percent)}
+      title={usageTitle(u)}
     >
-      <span className="ctx-bar" aria-hidden="true">
-        <span style={{ width: `${percent}%`, background: color }} />
-      </span>
-      <span>コンテキスト <span style={{ color }}>{shown}%</span></span>
-    </span>
+      <span style={{ width: `${u.percent}%`, background: usageColor(u.percent) }} />
+    </div>
+  );
+}
+
+/** メニューの中の「コンテキスト」の欄（棒と数字）。値が無ければ出さない */
+export function ContextDetail({ session }: { session: SessionSummary }) {
+  const u = usageOf(session);
+  if (!u) return null;
+  const color = u.percent === undefined ? undefined : usageColor(u.percent);
+  return (
+    <>
+      <div className="menu-head menu-sep">コンテキスト</div>
+      <div className="ctx-detail" title={usageTitle(u)}>
+        {u.percent !== undefined && (
+          <span className="ctx-bar" aria-hidden="true">
+            <span style={{ width: `${u.percent}%`, background: color }} />
+          </span>
+        )}
+        <span>
+          {shortTokens(u.used)}
+          {u.window ? ` / ${shortTokens(u.window)}` : ' トークン'}
+          {u.percent !== undefined && (
+            <>
+              （<span style={{ color }}>{percentText(u.percent)}%</span>）
+            </>
+          )}
+        </span>
+      </div>
+    </>
   );
 }

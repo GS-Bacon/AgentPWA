@@ -1,4 +1,4 @@
-// 権限モードの切り替え（ペインの入力欄の左のボタンとメニュー、Shift+Tab での巡回）。
+// 権限モードの切り替え（セッションの見出しのボタンとメニュー、入力欄での Shift+Tab の巡回）。
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { PERMISSION_MODES, type PermissionMode } from '@agentpwa/shared';
 import type { SessionSummary } from '@agentpwa/hub/api';
@@ -70,20 +70,21 @@ export function PermissionButton({ sw, disabled, showShortcut }: { sw: Permissio
   return (
     <div className="menu-wrap" ref={ref} style={{ flex: 'none' }}>
       <button
-        className="btn mode-btn"
+        className="btn head-btn"
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label={`権限モード: ${MODE_LABEL[sw.shown]}${sw.pending ? '（切り替え中）' : ''}`}
         title={sw.pending ? '切り替え中…' : showShortcut ? '権限モード（Shift+Tab で切り替え）' : '権限モード'}
         disabled={disabled}
         onClick={() => setOpen(!open)}
-        style={{ color: full ? 'var(--attention)' : undefined, opacity: sw.pending ? 0.6 : undefined }}
+        style={{ opacity: sw.pending ? 0.6 : undefined }}
+        data-full-auto={full || undefined}
       >
         {MODE_LABEL[sw.shown]}
-        <span aria-hidden="true" style={{ fontSize: 9, color: 'var(--fg-muted)' }}>▼</span>
+        <span className="head-caret" aria-hidden="true">▼</span>
       </button>
       {open && (
-        <div className="menu menu-up" role="menu" aria-label="権限モード" style={{ minWidth: 250 }}>
+        <div className="menu" role="menu" aria-label="権限モード" style={{ minWidth: 250 }}>
           {PERMISSION_MODES.map((m) => {
             const blocked = m === 'full_auto' && !sw.fullAutoAllowed;
             const note = blocked ? 'このプロジェクトでは許可されていません' : m === 'auto' ? MODE_NOTE.auto : undefined;
@@ -111,6 +112,45 @@ export function PermissionButton({ sw, disabled, showShortcut }: { sw: Permissio
           {showShortcut && <div className="menu-foot">Shift+Tab で順に切り替え（「すべて自動」を除く）</div>}
         </div>
       )}
+    </div>
+  );
+}
+
+/** 見出しのボタンに出す短い名前（スマホと狭いペイン） */
+export const MODE_SHORT: Record<PermissionMode, string> = {
+  ask: '確認',
+  auto_edit: '編集自動',
+  auto: '自動',
+  plan: '計画',
+  full_auto: '全自動',
+};
+
+/** 1つにまとめたメニューの中の権限モード（横並びのボタン） */
+export function PermissionSegment({ sw, onPick }: { sw: PermissionSwitch; onPick: () => void }) {
+  return (
+    <div className="menu-seg" role="group" aria-label="権限モード">
+      {PERMISSION_MODES.map((m) => {
+        const blocked = m === 'full_auto' && !sw.fullAutoAllowed;
+        const on = m === sw.shown;
+        const note = blocked ? 'このプロジェクトでは許可されていません' : MODE_NOTE[m];
+        return (
+          <button
+            key={m}
+            role="menuitemradio"
+            aria-checked={on}
+            aria-label={MODE_LABEL[m]}
+            disabled={blocked}
+            className={[on ? 'on' : '', m === 'full_auto' && !blocked ? 'seg-attention' : ''].filter(Boolean).join(' ') || undefined}
+            title={note ? `${MODE_LABEL[m]}（${note}）` : MODE_LABEL[m]}
+            onClick={() => {
+              onPick();
+              void sw.pick(m);
+            }}
+          >
+            {MODE_SHORT[m]}
+          </button>
+        );
+      })}
     </div>
   );
 }

@@ -1,0 +1,333 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>モック: 縦の表示量を増やす（見出しと入力欄を小さくする）</title>
+<style>
+:root {
+  --bg: #0d1117; --bg-muted: #151b23; --bg-inset: #010409; --btn-bg: #212830; --btn-bg-hover: #262c36;
+  --border: #3d444d; --fg: #f0f6fc; --fg-muted: #9198a1; --fg-faint: #656c76;
+  --attention: #d29922; --running: #3fb950; --primary-bg: #238636; --claude: #db6d28; --link: #4493f8;
+  --radius: 6px;
+  --font: Inter, 'Noto Sans JP', system-ui, -apple-system, 'Segoe UI', 'Hiragino Sans', 'Yu Gothic UI', sans-serif;
+  --mono: ui-monospace, SFMono-Regular, 'Cascadia Mono', Consolas, monospace;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg-inset); color: var(--fg); font: 14px/1.5 var(--font); padding: 16px; }
+h1 { font-size: 18px; margin: 0 0 4px; }
+h2 { font-size: 15px; margin: 28px 0 8px; padding-top: 12px; border-top: 1px solid var(--border); }
+p, li { color: var(--fg-muted); font-size: 13px; }
+ul { margin: 4px 0; padding-left: 20px; }
+.row { display: flex; gap: 24px; flex-wrap: wrap; align-items: flex-start; }
+.col { display: flex; flex-direction: column; gap: 6px; }
+.cap { font-size: 12px; color: var(--fg-muted); }
+.cap b { color: var(--fg); }
+.num { font-variant-numeric: tabular-nums; }
+.good { color: var(--running); }
+
+/* ---- 端末の枠 ---- */
+.phone { width: 360px; height: 720px; border: 1px solid var(--border); background: var(--bg); display: flex; flex-direction: column; overflow: hidden; position: relative; }
+.safe-top { height: 40px; flex: none; background: var(--bg-muted); display: flex; align-items: center; justify-content: center; font-size: 11px; color: var(--fg-faint); }
+.safe-bottom { height: 28px; flex: none; background: var(--bg-muted); display: flex; align-items: center; justify-content: center; }
+.safe-bottom::after { content: ''; width: 120px; height: 4px; background: var(--fg-faint); border-radius: 2px; }
+.ipad { width: 760px; height: 520px; border: 1px solid var(--border); background: var(--border); display: flex; flex-direction: column; gap: 1px; overflow: hidden; }
+
+/* ---- 部品 ---- */
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 4px; height: 32px; padding: 0 10px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--btn-bg); color: var(--fg); font-size: 12px; white-space: nowrap; flex: none; }
+.btn-ghost { border-color: transparent; background: transparent; color: var(--fg-muted); }
+.btn-primary { background: var(--primary-bg); border-color: rgba(240,246,252,.1); }
+.caret { font-size: 9px; color: var(--fg-muted); }
+.ellipsis { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.muted { color: var(--fg-muted); }
+.claude-ic { display: inline-block; width: 12px; height: 12px; background: var(--claude); border-radius: 2px; flex: none; vertical-align: -1px; }
+.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--running); flex: none; }
+.tag { font: 600 11px var(--font); min-width: 20px; height: 20px; padding: 0 4px; border-radius: 3px; border: 1px solid var(--link); color: var(--fg); display: inline-flex; align-items: center; justify-content: center; flex: none; }
+.proj { border-left: 3px solid var(--claude); background: color-mix(in srgb, var(--claude) 8%, var(--bg-muted)); }
+.textarea { flex: 1 1 auto; min-width: 0; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-inset); color: var(--fg-faint); font-size: 14px; display: flex; align-items: center; padding: 0 10px; }
+.ctx { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--fg-muted); }
+.ctx-bar { width: 40px; height: 4px; background: var(--btn-bg); position: relative; }
+.ctx-bar span { position: absolute; inset: 0 auto 0 0; width: 34%; background: var(--running); }
+
+/* ---- 会話 ---- */
+.log { flex: 1 1 auto; min-height: 0; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; position: relative; }
+.log-inner { display: flex; flex-direction: column; gap: 12px; padding: 14px 16px; }
+.log.tight .log-inner { gap: 10px; padding: 10px 12px; }
+.u { align-self: flex-end; max-width: 85%; background: var(--btn-bg); border: 1px solid var(--border); border-radius: var(--radius); padding: 6px 10px; }
+.a { color: var(--fg); }
+.t { font-size: 13px; color: var(--fg-faint); font-family: var(--mono); }
+.t .ok { color: var(--fg-faint); }
+.code { background: var(--bg-inset); border: 1px solid var(--border); border-radius: var(--radius); padding: 6px 8px; font: 12px/1.5 var(--mono); color: var(--fg-muted); white-space: pre; overflow: hidden; }
+.measure { position: absolute; right: 0; top: 0; bottom: 0; width: 4px; background: color-mix(in srgb, var(--link) 50%, transparent); }
+.measure-label { position: absolute; right: 8px; top: 8px; font-size: 11px; background: var(--bg-inset); border: 1px solid var(--link); color: var(--link); padding: 1px 6px; border-radius: 3px; z-index: 2; }
+
+/* ---- メニュー ---- */
+.menu { position: absolute; background: var(--bg-muted); border: 1px solid var(--border); border-radius: var(--radius); padding: 4px 0; font-size: 13px; z-index: 3; }
+.menu-head { padding: 4px 12px; font-size: 11px; color: var(--fg-muted); font-weight: 600; }
+.menu-sep { border-top: 1px solid var(--border); margin-top: 4px; padding-top: 8px; }
+.mi { padding: 5px 12px 5px 8px; display: flex; gap: 6px; }
+.mi .ck { width: 14px; color: var(--fg); }
+.seg { display: flex; margin: 2px 12px 6px; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+.seg span { flex: 1; text-align: center; padding: 4px 0; font-size: 12px; color: var(--fg-muted); border-left: 1px solid var(--border); }
+.seg span:first-child { border-left: none; }
+.seg span.on { background: var(--btn-bg-hover); color: var(--fg); font-weight: 600; }
+.menu-foot { padding: 6px 12px 2px; font-size: 11px; color: var(--fg-faint); border-top: 1px solid var(--border); margin-top: 4px; }
+table { border-collapse: collapse; font-size: 12px; margin-top: 6px; }
+th, td { border: 1px solid var(--border); padding: 4px 10px; text-align: left; }
+th { color: var(--fg-muted); font-weight: 600; background: var(--bg-muted); }
+td.n { text-align: right; font-variant-numeric: tabular-nums; }
+</style>
+</head>
+<body>
+
+<h1>モック: 縦の表示量を増やす</h1>
+<p>見出し（アプリ・セッション）と入力欄を小さくして、会話のログに使える高さを増やす案です。配色・角丸は今の決まり（Primer dark、操作部品だけ 6px、影なし）のままです。</p>
+
+<!-- ======================================================= -->
+<h2>1. iPhone のセッション画面（今 → 案）</h2>
+<p>モデル・エフォート・承認モードを見出しの 1 つの小さなボタン（「編集自動 · 高▼」）にまとめ、入力欄は添付・入力・送信だけにします。コンテキストの使用量は見出しの下端の 2px の線で示します。</p>
+<div class="row">
+<!-- 今 -->
+<div class="col">
+  <div class="cap"><b>今</b> 見出し 61px ＋ 入力欄 87px</div>
+  <div class="phone">
+    <div class="safe-top">ステータスバー</div>
+    <div class="proj" style="flex:none; padding:8px 4px 8px 0; border-bottom:1px solid var(--border); display:flex; align-items:center; gap:2px;">
+      <span class="btn btn-ghost" style="width:44px;height:44px;padding:0;color:var(--fg);font-size:20px;">‹</span>
+      <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:1px;">
+        <div class="ellipsis" style="font-size:15px;font-weight:600;">返答待ちの claude を 20 分で終わらせる</div>
+        <div class="ellipsis muted" style="font-size:12px;"><span class="claude-ic"></span> AgentPWA · <span style="color:var(--running)">作業中</span> 3分</div>
+      </div>
+      <span class="btn btn-ghost" style="width:44px;height:44px;padding:0;">⋯</span>
+    </div>
+    <div class="log">
+      <span class="measure"></span><span class="measure-label">ログ 504px</span>
+      <div class="log-inner" id="log-a"></div>
+    </div>
+    <div style="flex:none;padding:8px 10px;background:var(--bg-muted);border-top:1px solid var(--border);display:flex;flex-direction:column;gap:6px;">
+      <div style="display:flex;gap:8px;align-items:center;">
+        <span class="btn" style="height:24px;padding:0 8px;color:var(--fg-muted);">Opus 5.5 · エフォート 高 <span class="caret">▼</span></span>
+        <span class="ctx"><span class="ctx-bar"><span></span></span>コンテキスト <span style="color:var(--running)">34%</span></span>
+      </div>
+      <div style="display:flex;gap:8px;align-items:flex-end;">
+        <span class="btn" style="height:40px;">編集は自動 <span class="caret">▼</span></span>
+        <span class="btn btn-ghost" style="height:40px;width:32px;padding:0;">📎</span>
+        <span class="textarea" style="height:40px;">指示を入力</span>
+        <span class="btn btn-primary" style="height:40px;width:40px;padding:0;">➤</span>
+      </div>
+    </div>
+    <div class="safe-bottom"></div>
+  </div>
+</div>
+
+<!-- 案 -->
+<div class="col">
+  <div class="cap"><b>案</b> 見出し 32px ＋ 入力欄 49px → <b class="good">ログ +67px（約 +13%、3〜4 行ぶん）</b></div>
+  <div class="phone">
+    <div class="safe-top">ステータスバー</div>
+    <div class="proj" style="flex:none; height:30px; padding:0 2px 0 0; display:flex; align-items:center; gap:4px;">
+      <span class="btn btn-ghost" style="width:28px;height:28px;padding:0;color:var(--fg);font-size:18px;">‹</span>
+      <span class="claude-ic"></span>
+      <span class="ellipsis" style="font-size:13px;font-weight:600;flex:1 1 auto;">返答待ちの claude を 20 分で終わらせる</span>
+      <span class="btn" style="height:22px;padding:0 6px;font-size:11px;color:var(--fg-muted);">編集自動 · 高<span class="caret">▼</span></span>
+      <span style="display:inline-flex;align-items:center;gap:3px;font-size:11px;color:var(--fg-muted);flex:none;"><span class="dot"></span>3分</span>
+      <span class="btn btn-ghost" style="width:26px;height:28px;padding:0;">⋯</span>
+    </div>
+    <!-- コンテキストの使用量（見出しの下端の線） -->
+    <div style="flex:none;height:2px;background:var(--border);position:relative;"><span style="position:absolute;inset:0 auto 0 0;width:34%;background:var(--running);"></span></div>
+    <div class="log tight">
+      <span class="measure"></span><span class="measure-label">ログ 571px</span>
+      <div class="log-inner" id="log-b"></div>
+    </div>
+    <div style="flex:none;padding:6px 8px;background:var(--bg-muted);border-top:1px solid var(--border);display:flex;gap:6px;align-items:flex-end;">
+      <span class="btn btn-ghost" style="height:36px;width:28px;padding:0;">📎</span>
+      <span class="textarea" style="height:36px;">指示を入力</span>
+      <span class="btn btn-primary" style="height:36px;width:36px;padding:0;">➤</span>
+    </div>
+    <div class="safe-bottom"></div>
+  </div>
+</div>
+
+<!-- 案：メニューを開いたところ -->
+<div class="col">
+  <div class="cap"><b>案</b> 「編集自動 · 高▼」を押したところ</div>
+  <div class="phone">
+    <div class="safe-top">ステータスバー</div>
+    <div class="proj" style="flex:none; height:30px; padding:0 2px 0 0; display:flex; align-items:center; gap:4px; position:relative; z-index:3;">
+      <span class="btn btn-ghost" style="width:28px;height:28px;padding:0;color:var(--fg);font-size:18px;">‹</span>
+      <span class="claude-ic"></span>
+      <span class="ellipsis" style="font-size:13px;font-weight:600;flex:1 1 auto;">返答待ちの claude を 20 分で終わらせる</span>
+      <span class="btn" style="height:22px;padding:0 6px;font-size:11px;color:var(--fg);border-color:var(--link);">編集自動 · 高<span class="caret">▲</span></span>
+      <span style="display:inline-flex;align-items:center;gap:3px;font-size:11px;color:var(--fg-muted);flex:none;"><span class="dot"></span>3分</span>
+      <span class="btn btn-ghost" style="width:26px;height:28px;padding:0;">⋯</span>
+      <div class="menu" style="right:6px;top:calc(100% + 4px);width:290px;">
+        <div class="menu-head">承認モード</div>
+        <div class="seg"><span>確認</span><span class="on">編集自動</span><span>自動</span><span>計画</span><span style="color:var(--attention)">全自動</span></div>
+        <div class="menu-head menu-sep">モデル</div>
+        <div class="mi"><span class="ck"></span>既定（Opus 5.5）</div>
+        <div class="mi"><span class="ck">✓</span>Opus 5.5</div>
+        <div class="mi"><span class="ck"></span>Sonnet 5.5</div>
+        <div class="mi"><span class="ck"></span>Haiku 5.5</div>
+        <div class="menu-head menu-sep">エフォート</div>
+        <div class="seg"><span>既定</span><span>低</span><span>中</span><span class="on">高</span><span>超高</span><span>最大</span></div>
+        <div class="menu-head menu-sep">コンテキスト</div>
+        <div style="padding:0 12px 4px;display:flex;align-items:center;gap:8px;font-size:12px;color:var(--fg-muted);">
+          <span class="ctx-bar" style="width:120px;"><span></span></span><span class="num">68k / 200k（<span style="color:var(--running)">34%</span>）</span>
+        </div>
+        <div class="menu-foot">実行中でも切り替えられます</div>
+      </div>
+    </div>
+    <div style="flex:none;height:2px;background:var(--border);position:relative;"><span style="position:absolute;inset:0 auto 0 0;width:34%;background:var(--running);"></span></div>
+    <div class="log tight" style="opacity:.55">
+      <div class="log-inner" id="log-c"></div>
+    </div>
+    <div style="flex:none;padding:6px 8px;background:var(--bg-muted);border-top:1px solid var(--border);display:flex;gap:6px;align-items:flex-end;">
+      <span class="btn btn-ghost" style="height:36px;width:28px;padding:0;">📎</span>
+      <span class="textarea" style="height:36px;">指示を入力</span>
+      <span class="btn btn-primary" style="height:36px;width:36px;padding:0;">➤</span>
+    </div>
+    <div class="safe-bottom"></div>
+  </div>
+</div>
+
+<!-- 案：すべて自動のとき -->
+<div class="col">
+  <div class="cap"><b>案</b> 「すべて自動」のときは見出しのボタンを黄色に</div>
+  <div style="width:360px;border:1px solid var(--border);background:var(--bg);">
+    <div class="proj" style="height:30px; padding:0 2px 0 0; display:flex; align-items:center; gap:4px;">
+      <span class="btn btn-ghost" style="width:28px;height:28px;padding:0;color:var(--fg);font-size:18px;">‹</span>
+      <span class="claude-ic"></span>
+      <span class="ellipsis" style="font-size:13px;font-weight:600;flex:1 1 auto;">返答待ちの claude を 20 分で終わらせる</span>
+      <span class="btn" style="height:22px;padding:0 6px;font-size:11px;color:var(--attention);border-color:#9e6a03;background:#bb800926;">全自動 · 高<span class="caret">▼</span></span>
+      <span style="display:inline-flex;align-items:center;gap:3px;font-size:11px;color:var(--fg-muted);flex:none;"><span class="dot"></span>3分</span>
+      <span class="btn btn-ghost" style="width:26px;height:28px;padding:0;">⋯</span>
+    </div>
+    <div style="height:2px;background:var(--border);position:relative;"><span style="position:absolute;inset:0 auto 0 0;width:86%;background:var(--attention);"></span></div>
+  </div>
+  <div class="cap" style="width:360px;">コンテキストが 80% を超えたら線も黄色（今の usageColor と同じ）。</div>
+</div>
+</div>
+
+<ul>
+  <li><b>見出しは 1 行（30px ＋ 使用量の線 2px）</b>：戻る・AI のアイコン・題名・<b>設定ボタン</b>・状態（色の点と経過時間）・「⋯」。プロジェクト名は左端の色の帯で見分け、名前は「⋯」のメニューの先頭に出す。</li>
+  <li><b>設定ボタン</b>：承認モードとエフォートを短く出す（確認／編集自動／自動／計画／全自動 ＋ 低〜最大）。押すと、承認モード・モデル・エフォート・コンテキストを 1 つのメニューでまとめて切り替えられる。モデル名はメニューの中だけ。</li>
+  <li><b>入力欄は添付・入力・送信だけ</b>：入力欄の幅が今より約 90px 広がる。高さは 40 → 36px、余白 8 → 6px。</li>
+  <li>会話の余白 14/16 → 10/12px、発言どうしの間 12 → 10px。</li>
+  <li>Web の Shift+Tab での承認モードの切り替えは今のまま使える。</li>
+</ul>
+
+<!-- ======================================================= -->
+<h2>2. iPad / Web のアプリの見出しとペインの見出し（今 → 案）</h2>
+<div class="row">
+<div class="col">
+  <div class="cap"><b>今</b> アプリの見出し 52px ＋ ペインの見出し 47px</div>
+  <div class="ipad">
+    <div style="flex:none;height:52px;padding:0 12px 0 8px;background:var(--bg-muted);display:flex;align-items:center;gap:10px;">
+      <span class="btn btn-ghost" style="width:36px;padding:0;">☰</span>
+      <b style="font-size:15px;">AgentPWA</b>
+      <span class="muted ellipsis" style="font-size:12px;flex:1;">2 ペイン · 見出しをドラッグして移動・分割 · 境界のダブルクリックで均等</span>
+      <span class="btn">次の未読へ</span><span class="btn">確認待ちへ</span><span class="btn">＋ ペイン</span>
+    </div>
+    <div style="flex:1;min-height:0;display:flex;flex-direction:column;background:var(--bg);">
+      <div class="proj" style="flex:none;min-height:47px;padding:5px 4px 5px 8px;border-top:2px solid transparent;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:8px;">
+        <span class="tag">1</span>
+        <div style="flex:1;min-width:0;display:flex;flex-direction:column;">
+          <b class="ellipsis" style="font-size:13.5px;">返答待ちの claude を 20 分で終わらせる</b>
+          <span class="ellipsis muted" style="font-size:11px;"><span class="claude-ic"></span> AgentPWA · desktop · opus</span>
+        </div>
+        <span style="font-size:12px;color:var(--running);">作業中 3分</span>
+        <span class="btn btn-ghost" style="width:28px;padding:0;">⋯</span><span class="btn btn-ghost" style="width:28px;padding:0;">⤢</span><span class="btn btn-ghost" style="width:28px;padding:0;">×</span>
+      </div>
+      <div class="log"><span class="measure"></span><span class="measure-label">ログ 333px</span><div class="log-inner" id="log-d"></div></div>
+      <div style="flex:none;padding:8px 10px;background:var(--bg-muted);border-top:1px solid var(--border);display:flex;flex-direction:column;gap:6px;">
+        <div style="display:flex;gap:8px;align-items:center;">
+          <span class="btn" style="height:24px;padding:0 8px;color:var(--fg-muted);">Opus 5.5 · エフォート 高 <span class="caret">▼</span></span>
+          <span class="ctx"><span class="ctx-bar"><span></span></span>コンテキスト <span style="color:var(--running)">34%</span></span>
+        </div>
+        <div style="display:flex;gap:8px;"><span class="btn" style="height:40px;">編集は自動 <span class="caret">▼</span></span><span class="textarea" style="height:40px;">指示を入力（Enter で送信）</span><span class="btn btn-primary" style="height:40px;width:40px;padding:0;">➤</span></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="col">
+  <div class="cap"><b>案</b> アプリの見出し 36px ＋ ペインの見出し 28px → <b class="good">ログ +73px（約 +22%）</b></div>
+  <div class="ipad">
+    <div style="flex:none;height:36px;padding:0 8px 0 4px;background:var(--bg-muted);display:flex;align-items:center;gap:6px;">
+      <span class="btn btn-ghost" style="width:28px;height:28px;padding:0;">☰</span>
+      <b style="font-size:13px;">AgentPWA</b>
+      <span style="flex:1;"></span>
+      <span class="btn" style="height:26px;padding:0 8px;">次の未読 <span class="muted">2</span></span><span class="btn" style="height:26px;padding:0 8px;">確認待ち</span><span class="btn" style="height:26px;width:26px;padding:0;" title="ペインを追加">＋</span>
+    </div>
+    <div style="flex:1;min-height:0;display:flex;flex-direction:column;background:var(--bg);">
+      <div class="proj" style="flex:none;height:26px;padding:0 2px 0 6px;display:flex;align-items:center;gap:6px;">
+        <span class="tag" style="height:18px;min-width:18px;">1</span>
+        <span class="claude-ic"></span>
+        <b class="ellipsis" style="font-size:13px;flex:0 1 auto;">返答待ちの claude を 20 分で終わらせる</b>
+        <span class="ellipsis muted" style="font-size:11px;flex:1 1 auto;">AgentPWA · desktop</span>
+        <span class="btn" style="height:20px;padding:0 6px;font-size:11px;color:var(--fg-muted);">編集は自動<span class="caret">▼</span></span>
+        <span class="btn" style="height:20px;padding:0 6px;font-size:11px;color:var(--fg-muted);">Opus 5.5 · 高<span class="caret">▼</span></span>
+        <span style="display:inline-flex;align-items:center;gap:3px;font-size:11px;color:var(--fg-muted);flex:none;"><span class="dot"></span>3分</span>
+        <span class="btn btn-ghost" style="width:22px;height:22px;padding:0;">⋯</span><span class="btn btn-ghost" style="width:22px;height:22px;padding:0;">⤢</span><span class="btn btn-ghost" style="width:22px;height:22px;padding:0;">×</span>
+      </div>
+      <div style="flex:none;height:2px;background:var(--border);position:relative;"><span style="position:absolute;inset:0 auto 0 0;width:34%;background:var(--running);"></span></div>
+      <div class="log tight"><span class="measure"></span><span class="measure-label">ログ 406px</span><div class="log-inner" id="log-e"></div></div>
+      <div style="flex:none;padding:6px 8px;background:var(--bg-muted);border-top:1px solid var(--border);display:flex;gap:6px;">
+        <span class="btn btn-ghost" style="height:36px;width:28px;padding:0;">📎</span>
+        <span class="textarea" style="height:36px;">指示を入力（Enter で送信）</span>
+        <span class="btn btn-primary" style="height:36px;width:36px;padding:0;">➤</span>
+      </div>
+    </div>
+  </div>
+</div>
+</div>
+<ul>
+  <li><b>アプリの見出し</b>：52 → 36px。操作の説明文（「見出しをドラッグして…」）は消して、ボタンの title に回す。「＋ ペイン」はアイコンだけにする。</li>
+  <li><b>ペインの見出し</b>：1 行（26px ＋ 使用量の線 2px）。幅に余裕があれば、承認モードと「モデル · エフォート」を別々の小さなボタン（高さ 20px）で出す。幅が狭いペインはスマホと同じ 1 つのボタン（「編集自動 · 高」）にまとめる。</li>
+  <li>状態は色の点と時間だけにして、文字（「作業中」）は title に回す。</li>
+  <li>ペインを縦に並べるほど効く（1 ペインあたり約 70px 増える）。</li>
+</ul>
+
+<!-- ======================================================= -->
+<h2>3. 高さの比較（iPhone 15 相当、縦 844pt）</h2>
+<table>
+  <tr><th>部分（pt）</th><th>今</th><th>案</th><th>差</th></tr>
+  <tr><td>セッションの見出し（使用量の線を含む）</td><td class="n">61</td><td class="n">32</td><td class="n good">−29</td></tr>
+  <tr><td>モデル／エフォートの行</td><td class="n">30</td><td class="n">0</td><td class="n good">−30</td></tr>
+  <tr><td>入力欄の行（余白込み）</td><td class="n">57</td><td class="n">49</td><td class="n good">−8</td></tr>
+  <tr><td>会話のログ</td><td class="n">約 615</td><td class="n">約 682</td><td class="n good">+67</td></tr>
+</table>
+
+<!-- ======================================================= -->
+<h2>4. さらに増やすなら（別の案）</h2>
+<ul>
+  <li><b>A. スクロールで見出しを隠す（スマホ）</b>：ログをさかのぼっている間は見出しを畳み、下に戻るか少し下へスクロールすると出す（Safari のアドレスバーと同じ動き）。さらに約 32px。</li>
+  <li><b>B. キーボードを開いている間だけ見出しを隠す（スマホ）</b>：入力中は画面が特に狭いので効く。</li>
+  <li><b>C. 「詰めて表示」の設定</b>：会話の文字 14 → 13px・行間 1.5 → 1.4。人によって読みにくくなるので、既定はオフで設定画面から選ぶ形。</li>
+</ul>
+
+<script>
+// 会話の見本（今と案で同じ内容。案のほうが上に多く見える）
+const items = [
+  ['u', 'セッションの一覧で、返答待ちのものが先頭に来ないことがある'],
+  ['a', '並べ替えのキーを確認します。'],
+  ['t', '✓ ツール 3件  Read 2 · Grep'],
+  ['a', '<code>sortSessions</code> が更新時刻だけで並べていて、返答待ちの判定が入っていませんでした。返答待ち → 作業中 → それ以外 の順にします。'],
+  ['t', '✓ Edit  web/src/lib/store.ts'],
+  ['t', '✓ Bash  npm test -w @agentpwa/web'],
+  ['c', ' Test Files  18 passed (18)\n      Tests  214 passed (214)'],
+  ['a', '直しました。テストも通っています。'],
+  ['u', 'ペインのほうも同じ順になってる？'],
+  ['a', 'ペインの一覧は同じ関数を使っているので、同じ順になります。サイドバーで確認しました。'],
+  ['t', '✓ ツール 2件  Read · Bash'],
+  ['a', 'あわせて、アーカイブ済みのセッションは返答待ちでも先頭に出さないようにしました。'],
+  ['u', 'OK。main に入れてデプロイして'],
+  ['t', '✓ Bash  git merge --ff-only'],
+  ['t', '✓ Bash  npm run build'],
+  ['a', 'main に取り込み、Hub を作り直して再起動しました。動いていたセッションはそのまま続いています。'],
+];
+const html = items.map(([k, s]) => k === 'u' ? `<div class="u">${s}</div>` : k === 'a' ? `<div class="a">${s}</div>` : k === 't' ? `<div class="t">${s}</div>` : `<div class="code">${s}</div>`).join('') + '<div class="t" style="color:var(--attention)">● 作業中…</div>';
+for (const id of ['log-a', 'log-b', 'log-c', 'log-d', 'log-e']) document.getElementById(id).innerHTML = html;
+</script>
+</body>
+</html>
