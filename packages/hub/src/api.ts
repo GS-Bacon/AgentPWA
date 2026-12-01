@@ -82,6 +82,12 @@ export interface FolderEntry {
   tags?: ProjectTag[];
   /** フォルダがあるマシン（設定ファイルの machines の id）。省略時は Hub と同じPC（docs/architecture.md の 6.2） */
   machine?: string;
+  /**
+   * このプロジェクトの Todo に使う aidb の DB（docs/architecture.md の 5.2）。
+   * 省略時は、プロジェクトのフォルダの .aidb が aidb の登録（~/.aidb/registry.json）にあればそれを使う。
+   * DB をフォルダの外に置くプロジェクトは、ここに DB 名を書く。
+   */
+  aidb?: { db: string };
 }
 
 /** マシンの OS（パスの扱いに使う） */
@@ -218,6 +224,131 @@ export interface HubInfo {
   machines: MachineStatus[];
   /** Hub が起動したときのリポジトリのコミット（分からなければ undefined）。夜の反映（scripts/nightly/deploy-hub.mjs）が、動いている版を知るのに使う */
   hubCommit?: string;
+  /** aidb の Todo（docs/architecture.md の 5.2）。設定ファイルに aidb のトークンが無ければ undefined */
+  aidb?: AidbInfo;
+}
+
+// ---- aidb の Todo（docs/architecture.md の 5.2） ----
+
+/** プロジェクトのフォルダと aidb の DB の結び付き（同じフォルダの Claude と Codex のプロジェクトは同じ DB） */
+export interface AidbLink {
+  /** プロジェクトのフォルダ（設定ファイルの folders の path） */
+  path: string;
+  db: string;
+}
+
+/** DB ごとの状態と件数。Hub が変更の通知（SSE）を受けるたびに数え直し、WebSocket の aidb_status で配る */
+export interface AidbDbStatus {
+  db: string;
+  /** connecting: つないでいる、ok: 変更の通知を受けている、error: つながらない（Hub が少しずつ間を空けて試し直す） */
+  state: 'connecting' | 'ok' | 'error';
+  error?: string;
+  /** 一覧の件数に使うコレクション（ui.order が最も小さいもの、無ければ workflow のある最初のもの） */
+  collection?: string;
+  /** collection の表示名 */
+  label?: string;
+  /** 残り（workflow の done 以外）の件数。workflow が無ければ全件 */
+  remaining?: number;
+  /** 人に聞くもの（ui.questions の条件に合い、done 以外）の件数。ui.questions が無ければ undefined */
+  questions?: number;
+}
+
+export interface AidbInfo {
+  links: AidbLink[];
+  dbs: AidbDbStatus[];
+}
+
+export type AidbFieldType = 'text' | 'longtext' | 'number' | 'select' | 'multiselect' | 'list' | 'checkbox' | 'date' | 'relation' | 'url';
+
+/** aidb の項目の定義（describe の fields。ai / human は aidb が補った権限） */
+export interface AidbField {
+  type: AidbFieldType;
+  label?: string;
+  description?: string;
+  options?: string[];
+  required?: boolean;
+  default?: unknown;
+  /** relation の先のコレクション */
+  target?: string;
+  /** relation で複数を指せるか */
+  multiple?: boolean;
+  ai: 'r' | 'rw';
+  human: 'r' | 'rw';
+}
+
+export interface AidbWorkflow {
+  status: string;
+  open: string[];
+  active: string;
+  done: string[];
+  assignee?: string;
+  blocked_by?: string;
+  sort?: string;
+}
+
+/**
+ * スキーマの ui（表示のヒント。aidb の README の「画面へのヒント（ui）」）。全部省略でき、既定は AgentPWA が決める。
+ * aidb が検査するので、項目名やコレクション名は実在する（children は別のコレクションを指すので、合わないこともある）。
+ */
+export interface AidbUiHint {
+  /** 行の見出しにする text / longtext の項目。省略時は最初の required の text */
+  title?: string;
+  /** 既定で見せる列と順番（メタ項目も書ける）。省略時は全部 */
+  columns?: string[];
+  /** 親子に使う、自分のコレクションへの単数の relation */
+  tree?: string;
+  /** tree が無いときにまとめる項目（select / text / 単数の relation） */
+  group_by?: string;
+  /** 人に聞くものの条件（aidb の filter の JSON）。AgentPWA が done 以外の条件を足す */
+  questions?: Record<string, unknown>;
+  /** 各行の下に並べる、別のコレクションのレコード（via は相手の relation） */
+  children?: { collection: string; via: string }[];
+  /** コレクションの並び（小さいほど先） */
+  order?: number;
+  /** AgentPWA だけが読む設定（aidb は検査しない） */
+  'x-agentpwa'?: Record<string, unknown>;
+}
+
+export interface AidbCollection {
+  name: string;
+  prefix: string;
+  label?: string;
+  description?: string;
+  count: number;
+  human_create: boolean;
+  human_delete: boolean;
+  fields: Record<string, AidbField>;
+  workflow?: AidbWorkflow;
+  ui?: AidbUiHint;
+}
+
+/** GET /api/aidb/<db>/describe の応答（aidb の describe そのまま） */
+export interface AidbDescribe {
+  db: string;
+  collections: AidbCollection[];
+  meta_fields: string[];
+  schema_errors?: unknown[];
+}
+
+/** aidb のレコード（id・rev・作成と更新の日時と人のほかは、スキーマの項目） */
+export interface AidbRecord {
+  id: string;
+  rev: number;
+  created_at?: string;
+  created_by?: string;
+  updated_at?: string;
+  updated_by?: string;
+  [field: string]: unknown;
+}
+
+/** aidb の変更の通知（レコードの中身は含まない） */
+export interface AidbChange {
+  type: 'created' | 'updated' | 'deleted' | 'external' | 'schema';
+  collection: string;
+  id?: string;
+  rev?: number;
+  actor?: string;
+  ts: string;
 }
 
 /** 許可されていないのに開こうとした Tailscale ユーザー（Hub のメモリだけに覚える） */
@@ -354,4 +485,10 @@ export type ServerMessage =
   | { type: 'event'; event: SessionEvent }
   | { type: 'usage'; agent: AgentKind; usage: UsageInfo[] }
   /** 設定ファイルが読み直されたとき */
-  | { type: 'info'; info: HubInfo };
+  | { type: 'info'; info: HubInfo }
+  /** aidb の DB の状態と件数が変わったとき（全部の DB の今の値） */
+  | { type: 'aidb_status'; dbs: AidbDbStatus[] }
+  /** aidb の DB のレコードが変わったとき（開いている Todo のペインが読み直す） */
+  | { type: 'aidb_change'; db: string; change: AidbChange }
+  /** aidb の DB の変更を送り直せなかったとき（開いている Todo のペインは全部読み直す） */
+  | { type: 'aidb_reset'; db: string };

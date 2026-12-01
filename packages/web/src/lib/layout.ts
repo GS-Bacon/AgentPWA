@@ -7,11 +7,13 @@ export interface Pane {
   sessionId: string | null;
   /** ビュワーのペイン（docs/architecture.md の 5.1）。このときの sessionId は null */
   view?: { sessionId: string; path: string };
+  /** aidb の Todo のペイン（docs/architecture.md の 5.2）。db は aidb の DB 名、path は開いたプロジェクトのフォルダ。このときの sessionId は null */
+  todo?: { db: string; path: string };
 }
 
 /** セッションもファイルも表示していないペイン */
 export function isEmptyPane(p: Pane): boolean {
-  return !p.sessionId && !p.view;
+  return !p.sessionId && !p.view && !p.todo;
 }
 
 /** ペインの並び: 列の並び。各列にペインを縦に積む。weight は相対的な大きさ（VS Code のエディターグループに近い形）。 */
@@ -197,6 +199,22 @@ export function openViewer(s: LayoutState, sessionId: string, path: string): Lay
   const p: Pane = { id: newId(), sessionId: null, view: { sessionId, path } };
   const src = s.panes.find((x) => x.sessionId === sessionId);
   const custom = src ? insertAt(s.custom, p.id, src.id, 'right') : s.custom;
+  return { ...s, panes: [...s.panes, p], custom, focused: p.id };
+}
+
+/**
+ * aidb の Todo をペインで開く。同じ DB の Todo のペインがあれば、そこへ移る（同じ DB を2枚出さない）。
+ * なければ、フォーカス中のペインが空ならそこに、そうでなければその右に列を足して置く。
+ */
+export function openTodo(s: LayoutState, db: string, path: string): LayoutState {
+  const existing = s.panes.find((p) => p.todo?.db === db);
+  if (existing) return { ...s, focused: existing.id };
+  const target = s.panes.find((p) => p.id === s.focused);
+  if (target && isEmptyPane(target)) {
+    return { ...s, panes: s.panes.map((p) => (p.id === target.id ? { id: p.id, sessionId: null, todo: { db, path } } : p)), focused: target.id };
+  }
+  const p: Pane = { id: newId(), sessionId: null, todo: { db, path } };
+  const custom = target ? insertAt(s.custom, p.id, target.id, 'right') : s.custom;
   return { ...s, panes: [...s.panes, p], custom, focused: p.id };
 }
 

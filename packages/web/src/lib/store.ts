@@ -2,7 +2,7 @@
 // useSyncExternalStore で購読する小さなストア。
 import { useSyncExternalStore } from 'react';
 import type { AgentKind, EffortLevel, SessionEvent } from '@agentpwa/shared';
-import type { HubInfo, ProjectColor, ProjectTag, ServerMessage, SessionSummary, UsageInfo } from '@agentpwa/hub/api';
+import type { AidbChange, AidbDbStatus, HubInfo, ProjectColor, ProjectTag, ServerMessage, SessionSummary, UsageInfo } from '@agentpwa/hub/api';
 import { api } from './api.ts';
 import { logClientError, logClientPerf } from './clientLog.ts';
 
@@ -20,6 +20,8 @@ export interface State {
   confirm: ConfirmRequest | null;
   /** 入力欄に入れてほしい文（巻き戻した発言など）。n は同じ文を続けて入れるときの区別 */
   draft: { sessionId: string; text: string; n: number } | null;
+  /** aidb の DB ごとの状態と件数（docs/architecture.md の 5.2。Hub の aidb_status で更新） */
+  aidb: Record<string, AidbDbStatus>;
 }
 
 /** 画面下の通知。action があれば「元に戻す」などのボタンを添える */
@@ -53,6 +55,7 @@ let state: State = {
   toast: null,
   confirm: null,
   draft: null,
+  aidb: {},
 };
 
 const listeners = new Set<() => void>();
@@ -141,6 +144,25 @@ function notifyClosed(ids: string[]): void {
   for (const l of closeListeners) l(ids);
 }
 
+// ---- aidb の変更の通知 ----
+// 開いている Todo のペインが購読する。change が null なら全部読み直す（Hub の aidb_reset と、WebSocket のつなぎ直し）
+
+type AidbListener = (db: string, change: AidbChange | null) => void;
+const aidbListeners = new Set<AidbListener>();
+
+export function onAidbChange(cb: AidbListener): () => void {
+  aidbListeners.add(cb);
+  return () => aidbListeners.delete(cb);
+}
+
+function notifyAidb(db: string, change: AidbChange | null): void {
+  for (const l of aidbListeners) l(db, change);
+}
+
+function aidbMap(dbs: AidbDbStatus[] | undefined): Record<string, AidbDbStatus> {
+  return Object.fromEntries((dbs ?? []).map((d) => [d.db, d]));
+}
+
 // ---- AI が作ったセッション ----
 // セッションの中の AI が Hub の API で新しいセッションを作ったら（parentSessionId 付きで届いたら）、画面で開く。
 
@@ -196,8 +218,11 @@ function onMessage(m: ServerMessage): void {
         : [];
       const events = { ...state.events };
       for (const id of Object.keys(events)) if (!sessions[id]) delete events[id];
-      set({ sessions, events, info: m.info, usage: m.info.usage, connected: true, ready: true });
+      const reconnected = state.ready;
+      set({ sessions, events, info: m.info, usage: m.info.usage, connected: true, ready: true, aidb: aidbMap(m.info.aidb?.dbs) });
       notifyClosed(closed);
+      // 切れているあいだの aidb の変更は分からないので、開いている Todo は読み直す
+      if (reconnected) for (const db of Object.keys(state.aidb)) notifyAidb(db, null);
       // 再接続時: 読み込み済みのセッションは差分を取り直す
       for (const id of Object.keys(state.events)) void loadEvents(id);
       break;
@@ -238,10 +263,19 @@ function onMessage(m: ServerMessage): void {
       // 許可待ちのユーザーが増えたら知らせる（許可は設定タブの「アクセス」から）
       const before = new Set(state.info?.access?.pending.map((p) => p.login.toLowerCase()) ?? []);
       const added = m.info.access?.pending.find((p) => !before.has(p.login.toLowerCase()));
-      set({ info: m.info });
+      set({ info: m.info, aidb: aidbMap(m.info.aidb?.dbs) });
       if (added) showInfo(`${added.login} がアクセスを求めています（設定 → アクセス で許可できます）`);
       break;
     }
+    case 'aidb_status':
+      set({ aidb: aidbMap(m.dbs) });
+      break;
+    case 'aidb_change':
+      notifyAidb(m.db, m.change);
+      break;
+    case 'aidb_reset':
+      notifyAidb(m.db, null);
+      break;
   }
 }
 

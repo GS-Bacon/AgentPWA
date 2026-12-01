@@ -5,7 +5,7 @@ import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
 import fastifyWebsocket from '@fastify/websocket';
 import fastifyStatic from '@fastify/static';
 import { EFFORT_LEVELS, PERMISSION_MODES, PROTOCOL_VERSION, type AgentKind, type Attachment, type EffortLevel, type PermissionMode, type SessionEvent, type SlashCommand, type UserAction } from '@agentpwa/shared';
-import type { CreateProjectRequest, ReorderProjectsRequest, CreateSessionRequest, FileInfo, HubInfo, ViewerStoreValue, MentionItem, ServerMessage, SessionSummary, UpdateSessionRequest, UsageInfo } from './api.ts';
+import type { AidbChange, AidbDbStatus, CreateProjectRequest, ReorderProjectsRequest, CreateSessionRequest, FileInfo, HubInfo, ViewerStoreValue, MentionItem, ServerMessage, SessionSummary, UpdateSessionRequest, UsageInfo } from './api.ts';
 import { AccessRequests, accessInfo, allowUser, deniedPage, dismissUser, revokeUser, type AccessDeps } from './access.ts';
 import { checkOrigin, checkRequest } from './auth.ts';
 import { findAllowedFolder, findMachine, type HubConfig } from './config.ts';
@@ -18,6 +18,7 @@ import type { MachineFs } from './machine-fs.ts';
 import type { MachineManager } from './machines.ts';
 import { HttpError, type SessionManager } from './sessions.ts';
 import type { HubLog } from './hub-log.ts';
+import type { AidbHub } from './aidb.ts';
 
 declare module 'fastify' {
   interface FastifyRequest {
@@ -41,6 +42,8 @@ export interface ServerOptions {
   hubCommit?: string;
   /** 常設ログ（応答時間の集計と、ブラウザからのログ）。省略時は数えない */
   log?: HubLog;
+  /** aidb の Todo（docs/architecture.md の 5.2）。省略時は使わない */
+  aidb?: AidbHub;
   logger?: boolean;
 }
 
@@ -204,6 +207,7 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
       agentDefaults: config.agentDefaults ?? { claude: {}, codex: {} },
       machines: opts.machines?.status() ?? [],
       ...(opts.hubCommit ? { hubCommit: opts.hubCommit } : {}),
+      ...(opts.aidb?.info() ? { aidb: opts.aidb.info() } : {}),
     };
   }
 
@@ -409,6 +413,20 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
     return reply.send(f.fs.stream(f.real, f.size));
   });
 
+  // aidb の Todo（docs/architecture.md の 5.2）。プロジェクトに結び付いた DB の、決まったパスだけを aidb サーバーへ中継する。
+  // トークンは Hub が付ける（ブラウザには出さない）。書けるかどうかは aidb が判定する。応答は aidb のものをそのまま返す
+  for (const method of ['GET', 'POST', 'PATCH'] as const) {
+    app.route<{ Params: { db: string; '*': string }; Querystring: Record<string, unknown> }>({
+      method,
+      url: '/api/aidb/:db/*',
+      handler: async (req, reply) => {
+        if (!opts.aidb) return reply.code(503).send({ error: { code: 'aidb_disabled', message: 'aidb の Todo は使えません' } });
+        const r = await opts.aidb.relay(req.params.db, method, req.params['*'] ?? '', req.query ?? {}, req.body);
+        return reply.code(r.status).header('cache-control', 'no-store').send(r.body);
+      },
+    });
+  }
+
   // WebSocket: 接続時に一覧を送り、以後はセッションの変化とイベントを流す。
   // 再接続した Web は、表示中のセッションについて /events?after=<最後の seq> で差分を取り直す。
   app.get('/ws', { websocket: true }, async (socket, req) => {
@@ -425,6 +443,12 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
     manager.on('event', onEvent);
     manager.on('usage', onUsage);
     manager.on('config', onConfig);
+    const onAidbStatus = (dbs: AidbDbStatus[]) => send({ type: 'aidb_status', dbs });
+    const onAidbChange = (db: string, change: AidbChange) => send({ type: 'aidb_change', db, change });
+    const onAidbReset = (db: string) => send({ type: 'aidb_reset', db });
+    opts.aidb?.on('status', onAidbStatus);
+    opts.aidb?.on('change', onAidbChange);
+    opts.aidb?.on('reset', onAidbReset);
     const ping = setInterval(() => socket.ping(), 25_000);
     socket.on('close', () => {
       clearInterval(ping);
@@ -433,6 +457,9 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
       manager.off('event', onEvent);
       manager.off('usage', onUsage);
       manager.off('config', onConfig);
+      opts.aidb?.off('status', onAidbStatus);
+      opts.aidb?.off('change', onAidbChange);
+      opts.aidb?.off('reset', onAidbReset);
     });
     socket.on('message', () => {
       /* Web からの送信は REST で受ける */

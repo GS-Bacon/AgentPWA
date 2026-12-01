@@ -116,6 +116,44 @@ export interface HubConfig {
   localRunner?: boolean;
   /** SSH でつなぐマシン（docs/architecture.md の 6.2、6.4）。folders の machine で指す。読み込み時に誤りのあるものは除く */
   machines?: MachineEntry[];
+  /**
+   * aidb の Todo（docs/architecture.md の 5.2）。token が無ければ使わない。
+   * token は `aidb token create <名前> --role human --db A,B` で作る、使える DB を限定した人の権限のトークン。
+   * ブラウザには出さず、Hub だけが持つ。url は Hub と同じPCの aidb サーバー（省略時は http://127.0.0.1:7621）
+   */
+  aidb?: AidbConfig;
+}
+
+export interface AidbConfig {
+  token: string;
+  url: string;
+}
+
+/** aidb の DB 名（aidb の登録の名前。英数字と . _ - ） */
+export const AIDB_DB_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+
+/** aidb の設定を確かめる。使えないときは undefined（誤りは警告にして、Hub の起動は止めない） */
+function normalizeAidb(value: unknown, file: string): AidbConfig | undefined {
+  if (value === undefined || value === null) return undefined;
+  const a = value as Partial<AidbConfig>;
+  if (typeof a !== 'object' || typeof a.token !== 'string' || !a.token.trim()) {
+    console.warn(`[hub] 設定ファイル ${file} の aidb には token（文字列）を書いてください（aidb の Todo は使いません）`);
+    return undefined;
+  }
+  const url = typeof a.url === 'string' && a.url ? a.url.replace(/\/+$/, '') : 'http://127.0.0.1:7621';
+  // トークンを送る先なので、このPCの aidb サーバーだけにする
+  let host = '';
+  try {
+    const u = new URL(url);
+    host = u.protocol === 'http:' || u.protocol === 'https:' ? u.hostname : '';
+  } catch {
+    /* 下で警告 */
+  }
+  if (!['127.0.0.1', 'localhost', '[::1]'].includes(host)) {
+    console.warn(`[hub] 設定ファイル ${file} の aidb の url は、このPCの aidb サーバー（http://127.0.0.1:<port>）にしてください（aidb の Todo は使いません）`);
+    return undefined;
+  }
+  return { token: a.token.trim(), url };
 }
 
 export interface LoadedConfig {
@@ -256,6 +294,9 @@ function validate(c: HubConfig, file: string): HubConfig {
       if (typeof tags === 'string') errors.push(`folders の ${tags}: ${label}`);
       else f.tags = tags;
     }
+    if (f.aidb !== undefined && (typeof f.aidb !== 'object' || f.aidb === null || typeof f.aidb.db !== 'string' || !AIDB_DB_NAME.test(f.aidb.db))) {
+      errors.push(`folders の aidb は { "db": "<aidb の DB 名>" } の形にしてください: ${label}`);
+    }
     if (f.defaultPermissionMode === 'full_auto' && f.allowFullAuto !== true) {
       errors.push(`defaultPermissionMode を 'full_auto' にするには allowFullAuto: true が必要です: ${label}`);
     }
@@ -279,7 +320,9 @@ function validate(c: HubConfig, file: string): HubConfig {
     ...(f.color ? { color: f.color } : {}),
     ...(f.tags?.length ? { tags: f.tags } : {}),
     ...(f.machine && f.machine !== 'local' ? { machine: f.machine } : {}),
+    ...(f.aidb ? { aidb: { db: f.aidb.db } } : {}),
   }));
+  c.aidb = normalizeAidb(c.aidb, file);
   c.projectRoots = c.projectRoots.map((r) => path.resolve(r));
   return c;
 }
@@ -346,7 +389,7 @@ export function isModeAllowed(config: HubConfig, cwd: string, agent: AgentKind, 
 }
 
 /**
- * 設定ファイルの変更を見張り、再起動なしで反映できる項目（folders / projectRoots / allowedUsers / allowLocalhost / machineName / agentDefaults）を
+ * 設定ファイルの変更を見張り、再起動なしで反映できる項目（folders / projectRoots / allowedUsers / allowLocalhost / machineName / agentDefaults / aidb）を
  * config に書き戻す。port・claudePath・codex・codexPath・dataDir・localRunner の変更は Hub の再起動が必要。
  */
 export function watchConfig(file: string, config: HubConfig, onChange: () => void): () => void {
@@ -361,6 +404,7 @@ export function watchConfig(file: string, config: HubConfig, onChange: () => voi
       config.machineName = next.machineName;
       config.agentDefaults = next.agentDefaults;
       config.machines = next.machines;
+      config.aidb = next.aidb;
       console.log(`[hub] 設定を読み直しました（フォルダ ${config.folders.length} 件）`);
       onChange();
     } catch (e) {

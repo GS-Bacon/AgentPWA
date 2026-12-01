@@ -28,6 +28,10 @@ export const IconCode = (p: { size?: number }) => <Svg {...p}><path d="M8 7l-5 5
 export const IconGear = (p: { size?: number }) => (
   <Svg {...p}><circle cx="12" cy="12" r="3" /><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1" /></Svg>
 );
+export const IconSearch = (p: { size?: number }) => <Svg {...p}><circle cx="11" cy="11" r="6.5" /><path d="M16 16l4.5 4.5" /></Svg>;
+export const IconRefresh = (p: { size?: number }) => <Svg {...p}><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7" /></Svg>;
+/** aidb の Todo（チェックの付いた一覧） */
+export const IconTodo = (p: { size?: number }) => <Svg {...p}><path d="M4 6l1.5 1.5L8 5M4 12l1.5 1.5L8 11M4 18l1.5 1.5L8 17M11 6h9M11 12h9M11 18h9" /></Svg>;
 export const IconBack = (p: { size?: number }) => <Svg {...p}><path d="M15 18l-6-6 6-6" /></Svg>;
 export const IconMore = (p: { size?: number }) => (
   <Svg {...p} fill><circle cx="5" cy="12" r="1.7" /><circle cx="12" cy="12" r="1.7" /><circle cx="19" cy="12" r="1.7" /></Svg>

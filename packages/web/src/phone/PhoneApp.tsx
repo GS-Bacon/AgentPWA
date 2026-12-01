@@ -16,14 +16,18 @@ import { SessionView } from '../components/SessionView.tsx';
 import { NewSessionForm } from '../components/NewSession.tsx';
 import { Settings } from '../components/Settings.tsx';
 import { FileViewer } from '../components/FileViewer.tsx';
+import { TodoCounts, TodoPane } from '../components/todo/TodoPane.tsx';
+import { aidbDbFor } from '../lib/aidb.ts';
 import { onOpenFile } from '../lib/viewer.ts';
-import { AgentIcon, IconBack, IconGear, IconPlus, ProjectSwatch } from '../components/Icons.tsx';
+import { AgentIcon, IconBack, IconGear, IconPlus, IconTodo, ProjectSwatch } from '../components/Icons.tsx';
 
 type Route =
   | { name: 'list'; project: string | null }
   | { name: 'settings' }
   | { name: 'session'; id: string }
   | { name: 'file'; id: string; path: string }
+  /** aidb の Todo（docs/architecture.md の 5.2）。db は DB 名、path はプロジェクトのフォルダ */
+  | { name: 'todo'; db: string; path: string }
   | { name: 'new'; project?: ProjectRef };
 
 function parse(hash: string): Route {
@@ -33,6 +37,7 @@ function parse(hash: string): Route {
   if (a === 's' && b) return { name: 'session', id: b };
   if (a === 'f' && b) return { name: 'file', id: b, path: new URLSearchParams(query).get('path') ?? '' };
   if (a === 'p' && b) return { name: 'list', project: decodeURIComponent(b) };
+  if (a === 't' && b) return { name: 'todo', db: decodeURIComponent(b), path: new URLSearchParams(query).get('path') ?? '' };
   if (a === 'new') {
     const q = new URLSearchParams(query);
     const cwd = q.get('cwd');
@@ -298,6 +303,8 @@ function ListScreen({ projectKey, archivedOpen, setArchivedOpen, go }: ArchiveSe
   const idlePage = useShowMore(idle);
   const archivedPage = useShowMore(archived);
   const newHash = project ? `#/new?cwd=${encodeURIComponent(project.path)}&agent=${project.agent}` : '#/new';
+  // aidb の Todo（docs/architecture.md の 5.2）。DB が結び付いたプロジェクトでは、一覧の先頭に「Todo n・? m」の行を出す
+  const todoDb = project?.registered ? aidbDbFor(info, project.path) : undefined;
   const canCreate = !project || project.registered;
   return (
     <>
@@ -336,6 +343,16 @@ function ListScreen({ projectKey, archivedOpen, setArchivedOpen, go }: ArchiveSe
       </header>
       <ProjectTabs projects={projects} current={project ? project.key : null} total={total} go={go} />
       <main style={{ flex: '1 1 auto', overflowY: 'auto', minHeight: 0 }}>
+        {project && todoDb && (
+          <button
+            className="todo-entry"
+            style={{ minHeight: 48, padding: '0 16px', fontSize: 14, gap: 10 }}
+            onClick={() => go(`#/t/${encodeURIComponent(todoDb)}?path=${encodeURIComponent(project.path)}`)}
+          >
+            <IconTodo size={18} />
+            <TodoCounts db={todoDb} />
+          </button>
+        )}
         {ready && projectKey && !project && <div className="empty">プロジェクトが見つかりません</div>}
         {ready && list.length === 0 && (project || !projectKey) && (
           <div className="empty">
@@ -502,6 +519,21 @@ export function PhoneApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProps)
           path={route.path}
           lead={
             <button className="btn btn-ghost" aria-label="閉じる" onClick={back} style={{ width: 44, height: 44, padding: 0, color: 'var(--fg)', flex: 'none' }}>
+              <IconBack size={20} />
+            </button>
+          }
+        />
+      </div>
+    );
+  }
+  if (route.name === 'todo') {
+    return (
+      <div style={{ position: 'fixed', inset: 0, display: 'flex', flexDirection: 'column', background: 'var(--bg)', paddingTop: 'var(--safe-top)', paddingBottom: 'var(--safe-bottom)' }}>
+        <TodoPane
+          db={route.db}
+          path={route.path}
+          lead={
+            <button className="btn btn-ghost" aria-label="閉じる" onClick={back} style={{ width: 36, height: 36, padding: 0, color: 'var(--fg)', flex: 'none', marginLeft: -4 }}>
               <IconBack size={20} />
             </button>
           }

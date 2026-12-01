@@ -37,6 +37,7 @@ import { SessionView } from '../components/SessionView.tsx';
 import { NewSessionForm, startSessionIn } from '../components/NewSession.tsx';
 import { Settings } from '../components/Settings.tsx';
 import { FileViewer } from '../components/FileViewer.tsx';
+import { TodoPane } from '../components/todo/TodoPane.tsx';
 import { onOpenFile } from '../lib/viewer.ts';
 import { expectLanding, paneRect, playLandings } from './paneMotion.ts';
 import { getPaneDrag, setPaneDrag, usePaneDrag } from './paneDrag.ts';
@@ -87,7 +88,7 @@ function paneSession(p: Pane): string | null {
 /** ドラッグ中の説明に出す、ペインの番号と名前（番号は見出しの左の数字と同じ） */
 function paneTitle(p: Pane | undefined, sessions: Record<string, SessionSummary>, panes: Pane[]): string {
   if (!p) return '';
-  const name = p.view ? p.view.path.split(/[\\/]/).pop() || p.view.path : (p.sessionId && sessions[p.sessionId]?.title) || '空のペイン';
+  const name = p.todo ? `Todo（${p.todo.db}）` : p.view ? p.view.path.split(/[\\/]/).pop() || p.view.path : (p.sessionId && sessions[p.sessionId]?.title) || '空のペイン';
   return `ペイン${panes.indexOf(p) + 1}「${name}」`;
 }
 
@@ -270,6 +271,32 @@ function PaneView({
       </button>
     </>
   );
+
+  // aidb の Todo のペイン（docs/architecture.md の 5.2）
+  if (pane.todo) {
+    return (
+      <section
+        data-pane={pane.id}
+        aria-label={`ペイン${index + 1}（Todo）`}
+        tabIndex={-1}
+        onMouseDownCapture={focusPane}
+        onFocusCapture={focusPane}
+        {...dropTarget}
+        onDragEnd={onHeadDragEnd}
+        style={{ position: 'relative', minWidth: 0, minHeight: 0, background: 'var(--bg)', display: 'flex', flexDirection: 'column', height: '100%' }}
+      >
+        <TodoPane
+          db={pane.todo.db}
+          path={pane.todo.path}
+          lead={<span className="pane-tag" style={focused ? { borderColor: 'var(--link)', color: 'var(--fg)' } : undefined}>{index + 1}</span>}
+          trail={paneButtons}
+          onHeadDragStart={onHeadDragStart}
+        />
+        {dropOverlay}
+        {sourceOverlay}
+      </section>
+    );
+  }
 
   // ビュワーのペイン（docs/architecture.md の 5.1）
   if (pane.view) {

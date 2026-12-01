@@ -1,0 +1,380 @@
+// aidb の Todo（docs/architecture.md の 5.2）: プロジェクトと DB の結び付き、中継、変更の通知と件数。
+// aidb サーバーは、ここで作る小さな偽物を使う（本物の DB やデータは使わない）。
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import type { AddressInfo } from 'node:net';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { FastifyInstance } from 'fastify';
+import type { AgentDriver } from '@agentpwa/shared';
+import { AidbHub, defaultCollection, readSse } from '../src/aidb.ts';
+import type { AidbChange, AidbDbStatus, AidbDescribe } from '../src/api.ts';
+import { loadConfig, type HubConfig } from '../src/config.ts';
+import { Store } from '../src/db.ts';
+import { buildServer } from '../src/server.ts';
+import { SessionManager } from '../src/sessions.ts';
+
+const TOKEN = 'tok-human-test';
+
+const DESCRIBE: AidbDescribe = {
+  db: 'alpha',
+  meta_fields: ['id', 'rev'],
+  collections: [
+    {
+      name: 'note',
+      prefix: 'N',
+      count: 1,
+      human_create: false,
+      human_delete: false,
+      fields: { title: { type: 'text', ai: 'rw', human: 'r' } },
+    },
+    {
+      name: 'todo',
+      prefix: 'T',
+      label: 'Todo',
+      count: 3,
+      human_create: true,
+      human_delete: false,
+      fields: {
+        title: { type: 'text', required: true, ai: 'rw', human: 'r' },
+        status: { type: 'select', options: ['todo', 'doing', 'done'], ai: 'rw', human: 'rw' },
+        kind: { type: 'select', options: ['作業', '質問'], ai: 'rw', human: 'r' },
+      },
+      workflow: { status: 'status', open: ['todo'], active: 'doing', done: ['done'] },
+      ui: { questions: { kind: '質問' } },
+    },
+  ],
+};
+
+/** 偽の aidb サーバー。受けたリクエストを覚え、SSE の接続に通知を送れる */
+class FakeAidb {
+  server: http.Server;
+  requests: { method: string; url: string; auth?: string; actor?: string; body?: string }[] = [];
+  streams: http.ServerResponse[] = [];
+  records = [
+    { id: 'T-1', rev: 1, title: 'a', status: 'todo', kind: '作業' },
+    { id: 'T-2', rev: 1, title: 'b', status: 'doing', kind: '質問' },
+    { id: 'T-3', rev: 1, title: 'c', status: 'done', kind: '質問' },
+  ];
+  /** 次のチケットの検証を失敗させる回数（aidb の再起動の真似） */
+  rejectTickets = 0;
+  tickets = 0;
+
+  constructor() {
+    this.server = http.createServer((req, res) => {
+      let body = '';
+      req.on('data', (c) => (body += c));
+      req.on('end', () => this.handle(req, res, body));
+    });
+  }
+
+  listen(): Promise<string> {
+    return new Promise((r) => this.server.listen(0, '127.0.0.1', () => r(`http://127.0.0.1:${(this.server.address() as AddressInfo).port}`)));
+  }
+
+  close(): Promise<void> {
+    for (const s of this.streams) s.destroy();
+    this.server.closeAllConnections();
+    return new Promise((r) => this.server.close(() => r()));
+  }
+
+  send(res: http.ServerResponse, status: number, body: unknown) {
+    res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body));
+  }
+
+  /** 開いている全部の SSE に通知を送る */
+  emit(event: string, data: unknown, id: string) {
+    for (const s of this.streams) s.write(`id: ${id}\nevent: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+  }
+
+  private handle(req: http.IncomingMessage, res: http.ServerResponse, body: string) {
+    const url = new URL(req.url ?? '/', 'http://x');
+    this.requests.push({ method: req.method ?? '', url: req.url ?? '', auth: req.headers.authorization, actor: req.headers['x-aidb-actor'] as string | undefined, body });
+    const p = url.pathname;
+    if (p.endsWith('/events') && req.method === 'GET') {
+      if (this.rejectTickets > 0) {
+        this.rejectTickets--;
+        return this.send(res, 401, { error: { code: 'unauthorized', message: 'bad ticket' } });
+      }
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.write('retry: 2000\n\n');
+      res.write(`id: b-0\nevent: ready\ndata: {"db":"alpha"}\n\n`);
+      this.streams.push(res);
+      res.on('close', () => (this.streams = this.streams.filter((s) => s !== res)));
+      return;
+    }
+    if (req.headers.authorization !== `Bearer ${TOKEN}`) return this.send(res, 401, { error: { code: 'unauthorized', message: 'unknown token' } });
+    if (p.endsWith('/events/ticket')) {
+      this.tickets++;
+      return this.send(res, 200, { ticket: `tk_${this.tickets}` });
+    }
+    if (p.endsWith('/describe')) return this.send(res, 200, DESCRIBE);
+    const m = /\/c\/(\w+)$/.exec(p);
+    if (m && req.method === 'GET') {
+      const f = url.searchParams.get('filter');
+      let items = this.records;
+      if (f) {
+        const filter = JSON.parse(f) as Record<string, unknown>;
+        const conds = (filter.and as Record<string, unknown>[] | undefined) ?? [filter];
+        items = items.filter((r) =>
+          conds.every((c) =>
+            Object.entries(c).every(([k, v]) => {
+              const val = (r as Record<string, unknown>)[k];
+              if (v && typeof v === 'object' && 'nin' in v) return !(v as { nin: unknown[] }).nin.includes(val);
+              return val === v;
+            }),
+          ),
+        );
+      }
+      const limit = Number(url.searchParams.get('limit') ?? 100);
+      return this.send(res, 200, { items: items.slice(0, limit), total: items.length, limit, offset: 0 });
+    }
+    if (m && req.method === 'POST') return this.send(res, 201, { id: 'T-9', rev: 1, ...JSON.parse(body || '{}') });
+    if (/\/r\/[^/]+$/.test(p) && req.method === 'PATCH') {
+      if (url.searchParams.get('if_rev') === '0') return this.send(res, 409, { error: { code: 'conflict', message: 'rev mismatch' } });
+      return this.send(res, 200, { id: 'T-1', rev: 2, ...JSON.parse(body || '{}') });
+    }
+    return this.send(res, 404, { error: { code: 'not_found', message: p } });
+  }
+}
+
+let dir: string;
+let fake: FakeAidb;
+let base: string;
+let registryPath: string;
+let config: HubConfig;
+let hub: AidbHub;
+
+function writeConfig(extra: Record<string, unknown>) {
+  const configPath = path.join(dir, 'config.json');
+  fs.writeFileSync(configPath, JSON.stringify({ allowedUsers: ['me@example.com'], ...extra }, null, 2));
+  return loadConfig(configPath).config;
+}
+
+async function until<T>(fn: () => T | undefined | false, ms = 3000): Promise<T> {
+  const end = Date.now() + ms;
+  for (;;) {
+    const v = fn();
+    if (v) return v;
+    if (Date.now() > end) throw new Error('待ちきれませんでした');
+    await new Promise((r) => setTimeout(r, 10));
+  }
+}
+
+beforeEach(async () => {
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agentpwa-aidb-'));
+  fake = new FakeAidb();
+  base = await fake.listen();
+  const projA = path.join(dir, 'projA');
+  const projB = path.join(dir, 'projB');
+  fs.mkdirSync(path.join(projA, '.aidb'), { recursive: true });
+  fs.mkdirSync(projB);
+  registryPath = path.join(dir, 'registry.json');
+  fs.writeFileSync(registryPath, JSON.stringify({ dbs: { alpha: path.join(projA, '.aidb'), other: path.join(dir, 'elsewhere', '.aidb') } }));
+  config = writeConfig({
+    aidb: { token: TOKEN, url: base },
+    folders: [
+      { path: projA, agent: 'claude' },
+      { path: projA, agent: 'codex' },
+      { path: projB, agent: 'claude', aidb: { db: 'beta' } },
+      { path: path.join(dir, 'projC'), agent: 'claude' },
+    ],
+  });
+  hub = new AidbHub(config, { registryPath, retryMs: [20, 50], rescanMs: 0 });
+});
+
+afterEach(async () => {
+  hub.close();
+  await fake.close();
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+describe('設定', () => {
+  it('aidb のトークンが無い・url がこのPCでなければ使わない', () => {
+    expect(writeConfig({ aidb: { url: base } }).aidb).toBeUndefined();
+    expect(writeConfig({ aidb: { token: 't', url: 'http://192.168.0.5:7621' } }).aidb).toBeUndefined();
+    expect(writeConfig({ aidb: { token: ' t ' } }).aidb).toEqual({ token: 't', url: 'http://127.0.0.1:7621' });
+  });
+
+  it('folders の aidb の形を確かめ、読み込み後も残す', () => {
+    expect(config.folders.find((f) => f.aidb)?.aidb).toEqual({ db: 'beta' });
+    expect(() => writeConfig({ folders: [{ path: dir, agent: 'claude', aidb: { db: '../x' } }] })).toThrow(/aidb/);
+  });
+});
+
+describe('プロジェクトと DB の結び付き', () => {
+  it('フォルダの .aidb を登録から探し、設定の aidb を優先する。同じフォルダは1つにまとめる', () => {
+    hub.sync();
+    expect(hub.info()?.links).toEqual([
+      { path: config.folders[0].path, db: 'alpha' },
+      { path: config.folders[2].path, db: 'beta' },
+    ]);
+  });
+
+  it('SSH のマシンのプロジェクトは結び付けない', () => {
+    config.folders = config.folders.map((f) => ({ ...f, machine: 'srv' }));
+    expect(hub.computeLinks()).toEqual([]);
+  });
+
+  it('トークンが無ければ何もしない', () => {
+    config.aidb = undefined;
+    hub.sync();
+    expect(hub.info()).toBeUndefined();
+    expect(hub.statuses()).toEqual([]);
+  });
+});
+
+describe('中継', () => {
+  beforeEach(() => hub.sync());
+
+  it('結び付いた DB の決まったパスだけを、トークンを付けて送る', async () => {
+    const r = await hub.relay('alpha', 'GET', 'c/todo', { filter: '{"status":"todo"}', limit: '5', token: 'x', evil: 'y' });
+    expect(r.status).toBe(200);
+    const sent = fake.requests.find((q) => q.url.includes('/c/todo?'))!;
+    expect(sent.auth).toBe(`Bearer ${TOKEN}`);
+    expect(sent.actor).toBe('agentpwa');
+    expect(sent.url).toContain('limit=5');
+    expect(sent.url).not.toContain('token');
+    expect(sent.url).not.toContain('evil');
+  });
+
+  it('結び付いていない DB・決まっていない操作は通さない', async () => {
+    expect((await hub.relay('other', 'GET', 'describe', {})).status).toBe(404);
+    expect((await hub.relay('alpha', 'DELETE', 'r/T-1', {})).status).toBe(404);
+    expect((await hub.relay('alpha', 'POST', 'r/T-1/claim', {})).status).toBe(404);
+    expect((await hub.relay('alpha', 'PUT', 'schemas/todo', {})).status).toBe(404);
+    expect((await hub.relay('alpha', 'GET', 'c/../../dbs', {})).status).toBe(404);
+  });
+
+  it('aidb の応答（409 など）はそのまま返す', async () => {
+    const ok = await hub.relay('alpha', 'PATCH', 'r/T-1', { if_rev: '1' }, { status: 'done' });
+    expect(ok).toMatchObject({ status: 200, body: { rev: 2, status: 'done' } });
+    const ng = await hub.relay('alpha', 'PATCH', 'r/T-1', { if_rev: '0' }, { status: 'done' });
+    expect(ng).toMatchObject({ status: 409, body: { error: { code: 'conflict' } } });
+  });
+
+  it('aidb サーバーが止まっていれば 502', async () => {
+    config.aidb = { token: TOKEN, url: 'http://127.0.0.1:1' };
+    const r = await hub.relay('alpha', 'GET', 'describe', {});
+    expect(r.status).toBe(502);
+  });
+});
+
+describe('変更の通知と件数', () => {
+  it('つながったら残りと人に聞くものを数え、変更が届いたら知らせて数え直す', async () => {
+    const statuses: AidbDbStatus[][] = [];
+    const changes: [string, AidbChange][] = [];
+    hub.on('status', (s: AidbDbStatus[]) => statuses.push(s));
+    hub.on('change', (db: string, c: AidbChange) => changes.push([db, c]));
+    hub.sync();
+    const alpha = await until(() => hub.statuses().find((s) => s.db === 'alpha' && s.remaining !== undefined));
+    expect(alpha).toMatchObject({ state: 'ok', collection: 'todo', label: 'Todo', remaining: 2, questions: 1 });
+
+    fake.records[0].status = 'done';
+    fake.emit('change', { type: 'updated', db: 'alpha', collection: 'todo', id: 'T-1', rev: 2, actor: 'ai:x', ts: 't' }, 'b-1');
+    await until(() => changes.length > 0);
+    expect(changes[0][1]).toMatchObject({ type: 'updated', collection: 'todo', id: 'T-1', rev: 2 });
+    await until(() => hub.statuses().find((s) => s.db === 'alpha')?.remaining === 1);
+    expect(statuses.length).toBeGreaterThan(0);
+  });
+
+  it('チケットが使えなくなったら取り直し、続きから受ける', async () => {
+    hub.sync();
+    await until(() => fake.streams.length >= 2);
+    fake.rejectTickets = 2;
+    const before = fake.tickets;
+    for (const s of fake.streams) s.destroy();
+    await until(() => fake.tickets > before && fake.streams.length >= 2);
+    const again = fake.requests.filter((q) => q.url.includes('/events?')).at(-1)!;
+    expect(again.url).toContain('last_event_id=b-0');
+  });
+
+  it('reset が届いたら知らせる', async () => {
+    const resets: string[] = [];
+    hub.on('reset', (db: string) => resets.push(db));
+    hub.sync();
+    await until(() => fake.streams.length >= 2);
+    fake.emit('reset', { db: 'alpha' }, 'b-5');
+    await until(() => resets.length >= 2);
+  });
+
+  it('DB の結び付きが外れたら通知を受けるのをやめる', async () => {
+    hub.sync();
+    await until(() => fake.streams.length >= 2);
+    config.folders = config.folders.filter((f) => !f.aidb);
+    hub.sync();
+    expect(hub.statuses().map((s) => s.db)).toEqual(['alpha']);
+    await until(() => fake.streams.length === 1);
+  });
+});
+
+describe('小さな部品', () => {
+  it('SSE を区切りごとに読む（CRLF・複数行の data・コメント）', async () => {
+    const text = ': hi\r\nid: 1\r\nevent: change\r\ndata: {"a":\r\ndata: 1}\r\n\r\nevent: ready\ndata: {}\n\n';
+    const enc = new TextEncoder();
+    const body = new ReadableStream<Uint8Array>({
+      start(c) {
+        // 途中で切れて届いても読めること
+        c.enqueue(enc.encode(text.slice(0, 20)));
+        c.enqueue(enc.encode(text.slice(20)));
+        c.close();
+      },
+    });
+    const got: unknown[] = [];
+    await readSse(body, (e) => got.push(e));
+    expect(got).toEqual([
+      { event: 'change', data: '{"a":\n1}', id: '1' },
+      { event: 'ready', data: '{}', id: undefined },
+    ]);
+  });
+
+  it('既定のコレクションは ui.order、無ければ workflow のあるもの', () => {
+    expect(defaultCollection(DESCRIBE)?.name).toBe('todo');
+    const ordered = { ...DESCRIBE, collections: DESCRIBE.collections.map((c) => (c.name === 'note' ? { ...c, ui: { order: 1 } } : c)) };
+    expect(defaultCollection(ordered)?.name).toBe('note');
+  });
+});
+
+describe('Hub の API', () => {
+  let app: FastifyInstance;
+  let store: Store;
+  const driver = (kind: 'claude' | 'codex'): AgentDriver => ({
+    kind,
+    checkAuth: async () => ({ ok: true, auth: 'subscription' }),
+    start: async () => ({ send: async () => {}, stop: async () => {} }),
+  });
+  const HOST = 'pc.example.ts.net';
+  const as = { 'tailscale-user-login': 'me@example.com', host: HOST };
+
+  beforeEach(async () => {
+    hub.sync();
+    store = new Store(path.join(dir, 'hub.db'));
+    const manager = new SessionManager(store, new Map([['claude', driver('claude')], ['codex', driver('codex')]]), config);
+    manager.init();
+    app = await buildServer({ manager, config, configPath: path.join(dir, 'config.json'), fakeAgents: [], aidb: hub });
+  });
+
+  afterEach(async () => {
+    await app.close();
+    store.close();
+  });
+
+  it('/api/info に結び付きと状態を載せ、トークンは出さない', async () => {
+    const r = await app.inject({ method: 'GET', url: '/api/info', headers: as });
+    expect(r.json().aidb.links.map((l: { db: string }) => l.db)).toEqual(['alpha', 'beta']);
+    expect(r.body).not.toContain(TOKEN);
+  });
+
+  it('/api/aidb/<db>/... を中継する。別のオリジンからの書き込みは断る', async () => {
+    const d = await app.inject({ method: 'GET', url: '/api/aidb/alpha/describe', headers: as });
+    expect(d.statusCode).toBe(200);
+    expect(d.json().collections).toHaveLength(2);
+    const created = await app.inject({ method: 'POST', url: '/api/aidb/alpha/c/todo', headers: { ...as, 'content-type': 'application/json', origin: `https://${HOST}` }, payload: { title: 'x' } });
+    expect(created.statusCode).toBe(201);
+    const evil = await app.inject({ method: 'PATCH', url: '/api/aidb/alpha/r/T-1?if_rev=1', headers: { ...as, 'content-type': 'application/json', origin: 'https://evil.example' }, payload: { status: 'done' } });
+    expect(evil.statusCode).toBe(403);
+    const denied = await app.inject({ method: 'GET', url: '/api/aidb/other/describe', headers: as });
+    expect(denied.statusCode).toBe(404);
+  });
+});
