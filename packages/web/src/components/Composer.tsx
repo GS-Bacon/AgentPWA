@@ -10,6 +10,7 @@ import { applyCompletion, filterTags, findTrigger, useMentions, type Trigger } f
 import { projectTags } from '../lib/projects.ts';
 import { formatBytes, MAX_ATTACHMENTS, MAX_TOTAL_BYTES, nameForPasted, toAttachment, viewerNotes, type PendingFile } from '../lib/attachments.ts';
 import { addFiles, removePending, takeSent, usePending } from '../lib/pendingFiles.ts';
+import { getDraftText, setDraftText, useDraftText } from '../lib/drafts.ts';
 import { IconClose, IconFile, IconPaperclip, IconSend, IconStop } from './Icons.tsx';
 import { usePermissionSwitch } from './PermissionMode.tsx';
 
@@ -69,7 +70,9 @@ const MENU_LABEL: Record<Trigger['kind'], string> = { command: 'コマンド', f
 
 // 権限モード・モデル・エフォートの切り替えは、セッションの見出しにある（SessionControls.tsx）。ここでは Shift+Tab の巡回だけ扱う
 export function Composer({ session, files }: { session: SessionSummary; files: FilesState }) {
-  const [text, setText] = useState('');
+  // 書きかけの文はセッションごとに lib/drafts.ts に持つ（ペインを動かす・閉じる・読み直すと消えないように）
+  const text = useDraftText(session.id);
+  const setText = (t: string) => setDraftText(session.id, t);
   const [busy, setBusy] = useState(false);
   const ref = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -163,7 +166,9 @@ export function Composer({ session, files }: { session: SessionSummary; files: F
     });
     setBusy(false);
     if (ok) {
-      setText('');
+      // 送信中に書き足した分は残す（送った文が先頭にそのまま残っていれば、それだけ外す）
+      const now = getDraftText(session.id);
+      setText(now === text ? '' : now.startsWith(text) ? now.slice(text.length).trimStart() : now);
       files.sent(sending);
     }
   };
