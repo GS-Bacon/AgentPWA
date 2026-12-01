@@ -1,8 +1,9 @@
 // サブエージェントの表示。ペインの中を上下に分け、下側（サブペイン）にサブエージェントごとのタブを出す。
 // ペインの高さが足りないときは会話の中に埋め込み、スマホではサブペインを全面に重ねる。
-import { createContext, Fragment, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, Fragment, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { Item, SubagentInfo } from '../lib/transcript.ts';
 import { IconBack, IconChevron, IconClose } from './Icons.tsx';
+import { useDismiss } from './common.tsx';
 import { PathMarkdown } from './PathMarkdown.tsx';
 
 /** サブペインの出し方。split: ペインを上下に分ける / inline: 会話に埋め込む / full: 全面に重ねる（スマホ） */
@@ -57,12 +58,12 @@ const STATE_LABEL: Record<SubagentInfo['state'], string> = { running: '作業中
 /** 本流の会話で、サブエージェントを起動したところに出す1行 */
 export function SubagentLine({ toolId }: { toolId: string }) {
   const ctx = useSubCtx();
-  const [open, setOpen] = useState<boolean | null>(null);
+  const [open, setOpen] = useState(false);
   const sub = ctx?.subs.get(toolId);
   if (!ctx || !sub) return null;
   const inline = ctx.layout === 'inline';
-  // 埋め込みのときは、動いている間だけ既定で開く
-  const expanded = inline && (open ?? sub.state === 'running');
+  // 埋め込みのときも、既定では畳んでおき、押したときだけ開く
+  const expanded = inline && open;
   const waiting = ctx.waiting(sub);
   return (
     <div className="tools">
@@ -168,7 +169,9 @@ export interface SubPaneState {
 }
 
 /**
- * サブペイン（split / full）。タブはサブエージェントごと。
+ * サブペイン（split / full）。動いているもの・許可待ちはサブエージェントごとのタブ、
+ * 終わったもの（完了・失敗・停止）は左端の「✓ 完了 n」1つにまとめ、▾ の一覧から選ぶ。
+ * タブを押すと、畳んでいれば開く・開いていれば切り替える（開いたまま）・見ているタブなら畳む。
  * split のときは境目をドラッグして高さを変えられ、area（本流とサブペインを含む領域）に対する割合を端末に覚える。
  */
 export function SubPane({
@@ -188,7 +191,21 @@ export function SubPane({
   const [ratio, setRatio] = useState(loadRatio);
   const [dragging, setDragging] = useState(false);
   const tabsRef = useRef<HTMLDivElement>(null);
+  const barRef = useRef<HTMLDivElement>(null);
+  const [menu, setMenu] = useState(false);
+  const closeMenu = useCallback(() => setMenu(false), []);
+  useDismiss(menu, barRef, closeMenu);
   const active = subs.find((s) => s.toolId === ui.active) ?? subs[subs.length - 1];
+  const isLive = (s: SubagentInfo) => s.state === 'running' || (ctx?.waiting(s) ?? false);
+  const live = subs.filter(isLive);
+  const done = subs.filter((s) => !isLive(s));
+  // まとめのタブに出す、終わったもの（最後に見たもの）
+  const [picked, setPicked] = useState<string | null>(null);
+  const activeDone = active && !isLive(active) ? active : undefined;
+  const groupSub = activeDone ?? done.find((s) => s.toolId === picked);
+  useEffect(() => {
+    if (activeDone) setPicked(activeDone.toolId);
+  }, [activeDone?.toolId]);
 
   // 開いたタブが見えるように横にスクロールする
   useEffect(() => {
@@ -197,6 +214,19 @@ export function SubPane({
 
   if (!active) return null;
   const full = layout === 'full';
+  const shown = ui.body || full;
+  const failed = done.filter((s) => s.state === 'failed').length;
+
+  // 畳んでいれば開く・開いていれば切り替える・見ているタブなら畳む（スマホは常に開いている）
+  const openTab = (toolId: string) => {
+    setMenu(false);
+    setUi((u) => ({ ...u, active: toolId, body: full ? true : !(toolId === active.toolId && u.body) }));
+  };
+  const pick = (toolId: string) => {
+    setMenu(false);
+    setPicked(toolId);
+    setUi((u) => ({ ...u, active: toolId, body: true }));
+  };
 
   const onPointerDown = (e: React.PointerEvent) => {
     const el = area.current;
@@ -239,23 +269,60 @@ export function SubPane({
           }}
         />
       )}
-      <div className="subpane-tabs">
+      <div className="subpane-tabs" ref={barRef}>
         {full && (
           <button className="subpane-tool subpane-back" aria-label="本流に戻る" title="本流に戻る" onClick={() => setUi((u) => ({ ...u, visible: false }))}>
             <IconBack size={16} />
           </button>
         )}
         <div className="subpane-tablist" role="tablist" ref={tabsRef}>
-          {subs.map((s) => {
+          {done.length > 0 && (
+            <div className={groupSub && groupSub === activeDone && shown ? 'subpane-tab subpane-group active' : 'subpane-tab subpane-group'}>
+              <button
+                role="tab"
+                aria-selected={!!activeDone}
+                className="subpane-group-main"
+                title={groupSub ? `${subLabel(groupSub)}: ${groupSub.description}（${STATE_LABEL[groupSub.state]}）` : '終わったサブエージェントの一覧'}
+                onClick={() => (groupSub ? openTab(groupSub.toolId) : setMenu(!menu))}
+              >
+                {groupSub ? (
+                  <>
+                    <StateMark state={groupSub.state} />
+                    <span className="ellipsis">
+                      {subLabel(groupSub)}: {groupSub.description}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <span className="ok">✓</span>
+                    <span>完了</span>
+                  </>
+                )}
+                <span className="subpane-group-count">{done.length}</span>
+                {failed > 0 && <span className="ng">✗{failed}</span>}
+              </button>
+              <button
+                className="subpane-group-menu"
+                aria-haspopup="menu"
+                aria-expanded={menu}
+                aria-label="終わったサブエージェントの一覧"
+                title="終わったサブエージェントの一覧"
+                onClick={() => setMenu(!menu)}
+              >
+                ▾
+              </button>
+            </div>
+          )}
+          {live.map((s) => {
             const selected = s.toolId === active.toolId;
             return (
               <button
                 key={s.toolId}
                 role="tab"
                 aria-selected={selected}
-                className={selected ? 'subpane-tab active' : 'subpane-tab'}
+                className={selected && shown ? 'subpane-tab active' : 'subpane-tab'}
                 title={`${subLabel(s)}: ${s.description}（${STATE_LABEL[s.state]}）`}
-                onClick={() => setUi((u) => ({ ...u, active: s.toolId, body: selected && !full ? !u.body : true }))}
+                onClick={() => openTab(s.toolId)}
               >
                 <StateMark state={s.state} />
                 <span className="ellipsis">
@@ -266,6 +333,25 @@ export function SubPane({
             );
           })}
         </div>
+        {menu && (
+          <div className={shown ? 'menu subpane-menu' : 'menu subpane-menu menu-up'} role="menu" aria-label="終わったサブエージェント">
+            <div className="menu-head">終わったサブエージェント（新しい順）</div>
+            {[...done].reverse().map((s) => (
+              <button
+                key={s.toolId}
+                role="menuitemradio"
+                aria-checked={s.toolId === groupSub?.toolId}
+                title={`${subLabel(s)}: ${s.description}（${STATE_LABEL[s.state]}）`}
+                onClick={() => pick(s.toolId)}
+              >
+                <StateMark state={s.state} />
+                <span className="ellipsis">
+                  {subLabel(s)}: {s.description}
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
         {!full && (
           <>
             <button

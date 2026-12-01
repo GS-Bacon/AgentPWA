@@ -245,7 +245,7 @@ kbd {
 .subpane-divider { position: absolute; left: 0; right: 0; top: -4px; height: 8px; cursor: row-resize; touch-action: none; z-index: 3; }
 .subpane-divider::after { content: ''; position: absolute; left: 0; right: 0; top: 3px; height: 2px; }
 .subpane-divider:hover::after, .subpane-divider.dragging::after { background: var(--link); }
-.subpane-tabs { display: flex; align-items: stretch; height: 32px; flex: none; background: var(--bg-muted); border-bottom: 1px solid var(--border); }
+.subpane-tabs { position: relative; display: flex; align-items: stretch; height: 32px; flex: none; background: var(--bg-muted); border-bottom: 1px solid var(--border); }
 .subpane-tablist { display: flex; flex: 1 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .subpane-tablist::-webkit-scrollbar { display: none; }
 .subpane-tab {
@@ -259,6 +259,22 @@ kbd {
 .subpane-tab .ok { color: var(--running); }
 .subpane-tab .ng { color: var(--danger); }
 .subpane-tab .run { color: var(--attention); }
+/* 終わったサブエージェントをまとめたタブ（名前の部分と、一覧を出す ▾ の部分に分ける） */
+.subpane-group { padding: 0; gap: 0; flex: 0 1 auto; min-width: 0; }
+.subpane-group-main { all: unset; box-sizing: border-box; cursor: pointer; display: flex; gap: 6px; align-items: center; min-width: 0; height: 100%; padding: 0 4px 0 10px; }
+.subpane-group-menu { all: unset; box-sizing: border-box; cursor: pointer; display: inline-flex; align-items: center; height: 100%; padding: 0 8px 0 4px; color: var(--fg-faint); flex: none; }
+.subpane-group-main:hover, .subpane-group-menu:hover { color: var(--fg); }
+.subpane-group-main:focus-visible, .subpane-group-menu:focus-visible { outline: 2px solid var(--link); outline-offset: -2px; }
+.subpane-group-count { color: var(--fg-muted); flex: none; }
+.subpane-group .ng, .subpane-group .ok { flex: none; }
+/* 終わったサブエージェントの一覧（帯が下にあるときは上に開く） */
+.menu.subpane-menu { left: 0; right: auto; min-width: 240px; max-width: min(420px, 90vw); max-height: 50vh; overflow-y: auto; }
+.menu.subpane-menu button { display: flex; gap: 8px; align-items: center; min-width: 0; font: 12px var(--mono); color: var(--fg-muted); padding: 6px 14px; }
+.menu.subpane-menu button:hover, .subpane-menu button[aria-checked="true"] { color: var(--fg); }
+.menu.subpane-menu .ok { color: var(--running); }
+.menu.subpane-menu .ng { color: var(--danger); }
+.menu.subpane-menu .run { color: var(--attention); }
+.menu.subpane-menu .ellipsis { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .subpane-tool { all: unset; box-sizing: border-box; cursor: pointer; width: 32px; flex: none; display: inline-flex; align-items: center; justify-content: center; color: var(--fg-muted); border-left: 1px solid var(--border); }
 .subpane-tool:hover { color: var(--fg); background: var(--btn-bg-hover); }
 .subpane-back { border-left: none; border-right: 1px solid var(--border); width: 40px; }
