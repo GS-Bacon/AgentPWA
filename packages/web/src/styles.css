@@ -656,6 +656,13 @@ body.dragging iframe, body.dragging embed, body.dragging object { pointer-events
 .todo-grp { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .todo-roll { display: flex; width: 120px; height: 6px; flex: none; overflow: hidden; background: var(--btn-bg); }
 .todo-roll i { display: block; height: 100%; }
+/* タブ（select の項目の値ごとに分ける。例: 案件と MCP 本体）。下線の形（ピル型にしない） */
+.todo-tabs { display: flex; gap: 2px; overflow-x: auto; padding: 0 6px; background: var(--bg-muted); border-bottom: 1px solid var(--border); scrollbar-width: none; }
+.todo-tabs button { all: unset; cursor: pointer; flex: none; padding: 6px 10px 5px; font-size: 12px; color: var(--fg-muted); border-bottom: 2px solid transparent; white-space: nowrap; }
+.todo-tabs button:hover { color: var(--fg); }
+.todo-tabs button.on { color: var(--fg); font-weight: 600; border-bottom-color: var(--link); }
+.todo-tabs button small { color: var(--fg-faint); font-variant-numeric: tabular-nums; margin-left: 2px; }
+.todo-tabs button:focus-visible { outline: 2px solid var(--link); outline-offset: -2px; }
 /* 集計の帯 */
 .todo-tools { flex: none; display: flex; align-items: center; gap: 10px; padding: 4px 8px; border-bottom: 1px solid var(--border); background: var(--bg); flex-wrap: wrap; }
 .todo-sumbar { display: flex; flex: 1 1 200px; min-width: 120px; height: 20px; overflow: hidden; border-radius: 3px; }
