@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { AgentDriver, AgentKind } from '@agentpwa/shared';
 import { createClaudeDriver } from '@agentpwa/driver-claude';
+import { AidbHub } from './aidb.ts';
 import { autoFillConfig } from './autoconfig.ts';
 import { withCodexPath } from './codex-path.ts';
 import { findAllowedFolder, findMachine, loadConfig, watchConfig } from './config.ts';
@@ -112,14 +113,20 @@ async function main(): Promise<void> {
     return counts;
   };
 
+  // aidb の Todo（docs/architecture.md の 5.2）。設定ファイルに aidb のトークンがあるときだけ、結び付いた DB の変更の通知を受ける
+  const aidb = new AidbHub(config);
+  aidb.on('links', () => manager.emit('config'));
+  aidb.sync();
+
   const webDist = path.resolve(here, '../../web/dist');
-  const app = await buildServer({ manager, machines, config, configPath, webDist, log: hubLog, hubCommit: gitCommit(), fakeAgents: codex.fake ? ['codex'] : [] });
+  const app = await buildServer({ manager, machines, aidb, config, configPath, webDist, log: hubLog, hubCommit: gitCommit(), fakeAgents: codex.fake ? ['codex'] : [] });
   await app.listen({ host: HOST, port: config.port });
   console.log(`[hub] http://${HOST}:${config.port} で待ち受けています（設定: ${configPath}）`);
   if (!fs.existsSync(path.join(webDist, 'index.html'))) console.log('[hub] Web は未ビルドです。開発中は npm run dev の Vite（http://127.0.0.1:5173）を開いてください');
 
   const unwatch = watchConfig(configPath, config, () => {
     machines.sync();
+    aidb.sync();
     manager.notifyConfigChanged();
   });
 
@@ -132,6 +139,7 @@ async function main(): Promise<void> {
     await manager.shutdown();
     localRunner?.close();
     machines.close();
+    aidb.close();
     await app.close();
     store.close();
     hubLog.stop();

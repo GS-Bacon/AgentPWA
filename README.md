@@ -94,10 +94,11 @@ npm run setup
 | `machineName` | 一覧に出すマシン名 | PC 名 |
 | `allowedUsers` | 許可する Tailscale ユーザー（`Tailscale-User-Login` の値）。画面の「設定 → アクセス」で足したり消したりできる | このPCの Tailscale ユーザー（空なら起動時に自動で入れる） |
 | `allowLocalhost` | このPCのブラウザから `127.0.0.1` で直接開くのを許すか | `true` |
-| `folders` | プロジェクト＝セッションを起動してよいフォルダ。`name`、絶対パスの `path`、使う AI の `agent`（`"claude"` / `"codex"`、省略時は `"claude"`）。パスは完全一致のみ。同じ `path` を `agent` を変えて2つ書けば、同じフォルダを Claude と Codex の両方のプロジェクトにできる（同じ AI で2つは不可）。任意で `defaultPermissionMode`（新規セッションの既定の権限モード。`ask` / `auto_edit` / `auto` / `full_auto` / `plan`、省略時は `auto`）と `allowFullAuto`（「すべて自動」を許すか。省略時は `false`。`false` のプロジェクトでは Hub が `full_auto` を拒否する）、`color`（一覧とペインの色） | `[]`（画面の「新しいプロジェクト」で足す） |
+| `folders` | プロジェクト＝セッションを起動してよいフォルダ。`name`、絶対パスの `path`、使う AI の `agent`（`"claude"` / `"codex"`、省略時は `"claude"`）。パスは完全一致のみ。同じ `path` を `agent` を変えて2つ書けば、同じフォルダを Claude と Codex の両方のプロジェクトにできる（同じ AI で2つは不可）。任意で `defaultPermissionMode`（新規セッションの既定の権限モード。`ask` / `auto_edit` / `auto` / `full_auto` / `plan`、省略時は `auto`）と `allowFullAuto`（「すべて自動」を許すか。省略時は `false`。`false` のプロジェクトでは Hub が `full_auto` を拒否する）、`color`（一覧とペインの色）、`aidb`（Todo に使う aidb の DB。`{ "db": "<DB 名>" }`。フォルダの `.aidb` が aidb に登録されていれば書かなくてよい） | `[]`（画面の「新しいプロジェクト」で足す） |
 | `projectRoots` | 画面からプロジェクトを作ってよいルートフォルダ（絶対パスの配列）。この下のフォルダだけを選べ、新しいフォルダも作れる（`git init` も選べる）。シンボリックリンクを解決したうえで外に出ていないかを確かめる | 新しく作った設定ファイルではホームフォルダ |
 | `viewerRoots` | プロジェクトのフォルダのほかに、ファイルビュワーで開いてよいフォルダ（絶対パスの配列）。パソコン版 Google ドライブは自動で加わる | `[]` |
 | `agentDefaults` | AI ごとの既定のモデルとエフォート（例: `{ "claude": { "model": "opus", "effort": "high" } }`）。新しいセッションでモデル・エフォートを選ばなかったとき（と、ペインのメニューで「既定」に戻したとき）に使う。画面の「設定 → エージェント」で変えられる | 指定なし（CLI の既定） |
+| `aidb` | [aidb](https://github.com/GS-Bacon/AIDBMS) の Todo をペインで開く（[docs/architecture.md](docs/architecture.md) の 5.2）。`{ "token": "…" }`。トークンは `aidb token create agentpwa --role human --db A,B` で、使う DB に限って作る。ブラウザには出さない。`url` で aidb サーバーを変えられる（このPCだけ） | なし（使わない） |
 | `claudePath` | `claude` CLI のパス | PATH と `~/.local/bin` を探す |
 | `codex` | `"driver"`（本物の Codex を `@agentpwa/driver-codex` で動かす）か `"fake"`（フィクスチャを流す表示確認用）。変えたら Hub の再起動が要る | `"fake"` |
 | `codexPath` | `codex` CLI のパス（`codex: "driver"` のとき） | PATH を探し、無ければ Codex デスクトップアプリのいまの版の `codex.exe` を使う。アプリが更新されて場所が変わっても、次のセッション開始で追いかける |

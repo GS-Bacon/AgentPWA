@@ -1,0 +1,430 @@
+// aidb の Todo（docs/architecture.md の 5.2）。
+// - プロジェクトのフォルダと aidb の DB を結び付ける（設定ファイルの folders の aidb、無ければフォルダの .aidb を aidb の登録から探す）
+// - ブラウザからの読み書きを aidb サーバーへ中継する（トークンは Hub だけが持つ。結び付いた DB と決まったパスだけ）
+// - DB ごとに変更の通知（SSE）を受け、WebSocket で画面へ流す。そのたびに一覧の件数（残り・人に聞くもの）を数え直す
+// SSH のマシンのプロジェクトは、いまは扱わない（aidb サーバーがそのマシンで動くため）。
+import { EventEmitter } from 'node:events';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import type { AidbChange, AidbCollection, AidbDbStatus, AidbDescribe, AidbInfo, AidbLink } from './api.ts';
+import type { AidbConfig, HubConfig } from './config.ts';
+import { AIDB_DB_NAME } from './config.ts';
+
+/** 中継してよいパス（DB の下）。削除・スキーマの変更・claim・batch などは画面から使わないので通さない */
+const ROUTES: { method: string; re: RegExp }[] = [
+  { method: 'GET', re: /^describe$/ },
+  { method: 'GET', re: /^c\/[^/]+$/ },
+  { method: 'GET', re: /^c\/[^/]+\/ready$/ },
+  { method: 'POST', re: /^c\/[^/]+$/ },
+  { method: 'GET', re: /^r\/[^/]+$/ },
+  { method: 'PATCH', re: /^r\/[^/]+$/ },
+  { method: 'GET', re: /^history$/ },
+];
+
+/** 中継してよいクエリ */
+const QUERY_KEYS = new Set(['filter', 'q', 'sort', 'limit', 'offset', 'fields', 'if_rev', 'id', 'collection']);
+
+/** 画面から書いたときに aidb の履歴に残す名前（ロールは aidb がトークンから付ける。メールアドレスなどは git に入るので書かない） */
+const ACTOR = 'agentpwa';
+
+export interface AidbRelayResult {
+  status: number;
+  body: unknown;
+}
+
+export interface AidbHubOptions {
+  /** aidb の登録（既定は AIDB_HOME か ~/.aidb の registry.json） */
+  registryPath?: string;
+  /** 試験用 */
+  fetch?: typeof fetch;
+  /** つながらないときに試し直す間隔の最小と最大（ミリ秒） */
+  retryMs?: [number, number];
+  /** 登録を読み直す間隔（ミリ秒。0 なら読み直さない） */
+  rescanMs?: number;
+}
+
+function defaultRegistryPath(): string {
+  return path.join(path.resolve(process.env.AIDB_HOME || path.join(os.homedir(), '.aidb')), 'registry.json');
+}
+
+function normPath(p: string): string {
+  const r = path.resolve(p).replace(/[\\/]+$/, '');
+  return process.platform === 'win32' ? r.toLowerCase() : r;
+}
+
+function aidbError(code: string, message: string): { error: { code: string; message: string } } {
+  return { error: { code, message } };
+}
+
+/** SSE の本文を読み、1件ずつ渡す（event / data / id だけを扱う） */
+export async function readSse(body: ReadableStream<Uint8Array>, onEvent: (e: { event: string; data: string; id?: string }) => void): Promise<void> {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let buf = '';
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += decoder.decode(value, { stream: true }).replace(/\r\n?/g, '\n');
+    let i: number;
+    while ((i = buf.indexOf('\n\n')) >= 0) {
+      const block = buf.slice(0, i);
+      buf = buf.slice(i + 2);
+      let event = 'message';
+      let id: string | undefined;
+      const data: string[] = [];
+      for (const line of block.split('\n')) {
+        if (!line || line.startsWith(':')) continue;
+        const c = line.indexOf(':');
+        const k = c < 0 ? line : line.slice(0, c);
+        const v = c < 0 ? '' : line.slice(c + 1).replace(/^ /, '');
+        if (k === 'event') event = v;
+        else if (k === 'data') data.push(v);
+        else if (k === 'id') id = v;
+      }
+      if (data.length > 0 || id !== undefined) onEvent({ event, data: data.join('\n'), id });
+    }
+  }
+}
+
+/** 一覧の件数に使うコレクション: ui.order が最も小さいもの。無ければ workflow のある最初のもの、それも無ければ最初のもの */
+export function defaultCollection(d: AidbDescribe): AidbCollection | undefined {
+  const cs = d.collections ?? [];
+  const ordered = cs.filter((c) => typeof c.ui?.order === 'number').sort((a, b) => (a.ui!.order as number) - (b.ui!.order as number));
+  return ordered[0] ?? cs.find((c) => c.workflow) ?? cs[0];
+}
+
+/** workflow の done 以外の条件（workflow が無ければ undefined） */
+export function notDoneFilter(c: AidbCollection): Record<string, unknown> | undefined {
+  return c.workflow ? { [c.workflow.status]: { nin: c.workflow.done } } : undefined;
+}
+
+/** DB 1つの変更の通知を受け続ける */
+class DbWatcher {
+  status: AidbDbStatus;
+  private stopped = false;
+  private abort: AbortController | null = null;
+  private ticket: string | undefined;
+  private lastEventId: string | undefined;
+  private retry: number;
+  private describe: AidbDescribe | undefined;
+  private countTimer: NodeJS.Timeout | null = null;
+  private wake: (() => void) | null = null;
+
+  constructor(
+    readonly db: string,
+    private hub: AidbHub,
+  ) {
+    this.status = { db, state: 'connecting' };
+    this.retry = hub.retryMs[0];
+    void this.run();
+  }
+
+  stop(): void {
+    this.stopped = true;
+    this.abort?.abort();
+    this.wake?.();
+    if (this.countTimer) clearTimeout(this.countTimer);
+  }
+
+  /** 間を空けずにつなぎ直す（設定のトークンが変わったときなど） */
+  reconnect(): void {
+    this.ticket = undefined;
+    this.retry = this.hub.retryMs[0];
+    this.abort?.abort();
+    this.wake?.();
+  }
+
+  private setStatus(patch: Partial<AidbDbStatus>): void {
+    const next = { ...this.status, ...patch };
+    if (patch.state && patch.state !== 'error') delete next.error;
+    if (JSON.stringify(next) === JSON.stringify(this.status)) return;
+    this.status = next;
+    this.hub.statusChanged();
+  }
+
+  private async run(): Promise<void> {
+    while (!this.stopped) {
+      try {
+        if (!this.ticket) {
+          const r = await this.hub.call(this.db, 'POST', 'events/ticket');
+          if (r.status !== 200) throw new Error(errorText(r));
+          this.ticket = (r.body as { ticket: string }).ticket;
+        }
+        this.abort = new AbortController();
+        const q = new URLSearchParams({ ticket: this.ticket });
+        if (this.lastEventId) q.set('last_event_id', this.lastEventId);
+        const res = await this.hub.fetchImpl(`${this.hub.base()}/api/db/${encodeURIComponent(this.db)}/events?${q}`, {
+          headers: { accept: 'text/event-stream' },
+          signal: this.abort.signal,
+        });
+        if (res.status === 401 || res.status === 403) {
+          // チケットは aidb の再起動で使えなくなる。取り直す
+          this.ticket = undefined;
+          throw new Error(`変更の通知を受けられません（${res.status}）`);
+        }
+        if (!res.ok || !res.body) throw new Error(`変更の通知を受けられません（${res.status}）`);
+        await readSse(res.body, (e) => this.onSse(e));
+        if (!this.stopped) throw new Error('aidb サーバーとの接続が切れました');
+      } catch (e) {
+        if (this.stopped) break;
+        const msg = (e as Error).name === 'AbortError' ? '' : (e as Error).message;
+        if (msg) this.setStatus({ state: 'error', error: friendly(msg) });
+        await new Promise<void>((r) => {
+          const t = setTimeout(r, this.retry);
+          this.wake = () => {
+            clearTimeout(t);
+            r();
+          };
+        });
+        this.wake = null;
+        this.retry = Math.min(this.retry * 2, this.hub.retryMs[1]);
+      }
+    }
+  }
+
+  private onSse(e: { event: string; data: string; id?: string }): void {
+    if (e.id) this.lastEventId = e.id;
+    let data: Record<string, unknown> = {};
+    try {
+      data = JSON.parse(e.data || '{}') as Record<string, unknown>;
+    } catch {
+      /* 壊れた通知は中身なしとして扱う */
+    }
+    if (e.event === 'ready') {
+      this.retry = this.hub.retryMs[0];
+      this.setStatus({ state: 'ok' });
+      // つながった時点の件数（切れていたあいだの変更は change か reset で届く）
+      if (this.status.remaining === undefined) this.scheduleCount(0);
+    } else if (e.event === 'change') {
+      const change: AidbChange = {
+        type: data.type as AidbChange['type'],
+        collection: String(data.collection ?? ''),
+        ...(typeof data.id === 'string' ? { id: data.id } : {}),
+        ...(typeof data.rev === 'number' ? { rev: data.rev } : {}),
+        ...(typeof data.actor === 'string' ? { actor: data.actor } : {}),
+        ts: String(data.ts ?? new Date().toISOString()),
+      };
+      if (change.type === 'schema' || change.type === 'external') this.describe = undefined;
+      this.hub.emit('change', this.db, change);
+      this.scheduleCount();
+    } else if (e.event === 'reset') {
+      this.describe = undefined;
+      this.hub.emit('reset', this.db);
+      this.scheduleCount(0);
+    }
+  }
+
+  /** 変更が続けて届いても、数え直しは少し待って1回にまとめる */
+  scheduleCount(ms = 300): void {
+    if (this.countTimer) clearTimeout(this.countTimer);
+    this.countTimer = setTimeout(() => {
+      this.countTimer = null;
+      void this.count().catch((e: Error) => this.setStatus({ state: 'error', error: friendly(e.message) }));
+    }, ms);
+  }
+
+  private async count(): Promise<void> {
+    if (this.stopped) return;
+    if (!this.describe) {
+      const r = await this.hub.call(this.db, 'GET', 'describe');
+      if (r.status !== 200) throw new Error(errorText(r));
+      this.describe = r.body as AidbDescribe;
+    }
+    const c = defaultCollection(this.describe);
+    if (!c) {
+      this.setStatus({ collection: undefined, label: undefined, remaining: 0, questions: undefined });
+      return;
+    }
+    const total = async (filter: Record<string, unknown> | undefined): Promise<number> => {
+      const q = new URLSearchParams({ limit: '0' });
+      if (filter) q.set('filter', JSON.stringify(filter));
+      const r = await this.hub.call(this.db, 'GET', `c/${encodeURIComponent(c.name)}?${q}`);
+      if (r.status !== 200) throw new Error(errorText(r));
+      return Number((r.body as { total?: number }).total ?? 0);
+    };
+    const notDone = notDoneFilter(c);
+    const remaining = await total(notDone);
+    const qf = c.ui?.questions;
+    const questions = qf ? await total(notDone ? { and: [qf, notDone] } : qf) : undefined;
+    this.setStatus({ collection: c.name, label: c.label || c.name, remaining, questions });
+  }
+}
+
+function errorText(r: AidbRelayResult): string {
+  const e = (r.body as { error?: { message?: string } | string } | undefined)?.error;
+  return (typeof e === 'string' ? e : e?.message) || `aidb の応答 ${r.status}`;
+}
+
+function friendly(msg: string): string {
+  if (/ECONNREFUSED|fetch failed/i.test(msg)) return 'aidb サーバーにつながりません（aidb start で起動してください）';
+  return msg;
+}
+
+/** プロジェクトと aidb の DB の結び付き・中継・変更の通知 */
+export class AidbHub extends EventEmitter {
+  readonly fetchImpl: typeof fetch;
+  readonly retryMs: [number, number];
+  private registryPath: string;
+  private watchers = new Map<string, DbWatcher>();
+  private linkList: AidbLink[] = [];
+  private lastToken: string | undefined;
+  private rescan: NodeJS.Timeout | null = null;
+  private statusTimer: NodeJS.Timeout | null = null;
+
+  constructor(
+    private config: HubConfig,
+    opts: AidbHubOptions = {},
+  ) {
+    super();
+    this.fetchImpl = opts.fetch ?? fetch;
+    this.retryMs = opts.retryMs ?? [1000, 30_000];
+    this.registryPath = opts.registryPath ?? defaultRegistryPath();
+    const rescanMs = opts.rescanMs ?? 30_000;
+    // DB があとから aidb に登録されたときにも気付けるよう、登録をときどき読み直す
+    if (rescanMs > 0) {
+      this.rescan = setInterval(() => this.sync(), rescanMs);
+      this.rescan.unref?.();
+    }
+  }
+
+  private get settings(): AidbConfig | undefined {
+    return this.config.aidb;
+  }
+
+  base(): string {
+    return this.settings?.url ?? 'http://127.0.0.1:7621';
+  }
+
+  /** aidb の登録（DB 名 → .aidb のパス）。読めなければ空 */
+  private registry(): Record<string, string> {
+    try {
+      const raw = JSON.parse(fs.readFileSync(this.registryPath, 'utf8')) as { dbs?: Record<string, string> };
+      return raw.dbs && typeof raw.dbs === 'object' ? raw.dbs : {};
+    } catch {
+      return {};
+    }
+  }
+
+  /** プロジェクトのフォルダと DB の結び付き（このPCのプロジェクトだけ） */
+  computeLinks(): AidbLink[] {
+    if (!this.settings) return [];
+    const byDir = new Map<string, string>();
+    for (const [name, p] of Object.entries(this.registry())) {
+      if (typeof p !== 'string' || !AIDB_DB_NAME.test(name)) continue;
+      // 登録のパスは .aidb のフォルダ。その親がプロジェクトのフォルダ
+      byDir.set(normPath(path.basename(p).toLowerCase() === '.aidb' ? path.dirname(p) : p), name);
+    }
+    const out: AidbLink[] = [];
+    const seen = new Set<string>();
+    for (const f of this.config.folders) {
+      if (f.machine) continue;
+      const key = normPath(f.path);
+      if (seen.has(key)) continue;
+      const db = f.aidb?.db ?? byDir.get(key);
+      if (!db) continue;
+      seen.add(key);
+      out.push({ path: f.path, db });
+    }
+    return out;
+  }
+
+  /** 結び付きを作り直し、増えた DB の通知を受け始め、減った DB をやめる。設定が変わったときと、ときどき呼ぶ */
+  sync(): void {
+    const links = this.computeLinks();
+    const changedLinks = JSON.stringify(links) !== JSON.stringify(this.linkList);
+    this.linkList = links;
+    const dbs = new Set(links.map((l) => l.db));
+    const tokenChanged = this.settings?.token !== this.lastToken;
+    this.lastToken = this.settings?.token;
+    let changed = changedLinks;
+    for (const [db, w] of this.watchers) {
+      if (!dbs.has(db)) {
+        w.stop();
+        this.watchers.delete(db);
+        changed = true;
+      } else if (tokenChanged) w.reconnect();
+    }
+    for (const db of dbs) {
+      if (!this.watchers.has(db)) {
+        this.watchers.set(db, new DbWatcher(db, this));
+        changed = true;
+      }
+    }
+    if (changedLinks) this.emit('links');
+    if (changed) this.statusChanged();
+  }
+
+  info(): AidbInfo | undefined {
+    if (!this.settings) return undefined;
+    return { links: this.linkList, dbs: this.statuses() };
+  }
+
+  statuses(): AidbDbStatus[] {
+    return [...this.watchers.values()].map((w) => w.status);
+  }
+
+  /** 状態の変化を少しまとめて知らせる */
+  statusChanged(): void {
+    if (this.statusTimer) return;
+    this.statusTimer = setTimeout(() => {
+      this.statusTimer = null;
+      this.emit('status', this.statuses());
+    }, 50);
+  }
+
+  isLinked(db: string): boolean {
+    return this.linkList.some((l) => l.db === db);
+  }
+
+  /** aidb サーバーを呼ぶ（Hub の中で使う。sub は DB の下のパスとクエリ） */
+  async call(db: string, method: string, sub: string, body?: unknown): Promise<AidbRelayResult> {
+    const s = this.settings;
+    if (!s) return { status: 503, body: aidbError('aidb_disabled', 'Hub の設定ファイルに aidb のトークンがありません') };
+    let res: Response;
+    try {
+      res = await this.fetchImpl(`${s.url}/api/db/${encodeURIComponent(db)}/${sub}`, {
+        method,
+        headers: {
+          authorization: `Bearer ${s.token}`,
+          'x-aidb-actor': ACTOR,
+          ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
+        },
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+        signal: AbortSignal.timeout(15_000),
+      });
+    } catch (e) {
+      return { status: 502, body: aidbError('aidb_unreachable', friendly((e as Error).message)) };
+    }
+    const text = await res.text();
+    let parsed: unknown = null;
+    try {
+      parsed = text ? JSON.parse(text) : null;
+    } catch {
+      parsed = aidbError('bad_response', text.slice(0, 200));
+    }
+    return { status: res.status, body: parsed };
+  }
+
+  /** ブラウザからの読み書きを中継する。結び付いた DB と、決まったパス・クエリだけ */
+  async relay(db: string, method: string, sub: string, query: Record<string, unknown>, body?: unknown): Promise<AidbRelayResult> {
+    if (!this.settings) return { status: 503, body: aidbError('aidb_disabled', 'Hub の設定ファイルに aidb のトークンがありません') };
+    if (!this.isLinked(db)) return { status: 404, body: aidbError('db_not_linked', `プロジェクトに結び付いた DB ではありません: ${db}`) };
+    const parts = sub.split('/').filter(Boolean);
+    const clean = parts.join('/');
+    if (parts.some((p) => p === '.' || p === '..') || !ROUTES.some((r) => r.method === method && r.re.test(clean))) {
+      return { status: 404, body: aidbError('not_allowed', `中継しない操作です: ${method} ${clean}`) };
+    }
+    const q = new URLSearchParams();
+    for (const [k, v] of Object.entries(query)) if (QUERY_KEYS.has(k) && typeof v === 'string') q.set(k, v);
+    const path = parts.map(encodeURIComponent).join('/') + (q.size ? `?${q}` : '');
+    return this.call(db, method, path, method === 'GET' ? undefined : body ?? {});
+  }
+
+  close(): void {
+    if (this.rescan) clearInterval(this.rescan);
+    if (this.statusTimer) clearTimeout(this.statusTimer);
+    for (const w of this.watchers.values()) w.stop();
+    this.watchers.clear();
+  }
+}

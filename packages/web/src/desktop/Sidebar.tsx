@@ -5,11 +5,13 @@ import type { AgentKind } from '@agentpwa/shared';
 import type { SessionSummary } from '@agentpwa/hub/api';
 import { getState, moveProject, needsAnswer, useStore, waitingCount } from '../lib/store.ts';
 import { AGENT_LABEL, elapsed, timeLabel } from '../lib/format.ts';
-import { openSessionInNewPane, type LayoutState } from '../lib/layout.ts';
+import { openSessionInNewPane, openTodo, type LayoutState } from '../lib/layout.ts';
+import { aidbDbFor } from '../lib/aidb.ts';
+import { TodoCounts } from '../components/todo/TodoPane.tsx';
 import { archivedSessions, buildProjects, projectKey, type Project, type ProjectRef } from '../lib/projects.ts';
 import { useNow } from '../components/Requests.tsx';
 import { AutoWarn, ConnState, ContextMenu, PinMark, sessionMenuItems, ShowMoreButton, StatusLabel, UsageCompact, useLongPress, useShowMore } from '../components/common.tsx';
-import { AgentIcon, IconGear, IconPlus, ProjectSwatch } from '../components/Icons.tsx';
+import { AgentIcon, IconGear, IconPlus, IconTodo, ProjectSwatch } from '../components/Icons.tsx';
 
 export const DRAG_TYPE = 'application/x-agentpwa-session';
 /** プロジェクトの並べ替え用（ペインへのドロップとは別の種類にする） */
@@ -129,6 +131,9 @@ function ProjectGroup({
   // 多いときは LIST_PAGE 件ずつ出す。ピン止め・あなたの番・実行中と、ペインに出しているものは常に出す
   const page = useShowMore(p.sessions, (s) => s.pinned || s.rank <= 5 || paneNo.has(s.id));
   const accepts = (e: React.DragEvent) => p.registered && e.dataTransfer.types.includes(PROJECT_DRAG_TYPE);
+  // aidb の Todo（docs/architecture.md の 5.2）。DB が結び付いたプロジェクトだけ、見出しの下に「Todo n・? m」の行を出す
+  const todoDb = useStore((st) => (p.registered ? aidbDbFor(st.info, p.path) : undefined));
+  const todoPane = todoDb ? layout.panes.find((x) => x.todo?.db === todoDb) : undefined;
   return (
     <div>
       <div
@@ -187,6 +192,17 @@ function ProjectGroup({
           </button>
         )}
       </div>
+      {!collapsed && todoDb && (
+        <button
+          className={`todo-entry${todoPane && todoPane.id === layout.focused ? ' on' : ''}`}
+          title={`Todo を開く（aidb: ${todoDb}）`}
+          onClick={() => update((l) => openTodo(l, todoDb, p.path))}
+        >
+          <IconTodo size={14} />
+          <TodoCounts db={todoDb} />
+          {todoPane && <span className="pane-tag" style={{ marginLeft: 'auto' }}>{layout.panes.indexOf(todoPane) + 1}</span>}
+        </button>
+      )}
       {!collapsed &&
         (p.sessions.length === 0 ? (
           <div className="muted" style={{ fontSize: 12, padding: '8px 28px', borderBottom: '1px solid #3d444d80' }}>セッションはありません</div>
@@ -344,10 +360,10 @@ export function Rail({ layout, update, onSettings }: { layout: LayoutState; upda
         return (
           <button
             key={p.id}
-            aria-label={`ペイン${i + 1}${s ? ` ${s.title}` : p.view ? ` ファイル ${p.view.path}` : '（空）'}`}
+            aria-label={`ペイン${i + 1}${s ? ` ${s.title}` : p.todo ? ` Todo ${p.todo.db}` : p.view ? ` ファイル ${p.view.path}` : '（空）'}`}
             onClick={() => update((l) => ({ ...l, focused: p.id }))}
             className={`btn${waiting ? ' btn-attention' : ''}`}
-            style={{ width: 44, height: 36, padding: 0, fontSize: 12, fontWeight: 600, borderStyle: s || p.view ? 'solid' : 'dashed', outline: focused ? '2px solid var(--link)' : undefined, outlineOffset: -2 }}
+            style={{ width: 44, height: 36, padding: 0, fontSize: 12, fontWeight: 600, borderStyle: s || p.view || p.todo ? 'solid' : 'dashed', outline: focused ? '2px solid var(--link)' : undefined, outlineOffset: -2 }}
           >
             {i + 1}
           </button>

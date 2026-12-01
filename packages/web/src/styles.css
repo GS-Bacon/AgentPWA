@@ -588,3 +588,77 @@ body.dragging iframe, body.dragging embed, body.dragging object { pointer-events
 .usage-bar-thin > span { display: block; height: 100%; }
 .usage-pct { text-align: right; font-variant-numeric: tabular-nums; }
 .usage-reset { font-variant-numeric: tabular-nums; }
+
+/* ---- aidb の Todo のペイン（docs/architecture.md の 5.2） ---- */
+.todo-root { position: relative; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; background: var(--bg); }
+.todo-head { flex: none; min-height: 40px; padding: 4px 4px 4px 8px; background: var(--bg-muted); border-bottom: 1px solid var(--border); display: flex; align-items: center; gap: 6px; }
+.todo-head .select { height: 28px; padding: 0 6px; font-size: 13px; max-width: 160px; }
+.todo-head .input { height: 28px; padding: 2px 8px; font-size: 13px; }
+.todo-stat { font-size: 12px; color: var(--fg-muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.todo-stat b { color: var(--fg); font-weight: 600; }
+.todo-stat .q { color: var(--question); font-weight: 600; }
+.todo-toggle { height: 28px; padding: 0 8px; font-size: 12px; }
+.todo-toggle.on { background: var(--btn-bg-hover); color: var(--fg); border-color: var(--btn-border); }
+.todo-body { position: relative; flex: 1 1 auto; min-height: 0; display: flex; }
+.todo-scroll { flex: 1 1 auto; min-width: 0; overflow: auto; -webkit-overflow-scrolling: touch; }
+.todo-table { border-collapse: separate; border-spacing: 0; table-layout: fixed; font-size: 13px; }
+.todo-table th { position: sticky; top: 0; z-index: 1; background: var(--bg-muted); color: var(--fg-muted); font-weight: 600; font-size: 12px; text-align: left; padding: 0 8px; height: 28px; border-bottom: 1px solid var(--border); border-right: 1px solid #3d444d80; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.todo-table td { height: var(--todo-row, 32px); padding: 0 8px; border-bottom: 1px solid #3d444d80; border-right: 1px solid #3d444d80; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; position: relative; cursor: default; }
+.todo-table tr.sel td { background: #4493f81a; }
+.todo-table tr.done td { color: var(--fg-muted); }
+.todo-table tr.done td.title { text-decoration: line-through; text-decoration-color: var(--fg-faint); }
+.todo-table tr.flash td { animation: todo-flash 1.6s ease-out; }
+@keyframes todo-flash { from { background: #4493f84d; } to { background: transparent; } }
+.todo-table td.rw { cursor: pointer; }
+.todo-table td.rw:hover { background: var(--btn-bg); }
+.todo-table td.id { font-family: var(--mono); font-size: 11px; color: var(--fg-muted); cursor: pointer; }
+.todo-table td.title { font-weight: 500; cursor: pointer; }
+.todo-table td.editing { padding: 0; outline: 2px solid var(--link); outline-offset: -2px; overflow: visible; }
+.todo-cell-input { all: unset; box-sizing: border-box; width: 100%; height: 100%; padding: 0 8px; background: var(--bg-inset); }
+/* select と date は本物の部品をマスに重ね、1回押せば開くようにする */
+.todo-native { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; border: none; font-size: 16px; }
+.todo-pop { position: absolute; z-index: 5; left: 0; top: 100%; width: max(100%, 320px); background: var(--bg-muted); border: 1px solid var(--border); border-radius: var(--radius); padding: 6px; display: flex; flex-direction: column; gap: 6px; white-space: normal; }
+.todo-pop textarea { min-height: 120px; font-size: 13px; }
+.tone { display: inline-flex; align-items: center; gap: 6px; }
+.tone::before { content: ''; width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--fg-faint); }
+.tone-open::before { background: var(--fg-muted); }
+.tone-active::before { background: var(--running); }
+.tone-done::before { background: var(--link); }
+.ai-mark { font-size: 10px; font-weight: 700; color: var(--fg-muted); border: 1px solid var(--border); border-radius: 3px; padding: 0 3px; line-height: 14px; flex: none; }
+/* 詳細（PC は右に並べ、タブレットの幅は右に重ね、狭い幅は下から出す） */
+.todo-detail { background: var(--bg); display: flex; flex-direction: column; min-height: 0; }
+.todo-detail-side { position: relative; flex: none; border-left: 1px solid var(--border); }
+.todo-detail-over { position: absolute; top: 0; right: 0; bottom: 0; width: min(420px, 92%); border-left: 1px solid var(--border); z-index: 3; }
+.todo-detail-sheet { position: absolute; left: 0; right: 0; bottom: 0; border-top: 1px solid var(--border); z-index: 3; transition: height .15s; }
+.todo-detail-sheet.dragging { transition: none; }
+.todo-grip { flex: none; height: 18px; display: flex; align-items: center; justify-content: center; cursor: grab; touch-action: none; }
+.todo-grip::before { content: ''; width: 36px; height: 4px; border-radius: 2px; background: var(--btn-border); }
+.todo-resizer { position: absolute; left: -3px; top: 0; bottom: 0; width: 6px; cursor: col-resize; z-index: 2; }
+.todo-resizer:hover { background: #4493f84d; }
+.todo-detail-head { flex: none; display: flex; align-items: center; gap: 6px; padding: 4px 4px 4px 12px; border-bottom: 1px solid var(--border); }
+.todo-detail-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 12px 12px 24px; display: flex; flex-direction: column; gap: 12px; }
+.todo-title-input { all: unset; box-sizing: border-box; width: 100%; font-size: 18px; font-weight: 600; line-height: 1.4; border-radius: var(--radius); padding: 2px 4px; margin: 0 -4px; overflow-wrap: anywhere; }
+.todo-title-input:hover { background: var(--btn-bg); }
+.todo-title-input:focus { outline: 2px solid var(--link); background: var(--bg-inset); }
+.todo-props { display: grid; grid-template-columns: minmax(80px, 34%) minmax(0, 1fr); column-gap: 8px; row-gap: 2px; align-items: center; font-size: 13px; margin: 0; }
+.todo-props dt { color: var(--fg-muted); display: flex; align-items: center; gap: 4px; min-height: 30px; min-width: 0; }
+.todo-props dd { margin: 0; min-height: 30px; display: flex; align-items: center; min-width: 0; }
+.todo-prop-input { all: unset; box-sizing: border-box; width: 100%; min-height: 28px; padding: 2px 6px; border-radius: var(--radius); }
+.todo-prop-input:hover { background: var(--btn-bg); }
+.todo-prop-input:focus { outline: 2px solid var(--link); background: var(--bg-inset); }
+select.todo-prop-input { cursor: pointer; }
+select.todo-prop-input option { background: var(--bg-muted); color: var(--fg); }
+.todo-prop-ro { padding: 2px 6px; min-width: 0; overflow-wrap: anywhere; }
+.todo-long { display: flex; flex-direction: column; gap: 4px; }
+.todo-long h3 { font-size: 12px; font-weight: 600; color: var(--fg-muted); display: flex; align-items: center; gap: 4px; }
+.todo-long textarea { min-height: 96px; font-size: 13px; resize: vertical; }
+.todo-long .ro { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; padding: 6px 8px; background: var(--bg-muted); border-radius: var(--radius); }
+.todo-meta { font-size: 11px; color: var(--fg-faint); display: flex; flex-direction: column; gap: 2px; }
+.todo-rel { all: unset; cursor: pointer; color: var(--link); }
+.todo-rel:hover { text-decoration: underline; }
+/* 一覧の Todo の行 */
+.todo-entry { all: unset; box-sizing: border-box; cursor: pointer; display: flex; align-items: center; gap: 6px; width: 100%; padding: 0 12px 0 28px; min-height: 30px; font-size: 12px; color: var(--fg-muted); border-bottom: 1px solid #3d444d80; }
+.todo-entry:hover { background: var(--btn-bg); color: var(--fg); }
+.todo-entry.on { background: #4493f81a; color: var(--fg); }
+.todo-entry .q { color: var(--question); font-weight: 600; }
+.todo-entry .err { color: var(--danger); }
