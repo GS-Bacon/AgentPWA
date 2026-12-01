@@ -612,10 +612,15 @@ body.dragging iframe, body.dragging embed, body.dragging object { pointer-events
 
 /* ---- aidb の Todo のペイン（docs/architecture.md の 5.2） ---- */
 .todo-root { position: relative; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; background: var(--bg); }
-.todo-head { flex: none; min-height: 40px; padding: 4px 4px 4px 8px; background: var(--bg-muted); border-bottom: 1px solid var(--border); display: flex; align-items: center; gap: 6px; }
-.todo-head .select { height: 28px; padding: 0 6px; font-size: 13px; max-width: 160px; }
-.todo-head .input { height: 28px; padding: 2px 8px; font-size: 13px; }
-.todo-stat { font-size: 12px; color: var(--fg-muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+/* 見出しはセッションのペインと同じ 26px の1行（プロジェクトの色は projectHeadStyle で塗る）。
+   ボタンも見出しの小さな大きさ（20〜24px）に揃える */
+.todo-head { flex: none; min-height: 26px; padding: 0 2px 0 6px; background: var(--bg-muted); border-bottom: 1px solid var(--border); display: flex; align-items: center; gap: 6px; min-width: 0; }
+.todo-head .input { height: 20px; padding: 0 6px; font-size: 12px; }
+.todo-head .todo-toggle { height: 20px; padding: 0 6px; font-size: 11px; }
+.todo-coll { color: var(--fg); max-width: 160px; }
+.todo-coll > .ellipsis { font-size: 12px; font-weight: 600; }
+.todo-coll-name { font-size: 12px; font-weight: 600; flex: none; }
+.todo-stat { font-size: 11px; color: var(--fg-muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .todo-stat b { color: var(--fg); font-weight: 600; }
 .todo-stat .q { color: var(--question); font-weight: 600; }
 .todo-toggle { height: 28px; padding: 0 8px; font-size: 12px; }
@@ -658,7 +663,7 @@ body.dragging iframe, body.dragging embed, body.dragging object { pointer-events
 .todo-roll i { display: block; height: 100%; }
 /* タブ（select の項目の値ごとに分ける。例: 案件と MCP 本体）。下線の形（ピル型にしない） */
 .todo-tabs { display: flex; gap: 2px; overflow-x: auto; padding: 0 6px; background: var(--bg-muted); border-bottom: 1px solid var(--border); scrollbar-width: none; }
-.todo-tabs button { all: unset; cursor: pointer; flex: none; padding: 6px 10px 5px; font-size: 12px; color: var(--fg-muted); border-bottom: 2px solid transparent; white-space: nowrap; }
+.todo-tabs button { all: unset; cursor: pointer; flex: none; padding: 3px 8px 2px; font-size: 11px; color: var(--fg-muted); border-bottom: 2px solid transparent; white-space: nowrap; }
 .todo-tabs button:hover { color: var(--fg); }
 .todo-tabs button.on { color: var(--fg); font-weight: 600; border-bottom-color: var(--link); }
 .todo-tabs button small { color: var(--fg-faint); font-variant-numeric: tabular-nums; margin-left: 2px; }
