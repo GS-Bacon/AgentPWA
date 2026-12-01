@@ -29,3 +29,9 @@
 - Node.js（現行 LTS）+ TypeScript、ESM。パッケージ管理は npm workspaces。
 - コミットとプッシュはユーザーに頼まれたときだけ行う。ブランチ名の決まりはない。
 - API キー、トークン、`.env` はコミットしない。
+
+## 夜の自動作業
+
+- 毎晩 0:30 に、ログの解析と `night` の Issue の消化が自動で動く（決まりは [docs/night-work.md](docs/night-work.md)）。内部の処理・小さい不具合・UI の調整は自動で本番に入り、使い勝手が大きく変わるものは朝の報告のセッションで確認する。
+- 今の作業を止めない直し・今やらなくてよい直しは、その場で直さずに `gh issue create --label night --label night-auto --label agent:claude`（使い勝手が大きく変わるものは `night-ask`）で Issue にしてよい。ユーザーには 1 行で「#n にして夜に回した」と伝える。
+- リポジトリは公開。Issue・コミットに、セッションの題・会話の文・プロジェクトの名前やタグ・個人のパス・ホスト名を書かない。
