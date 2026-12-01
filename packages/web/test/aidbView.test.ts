@@ -86,6 +86,8 @@ describe('buildDisplay', () => {
 describe('集計と色', () => {
   it('集計の項目は workflow の状態で、選択肢の順に数える', () => {
     expect(summaryField(todo)).toBe('status');
+    expect(summaryField({ ...todo, ui: { ...todo.ui, 'x-agentpwa': { summary: 'kind' } } })).toBe('kind');
+    expect(summaryField({ ...todo, ui: { ...todo.ui, 'x-agentpwa': { summary: 'section' } } })).toBe('status'); // select でなければ使わない
     expect(countBy(todo, 'status', rs).map((x) => `${x.value}:${x.n}`)).toEqual(['todo:3', 'doing:1', 'waiting:1', 'done:1']);
   });
 

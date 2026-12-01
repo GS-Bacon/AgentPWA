@@ -96,8 +96,13 @@ export function groupableFields(c: AidbCollection): string[] {
     .map(([k]) => k);
 }
 
-/** 集計の帯に使う項目: workflow の状態、無ければ ui.group_by が select ならそれ、それも無ければ最初の select */
+/**
+ * 集計の帯に使う項目: ui の x-agentpwa.summary（select の項目）、無ければ workflow の状態、
+ * 無ければ ui.group_by が select ならそれ、それも無ければ最初の select
+ */
 export function summaryField(c: AidbCollection): string | undefined {
+  const own = c.ui?.['x-agentpwa']?.summary;
+  if (typeof own === 'string' && c.fields[own]?.type === 'select') return own;
   if (c.workflow && c.fields[c.workflow.status]) return c.workflow.status;
   const g = c.ui?.group_by;
   if (g && c.fields[g]?.type === 'select') return g;
