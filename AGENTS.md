@@ -49,3 +49,23 @@ app-server のメソッド名や形は版によって変わる可能性があり
 - Node.js（現行 LTS）+ TypeScript、ESM。パッケージ管理は npm workspaces。
 - コミットとプッシュはユーザーに頼まれたときだけ行う。ブランチ名は `codex/*`。
 - API キー、トークン、`.env` はコミットしない。
+
+## Todo（aidb。2026-12-01 から）
+
+AgentPWA の作業（後回しの直し・不具合・改善・夜の作業・Claude への依頼）は、GitHub の Issue ではなく aidb の DB `agentpwa`（非公開）の Todo に置く。決まりは [docs/night-work.md](docs/night-work.md)。PWA では AgentPWA のプロジェクトの「Todo」で見られる。
+
+以下は昼のセッションでの操作。夜の自動作業では Todo を直接更新せず、次の「夜の自動作業」に従う。
+
+- **会話の最初**: 作業の話なら `aidb --db agentpwa prime`（作業中・すぐ着手できるもの・人が最近変えたもの）。一覧は `aidb --db agentpwa ls todo --filter '{"status":{"nin":["done","canceled"]}}' --fields id,title,status,agent,area,night`。項目は `aidb --db agentpwa describe`
+- **Issue は作らない**。外の人の Issue は夜に Todo に移る
+- **後回しにする**: 今の作業を止めない直し・今やらなくてよい直しは、その場で直さずに Todo にしてよい（`aidb --db agentpwa add todo --json '{"title":"…","detail":"…","agent":"codex","area":"driver-codex","kind":"不具合","night":true,"night_mode":"auto"}' --actor codex:<会話の短い名前>`。使い勝手が大きく変わるものは `night_mode` を `ask`、Claude の担当なら `agent` を `claude` にして `area` も担当箇所に合わせる。夜に回さないものは `night` を付けない）。ユーザーには 1 行で「AP-xxxx にして夜に回した」と伝える
+- **始める・終える**: `aidb --db agentpwa claim AP-xxxx --actor codex:…` → 作業 → `aidb --db agentpwa set AP-xxxx status=done done_on=YYYY-MM-DD commit=<コミット> --actor codex:…`（結果は `result`、返事を待つものは `status=waiting` とコメント）
+- **コメント**: `aidb --db agentpwa add comment --json '{"todo":"AP-xxxx","body":"…"}' --actor codex:…`。人の欄（`answer`・`memo`）は書かない（API が断る）
+- 本文は会話の文脈が無くても分かるように書く。Todo は非公開なので具体的に書いてよい。**コミット・コードには写さない**（リポジトリは公開）。コミットには `AP-xxxx` を書いてよい
+- Todo の JSON ファイルを直接書かず、必ず `aidb` の CLI で書く。スキーマの定義は `scripts/nightly/todo.mjs`、反映は `node scripts/nightly/todo.mjs schema`。スキーマの変更が必要なら Claude への依頼として Todo に置く
+
+## 夜の自動作業
+
+- 毎晩 0:30 に、ログの解析と「夜にやる」（`night`）の Todo の消化が自動で動く（決まりは [docs/night-work.md](docs/night-work.md)）。内部の処理・小さい不具合・UI の調整は自動で本番に入り、使い勝手が大きく変わるものは取り込む前に朝の報告のセッションで確認する。
+- 夜の Codex の進め方は [scripts/nightly/codex-night-prompt.md](scripts/nightly/codex-night-prompt.md)。渡された Todo と人のコメント・`answer`・`memo` を読み、指定された `RESULT` に結果を書く。Todo・GitHub の更新と git の branch・add・commit・push は行わず、`run-night.mjs` に任せる。Claude 側の変更が要るなら結果の `newTodos` に書く。
+- リポジトリは公開。コミット・コードに、セッションの題・会話の文・プロジェクトの名前やタグ・個人のパス・ホスト名を書かない。
