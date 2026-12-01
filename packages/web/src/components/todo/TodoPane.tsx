@@ -592,18 +592,34 @@ export function TodoPane({
     pendingScroll.current = null;
   }, [loading, records, items]);
 
-  /** 縮めた上の帯（1100 未満）: 下へ送ると隠し、上へ戻すと出す */
+  /**
+   * 縮めた上の帯（1100 未満）: 下へ送ると隠し、上へ戻すと出す。表を広く見せるためのもので、指で操作する端末（スマホ・タブレット）だけ。
+   * マウスの PC では隠さない（帯の出し入れでスクロールできる範囲が変わり、スクロールバーが伸び縮みするため）。
+   * 帯を出し入れした直後（動いている間）のスクロールは見ない。一番下の近くでは隠さない
+   * （隠すと範囲が縮んでブラウザが位置を戻し、それを「上へ戻した」と見て出す、をくり返すため）
+   */
+  const coarse = useMemo(() => typeof window !== 'undefined' && !!window.matchMedia?.('(pointer: coarse)').matches, []);
+  const topLock = useRef(0);
   const onScroll = (e: React.UIEvent<HTMLDivElement>) => {
-    const top = e.currentTarget.scrollTop;
+    const sc = e.currentTarget;
+    const top = sc.scrollTop;
     const d = top - lastScroll.current;
     lastScroll.current = top;
-    if (mode === 'wide' || panelOpen || menuOpen) return;
-    if (d > 4 && top > 40) setTopHidden(true);
-    else if (d < -4 || top <= 0) setTopHidden(false);
+    if (!coarse || mode === 'wide' || panelOpen || menuOpen) return;
+    if (Date.now() < topLock.current) return;
+    const toggle = (hidden: boolean) => {
+      if (hidden === topHidden) return;
+      topLock.current = Date.now() + 350;
+      setTopHidden(hidden);
+    };
+    const room = sc.scrollHeight - sc.clientHeight - top;
+    if (top <= 0) toggle(false);
+    else if (d > 4 && top > 40 && room > (topRef.current?.offsetHeight ?? 40) + 16) toggle(true);
+    else if (d < -4 && room > 16) toggle(false);
   };
   useEffect(() => {
-    if (mode === 'wide') setTopHidden(false);
-  }, [mode]);
+    if (mode === 'wide' || !coarse) setTopHidden(false);
+  }, [mode, coarse]);
 
   /** ツリーをすべて開く・畳む */
   const parentsWithKids = () => {
