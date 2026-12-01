@@ -20,8 +20,9 @@ import {
   cellText,
 } from '../../lib/aidb.ts';
 import { buildDisplay, childSet, columnLayout, countBy, groupableFields, isQuestion, summaryField, treeField, type ChildSet } from '../../lib/aidbView.ts';
-import { onAidbChange, onAidbPrefs, showInfo, showToast, showUndo, useStore } from '../../lib/store.ts';
+import { clearTodoFocus, onAidbChange, onAidbPrefs, showInfo, showToast, showUndo, useStore } from '../../lib/store.ts';
 import { ChildList, ColumnMenu, QuestionBox } from './extras.tsx';
+import { HtmlView } from './HtmlView.tsx';
 import { IconMore, IconPlus, IconRefresh, IconSearch, IconTodo } from '../Icons.tsx';
 import { TodoCreate, TodoDetail } from './TodoDetail.tsx';
 import { TodoTable } from './TodoTable.tsx';
@@ -152,6 +153,8 @@ export function TodoPane({
   const [childSel, setChildSel] = useState<{ collection: string; id: string } | null>(null);
   /** 混ぜて出すコレクションに新しく作る形（「＋ Todo を足す」） */
   const [childNew, setChildNew] = useState<{ collection: string; initial: Record<string, unknown> } | null>(null);
+  /** プロジェクトの HTML を開いているコレクション（ui の x-agentpwa.html） */
+  const [htmlOn, setHtmlOn] = useState<Record<string, boolean>>({});
   const childRef = useRef(childRecords);
   childRef.current = childRecords;
   const [back, setBack] = useState<BackEntry[]>([]);
@@ -575,6 +578,25 @@ export function TodoPane({
   const toggleRow = (id: string) => setView({ collapsed: view.collapsed.includes(id) ? view.collapsed.filter((x) => x !== id) : [...view.collapsed, id] });
   const toggleGroup = (key: string) => setView({ groupsClosed: view.groupsClosed.includes(key) ? view.groupsClosed.filter((x) => x !== key) : [...view.groupsClosed, key] });
 
+  // 通知を押したとき: そのレコードのコレクションに移って開く
+  const focus = useStore((s) => (s.todoFocus?.db === db ? s.todoFocus : null));
+  useEffect(() => {
+    if (!focus || !describe || !c) return;
+    clearTodoFocus(focus.n);
+    setChildNew(null);
+    setChildSel(null);
+    if (focus.coll && focus.coll !== c.name && describe.collections.some((x) => x.name === focus.coll)) {
+      navigate(focus.coll, focus.id ?? null);
+      return;
+    }
+    if (focus.id) {
+      setView({ questions: false, value: null });
+      setSelected(focus.id);
+      setDetail('view');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focus, describe, c]);
+
   /** 混ぜて出したレコードを開く（親の行も選ぶ。詳細に「← 親」が出る） */
   const onSelectChild = (collection: string, id: string) => {
     const def = childDefs.find((ch) => ch.collection === collection);
@@ -702,6 +724,21 @@ export function TodoPane({
       ? {questionCount}
     </button>
   ) : null;
+  // プロジェクトの HTML（ui の x-agentpwa.html。表で表せない独自の画面）
+  const own = c?.ui?.['x-agentpwa'];
+  const htmlFile = typeof own?.html === 'string' && own.html ? own.html : undefined;
+  const htmlLabel = typeof own?.html_label === 'string' && own.html_label ? own.html_label : '画面';
+  const showHtml = !!(c && htmlFile && htmlOn[c.name]);
+  const htmlBtn = c && htmlFile ? (
+    <button
+      className={`btn btn-ghost todo-toggle${showHtml ? ' on' : ''}`}
+      aria-pressed={showHtml}
+      title={showHtml ? '表に戻す' : `プロジェクトの HTML（${htmlFile}）を開く`}
+      onClick={() => setHtmlOn((h) => ({ ...h, [c.name]: !showHtml }))}
+    >
+      {showHtml ? '表' : htmlLabel}
+    </button>
+  ) : null;
   const plusBtn = c?.human_create ? (
     <button
       className="btn btn-ghost btn-icon-sm"
@@ -825,8 +862,9 @@ export function TodoPane({
         </span>
       )}
       <span style={{ flex: '1 1 auto' }} />
-      {searchEl}
-      {questionBtn}
+      {htmlBtn}
+      {!showHtml && searchEl}
+      {!showHtml && questionBtn}
       {compactTop && c && (
         <button
           className={`btn btn-ghost todo-toggle${panelOpen || activeFilters > 0 ? ' on' : ''}`}
@@ -904,6 +942,7 @@ export function TodoPane({
     );
   } else if (loading && !describe) body = <div className="empty">読み込み中…</div>;
   else if (!c) body = <div className="empty">この DB にはコレクションがありません</div>;
+  else if (showHtml && htmlFile) body = <div className="todo-body"><HtmlView key={`${c.name}:${htmlFile}`} db={db} collection={c.name} file={htmlFile} label={htmlLabel} /></div>;
   else {
     const tk = titleField(c);
     const parentTitle = selRecord && tk ? String(selRecord[tk] ?? selRecord.id) : selRecord?.id ?? '';

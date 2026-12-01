@@ -8,7 +8,7 @@ import type { AddressInfo } from 'node:net';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import type { AgentDriver } from '@agentpwa/shared';
-import { AidbHub, defaultCollection, readSse } from '../src/aidb.ts';
+import { AidbHub, defaultCollection, isPersonName, readSse, type AidbNotice } from '../src/aidb.ts';
 import type { AidbChange, AidbDbStatus, AidbDescribe } from '../src/api.ts';
 import { loadConfig, type HubConfig } from '../src/config.ts';
 import { Store } from '../src/db.ts';
@@ -40,8 +40,9 @@ const DESCRIBE: AidbDescribe = {
         title: { type: 'text', required: true, ai: 'rw', human: 'r' },
         status: { type: 'select', options: ['todo', 'doing', 'done'], ai: 'rw', human: 'rw' },
         kind: { type: 'select', options: ['作業', '質問'], ai: 'rw', human: 'r' },
+        assignee: { type: 'text', ai: 'rw', human: 'rw' },
       },
-      workflow: { status: 'status', open: ['todo'], active: 'doing', done: ['done'] },
+      workflow: { status: 'status', open: ['todo'], active: 'doing', done: ['done'], assignee: 'assignee' },
       ui: { questions: { kind: '質問' } },
     },
   ],
@@ -52,7 +53,7 @@ class FakeAidb {
   server: http.Server;
   requests: { method: string; url: string; auth?: string; actor?: string; body?: string }[] = [];
   streams: http.ServerResponse[] = [];
-  records = [
+  records: Record<string, unknown>[] = [
     { id: 'T-1', rev: 1, title: 'a', status: 'todo', kind: '作業' },
     { id: 'T-2', rev: 1, title: 'b', status: 'doing', kind: '質問' },
     { id: 'T-3', rev: 1, title: 'c', status: 'done', kind: '質問' },
@@ -309,6 +310,51 @@ describe('変更の通知と件数', () => {
   });
 });
 
+describe('通知（Web Push）', () => {
+  it('人に聞くものが増えた・AI が担当を人にしたら知らせる。最初と、人が自分で変えたものは知らせない', async () => {
+    const notes: AidbNotice[] = [];
+    hub.on('notify', (n: AidbNotice) => {
+      if (n.db === 'alpha') notes.push(n);
+    });
+    hub.sync();
+    await until(() => hub.statuses().find((s) => s.db === 'alpha' && s.remaining !== undefined));
+    await new Promise((r) => setTimeout(r, 100));
+    expect(notes).toEqual([]);
+
+    fake.records.push({ id: 'T-4', rev: 1, title: 'd', status: 'todo', kind: '質問' });
+    fake.emit('change', { type: 'created', db: 'alpha', collection: 'todo', id: 'T-4', rev: 1, actor: 'ai:claude', ts: 't' }, 'b-1');
+    await until(() => notes.length >= 1);
+    expect(notes[0]).toMatchObject({ kind: 'question', collection: 'todo', id: 'T-4', title: 'd' });
+
+    fake.records[0].assignee = 'にしべ';
+    fake.emit('change', { type: 'updated', db: 'alpha', collection: 'todo', id: 'T-1', rev: 2, actor: 'ai:claude', ts: 't' }, 'b-2');
+    await until(() => notes.length >= 2);
+    expect(notes[1]).toMatchObject({ kind: 'assigned', id: 'T-1', assignee: 'にしべ' });
+
+    // AI の名前への担当替えと、人が自分で変えたものは知らせない
+    fake.records[1].assignee = 'claude';
+    fake.emit('change', { type: 'updated', db: 'alpha', collection: 'todo', id: 'T-2', rev: 2, actor: 'ai:claude', ts: 't' }, 'b-3');
+    fake.records[3].assignee = 'にしべ';
+    fake.emit('change', { type: 'updated', db: 'alpha', collection: 'todo', id: 'T-4', rev: 2, actor: 'human:agentpwa', ts: 't' }, 'b-4');
+    await new Promise((r) => setTimeout(r, 600));
+    expect(notes).toHaveLength(2);
+
+    const t = hub.noticeTarget(notes[0]);
+    expect(t.url).toMatch(/^\/#\/t\/alpha\?path=.+&agent=claude&coll=todo&id=T-4$/);
+  });
+
+  it('人の名前の見分け（設定の people があればそれだけ）', () => {
+    expect(isPersonName('にしべ')).toBe(true);
+    expect(isPersonName('claude')).toBe(false);
+    expect(isPersonName('claude-code')).toBe(false);
+    expect(isPersonName('ai')).toBe(false);
+    expect(isPersonName('Codex')).toBe(false);
+    expect(isPersonName('')).toBe(false);
+    expect(isPersonName('伊藤', ['にしべ'])).toBe(false);
+    expect(isPersonName('にしべ', ['にしべ'])).toBe(true);
+  });
+});
+
 describe('小さな部品', () => {
   it('SSE を区切りごとに読む（CRLF・複数行の data・コメント）', async () => {
     const text = ': hi\r\nid: 1\r\nevent: change\r\ndata: {"a":\r\ndata: 1}\r\n\r\nevent: ready\ndata: {}\n\n';
@@ -364,6 +410,22 @@ describe('Hub の API', () => {
     const r = await app.inject({ method: 'GET', url: '/api/info', headers: as });
     expect(r.json().aidb.links.map((l: { db: string }) => l.db)).toEqual(['alpha', 'beta']);
     expect(r.body).not.toContain(TOKEN);
+  });
+
+  it('プロジェクトの HTML を、プロジェクトのフォルダの下からだけ sandbox で配る', async () => {
+    const proj = config.folders[0].path;
+    fs.mkdirSync(path.join(proj, 'ui'), { recursive: true });
+    fs.writeFileSync(path.join(proj, 'ui', 'view.html'), '<p>ok</p>');
+    fs.writeFileSync(path.join(dir, 'secret.txt'), 'no');
+    const ok = await app.inject({ method: 'GET', url: '/aidb-files/alpha/ui/view.html', headers: as });
+    expect(ok.statusCode).toBe(200);
+    expect(ok.body).toBe('<p>ok</p>');
+    expect(ok.headers['content-security-policy']).toContain('sandbox');
+    const out = await app.inject({ method: 'GET', url: '/aidb-files/alpha/..%2Fsecret.txt', headers: as });
+    expect(out.statusCode).toBeGreaterThanOrEqual(400);
+    expect(out.body).not.toBe('no');
+    const other = await app.inject({ method: 'GET', url: '/aidb-files/other/ui/view.html', headers: as });
+    expect(other.statusCode).toBe(404);
   });
 
   it('見た目の好みを Hub に残し、形の誤りと結び付いていない DB を断る', async () => {

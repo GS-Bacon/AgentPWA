@@ -25,6 +25,11 @@ CREATE TABLE IF NOT EXISTS viewer_store (
   updated_at TEXT NOT NULL,
   PRIMARY KEY (file, key)
 );
+CREATE TABLE IF NOT EXISTS push_subs (
+  endpoint TEXT PRIMARY KEY,
+  data TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
 `;
 
 export class Store {
@@ -46,6 +51,11 @@ export class Store {
       maxSeq: this.db.prepare('SELECT MAX(seq) AS m FROM events WHERE session_id = ?'),
       deleteSession: this.db.prepare('DELETE FROM sessions WHERE id = ?'),
       deleteEvents: this.db.prepare('DELETE FROM events WHERE session_id = ?'),
+      pushAll: this.db.prepare('SELECT data FROM push_subs ORDER BY updated_at'),
+      pushSet: this.db.prepare(
+        'INSERT INTO push_subs (endpoint, data, updated_at) VALUES (?, ?, ?) ON CONFLICT(endpoint) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at',
+      ),
+      pushDelete: this.db.prepare('DELETE FROM push_subs WHERE endpoint = ?'),
       viewerGet: this.db.prepare('SELECT value FROM viewer_store WHERE file = ? AND key = ?'),
       viewerSet: this.db.prepare(
         'INSERT INTO viewer_store (file, key, value, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(file, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at',
@@ -102,6 +112,19 @@ export class Store {
   /** その HTML が残しているキーの数（key 以外） */
   viewerKeyCount(file: string, exceptKey: string): number {
     return (this.stmts.viewerCount.get(file, exceptKey) as { n: number }).n;
+  }
+
+  /** Web Push の登録（docs/architecture.md の 5.3。中身は push.ts の PushSubRecord の JSON） */
+  pushSubs(): string[] {
+    return (this.stmts.pushAll.all() as { data: string }[]).map((r) => r.data);
+  }
+
+  savePushSub(endpoint: string, data: string): void {
+    this.stmts.pushSet.run(endpoint, data, new Date().toISOString());
+  }
+
+  deletePushSub(endpoint: string): boolean {
+    return Number(this.stmts.pushDelete.run(endpoint).changes) > 0;
   }
 
   transaction<T>(fn: () => T): T {

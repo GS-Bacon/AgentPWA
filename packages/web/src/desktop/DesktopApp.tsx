@@ -20,6 +20,7 @@ import {
   movePane,
   openSession,
   openSessionInNewPane,
+  openTodo,
   openViewer,
   resizeWeights,
   setPaneSession,
@@ -38,6 +39,8 @@ import { NewSessionForm, startSessionIn } from '../components/NewSession.tsx';
 import { Settings } from '../components/Settings.tsx';
 import { FileViewer } from '../components/FileViewer.tsx';
 import { TodoPane } from '../components/todo/TodoPane.tsx';
+import { onPushOpen, parseTodoUrl } from '../lib/push.ts';
+import { requestTodoFocus } from '../lib/store.ts';
 import { onOpenFile } from '../lib/viewer.ts';
 import { expectLanding, paneRect, playLandings } from './paneMotion.ts';
 import { getPaneDrag, setPaneDrag, usePaneDrag } from './paneDrag.ts';
@@ -532,6 +535,23 @@ export function DesktopApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProp
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
   );
+
+  // 通知を押したとき: その Todo をペインで開く（画面が無かったときは、通知の URL で開いたので起動時に読む）
+  useEffect(() => {
+    const open = (url: string) => {
+      const t = parseTodoUrl(url);
+      if (!t) return;
+      setMaximized(null);
+      update((l) => openTodo(l, t.db, t.path, t.agent));
+      if (t.id) requestTodoFocus(t.db, t.coll, t.id);
+    };
+    if (location.hash.startsWith('#/t/')) {
+      open(location.hash);
+      history.replaceState(null, '', location.pathname);
+    }
+    return onPushOpen(open);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // ペインから外れたセッション（閉じた・別のセッションに切り替えた）が空なら消す
   const shownRef = useRef<Set<string> | null>(null);

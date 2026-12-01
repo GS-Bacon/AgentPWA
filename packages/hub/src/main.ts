@@ -5,7 +5,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { AgentDriver, AgentKind } from '@agentpwa/shared';
 import { createClaudeDriver } from '@agentpwa/driver-claude';
-import { AidbHub } from './aidb.ts';
+import { AidbHub, type AidbNotice } from './aidb.ts';
+import { PushService } from './push.ts';
 import { autoFillConfig } from './autoconfig.ts';
 import { withCodexPath } from './codex-path.ts';
 import { findAllowedFolder, findMachine, loadConfig, watchConfig } from './config.ts';
@@ -116,10 +117,18 @@ async function main(): Promise<void> {
   // aidb の Todo（docs/architecture.md の 5.2）。設定ファイルに aidb のトークンがあるときだけ、結び付いた DB の変更の通知を受ける
   const aidb = new AidbHub(config);
   aidb.on('links', () => manager.emit('config'));
+  // Web Push（docs/architecture.md の 5.3）。aidb の人に聞くものが増えた・担当が人になったときに、登録した端末へ送る
+  const push = new PushService({ dataDir: config.dataDir, store });
+  aidb.on('notify', (n: AidbNotice) => {
+    const { url, project } = aidb.noticeTarget(n);
+    const title = n.kind === 'question' ? `質問: ${n.title}` : `担当になりました: ${n.title}`;
+    const body = n.kind === 'question' ? `${project} · ${n.id}` : `${n.assignee} · ${project} · ${n.id}`;
+    void push.broadcast({ title, body, url, tag: `aidb:${n.db}:${n.id}:${n.kind}` }, { urgency: 'high' });
+  });
   aidb.sync();
 
   const webDist = path.resolve(here, '../../web/dist');
-  const app = await buildServer({ manager, machines, aidb, config, configPath, webDist, log: hubLog, hubCommit: gitCommit(), fakeAgents: codex.fake ? ['codex'] : [] });
+  const app = await buildServer({ manager, machines, aidb, push, config, configPath, webDist, log: hubLog, hubCommit: gitCommit(), fakeAgents: codex.fake ? ['codex'] : [] });
   await app.listen({ host: HOST, port: config.port });
   console.log(`[hub] http://${HOST}:${config.port} で待ち受けています（設定: ${configPath}）`);
   if (!fs.existsSync(path.join(webDist, 'index.html'))) console.log('[hub] Web は未ビルドです。開発中は npm run dev の Vite（http://127.0.0.1:5173）を開いてください');

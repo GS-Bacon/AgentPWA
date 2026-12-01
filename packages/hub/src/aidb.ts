@@ -100,6 +100,28 @@ export function notDoneFilter(c: AidbCollection): Record<string, unknown> | unde
   return c.workflow ? { [c.workflow.status]: { nin: c.workflow.done } } : undefined;
 }
 
+/** 知らせること（docs/architecture.md の 5.3。Hub が Web Push で送る） */
+export interface AidbNotice {
+  db: string;
+  kind: 'question' | 'assigned';
+  collection: string;
+  id: string;
+  title: string;
+  /** assigned のときの担当 */
+  assignee?: string;
+}
+
+/** 担当の名前が AI のものか（設定の aidb.people があれば、そこに無い名前は人ではないとみなす） */
+export function isPersonName(name: string, people?: string[]): boolean {
+  const n = name.trim();
+  if (!n) return false;
+  if (people?.length) return people.some((p) => p.trim().toLowerCase() === n.toLowerCase());
+  return !/(^ai$|^ai[:_-]|claude|codex|gpt|agent|bot\b)/i.test(n);
+}
+
+/** 一度に送る通知の上限（AI がまとめて足したときに、通知が並びすぎないように） */
+const MAX_NOTICES = 5;
+
 /** DB 1つの変更の通知を受け続ける */
 class DbWatcher {
   status: AidbDbStatus;
@@ -111,6 +133,12 @@ class DbWatcher {
   private describe: AidbDescribe | undefined;
   private countTimer: NodeJS.Timeout | null = null;
   private wake: (() => void) | null = null;
+  /** 前に数えたときの、人に聞くもの（undefined なら、まだ知らない＝最初は知らせない） */
+  private questionIds: Set<string> | undefined;
+  /** 前に数えたときの、担当（id → 名前） */
+  private assignees: Map<string, string> | undefined;
+  /** 最近の変更をした人（id → actor。human: のものは自分で変えたので知らせない） */
+  private actors = new Map<string, string>();
 
   constructor(
     readonly db: string,
@@ -207,6 +235,10 @@ class DbWatcher {
         ts: String(data.ts ?? new Date().toISOString()),
       };
       if (change.type === 'schema' || change.type === 'external') this.describe = undefined;
+      if (change.id && change.actor) {
+        this.actors.set(change.id, change.actor);
+        if (this.actors.size > 500) this.actors.delete(this.actors.keys().next().value as string);
+      }
       this.hub.emit('change', this.db, change);
       this.scheduleCount();
     } else if (e.event === 'reset') {
@@ -244,12 +276,61 @@ class DbWatcher {
       if (r.status !== 200) throw new Error(errorText(r));
       return Number((r.body as { total?: number }).total ?? 0);
     };
+    const list = async (filter: Record<string, unknown> | undefined, fields: string[]): Promise<{ items: Record<string, unknown>[]; total: number }> => {
+      const q = new URLSearchParams({ limit: '1000', fields: fields.join(',') });
+      if (filter) q.set('filter', JSON.stringify(filter));
+      const r = await this.hub.call(this.db, 'GET', `c/${encodeURIComponent(c.name)}?${q}`);
+      if (r.status !== 200) throw new Error(errorText(r));
+      const b = r.body as { items?: Record<string, unknown>[]; total?: number };
+      return { items: b.items ?? [], total: Number(b.total ?? 0) };
+    };
     const notDone = notDoneFilter(c);
     const remaining = await total(notDone);
     const qf = c.ui?.questions;
-    const questions = qf ? await total(notDone ? { and: [qf, notDone] } : qf) : undefined;
+    const tk = titleOf(c);
+    const notices: AidbNotice[] = [];
+    let questions: number | undefined;
+    if (qf) {
+      // 人に聞くものの ID を覚えておき、増えたものを知らせる（最初に数えたときは覚えるだけ）
+      const qs = await list(notDone ? { and: [qf, notDone] } : qf, tk ? [tk] : []);
+      questions = qs.total;
+      const ids = new Set(qs.items.map((r) => String(r.id)));
+      if (this.questionIds) {
+        for (const r of qs.items) {
+          const id = String(r.id);
+          if (!this.questionIds.has(id) && !this.actors.get(id)?.startsWith('human:')) notices.push({ db: this.db, kind: 'question', collection: c.name, id, title: tk ? String(r[tk] ?? id) : id });
+        }
+      }
+      this.questionIds = ids;
+    }
+    const ak = c.workflow?.assignee;
+    if (ak && c.fields[ak]) {
+      // 担当が人になったもの（AI が変えたとき）を知らせる
+      const all = await list(notDone, [ak, ...(tk ? [tk] : [])]);
+      const now = new Map(all.items.map((r) => [String(r.id), typeof r[ak] === 'string' ? (r[ak] as string) : '']));
+      if (this.assignees) {
+        for (const r of all.items) {
+          const id = String(r.id);
+          const name = now.get(id) ?? '';
+          const before = this.assignees.get(id);
+          if (!name || name === before || !isPersonName(name, this.hub.people())) continue;
+          if (this.actors.get(id)?.startsWith('human:')) continue;
+          notices.push({ db: this.db, kind: 'assigned', collection: c.name, id, title: tk ? String(r[tk] ?? id) : id, assignee: name });
+        }
+      }
+      this.assignees = now;
+    }
+    for (const n of notices.slice(0, MAX_NOTICES)) this.hub.emit('notify', n);
+    if (notices.length > MAX_NOTICES) console.log(`[hub] aidb の通知が多いので ${notices.length - MAX_NOTICES} 件を省きました（${this.db}）`);
     this.setStatus({ collection: c.name, label: c.label || c.name, remaining, questions });
   }
+}
+
+/** 見出しの項目（ui.title、無ければ最初の required の text、それも無ければ最初の text） */
+function titleOf(c: AidbCollection): string | undefined {
+  if (c.ui?.title && c.fields[c.ui.title]) return c.ui.title;
+  const entries = Object.entries(c.fields);
+  return entries.find(([, f]) => f.type === 'text' && f.required)?.[0] ?? entries.find(([, f]) => f.type === 'text')?.[0];
 }
 
 function errorText(r: AidbRelayResult): string {
@@ -324,6 +405,19 @@ export class AidbHub extends EventEmitter {
 
   base(): string {
     return this.settings?.url ?? 'http://127.0.0.1:7621';
+  }
+
+  /** 人の名前（設定の aidb.people。担当が人になったかの判断に使う） */
+  people(): string[] | undefined {
+    return this.settings?.people;
+  }
+
+  /** 通知を押したときに開く画面（PWA の中の URL）と、そのプロジェクトの名前 */
+  noticeTarget(n: AidbNotice): { url: string; project: string } {
+    const link = this.linkList.find((l) => l.db === n.db);
+    const folder = link ? this.config.folders.find((f) => normPath(f.path) === normPath(link.path)) : undefined;
+    const q = new URLSearchParams({ path: link?.path ?? '', ...(folder ? { agent: folder.agent } : {}), coll: n.collection, id: n.id });
+    return { url: `/#/t/${encodeURIComponent(n.db)}?${q}`, project: folder?.name ?? n.db };
   }
 
   /** aidb の登録（DB 名 → .aidb のパス）。読めなければ空 */
@@ -401,6 +495,11 @@ export class AidbHub extends EventEmitter {
       this.statusTimer = null;
       this.emit('status', this.statuses());
     }, 50);
+  }
+
+  /** DB を結び付けたプロジェクトのフォルダ（プロジェクトの HTML を探す場所） */
+  linkPath(db: string): string | undefined {
+    return this.linkList.find((l) => l.db === db)?.path;
   }
 
   isLinked(db: string): boolean {
