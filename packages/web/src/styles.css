@@ -647,6 +647,8 @@ body.dragging iframe, body.dragging embed, body.dragging object { pointer-events
 .todo-prop-input:hover { background: var(--btn-bg); }
 .todo-prop-input:focus { outline: 2px solid var(--link); background: var(--bg-inset); }
 select.todo-prop-input { cursor: pointer; }
+/* 空の日付は「年/月/日」の下書きを目立たせない */
+input.todo-prop-input.empty:not(:focus) { color: var(--fg-faint); }
 select.todo-prop-input option { background: var(--bg-muted); color: var(--fg); }
 .todo-prop-ro { padding: 2px 6px; min-width: 0; overflow-wrap: anywhere; }
 .todo-long { display: flex; flex-direction: column; gap: 4px; }

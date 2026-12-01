@@ -71,6 +71,7 @@ function useWidthMode(ref: React.RefObject<HTMLElement | null>): [WidthMode, num
 export function TodoPane({
   db,
   path,
+  agent,
   lead,
   trail,
   onHeadDragStart,
@@ -78,6 +79,8 @@ export function TodoPane({
   db: string;
   /** 開いたプロジェクトのフォルダ（見出しの名前に使う） */
   path: string;
+  /** 開いたプロジェクトの AI（同じフォルダの Claude と Codex のプロジェクトを見分けて、見出しの名前を選ぶ） */
+  agent?: 'claude' | 'codex';
   lead?: React.ReactNode;
   trail?: React.ReactNode;
   /** 見出しをドラッグしてペインを動かす（iPad / Web） */
@@ -86,7 +89,8 @@ export function TodoPane({
   const info = useStore((s) => s.info);
   const status = useStore((s) => s.aidb[db]);
   const linked = !!info?.aidb?.links.some((l) => l.db === db);
-  const projectName = info?.folders.find((f) => f.path.toLowerCase() === path.toLowerCase())?.name ?? db;
+  const sameFolder = info?.folders.filter((f) => f.path.toLowerCase() === path.toLowerCase()) ?? [];
+  const projectName = (sameFolder.find((f) => f.agent === agent) ?? sameFolder[0])?.name ?? db;
 
   const rootRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);

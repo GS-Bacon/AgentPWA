@@ -27,7 +27,7 @@ type Route =
   | { name: 'session'; id: string }
   | { name: 'file'; id: string; path: string }
   /** aidb の Todo（docs/architecture.md の 5.2）。db は DB 名、path はプロジェクトのフォルダ */
-  | { name: 'todo'; db: string; path: string }
+  | { name: 'todo'; db: string; path: string; agent?: 'claude' | 'codex' }
   | { name: 'new'; project?: ProjectRef };
 
 function parse(hash: string): Route {
@@ -37,7 +37,11 @@ function parse(hash: string): Route {
   if (a === 's' && b) return { name: 'session', id: b };
   if (a === 'f' && b) return { name: 'file', id: b, path: new URLSearchParams(query).get('path') ?? '' };
   if (a === 'p' && b) return { name: 'list', project: decodeURIComponent(b) };
-  if (a === 't' && b) return { name: 'todo', db: decodeURIComponent(b), path: new URLSearchParams(query).get('path') ?? '' };
+  if (a === 't' && b) {
+    const q = new URLSearchParams(query);
+    const agent = q.get('agent');
+    return { name: 'todo', db: decodeURIComponent(b), path: q.get('path') ?? '', agent: agent === 'codex' || agent === 'claude' ? agent : undefined };
+  }
   if (a === 'new') {
     const q = new URLSearchParams(query);
     const cwd = q.get('cwd');
@@ -347,7 +351,7 @@ function ListScreen({ projectKey, archivedOpen, setArchivedOpen, go }: ArchiveSe
           <button
             className="todo-entry"
             style={{ minHeight: 48, padding: '0 16px', fontSize: 14, gap: 10 }}
-            onClick={() => go(`#/t/${encodeURIComponent(todoDb)}?path=${encodeURIComponent(project.path)}`)}
+            onClick={() => go(`#/t/${encodeURIComponent(todoDb)}?path=${encodeURIComponent(project.path)}&agent=${project.agent}`)}
           >
             <IconTodo size={18} />
             <TodoCounts db={todoDb} />
@@ -532,6 +536,7 @@ export function PhoneApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProps)
         <TodoPane
           db={route.db}
           path={route.path}
+          agent={route.agent}
           lead={
             <button className="btn btn-ghost" aria-label="閉じる" onClick={back} style={{ width: 36, height: 36, padding: 0, color: 'var(--fg)', flex: 'none', marginLeft: -4 }}>
               <IconBack size={20} />
