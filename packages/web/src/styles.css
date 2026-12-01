@@ -605,6 +605,10 @@ body.dragging iframe, body.dragging embed, body.dragging object { pointer-events
 .todo-table th { position: sticky; top: 0; z-index: 1; background: var(--bg-muted); color: var(--fg-muted); font-weight: 600; font-size: 12px; text-align: left; padding: 0 8px; height: 28px; border-bottom: 1px solid var(--border); border-right: 1px solid #3d444d80; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .todo-table td { height: var(--todo-row, 32px); padding: 0 8px; border-bottom: 1px solid #3d444d80; border-right: 1px solid #3d444d80; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; position: relative; cursor: default; }
 .todo-table tr.sel td { background: #4493f81a; }
+/* 列の幅を変えるつまみ（見出しの右端。指でも掴めるよう幅を取る） */
+.todo-colresize { position: absolute; top: 0; right: 0; width: 14px; height: 100%; cursor: col-resize; touch-action: none; }
+.todo-colresize::after { content: ''; position: absolute; right: 0; top: 5px; bottom: 5px; width: 2px; background: transparent; }
+.todo-colresize:hover::after, .todo-colresize.on::after { background: var(--link); }
 .todo-table tr.done td { color: var(--fg-muted); }
 .todo-table tr.done td.title { text-decoration: line-through; text-decoration-color: var(--fg-faint); }
 .todo-table tr.flash td { animation: todo-flash 1.6s ease-out; }

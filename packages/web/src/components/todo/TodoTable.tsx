@@ -5,10 +5,16 @@ import { fieldLabel, humanWritable, isDone, titleField, toInput } from '../../li
 import { countBy, isQuestion, summaryField, valueColor, type DisplayItem } from '../../lib/aidbView.ts';
 import { FieldValue, LineInput, SelectOptions } from './fields.tsx';
 
-/** 項目の型ごとの列の幅（px） */
-function colWidth(c: AidbCollection, k: string, f: AidbField | undefined, compact: boolean): number {
-  // 狭い幅では、見出しの次の列（状態など）まで1画面に入るよう見出しを細くする
-  if (k === titleField(c)) return compact ? 180 : 320;
+/** 列の幅の下限と上限（px。ドラッグで変えるとき） */
+const MIN_COL = 48;
+const MAX_COL = 900;
+
+/**
+ * 項目の型ごとの既定の列の幅（px）。狭い幅では、見出しの列をペインの幅に合わせ（6 割ほど）、
+ * 次の列（状態など）が見えるようにする
+ */
+function colWidth(c: AidbCollection, k: string, f: AidbField | undefined, compact: boolean, paneWidth = 0): number {
+  if (k === titleField(c)) return compact ? Math.round(Math.max(180, Math.min(320, paneWidth * 0.62))) : 320;
   if (k === 'id') return compact ? 64 : 76;
   if (k === 'rev') return 48;
   if (k === 'created_at' || k === 'updated_at') return 96;
@@ -50,6 +56,9 @@ export function TodoTable({
   onToggleGroup,
   onSelectChild,
   selectedChild,
+  widths,
+  onResizeColumn,
+  paneWidth,
 }: {
   c: AidbCollection;
   /** まとまりの見出しとレコードの行（buildDisplay で組み立てたもの） */
@@ -74,7 +83,51 @@ export function TodoTable({
   onSelectChild?: (collection: string, id: string) => void;
   /** 開いている、混ぜて出したレコード */
   selectedChild?: { collection: string; id: string } | null;
+  /** 列の幅（見出しの右端のドラッグで変えたもの。端末ごとに覚える） */
+  widths?: Record<string, number>;
+  /** 列の幅を変えた（null は既定に戻す） */
+  onResizeColumn?: (key: string, width: number | null) => void;
+  /** ペインの幅（狭い幅の既定の列の幅に使う） */
+  paneWidth?: number;
 }) {
+  // ドラッグ中の列の幅（離したら onResizeColumn で覚える）
+  const [drag, setDrag] = useState<{ key: string; width: number } | null>(null);
+  const lastTap = useRef<{ key: string; at: number } | null>(null);
+  const widthOf = (k: string) => (drag?.key === k ? drag.width : widths?.[k] ?? colWidth(c, k, c.fields[k], compact, paneWidth));
+  /** 見出しの右端をドラッグして幅を変える（指でも動く）。ダブルクリック・ダブルタップで既定に戻す */
+  const startResize = (k: string) => (e: React.PointerEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const now = Date.now();
+    if (lastTap.current?.key === k && now - lastTap.current.at < 350) {
+      lastTap.current = null;
+      onResizeColumn?.(k, null);
+      return;
+    }
+    lastTap.current = { key: k, at: now };
+    const el = e.currentTarget as HTMLElement;
+    el.setPointerCapture?.(e.pointerId);
+    const startX = e.clientX;
+    const startW = widthOf(k);
+    let w = startW;
+    const move = (ev: PointerEvent) => {
+      w = Math.round(Math.min(MAX_COL, Math.max(MIN_COL, startW + ev.clientX - startX)));
+      setDrag({ key: k, width: w });
+    };
+    const up = () => {
+      el.removeEventListener('pointermove', move);
+      el.removeEventListener('pointerup', up);
+      el.removeEventListener('pointercancel', up);
+      setDrag(null);
+      if (w !== startW) {
+        lastTap.current = null;
+        onResizeColumn?.(k, w);
+      }
+    };
+    el.addEventListener('pointermove', move);
+    el.addEventListener('pointerup', up);
+    el.addEventListener('pointercancel', up);
+  };
   const [editing, setEditing] = useState<{ id: string; key: string } | null>(null);
   const tKey = titleField(c);
   // 編集中のレコードが消えたら（ほかで消された・絞り込みから外れた）編集をやめる
@@ -90,12 +143,12 @@ export function TodoTable({
 
   // ツリーの行が1つでもあれば、見出しの列に開く・畳むの印の場所を取る
   const anyKids = items.some((x) => (x.kind === 'row' && (x.hasKids || x.depth > 0)) || x.kind === 'child');
-  const width = columns.reduce((n, k) => n + colWidth(c, k, c.fields[k], compact), 0);
+  const width = columns.reduce((n, k) => n + widthOf(k), 0);
   return (
     <table className="todo-table" style={{ width, ['--todo-row' as string]: `${rowHeight}px` }}>
       <colgroup>
         {columns.map((k) => (
-          <col key={k} style={{ width: colWidth(c, k, c.fields[k], compact) }} />
+          <col key={k} style={{ width: widthOf(k) }} />
         ))}
       </colgroup>
       <thead>
@@ -103,6 +156,17 @@ export function TodoTable({
           {columns.map((k) => (
             <th key={k} title={c.fields[k]?.description ?? fieldLabel(c, k)}>
               {fieldLabel(c, k)}
+              {onResizeColumn && (
+                <span
+                  className={`todo-colresize${drag?.key === k ? ' on' : ''}`}
+                  role="separator"
+                  aria-orientation="vertical"
+                  aria-label={`${fieldLabel(c, k)} の列の幅（ドラッグで変える。ダブルクリックで元に戻す）`}
+                  title="ドラッグで幅を変える（ダブルクリックで元に戻す）"
+                  onPointerDown={startResize(k)}
+                  onClick={(e) => e.stopPropagation()}
+                />
+              )}
             </th>
           ))}
         </tr>

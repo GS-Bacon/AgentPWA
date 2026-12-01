@@ -33,6 +33,8 @@ interface Prefs {
   showDone?: boolean;
   detailWidth?: number;
   sheet?: number;
+  /** コレクションごとの列の幅（見出しの右端のドラッグで変えたもの。端末ごとに覚える） */
+  widths?: Record<string, Record<string, number>>;
 }
 
 /** 画面の移動で戻れるようにする、コレクションごとの見え方（開き具合・絞り込み） */
@@ -1022,6 +1024,14 @@ export function TodoPane({
               onToggleGroup={toggleGroup}
               onSelectChild={onSelectChild}
               selectedChild={childSel}
+              widths={prefs.widths?.[c.name]}
+              paneWidth={rootWidth}
+              onResizeColumn={(k, w) => {
+                const cur = { ...(prefs.widths?.[c.name] ?? {}) };
+                if (w === null) delete cur[k];
+                else cur[k] = w;
+                setPrefs({ widths: { ...(prefs.widths ?? {}), [c.name]: cur } });
+              }}
             />
           )}
         </div>
