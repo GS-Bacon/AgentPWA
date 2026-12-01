@@ -18,6 +18,33 @@ export function StatusLabel({ s, withTime, now }: { s: SessionSummary; withTime?
   );
 }
 
+/** 見出しの状態（色の点と経過時間だけ。状態の名前は title と読み上げで伝える） */
+export function StatusDot({ s, now }: { s: SessionSummary; now?: number }) {
+  const v = statusView(s);
+  const time = s.rank <= 3 ? elapsed(s.statusSince, now) : '';
+  const text = time ? `${v.label} ${time}` : v.label;
+  return (
+    <span className={`st st-dot ${v.cls}`} title={text} aria-label={text} role="img">
+      ●{time && <span className="st-time">{time}</span>}
+    </span>
+  );
+}
+
+/** 要素の幅が px 以上か（ResizeObserver で追う） */
+export function useWidthAtLeast(ref: React.RefObject<HTMLElement | null>, px: number): boolean {
+  const [ok, setOk] = useState(false);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const check = () => setOk(el.clientWidth >= px);
+    check();
+    const ro = new ResizeObserver(check);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [ref, px]);
+  return ok;
+}
+
 /** 「すべて自動」のセッションの印（一覧の行とペインのヘッダー） */
 export function AutoWarn({ s }: { s: Pick<SessionSummary, 'permissionMode'> }) {
   if (s.permissionMode !== 'full_auto') return null;
@@ -104,18 +131,19 @@ export function useDismiss(open: boolean, ref: React.RefObject<HTMLElement | nul
   }, [open, ref, close]);
 }
 
-export function SessionMenu({ s, extra }: { s: SessionSummary; extra?: MenuItem[] }) {
+export function SessionMenu({ s, extra, size = 36, head }: { s: SessionSummary; extra?: MenuItem[]; size?: number; head?: React.ReactNode }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const close = useCallback(() => setOpen(false), []);
   useDismiss(open, ref, close);
   return (
-    <div className="menu-wrap" ref={ref}>
-      <button className="btn btn-ghost btn-icon" aria-label="メニュー" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)} style={{ width: 36, height: 36 }}>
-        <IconMore />
+    <div className="menu-wrap" ref={ref} style={{ flex: 'none' }}>
+      <button className="btn btn-ghost btn-icon" aria-label="メニュー" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)} style={{ width: size, height: size }}>
+        <IconMore size={size < 32 ? 16 : undefined} />
       </button>
       {open && (
         <div className="menu" role="menu">
+          {head && <div className="menu-info">{head}</div>}
           <MenuButtons items={[...(extra ?? []), ...sessionMenuItems(s)]} close={close} />
         </div>
       )}

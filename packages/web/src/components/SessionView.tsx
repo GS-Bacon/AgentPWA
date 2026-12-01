@@ -206,14 +206,12 @@ export function SessionView({
   session,
   focused = true,
   autoRead = true,
-  compact = false,
   subLayout = 'split',
 }: {
   session: SessionSummary;
   focused?: boolean;
   /** フォーカス中に既読にするか（ペインを閉じて自動でフォーカスが移ったときは、触るまで既読にしない） */
   autoRead?: boolean;
-  compact?: boolean;
   /** サブエージェントの出し方（スマホは 'full'） */
   subLayout?: 'split' | 'full';
 }) {
@@ -369,7 +367,7 @@ export function SessionView({
       {showPane && <SubPane subs={subs} ui={ui} setUi={setUi} layout={full ? 'full' : 'split'} area={area} />}
       </div>
       </SubCtx.Provider>
-      <Composer session={session} compact={compact} files={files} />
+      <Composer session={session} files={files} />
     </div>
   );
 }

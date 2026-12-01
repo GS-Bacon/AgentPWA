@@ -11,9 +11,7 @@ import { projectTags } from '../lib/projects.ts';
 import { formatBytes, MAX_ATTACHMENTS, MAX_TOTAL_BYTES, nameForPasted, toAttachment, viewerNotes, type PendingFile } from '../lib/attachments.ts';
 import { addFiles, removePending, takeSent, usePending } from '../lib/pendingFiles.ts';
 import { IconClose, IconFile, IconPaperclip, IconSend, IconStop } from './Icons.tsx';
-import { PermissionButton, usePermissionSwitch } from './PermissionMode.tsx';
-import { ModelButton } from './ModelSettings.tsx';
-import { ContextMeter } from './ContextMeter.tsx';
+import { usePermissionSwitch } from './PermissionMode.tsx';
 
 /**
  * 添付ファイルの一覧。セッションごとに lib/pendingFiles.ts に持つ（ペインへのドロップや、ファイルビュワーの HTML からも足せるように）。
@@ -69,7 +67,8 @@ interface MenuItem {
 
 const MENU_LABEL: Record<Trigger['kind'], string> = { command: 'コマンド', file: 'ファイル', tag: '候補' };
 
-export function Composer({ session, compact, files }: { session: SessionSummary; compact?: boolean; files: FilesState }) {
+// 権限モード・モデル・エフォートの切り替えは、セッションの見出しにある（SessionControls.tsx）。ここでは Shift+Tab の巡回だけ扱う
+export function Composer({ session, files }: { session: SessionSummary; files: FilesState }) {
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const ref = useRef<HTMLTextAreaElement>(null);
@@ -212,18 +211,11 @@ export function Composer({ session, compact, files }: { session: SessionSummary;
           ))}
         </div>
       )}
-      {!compact && (
-        <div className="composer-meta">
-          <ModelButton session={session} disabled={archived} />
-          <ContextMeter session={session} />
-        </div>
-      )}
       <FileChips files={files.files} onRemove={files.remove} disabled={busy} />
       <div className="composer-row">
-        <PermissionButton sw={sw} disabled={archived} showShortcut={!isTouch} />
         {canAttach && (
           <>
-            <button className="btn btn-ghost btn-icon" style={{ height: 40, width: 32 }} aria-label="ファイルを添付" title="ファイルを添付（貼り付け・ドロップでも添付できます）" disabled={archived || busy} onClick={() => fileInput.current?.click()}>
+            <button className="btn btn-ghost btn-icon" style={{ height: 36, width: 28 }} aria-label="ファイルを添付" title="ファイルを添付（貼り付け・ドロップでも添付できます）" disabled={archived || busy} onClick={() => fileInput.current?.click()}>
               <IconPaperclip size={16} />
             </button>
             <input
@@ -300,11 +292,11 @@ export function Composer({ session, compact, files }: { session: SessionSummary;
           }}
         />
         {running && !text.trim() && files.files.length === 0 && !archived ? (
-          <button className="btn btn-icon" style={{ height: 40, width: 40 }} aria-label="中断" title="中断" onClick={interrupt}>
+          <button className="btn btn-icon" style={{ height: 36, width: 36 }} aria-label="中断" title="中断" onClick={interrupt}>
             <IconStop size={14} />
           </button>
         ) : (
-          <button className="btn btn-primary btn-icon" style={{ height: 40, width: 40 }} aria-label="送信" disabled={!canSend} onClick={send}>
+          <button className="btn btn-primary btn-icon" style={{ height: 36, width: 36 }} aria-label="送信" disabled={!canSend} onClick={send}>
             <IconSend size={16} />
           </button>
         )}

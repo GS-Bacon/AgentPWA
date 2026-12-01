@@ -9,7 +9,9 @@ import { elapsed, projectHeadStyle, shortPath, timeLabel } from '../lib/format.t
 import { archivedSessions, buildProjects, findProject, useProjectColor, type Project, type ProjectRef } from '../lib/projects.ts';
 import { archiveSession, deleteSession, setLater, setPinned, setUnread, unarchiveSession } from '../lib/sessionActions.ts';
 import { ApprovalInline, useNow } from '../components/Requests.tsx';
-import { AutoWarn, ConnState, PinMark, SessionMenu, ShowMoreButton, StatusLabel, useShowMore } from '../components/common.tsx';
+import { AutoWarn, ConnState, PinMark, SessionMenu, ShowMoreButton, StatusDot, StatusLabel, useShowMore } from '../components/common.tsx';
+import { SessionControls } from '../components/SessionControls.tsx';
+import { ContextLine } from '../components/ContextMeter.tsx';
 import { SessionView } from '../components/SessionView.tsx';
 import { NewSessionForm } from '../components/NewSession.tsx';
 import { Settings } from '../components/Settings.tsx';
@@ -391,20 +393,29 @@ function DetailScreen({ id, back }: { id: string; back: () => void }) {
   }
   return (
     <div style={{ position: 'fixed', inset: 0, display: 'flex', flexDirection: 'column', background: 'var(--bg)', paddingBottom: 'var(--safe-bottom)' }}>
-      <header style={{ flex: 'none', padding: 'calc(8px + var(--safe-top)) 4px 8px 0', background: 'var(--bg-muted)', borderBottom: '1px solid var(--border)', display: 'flex', alignItems: 'center', gap: 2, ...projectHeadStyle(color) }}>
-        <button className="btn btn-ghost" aria-label="戻る" onClick={back} style={{ width: 44, height: 44, padding: 0, color: 'var(--fg)' }}>
-          <IconBack size={20} />
-        </button>
-        <div style={{ flex: '1 1 auto', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 1 }}>
-          <h1 className="ellipsis" style={{ fontSize: 15, fontWeight: 600 }}>{s.title}</h1>
-          <p className="ellipsis muted" style={{ fontSize: 12 }}>
-            <AgentIcon agent={s.agent} size={12} /> {s.folderName} · <StatusLabel s={s} withTime now={now} /> <AutoWarn s={s} />
-          </p>
+      {/* 見出しは1行（戻る・題名・権限モードとエフォート・状態・メニュー）。下端の線がコンテキストの使用量 */}
+      <header className="session-head" style={{ paddingTop: 'var(--safe-top)', ...projectHeadStyle(color) }}>
+        <div className="session-head-row" style={{ height: 30, padding: '0 2px 0 0', gap: 4 }}>
+          <button className="btn btn-ghost" aria-label="戻る" onClick={back} style={{ width: 30, height: 30, padding: 0, color: 'var(--fg)', flex: 'none' }}>
+            <IconBack size={18} />
+          </button>
+          <AgentIcon agent={s.agent} size={12} />
+          <h1 className="ellipsis" style={{ flex: '1 1 auto', fontSize: 13, fontWeight: 600 }} title={s.title}>{s.title}</h1>
+          <SessionControls session={s} />
+          <StatusDot s={s} now={now} />
+          <SessionMenu
+            s={s}
+            size={28}
+            head={
+              <>
+                <b>{s.title}</b>
+                <span className="muted">{s.folderName}{s.machine ? ` · ${s.machine}` : ''}</span>
+              </>
+            }
+            extra={s.archived || s.laterSince ? undefined : [{ label: 'あとで返信にして戻る', onClick: () => void setLater(s.id, true).then(back) }]}
+          />
         </div>
-        <SessionMenu
-          s={s}
-          extra={s.archived || s.laterSince ? undefined : [{ label: 'あとで返信にして戻る', onClick: () => void setLater(s.id, true).then(back) }]}
-        />
+        <ContextLine session={s} />
       </header>
       <SessionView session={s} focused subLayout="full" />
     </div>

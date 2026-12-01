@@ -30,7 +30,9 @@ import {
   type Pane,
 } from '../lib/layout.ts';
 import { decide, useNow } from '../components/Requests.tsx';
-import { AutoWarn, ConnState, SessionMenu, StatusLabel } from '../components/common.tsx';
+import { ConnState, SessionMenu, StatusDot, StatusLabel, useWidthAtLeast } from '../components/common.tsx';
+import { SessionControls } from '../components/SessionControls.tsx';
+import { ContextLine } from '../components/ContextMeter.tsx';
 import { SessionView } from '../components/SessionView.tsx';
 import { NewSessionForm, startSessionIn } from '../components/NewSession.tsx';
 import { Settings } from '../components/Settings.tsx';
@@ -39,7 +41,7 @@ import { onOpenFile } from '../lib/viewer.ts';
 import { expectLanding, paneRect, playLandings } from './paneMotion.ts';
 import { getPaneDrag, setPaneDrag, usePaneDrag } from './paneDrag.ts';
 import { setLater } from '../lib/sessionActions.ts';
-import { AgentIcon, IconClock, IconClose, IconMaximize, IconSidebar } from '../components/Icons.tsx';
+import { AgentIcon, IconClock, IconClose, IconMaximize, IconPlus, IconSidebar } from '../components/Icons.tsx';
 
 /** ペインを動かすドラッグのデータの種類 */
 const PANE_DRAG_TYPE = 'application/x-agentpwa-pane';
@@ -89,6 +91,9 @@ function paneTitle(p: Pane | undefined, sessions: Record<string, SessionSummary>
   return `ペイン${panes.indexOf(p) + 1}「${name}」`;
 }
 
+/** ペインの見出しがこの幅以上なら、権限モードと「モデル · エフォート」を別々のボタンにする */
+const WIDE_HEAD_PX = 640;
+
 function PaneView({
   pane,
   index,
@@ -108,6 +113,9 @@ function PaneView({
   const sessions = useStore((st) => st.sessions);
   const color = useProjectColor(s);
   const now = useNow();
+  // 見出しの幅が足りれば、権限モードと「モデル · エフォート」を別々のボタンで出す（狭ければ1つにまとめる）
+  const headRef = useRef<HTMLElement>(null);
+  const wide = useWidthAtLeast(headRef, WIDE_HEAD_PX);
   const [zone, setZone] = useState<DropZone | null>(null);
   const [dragKind, setDragKind] = useState<'pane' | 'session'>('pane');
   // ドラッグを取りやめたときや、ほかの場所に落としたときに、重ね表示を消す
@@ -300,32 +308,32 @@ function PaneView({
       style={{ position: 'relative', minWidth: 0, minHeight: 0, background: 'var(--bg)', display: 'flex', flexDirection: 'column', height: '100%' }}
     >
       <header
+        ref={headRef}
+        className="session-head pane-head"
         draggable
         onDragStart={onHeadDragStart}
         onDragEnd={onHeadDragEnd}
         title="ドラッグしてペインを移動・分割"
         style={{
-          cursor: 'grab',
-          flex: 'none', padding: '5px 4px 5px 8px', background: 'var(--bg-muted)', borderTop: `2px solid ${waiting ? 'var(--attention)' : 'transparent'}`,
-          borderBottom: '1px solid var(--border)', display: 'flex', alignItems: 'center', gap: 8, minHeight: 44,
+          cursor: 'grab', borderTop: `2px solid ${waiting ? 'var(--attention)' : 'transparent'}`,
           // プロジェクトの色（設定画面で選ぶ）で左端の帯と背景を塗り、どのプロジェクトのペインかを見分けやすくする
           ...projectHeadStyle(color),
         }}
       >
+        <div className="session-head-row" style={{ height: 26, padding: '0 2px 0 6px', gap: 6 }}>
         <span className="pane-tag" style={focused ? { borderColor: 'var(--link)', color: 'var(--fg)' } : undefined}>{index + 1}</span>
         {s ? (
           <>
-            <div style={{ flex: '1 1 auto', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 0 }}>
-              <h2 className="ellipsis" style={{ fontSize: 13.5, fontWeight: 600 }}>{s.title}</h2>
-              <span className="ellipsis muted" style={{ fontSize: 11 }}>
-                <AgentIcon agent={s.agent} size={12} /> {s.folderName} · {s.machine}
-                {s.model ? ` · ${s.model}` : ''}
-              </span>
-            </div>
-            <AutoWarn s={s} />
-            <StatusLabel s={s} withTime now={now} />
+            <AgentIcon agent={s.agent} size={12} />
+            <h2 className="ellipsis" style={{ flex: '0 1 auto', fontSize: 13, fontWeight: 600 }}>{s.title}</h2>
+            <span className="ellipsis muted" style={{ flex: '1 1 auto', fontSize: 11 }}>
+              {s.folderName} · {s.machine}
+            </span>
+            <SessionControls session={s} wide={wide} />
+            <StatusDot s={s} now={now} />
             <SessionMenu
               s={s}
+              size={24}
               extra={[{ label: 'ペインから外す', onClick: () => update((l) => setPaneSession(l, pane.id, null)) }]}
             />
             {!s.archived && (
@@ -349,6 +357,8 @@ function PaneView({
           <span className="muted" style={{ flex: 1, fontSize: 13 }}>空のペイン</span>
         )}
         {paneButtons}
+        </div>
+        <ContextLine session={s} />
       </header>
       {s ? (
         <SessionView key={s.id} session={s} focused={focused} autoRead={!passive} />
@@ -633,26 +643,26 @@ export function DesktopApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProp
 
   return (
     <div style={{ position: 'fixed', inset: 0, display: 'flex', flexDirection: 'column', background: 'var(--border)', gap: 1, paddingBottom: 'var(--safe-bottom)' }}>
-      <header style={{ flex: 'none', minHeight: 52, padding: 'var(--safe-top) 12px 0 8px', background: 'var(--bg-muted)', display: 'flex', alignItems: 'center', gap: 10 }}>
-        <button className="btn btn-ghost btn-icon" aria-label={sidebarShown ? '一覧を畳む' : '一覧を広げる'} aria-pressed={sidebarShown} onClick={() => update((l) => ({ ...l, sidebarOpen: !l.sidebarOpen }))}>
-          <IconSidebar />
+      {/* アプリの見出し（36px）。ペインの数と操作の説明は、題名の title に回す */}
+      <header style={{ flex: 'none', minHeight: 36, padding: 'var(--safe-top) 8px 0 4px', background: 'var(--bg-muted)', display: 'flex', alignItems: 'center', gap: 6 }}>
+        <button className="btn btn-ghost btn-icon-sm" aria-label={sidebarShown ? '一覧を畳む' : '一覧を広げる'} aria-pressed={sidebarShown} onClick={() => update((l) => ({ ...l, sidebarOpen: !l.sidebarOpen }))}>
+          <IconSidebar size={18} />
         </button>
-        <h1 style={{ fontSize: 15, fontWeight: 600 }}>AgentPWA</h1>
-        <span className="muted ellipsis" style={{ fontSize: 12, marginLeft: 8 }}>{hint}</span>
+        <h1 style={{ fontSize: 13, fontWeight: 600 }} title={hint}>AgentPWA</h1>
         <span style={{ flex: '1 1 auto' }} />
         <ConnState />
-        <button className="btn" onClick={nextUnread} disabled={unread.length === 0} title="未読のセッション（確認待ちを含む）へ順に移動（Alt+J）">
+        <button className="btn btn-sm" onClick={nextUnread} disabled={unread.length === 0} title="未読のセッション（確認待ちを含む）へ順に移動（Alt+J）">
           次の未読へ
           {isFinePointer && <kbd>Alt+J</kbd>}
           {unread.length > 0 && <span className="count">{unread.length}</span>}
         </button>
-        <button className={`btn${asking.length ? ' btn-attention' : ''}`} onClick={nextAsking} disabled={asking.length === 0} title="許可・質問が出ているセッションへ順に移動（Alt+K）">
+        <button className={`btn btn-sm${asking.length ? ' btn-attention' : ''}`} onClick={nextAsking} disabled={asking.length === 0} title="許可・質問が出ているセッションへ順に移動（Alt+K）">
           確認待ちへ
           {isFinePointer && <kbd>Alt+K</kbd>}
           {asking.length > 0 && <span className="count">{asking.length}</span>}
         </button>
-        <button className="btn" onClick={() => update((l) => addPane(l))}>
-          ＋ ペイン
+        <button className="btn btn-sm" style={{ width: 28, padding: 0 }} aria-label="ペインを追加" title="ペインを追加" onClick={() => update((l) => addPane(l))}>
+          <IconPlus size={14} />
         </button>
       </header>
       <div style={{ flex: '1 1 auto', minHeight: 0, display: 'flex', gap: 1 }}>
