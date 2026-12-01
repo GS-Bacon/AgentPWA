@@ -1,7 +1,7 @@
 // aidb の Todo の表示の組み立て（絞り込みの判定・ツリー・まとまり・集計）。データは架空のもの。
 import { describe, expect, it } from 'vitest';
 import type { AidbCollection, AidbRecord } from '@agentpwa/hub/api';
-import { buildDisplay, countBy, isQuestion, matchFilter, summaryField, treeField, valueColor } from '../src/lib/aidbView.ts';
+import { answerField, buildDisplay, childSet, columnLayout, countBy, isQuestion, matchFilter, questionTextField, summaryField, treeField, valueColor } from '../src/lib/aidbView.ts';
 
 const todo: AidbCollection = {
   name: 'todo',
@@ -103,3 +103,57 @@ describe('集計と色', () => {
     expect(treeField({ ...todo, fields: { ...todo.fields, other: { type: 'relation', target: 'todo', ai: 'rw', human: 'r' } } })).toBeUndefined();
   });
 });
+
+describe('ほかのコレクションを混ぜる（ui.children）', () => {
+  const part: AidbCollection = {
+    name: 'part',
+    prefix: 'P',
+    count: 0,
+    human_create: false,
+    human_delete: false,
+    fields: { title: { type: 'text', required: true, ai: 'rw', human: 'r' }, parent: { type: 'relation', target: 'part', ai: 'rw', human: 'r' } },
+    ui: { tree: 'parent', children: [{ collection: 'todo', via: 'part' }] },
+  };
+  const parts = [rec('P-01', { title: '全体' }), rec('P-02', { title: '腕', parent: 'P-01' }), rec('P-03', { title: '台', parent: 'P-01' })];
+  const todoWithPart: AidbCollection = { ...todo, fields: { ...todo.fields, part: { type: 'relation', target: 'part', ai: 'rw', human: 'rw' } } };
+  const todos = [
+    rec('T-21', { title: '腕を直す', status: 'todo', part: 'P-02' }),
+    rec('T-22', { title: '腕は済み', status: 'done', part: 'P-02' }),
+    rec('T-23', { title: '台を探す', status: 'doing', part: 'P-03' }),
+  ];
+  const base = { c: part, records: parts, titles: new Map<string, string>(), collapsed: new Set<string>(), groupsClosed: new Set<string>(), expandAll: false, tree: 'parent' };
+  const ids = (xs: ReturnType<typeof buildDisplay>) => xs.map((x) => (x.kind === 'group' ? `#${x.label}` : x.kind === 'child' ? `${'.'.repeat(x.depth)}+${x.rec.id}` : `${'.'.repeat(x.depth)}${x.rec.id}`));
+
+  it('各行の下に、結び付いたレコードを出す（完了は隠せる）', () => {
+    const children = [childSet(todoWithPart, 'part', todos)];
+    const xs = buildDisplay({ ...base, visible: () => true, children, childVisible: (cc, r) => !isDoneLike(cc, r) });
+    expect(ids(xs)).toEqual(['P-01', '.P-02', '..+T-21', '.P-03', '..+T-23']);
+  });
+
+  it('畳んだ親の下には出さない。検索では、混ぜたレコードが合う行も出す', () => {
+    const children = [childSet(todoWithPart, 'part', todos)];
+    const closed = buildDisplay({ ...base, visible: () => true, children, collapsed: new Set(['P-01']) });
+    expect(ids(closed)).toEqual(['P-01']);
+    const found = buildDisplay({ ...base, visible: () => false, children, childSearch: (_cc, r) => String(r.title).includes('台を'), expandAll: true });
+    expect(ids(found)).toEqual(['P-01', '.P-03', '..+T-23']);
+  });
+
+  it('答えの項目と質問の文', () => {
+    const c: AidbCollection = { ...todo, fields: { ...todo.fields, detail: { type: 'longtext', ai: 'rw', human: 'r' }, answer: { type: 'longtext', ai: 'r', human: 'rw' }, memo: { type: 'longtext', ai: 'r', human: 'rw' } } };
+    expect(answerField(c)).toBe('answer');
+    expect(questionTextField(c)).toBe('detail');
+    expect(answerField({ ...c, ui: { ...c.ui, 'x-agentpwa': { answer: 'memo' } } })).toBe('memo');
+  });
+
+  it('列の並びは好みを先にし、隠した列は出さない。好みに無い新しい列は既定どおり', () => {
+    const all = ['id', 'title', 'status', 'kind', 'est'];
+    const defaults = ['title', 'status'];
+    expect(columnLayout(todo, defaults, all, null)).toEqual({ order: ['title', 'status', 'id', 'kind', 'est'], shown: ['title', 'status'] });
+    const p = { columns: ['status', 'title', 'id'], hidden: ['id'] };
+    expect(columnLayout(todo, [...defaults, 'kind'], all, p)).toEqual({ order: ['status', 'title', 'id', 'kind', 'est'], shown: ['status', 'title', 'kind'] });
+  });
+});
+
+function isDoneLike(c: AidbCollection, r: AidbRecord): boolean {
+  return !!c.workflow && c.workflow.done.includes(String(r[c.workflow.status]));
+}

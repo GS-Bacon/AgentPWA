@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { AidbCollection, AidbField, AidbRecord } from '@agentpwa/hub/api';
 import { fieldLabel, humanWritable, isDone, titleField, toInput } from '../../lib/aidb.ts';
-import { countBy, isQuestion, type DisplayItem } from '../../lib/aidbView.ts';
+import { countBy, isQuestion, summaryField, valueColor, type DisplayItem } from '../../lib/aidbView.ts';
 import { FieldValue, LineInput, SelectOptions } from './fields.tsx';
 
 /** 項目の型ごとの列の幅（px） */
@@ -48,6 +48,8 @@ export function TodoTable({
   onSave,
   onToggle,
   onToggleGroup,
+  onSelectChild,
+  selectedChild,
 }: {
   c: AidbCollection;
   /** まとまりの見出しとレコードの行（buildDisplay で組み立てたもの） */
@@ -68,6 +70,10 @@ export function TodoTable({
   onToggle: (id: string) => void;
   /** まとまりを開く・畳む */
   onToggleGroup: (key: string) => void;
+  /** 混ぜて出したほかのコレクションのレコードを開く */
+  onSelectChild?: (collection: string, id: string) => void;
+  /** 開いている、混ぜて出したレコード */
+  selectedChild?: { collection: string; id: string } | null;
 }) {
   const [editing, setEditing] = useState<{ id: string; key: string } | null>(null);
   const tKey = titleField(c);
@@ -83,7 +89,7 @@ export function TodoTable({
   };
 
   // ツリーの行が1つでもあれば、見出しの列に開く・畳むの印の場所を取る
-  const anyKids = items.some((x) => x.kind === 'row' && (x.hasKids || x.depth > 0));
+  const anyKids = items.some((x) => (x.kind === 'row' && (x.hasKids || x.depth > 0)) || x.kind === 'child');
   const width = columns.reduce((n, k) => n + colWidth(c, k, c.fields[k], compact), 0);
   return (
     <table className="todo-table" style={{ width, ['--todo-row' as string]: `${rowHeight}px` }}>
@@ -104,6 +110,22 @@ export function TodoTable({
       <tbody>
         {items.map((item) => {
           if (item.kind === 'group') return <GroupRow key={`g:${item.key}`} c={c} item={item} span={columns.length} summaryKey={summaryKey} onToggle={onToggleGroup} />;
+          if (item.kind === 'child') {
+            const sel = selectedChild?.collection === item.coll.name && selectedChild.id === item.rec.id;
+            return (
+              <ChildRow
+                key={`c:${item.coll.name}:${item.rec.id}`}
+                parent={c}
+                item={item}
+                columns={columns}
+                titleKey={tKey}
+                selected={sel}
+                flash={flash.has(item.rec.id)}
+                titles={titles}
+                onOpen={() => onSelectChild?.(item.coll.name, item.rec.id)}
+              />
+            );
+          }
           const r = item.rec;
           return (
           <tr key={r.id} data-row={r.id} className={[r.id === selectedId ? 'sel' : '', isDone(c, r) ? 'done' : '', item.dim ? 'dim' : '', flash.has(r.id) ? 'flash' : ''].filter(Boolean).join(' ')}>
@@ -302,6 +324,51 @@ function GroupRow({ c, item, span, summaryKey, onToggle }: { c: AidbCollection; 
           </button>
         </div>
       </td>
+    </tr>
+  );
+}
+
+/** ほかのコレクションのレコードを、親の行の下に混ぜて出す行（部品ツリーの下の Todo など）。押すと詳細で開く */
+function ChildRow({
+  parent,
+  item,
+  columns,
+  titleKey,
+  selected,
+  flash,
+  titles,
+  onOpen,
+}: {
+  parent: AidbCollection;
+  item: Extract<DisplayItem, { kind: 'child' }>;
+  columns: string[];
+  titleKey: string | undefined;
+  selected: boolean;
+  flash: boolean;
+  titles: Map<string, string>;
+  onOpen: () => void;
+}) {
+  const cc = item.coll;
+  const r = item.rec;
+  const ct = titleField(cc);
+  const sk = summaryField(cc);
+  return (
+    <tr className={['child', selected ? 'sel' : '', isDone(cc, r) ? 'done' : '', flash ? 'flash' : ''].filter(Boolean).join(' ')} data-row={`${cc.name}:${r.id}`} onClick={onOpen}>
+      {columns.map((k) => {
+        if (k === titleKey) {
+          return (
+            <td key={k} className="title" style={{ paddingLeft: 4 + item.depth * 16 + 16 }} title={`${cc.label || cc.name} ${r.id}`}>
+              <span className="todo-child-dot" style={{ background: sk ? valueColor(cc, sk, r[sk]) : 'var(--fg-faint)' }} />
+              {isQuestion(cc, r) && <span className="todo-q">?</span>}
+              {ct ? String(r[ct] ?? '') : r.id}
+            </td>
+          );
+        }
+        if (k === 'id') return <td key={k} className="id">{r.id}</td>;
+        // 親と同じ名前の項目だけ、その値を出す（状態・担当・メモなど）
+        const f = cc.fields[k];
+        return <td key={k}>{f && k !== ct ? <FieldValue c={cc} k={k} f={f} v={r[k]} titles={titles} /> : null}</td>;
+      })}
     </tr>
   );
 }

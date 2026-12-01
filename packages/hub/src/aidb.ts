@@ -7,7 +7,8 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import type { AidbChange, AidbCollection, AidbDbStatus, AidbDescribe, AidbInfo, AidbLink } from './api.ts';
+import type { AidbChange, AidbCollection, AidbDbStatus, AidbDescribe, AidbInfo, AidbLink, AidbViewPrefs } from './api.ts';
+import type { Store } from './db.ts';
 import type { AidbConfig, HubConfig } from './config.ts';
 import { AIDB_DB_NAME } from './config.ts';
 
@@ -261,6 +262,35 @@ function friendly(msg: string): string {
   return msg;
 }
 
+/** 見た目の好みの大きさの上限（JSON の文字数） */
+export const MAX_AIDB_PREFS = 20_000;
+const COLLECTION_NAME = /^[a-z][a-z0-9_]{0,62}$/;
+
+/** 見た目の好みを Hub に残す場所（ビュワーの保存の表を借りる。file は aidb:<DB>、key はコレクション） */
+function prefsFile(db: string): string {
+  return `aidb:${db}`;
+}
+
+/** 見た目の好みを確かめる。正しくなければ誤りの説明 */
+export function checkAidbPrefs(v: unknown): AidbViewPrefs | null | string {
+  if (v === null) return null;
+  if (typeof v !== 'object' || Array.isArray(v)) return 'prefs はオブジェクトにしてください';
+  const p = v as Record<string, unknown>;
+  const strs = (x: unknown) => x === undefined || (Array.isArray(x) && x.length <= 500 && x.every((s) => typeof s === 'string' && s.length <= 100));
+  if (!strs(p.columns) || !strs(p.hidden)) return 'columns と hidden は項目名の配列にしてください';
+  if (p.group !== undefined && p.group !== null && (typeof p.group !== 'string' || p.group.length > 100)) return 'group は項目名か null にしてください';
+  if (p.tree !== undefined && typeof p.tree !== 'boolean') return 'tree は true か false にしてください';
+  if (p.mixed !== undefined && typeof p.mixed !== 'boolean') return 'mixed は true か false にしてください';
+  const out: AidbViewPrefs = {};
+  if (p.columns) out.columns = p.columns as string[];
+  if (p.hidden) out.hidden = p.hidden as string[];
+  if (p.group !== undefined) out.group = p.group as string | null;
+  if (p.tree !== undefined) out.tree = p.tree as boolean;
+  if (p.mixed !== undefined) out.mixed = p.mixed as boolean;
+  if (JSON.stringify(out).length > MAX_AIDB_PREFS) return '見た目の好みが大きすぎます';
+  return out;
+}
+
 /** プロジェクトと aidb の DB の結び付き・中継・変更の通知 */
 export class AidbHub extends EventEmitter {
   readonly fetchImpl: typeof fetch;
@@ -419,6 +449,31 @@ export class AidbHub extends EventEmitter {
     for (const [k, v] of Object.entries(query)) if (QUERY_KEYS.has(k) && typeof v === 'string') q.set(k, v);
     const path = parts.map(encodeURIComponent).join('/') + (q.size ? `?${q}` : '');
     return this.call(db, method, path, method === 'GET' ? undefined : body ?? {});
+  }
+
+  /** コレクションの見た目の好み（無ければ null） */
+  readPrefs(store: Store, db: string, collection: string): { status: number; body: unknown } {
+    if (!this.isLinked(db)) return { status: 404, body: aidbError('db_not_linked', `プロジェクトに結び付いた DB ではありません: ${db}`) };
+    if (!COLLECTION_NAME.test(collection)) return { status: 400, body: aidbError('bad_request', 'コレクションの名前が正しくありません') };
+    const raw = store.viewerValue(prefsFile(db), collection);
+    let prefs: AidbViewPrefs | null = null;
+    try {
+      prefs = raw ? (JSON.parse(raw) as AidbViewPrefs) : null;
+    } catch {
+      prefs = null;
+    }
+    return { status: 200, body: { prefs } };
+  }
+
+  /** コレクションの見た目の好みを残し、全端末に知らせる（null で消す） */
+  writePrefs(store: Store, db: string, collection: string, value: unknown): { status: number; body: unknown } {
+    if (!this.isLinked(db)) return { status: 404, body: aidbError('db_not_linked', `プロジェクトに結び付いた DB ではありません: ${db}`) };
+    if (!COLLECTION_NAME.test(collection)) return { status: 400, body: aidbError('bad_request', 'コレクションの名前が正しくありません') };
+    const prefs = checkAidbPrefs(value);
+    if (typeof prefs === 'string') return { status: 400, body: aidbError('bad_request', prefs) };
+    store.setViewerValue(prefsFile(db), collection, prefs ? JSON.stringify(prefs) : null);
+    this.emit('prefs', db, collection, prefs);
+    return { status: 200, body: { prefs } };
   }
 
   close(): void {

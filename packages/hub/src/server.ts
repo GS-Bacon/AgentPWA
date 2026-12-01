@@ -5,7 +5,7 @@ import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
 import fastifyWebsocket from '@fastify/websocket';
 import fastifyStatic from '@fastify/static';
 import { EFFORT_LEVELS, PERMISSION_MODES, PROTOCOL_VERSION, type AgentKind, type Attachment, type EffortLevel, type PermissionMode, type SessionEvent, type SlashCommand, type UserAction } from '@agentpwa/shared';
-import type { AidbChange, AidbDbStatus, CreateProjectRequest, ReorderProjectsRequest, CreateSessionRequest, FileInfo, HubInfo, ViewerStoreValue, MentionItem, ServerMessage, SessionSummary, UpdateSessionRequest, UsageInfo } from './api.ts';
+import type { AidbChange, AidbDbStatus, AidbViewPrefs, CreateProjectRequest, ReorderProjectsRequest, CreateSessionRequest, FileInfo, HubInfo, ViewerStoreValue, MentionItem, ServerMessage, SessionSummary, UpdateSessionRequest, UsageInfo } from './api.ts';
 import { AccessRequests, accessInfo, allowUser, deniedPage, dismissUser, revokeUser, type AccessDeps } from './access.ts';
 import { checkOrigin, checkRequest } from './auth.ts';
 import { findAllowedFolder, findMachine, type HubConfig } from './config.ts';
@@ -427,6 +427,18 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
     });
   }
 
+  // aidb の Todo の見た目の好み（列の並び・隠す列・まとめ方）。DB とコレクションごとに Hub に残し、全端末で共有する
+  app.get<{ Params: { db: string; collection: string } }>('/api/aidb-prefs/:db/:collection', async (req, reply) => {
+    if (!opts.aidb) return reply.code(503).send({ error: { code: 'aidb_disabled', message: 'aidb の Todo は使えません' } });
+    const r = opts.aidb.readPrefs(manager.storage, req.params.db, req.params.collection);
+    return reply.code(r.status).header('cache-control', 'no-store').send(r.body);
+  });
+  app.put<{ Params: { db: string; collection: string }; Body: { prefs?: unknown } }>('/api/aidb-prefs/:db/:collection', async (req, reply) => {
+    if (!opts.aidb) return reply.code(503).send({ error: { code: 'aidb_disabled', message: 'aidb の Todo は使えません' } });
+    const r = opts.aidb.writePrefs(manager.storage, req.params.db, req.params.collection, req.body?.prefs ?? null);
+    return reply.code(r.status).send(r.body);
+  });
+
   // WebSocket: 接続時に一覧を送り、以後はセッションの変化とイベントを流す。
   // 再接続した Web は、表示中のセッションについて /events?after=<最後の seq> で差分を取り直す。
   app.get('/ws', { websocket: true }, async (socket, req) => {
@@ -446,6 +458,8 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
     const onAidbStatus = (dbs: AidbDbStatus[]) => send({ type: 'aidb_status', dbs });
     const onAidbChange = (db: string, change: AidbChange) => send({ type: 'aidb_change', db, change });
     const onAidbReset = (db: string) => send({ type: 'aidb_reset', db });
+    const onAidbPrefs = (db: string, collection: string, prefs: AidbViewPrefs | null) => send({ type: 'aidb_prefs', db, collection, prefs });
+    opts.aidb?.on('prefs', onAidbPrefs);
     opts.aidb?.on('status', onAidbStatus);
     opts.aidb?.on('change', onAidbChange);
     opts.aidb?.on('reset', onAidbReset);
@@ -460,6 +474,7 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
       opts.aidb?.off('status', onAidbStatus);
       opts.aidb?.off('change', onAidbChange);
       opts.aidb?.off('reset', onAidbReset);
+      opts.aidb?.off('prefs', onAidbPrefs);
     });
     socket.on('message', () => {
       /* Web からの送信は REST で受ける */
