@@ -3,10 +3,11 @@
 // セッションの詳細へは1画面ずつ遷移する。
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { SessionSummary } from '@agentpwa/hub/api';
+import type { AgentKind } from '@agentpwa/shared';
 import { discardIfEmpty, onSessionCreatedByAgent, onSessionsClosed, sortedSessions, useStore, waitingCount } from '../lib/store.ts';
 import type { ArchiveSectionProps } from '../App.tsx';
 import { elapsed, projectHeadStyle, shortPath, timeLabel } from '../lib/format.ts';
-import { archivedSessions, buildProjects, findProject, useProjectColor, type Project, type ProjectRef } from '../lib/projects.ts';
+import { archivedSessions, buildProjects, findProject, useFolderColor, useProjectColor, type Project, type ProjectRef } from '../lib/projects.ts';
 import { archiveSession, deleteSession, setLater, setPinned, setUnread, unarchiveSession } from '../lib/sessionActions.ts';
 import { ApprovalInline, useNow } from '../components/Requests.tsx';
 import { AutoWarn, ConnState, PinMark, SessionMenu, ShowMoreButton, StatusDot, StatusLabel, useShowMore } from '../components/common.tsx';
@@ -402,6 +403,32 @@ function ListScreen({ projectKey, archivedOpen, setArchivedOpen, go }: ArchiveSe
   );
 }
 
+/** Todo の画面。見出しはセッションの画面と同じ形（戻る 30px・プロジェクトの色） */
+function TodoScreen({ db, path, agent, back }: { db: string; path: string; agent?: AgentKind; back: () => void }) {
+  const color = useFolderColor(path, agent);
+  return (
+    <div
+      style={{
+        position: 'fixed', inset: 0, display: 'flex', flexDirection: 'column', paddingTop: 'var(--safe-top)',
+        // 上の帯を隠したときも、時計の並ぶ所はプロジェクトの色のままにする
+        background: projectHeadStyle(color).background ?? 'var(--bg-muted)',
+      }}
+    >
+      <TodoPane
+        db={db}
+        path={path}
+        agent={agent}
+        lead={
+          <button className="btn btn-ghost" aria-label="閉じる" onClick={back} style={{ width: 30, height: 30, padding: 0, color: 'var(--fg)', flex: 'none', marginLeft: -4 }}>
+            <IconBack size={18} />
+          </button>
+        }
+      />
+      <div style={{ flex: 'none', height: 'var(--safe-bottom)', background: 'var(--bg)' }} />
+    </div>
+  );
+}
+
 function DetailScreen({ id, back }: { id: string; back: () => void }) {
   const s = useStore((st) => st.sessions[id]);
   const color = useProjectColor(s);
@@ -550,20 +577,7 @@ export function PhoneApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProps)
     );
   }
   if (route.name === 'todo') {
-    return (
-      <div style={{ position: 'fixed', inset: 0, display: 'flex', flexDirection: 'column', background: 'var(--bg)', paddingTop: 'var(--safe-top)', paddingBottom: 'var(--safe-bottom)' }}>
-        <TodoPane
-          db={route.db}
-          path={route.path}
-          agent={route.agent}
-          lead={
-            <button className="btn btn-ghost" aria-label="閉じる" onClick={back} style={{ width: 36, height: 36, padding: 0, color: 'var(--fg)', flex: 'none', marginLeft: -4 }}>
-              <IconBack size={20} />
-            </button>
-          }
-        />
-      </div>
-    );
+    return <TodoScreen db={route.db} path={route.path} agent={route.agent} back={back} />;
   }
   if (route.name === 'new') {
     return <NewSessionForm project={route.project} fullscreen onClose={back} onCreated={(s) => go(`#/s/${s.id}`, true)} />;

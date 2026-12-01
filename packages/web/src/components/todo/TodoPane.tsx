@@ -24,6 +24,9 @@ import { clearTodoFocus, onAidbChange, onAidbPrefs, showInfo, showToast, showUnd
 import { ChildList, ColumnMenu, QuestionBox } from './extras.tsx';
 import { HtmlView } from './HtmlView.tsx';
 import { IconMore, IconPlus, IconRefresh, IconSearch, IconTodo } from '../Icons.tsx';
+import { useDismiss } from '../common.tsx';
+import { folderByPath } from '../../lib/projects.ts';
+import { projectHeadStyle } from '../../lib/format.ts';
 import { TodoCreate, TodoDetail } from './TodoDetail.tsx';
 import { TodoTable } from './TodoTable.tsx';
 
@@ -121,8 +124,8 @@ export function TodoPane({
   const info = useStore((s) => s.info);
   const status = useStore((s) => s.aidb[db]);
   const linked = !!info?.aidb?.links.some((l) => l.db === db);
-  const sameFolder = info?.folders.filter((f) => f.path.toLowerCase() === path.toLowerCase()) ?? [];
-  const projectName = (sameFolder.find((f) => f.agent === agent) ?? sameFolder[0])?.name ?? db;
+  const folder = folderByPath(info, path, agent);
+  const projectName = folder?.name ?? db;
 
   const rootRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -735,17 +738,12 @@ export function TodoPane({
   const narrow = mode === 'narrow';
   const compactTop = mode !== 'wide';
   const activeFilters = [view.value !== null, view.questions, showDone, groupKey !== (c?.ui?.group_by && c.fields[c.ui.group_by] ? c.ui.group_by : undefined), !!tKey && !treeOn, childDefs.length > 0 && !mixedOn].filter(Boolean).length;
+  // 種類（コレクション）の切り替え。セッションの見出しのモデル・権限モードと同じ小さなボタンで、押すとメニュー
   const collectionSelect =
     collections.length > 1 && c ? (
-      <select className="select" aria-label="コレクション" value={c.name} onChange={(e) => navigate(e.target.value)}>
-        {collections.map((x) => (
-          <option key={x.name} value={x.name}>
-            {x.label || x.name}
-          </option>
-        ))}
-      </select>
+      <CollectionMenu collections={collections} current={c.name} onChoose={(name) => navigate(name)} />
     ) : (
-      <span style={{ fontSize: 13, fontWeight: 600, flex: 'none' }}>{c?.label || c?.name || 'Todo'}</span>
+      <span className="todo-coll-name">{c?.label || c?.name || 'Todo'}</span>
     );
   const searchEl =
     !compactTop || searchOpen ? (
@@ -911,14 +909,21 @@ export function TodoPane({
   ) : null;
 
   const head = (
-    <header className="todo-head" draggable={!!onHeadDragStart} onDragStart={onHeadDragStart} title={onHeadDragStart ? 'ドラッグしてペインを移動・分割' : undefined}>
+    <header
+      className="todo-head pane-head"
+      draggable={!!onHeadDragStart}
+      onDragStart={onHeadDragStart}
+      title={onHeadDragStart ? 'ドラッグしてペインを移動・分割' : undefined}
+      // セッションのペインと同じく、プロジェクトの色で左端の帯と背景を塗る
+      style={projectHeadStyle(folder?.color)}
+    >
       {lead}
       <span style={{ color: 'var(--fg-muted)', display: 'inline-flex', flex: 'none' }}>
-        <IconTodo size={14} />
+        <IconTodo size={12} />
       </span>
       {collectionSelect}
       {!compactTop && (
-        <span className="ellipsis muted" style={{ fontSize: 12, flex: '0 1 auto' }} title={path}>
+        <span className="ellipsis muted" style={{ fontSize: 11, flex: '0 1 auto' }} title={path}>
           {projectName}
         </span>
       )}
@@ -1182,6 +1187,48 @@ export function TodoPane({
       )}
       {body}
     </div>
+  );
+}
+
+/** 見出しの種類（コレクション）の切り替え。小さなボタンを押すとメニューが開く */
+function CollectionMenu({ collections, current, onChoose }: { collections: AidbCollection[]; current: string; onChoose: (name: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLSpanElement>(null);
+  useDismiss(open, ref, () => setOpen(false));
+  const cur = collections.find((x) => x.name === current);
+  return (
+    <span ref={ref} className="menu-wrap" style={{ flex: 'none', minWidth: 0 }}>
+      <button
+        className="btn head-btn todo-coll"
+        aria-label="種類を切り替える"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        title="種類を切り替える"
+        onClick={() => setOpen(!open)}
+      >
+        <span className="ellipsis">{cur?.label || current}</span>
+        <span className="head-caret">▼</span>
+      </button>
+      {open && (
+        <div className="menu" role="menu" style={{ left: 0, right: 'auto', minWidth: 160 }}>
+          {collections.map((x) => (
+            <button
+              key={x.name}
+              role="menuitemradio"
+              aria-checked={x.name === current}
+              className="menu-mode"
+              onClick={() => {
+                setOpen(false);
+                if (x.name !== current) onChoose(x.name);
+              }}
+            >
+              <span className="menu-check">{x.name === current ? '✓' : ''}</span>
+              <span>{x.label || x.name}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </span>
   );
 }
 

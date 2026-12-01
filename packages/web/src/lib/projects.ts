@@ -83,6 +83,20 @@ export function useProjectColor(s: { cwd: string; agent: AgentKind } | undefined
   return useStore((st) => (s ? folderOf(st.info, s.cwd, s.agent)?.color : undefined));
 }
 
+/**
+ * フォルダで開いたもの（Todo のペイン）のプロジェクト。AI が分かればその AI のプロジェクト、
+ * 分からないか登録が無ければ、同じフォルダの最初のプロジェクト
+ */
+export function folderByPath(info: HubInfo | null, path: string, agent?: AgentKind): FolderEntry | undefined {
+  const same = info?.folders.filter((f) => f.path.toLowerCase() === path.toLowerCase()) ?? [];
+  return same.find((f) => f.agent === agent) ?? same[0];
+}
+
+/** フォルダで開いたもの（Todo のペイン）のプロジェクトの色 */
+export function useFolderColor(path: string, agent?: AgentKind): ProjectColor | undefined {
+  return useStore((st) => folderByPath(st.info, path, agent)?.color);
+}
+
 const NO_TAGS: ProjectTag[] = [];
 
 /**
