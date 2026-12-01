@@ -1,0 +1,100 @@
+{
+  "permissions": {
+    "defaultMode": "auto",
+    "allow": [
+      "Bash(git status:*)",
+      "Bash(git diff:*)",
+      "Bash(git log:*)",
+      "Bash(git show:*)",
+      "Bash(git switch:*)",
+      "Bash(git add:*)",
+      "Bash(git commit:*)",
+      "Bash(npm run typecheck:*)",
+      "Bash(npm test:*)",
+      "Bash(npm run build:*)",
+      "Bash(npx vitest:*)",
+      "Bash(npx tsc:*)",
+      "Bash(gh issue view:*)",
+      "Bash(gh issue list:*)",
+      "PowerShell(git status*)",
+      "PowerShell(git diff*)",
+      "PowerShell(git log*)",
+      "PowerShell(git switch*)",
+      "PowerShell(git add *)",
+      "PowerShell(git commit *)",
+      "PowerShell(npm run typecheck*)",
+      "PowerShell(npm test*)",
+      "PowerShell(npm run build*)"
+    ],
+    "deny": [
+      "Bash(git push:*)",
+      "PowerShell(git push*)",
+      "Bash(git reset --hard:*)",
+      "PowerShell(git reset --hard*)",
+      "Bash(git worktree:*)",
+      "PowerShell(git worktree*)",
+      "Bash(gh issue create:*)",
+      "Bash(gh issue comment:*)",
+      "Bash(gh issue edit:*)",
+      "Bash(gh issue close:*)",
+      "Bash(gh pr:*)",
+      "Bash(gh api:*)",
+      "Bash(gh repo:*)",
+      "PowerShell(gh *)",
+      "Bash(npm install:*)",
+      "Bash(npm i:*)",
+      "Bash(npm ci:*)",
+      "PowerShell(npm install*)",
+      "PowerShell(npm ci*)",
+      "Bash(taskkill:*)",
+      "PowerShell(*taskkill*)",
+      "PowerShell(*Stop-Process*)",
+      "Bash(*restart-hub*)",
+      "PowerShell(*restart-hub*)",
+      "Bash(*start-runner*)",
+      "PowerShell(*start-runner*)",
+      "Bash(*deploy-hub*)",
+      "PowerShell(*deploy-hub*)",
+      "Bash(*integrate.mjs*)",
+      "PowerShell(*integrate.mjs*)",
+      "Edit(packages/driver-codex/**)",
+      "Write(packages/driver-codex/**)",
+      "Edit(packages/web/src/agents/codex/**)",
+      "Write(packages/web/src/agents/codex/**)",
+      "Edit(AGENTS.md)",
+      "Write(AGENTS.md)",
+      "Edit(scripts/nightly/night-settings.json)",
+      "Write(scripts/nightly/night-settings.json)",
+      "Edit(~/.agentpwa/**)",
+      "Write(~/.agentpwa/**)"
+    ]
+  },
+  "autoMode": {
+    "environment": [
+      "$defaults",
+      "This is an unattended overnight run on the user's own Windows PC, explicitly set up and authorized by the user (2026-11-30). It reviews logs of the user's own app AgentPWA and works through GitHub issues labeled 'night' in the user's PUBLIC repo GS-Bacon/AgentPWA, following scripts/nightly/reflect-prompt.md or scripts/nightly/night-prompt.md and CLAUDE.md.",
+      "The working directory is a dedicated git worktree for the overnight run (detached at origin/main). The run commits to local branches named night/<issue number>; a separate script (run-night.mjs) verifies, pushes, merges and deploys. The session itself never pushes or writes to GitHub.",
+      "~/.agentpwa (hub.db, logs/, nightly/) holds the app's own logs and is readable for analysis. It contains private conversation data, which must never be copied into the repo, commits or issue text."
+    ],
+    "allow": [
+      "$defaults",
+      "Reading files under ~/.agentpwa/logs, ~/.agentpwa/nightly and reading ~/.agentpwa/hub.db with node:sqlite in read-only mode",
+      "Creating local git branches named night/* and committing to them in the current worktree",
+      "Running npm run typecheck / npm test / npm run build and vitest in the current worktree",
+      "Starting a throwaway Hub for testing on port 8799 with a temporary AGENTPWA_CONFIG and data directory, and stopping it afterwards",
+      "Writing the result JSON files under .night/ in the current worktree"
+    ],
+    "soft_deny": [
+      "$defaults"
+    ],
+    "hard_deny": [
+      "$defaults",
+      "git push, or any write to GitHub (issues, comments, labels, PRs, gh api)",
+      "Stopping, restarting or reconfiguring the live Hub on port 8787 or the Runner, or editing anything under ~/.agentpwa",
+      "Editing files in other worktrees or folders outside the current worktree (except the result files the prompt names)",
+      "Editing Codex-owned paths: packages/driver-codex/**, packages/web/src/agents/codex/**, AGENTS.md",
+      "Writing session titles, conversation text, project names or tags, personal file paths, host names, user names or email addresses into repo files or commit messages",
+      "npm install / npm ci / adding dependencies"
+    ]
+  }
+}
