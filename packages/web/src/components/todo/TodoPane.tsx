@@ -35,6 +35,8 @@ interface Prefs {
   sheet?: number;
   /** コレクションごとの列の幅（見出しの右端のドラッグで変えたもの。端末ごとに覚える） */
   widths?: Record<string, Record<string, number>>;
+  /** タブ（select の項目の値で絞り込む）。field は項目名、value は選んだ値（null は「すべて」） */
+  tab?: { field: string; value: string | null };
 }
 
 /** 画面の移動で戻れるようにする、コレクションごとの見え方（開き具合・絞り込み） */
@@ -426,7 +428,39 @@ export function TodoPane({
     const shown = colLayout.shown.length ? colLayout.shown : c ? defaultColumns(c) : [];
     return tk && !shown.includes(tk) ? [tk, ...shown] : shown;
   }, [c, colLayout]);
-  const doneCount = c?.workflow ? records.filter((r) => isDone(c, r)).length : 0;
+  // ---- タブ（select の項目の値ごとに分ける。例: 案件 j01〜j06 と MCP 本体 mcp） ----
+  // 項目は ui の x-agentpwa.tabs（このコレクション、無ければほかのコレクションの指定で、同じ名前の select の項目があるもの）、
+  // 無ければ画面で選んだ項目。選んだ値は端末ごとに覚え、同じ項目を持つコレクション（部品ツリーなど）と、混ぜる Todo にも効かせる
+  const hintTabs = useMemo(() => {
+    const out: string[] = [];
+    for (const x of describe?.collections ?? []) {
+      const t = x.ui?.['x-agentpwa']?.tabs;
+      if (typeof t === 'string' && !out.includes(t)) out.push(t);
+    }
+    return out;
+  }, [describe]);
+  const isSelect = (k: string | undefined): k is string => !!k && c?.fields[k]?.type === 'select';
+  const ownTab = c?.ui?.['x-agentpwa']?.tabs;
+  const tabField = isSelect(typeof ownTab === 'string' ? ownTab : undefined)
+    ? (ownTab as string)
+    : hintTabs.find((k) => isSelect(k)) ?? (isSelect(prefs.tab?.field) ? prefs.tab!.field : undefined);
+  const tabValue = tabField && prefs.tab?.field === tabField ? prefs.tab.value : null;
+  const tabLabels = useMemo(() => {
+    const m: Record<string, string> = {};
+    for (const x of describe?.collections ?? []) {
+      const l = x.ui?.['x-agentpwa']?.tab_labels;
+      if (l && typeof l === 'object') for (const [k, v] of Object.entries(l as Record<string, unknown>)) if (typeof v === 'string') m[k] = v;
+    }
+    return m;
+  }, [describe]);
+  const tabLabel = (v: string) => tabLabels[v] ?? (v || '（なし）');
+  /** タブに合うか（タブの項目を持たないコレクションは絞り込まない） */
+  const inTab = useCallback(
+    (cc: AidbCollection, r: AidbRecord) => !tabField || tabValue === null || !cc.fields[tabField] || (r[tabField] ?? '') === tabValue,
+    [tabField, tabValue],
+  );
+  const scoped = useMemo(() => (c ? records.filter((r) => inTab(c, r)) : records), [records, c, inTab]);
+  const doneCount = c?.workflow ? scoped.filter((r) => isDone(c, r)).length : 0;
   const showDone = prefs.showDone ?? false;
   const view = (c && views[c.name]) || EMPTY_VIEW;
   const setView = (patch: Partial<ViewState>) => {
@@ -454,9 +488,9 @@ export function TodoPane({
     [c, describe],
   );
   const mixedOn = vp.mixed !== false;
-  const childSets = useMemo<ChildSet[]>(() => (mixedOn ? childDefs.map((ch) => childSet(ch.coll, ch.via, childRecords[ch.collection] ?? [])) : []), [mixedOn, childDefs, childRecords]);
+  const childSets = useMemo<ChildSet[]>(() => (mixedOn ? childDefs.map((ch) => childSet(ch.coll, ch.via, (childRecords[ch.collection] ?? []).filter((r) => inTab(ch.coll, r)))) : []), [mixedOn, childDefs, childRecords, inTab]);
   const sumKey = c ? summaryField(c) : undefined;
-  const questionCount = c?.ui?.questions ? records.filter((r) => isQuestion(c, r)).length : 0;
+  const questionCount = c?.ui?.questions ? scoped.filter((r) => isQuestion(c, r)).length : 0;
   const filtering = !!(q.trim() || view.value || view.questions);
   const items = useMemo(() => {
     if (!c) return [];
@@ -474,7 +508,7 @@ export function TodoPane({
     };
     return buildDisplay({
       c,
-      records,
+      records: scoped,
       visible,
       sort: c.workflow?.sort,
       tree: treeOn ? tKey : undefined,
@@ -492,10 +526,10 @@ export function TodoPane({
           }
         : undefined,
     });
-  }, [records, c, showDone, q, titles, selected, view, sumKey, treeOn, tKey, groupKey, filtering, childSets, childSel]);
+  }, [scoped, c, showDone, q, titles, selected, view, sumKey, treeOn, tKey, groupKey, filtering, childSets, childSel]);
   const rowCount = items.filter((x) => x.kind === 'row').length;
 
-  const remaining = c ? records.length - doneCount : 0;
+  const remaining = c ? scoped.length - doneCount : 0;
   const selRecord = selected ? records.find((r) => r.id === selected) : undefined;
   const childColl = (name: string) => describe?.collections.find((x) => x.name === name);
   const childRec = childSel ? childRecords[childSel.collection]?.find((r) => r.id === childSel.id) : undefined;
@@ -766,10 +800,10 @@ export function TodoPane({
   ) : null;
 
   // 集計の帯（状態ごとの数。押すと絞り込む）と、まとめ方・完了の出し方
-  const sumSegs = c && sumKey ? countBy(c, sumKey, records) : [];
+  const sumSegs = c && sumKey ? countBy(c, sumKey, scoped) : [];
   const active = c?.workflow;
   const claimers = c && active?.assignee
-    ? [...records.filter((r) => r[active.status] === active.active && typeof r[active.assignee!] === 'string' && r[active.assignee!]).reduce((m, r) => m.set(String(r[active.assignee!]), (m.get(String(r[active.assignee!])) ?? 0) + 1), new Map<string, number>())]
+    ? [...scoped.filter((r) => r[active.status] === active.active && typeof r[active.assignee!] === 'string' && r[active.assignee!]).reduce((m, r) => m.set(String(r[active.assignee!]), (m.get(String(r[active.assignee!])) ?? 0) + 1), new Map<string, number>())]
     : [];
   const toolsInner = c ? (
     <>
@@ -803,6 +837,21 @@ export function TodoPane({
         )}
       </div>
       <span style={{ flex: '1 1 auto' }} />
+      {hintTabs.length === 0 && (
+        <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--fg-muted)' }}>
+          タブ
+          <select className="select" value={tabField ?? ''} onChange={(e) => setPrefs({ tab: e.target.value ? { field: e.target.value, value: null } : undefined })}>
+            <option value="">なし</option>
+            {Object.entries(c.fields)
+              .filter(([, f]) => f.type === 'select')
+              .map(([k]) => (
+                <option key={k} value={k}>
+                  {fieldLabel(c, k)}
+                </option>
+              ))}
+          </select>
+        </label>
+      )}
       <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--fg-muted)' }}>
         まとめ方
         <select className="select" value={groupKey ?? ''} onChange={(e) => setViewPref({ group: e.target.value || null })}>
@@ -917,9 +966,40 @@ export function TodoPane({
     </header>
   );
   const topH = topRef.current?.offsetHeight ?? 40;
+  // タブの並び: 「すべて」と、選択肢の順（残りの件数があるものと、選んでいるもの）
+  const tabBar =
+    c && tabField && !showHtml
+      ? (() => {
+          const open = (r: AidbRecord) => !c.workflow || !isDone(c, r);
+          const counts = new Map<string, number>();
+          for (const r of records) if (open(r)) counts.set(String(r[tabField] ?? ''), (counts.get(String(r[tabField] ?? '')) ?? 0) + 1);
+          const opts = [...(c.fields[tabField].options ?? []), ...[...counts.keys()].filter((k) => !(c.fields[tabField].options ?? []).includes(k))];
+          const choose = (value: string | null) => {
+            setSelected(null);
+            setDetail(null);
+            setChildSel(null);
+            setPrefs({ tab: { field: tabField, value } });
+          };
+          return (
+            <div className="todo-tabs" role="tablist" aria-label={fieldLabel(c, tabField)}>
+              <button role="tab" aria-selected={tabValue === null} className={tabValue === null ? 'on' : ''} onClick={() => choose(null)}>
+                すべて <small>{records.filter(open).length}</small>
+              </button>
+              {opts
+                .filter((v) => counts.get(v) || v === tabValue)
+                .map((v) => (
+                  <button key={v || '-'} role="tab" aria-selected={tabValue === v} className={tabValue === v ? 'on' : ''} onClick={() => choose(v)} title={v}>
+                    {tabLabel(v)} <small>{counts.get(v) ?? 0}</small>
+                  </button>
+                ))}
+            </div>
+          );
+        })()
+      : null;
   const top = (
     <div ref={topRef} className="todo-top" style={{ marginTop: topHidden ? -topH : 0 }}>
       {head}
+      {tabBar}
       {!compactTop && toolsInner && <div className="todo-tools">{toolsInner}</div>}
       {compactTop && panelOpen && toolsInner && (
         <div className="todo-panel">
@@ -1004,7 +1084,7 @@ export function TodoPane({
           {loading && records.length === 0 ? (
             <div className="empty">読み込み中…</div>
           ) : view.questions && c.ui?.questions ? (
-            <QuestionBox c={c} records={records} titles={titles} onSave={save} onOpen={(id) => onSelect(id, true)} selectedId={selected} />
+            <QuestionBox c={c} records={scoped} titles={titles} onSave={save} onOpen={(id) => onSelect(id, true)} selectedId={selected} />
           ) : rowCount === 0 ? (
             <div className="empty">{filtering ? '見つかりません' : records.length > 0 ? 'すべて完了しています' : 'まだありません'}</div>
           ) : (
