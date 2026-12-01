@@ -65,6 +65,7 @@ export async function setNotifyPrefs(patch: Partial<NotifyPrefs>): Promise<void>
     /* 保存できなくても、開いている間は使う */
   }
   for (const l of prefListeners) l();
+  schedulePresence();
   if (patch.events && patch.events.join() !== before.join()) await setPushEvents(prefs.events);
 }
 
@@ -163,7 +164,10 @@ let lastSent = '';
 let timer: ReturnType<typeof setTimeout> | null = null;
 
 function sendPresence(force = false): void {
-  const msg = { type: 'presence' as const, active: isActive(), sessions: [...viewing.keys()], ...(pushEndpoint() ? { endpoint: pushEndpoint()! } : {}) };
+  // endpoint を送ると、画面を見ている間は Hub がこの端末に Web Push を送らない（画面の中のトーストで知らせる）。
+  // 「画面の中」をオフにした端末は送らず、見ている間も Web Push で受け取る
+  const ep = prefs.inApp ? pushEndpoint() : null;
+  const msg = { type: 'presence' as const, active: isActive(), sessions: [...viewing.keys()], ...(ep ? { endpoint: ep } : {}) };
   const s = JSON.stringify(msg);
   if (!force && s === lastSent) return;
   lastSent = s;

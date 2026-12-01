@@ -295,7 +295,7 @@ Hub が知らせる出来事（`Notice`）を見つけ、いくつかの経路�
 | Hub のPCの Windows の通知 | Hub が Windows で動いているとき、Hub が直接トーストを出す。ブラウザが無くても届き、押すと既定のブラウザで開く。このPCで画面を見ている間は出さない | Hub の設定（設定ファイルの `desktopNotify`。全端末で共通） |
 
 - 知らせる種類は、端末ごと（画面の中のトースト・ブラウザの通知・その端末の Web Push）と、Hub のPCの Windows の通知とで別に選べます。設定タブの「通知」で変えます。
-- 見ている人には出さない: Web は WebSocket で `presence`（画面を見ているか、表示しているセッション、その端末の Web Push の endpoint）を Hub に送ります。どこかの端末で画面を見ていて、そのセッションを表示していれば、どこにも出しません。画面を見ている端末には Web Push を送りません（画面の中のトーストで知らせる）。このPCのブラウザで画面を見ている間は、Windows の通知を出しません。このPCのブラウザかどうかは、`tailscale serve` の `X-Forwarded-For` がこのPCの IP か（直接開いたときは接続元がループバックか）で決めます。
+- 見ている人には出さない: Web は WebSocket で `presence`（画面を見ているか、表示しているセッション、その端末の Web Push の endpoint）を Hub に送ります。どこかの端末で画面を見ていて、そのセッションを表示していれば、どこにも出しません。画面を見ている端末には Web Push を送りません（画面の中のトーストで知らせる）。ただし「画面の中」をオフにした端末は presence に endpoint を入れず、見ている間も Web Push で受け取ります（Web Push だけで使う）。このPCのブラウザで画面を見ている間は、Windows の通知を出しません。このPCのブラウザかどうかは、`tailscale serve` の `X-Forwarded-For` がこのPCの IP か（直接開いたときは接続元がループバックか）で決めます。
 - Hub は出来事から 1.5 秒待ち、まだ意味があるか（許可が済んでいない・まだ未読か）を確かめてから配ります。Hub が起動した時点の状態は覚えるだけで、知らせません。同じセッションの通知は `tag`（`session:<id>`）で置き換えます。
 - Web Push に登録した端末では、ブラウザの通知は出さず Web Push に任せます（二重に出さないため）。WebSocket の `notice` は全部の画面に流し、出すかどうかは画面が決めます（`packages/web/src/lib/notify.ts`）。
 - Windows の通知は、依存のパッケージを増やさず、Windows PowerShell から WinRT の `ToastNotificationManager` を呼んで出します（`packages/hub/src/desktop-notify.ts`）。送り手は AUMID `AgentPWA.Hub` で、`HKCUSoftwareClassesAppUserModelIdAgentPWA.Hub` に表示名「AgentPWA」とアイコンを書きます。押したときは `activationType="protocol"` で PWA の URL（このPCのブラウザが最後に使ったオリジン、無ければ `tailscale serve` の名前、それも無ければ `http://127.0.0.1:<port>`）を開きます。1件ずつ順に出します。API は `PATCH /api/notify`（`{ desktop: { enabled, events } }`）と `POST /api/notify/test-desktop` です。
