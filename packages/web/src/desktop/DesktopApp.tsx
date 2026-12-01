@@ -39,7 +39,7 @@ import { NewSessionForm, startSessionIn } from '../components/NewSession.tsx';
 import { Settings } from '../components/Settings.tsx';
 import { FileViewer } from '../components/FileViewer.tsx';
 import { TodoPane } from '../components/todo/TodoPane.tsx';
-import { onPushOpen, parseTodoUrl } from '../lib/push.ts';
+import { onPushOpen, parseSessionUrl, parseTodoUrl } from '../lib/push.ts';
 import { requestTodoFocus } from '../lib/store.ts';
 import { onOpenFile } from '../lib/viewer.ts';
 import { expectLanding, paneRect, playLandings } from './paneMotion.ts';
@@ -536,16 +536,23 @@ export function DesktopApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProp
     [],
   );
 
-  // 通知を押したとき: その Todo をペインで開く（画面が無かったときは、通知の URL で開いたので起動時に読む）
+  // 通知を押したとき: そのセッション・Todo をペインで開く（画面が無かったときは、通知の URL で開いたので起動時に読む）
   useEffect(() => {
     const open = (url: string) => {
+      const sid = parseSessionUrl(url);
+      if (sid) {
+        if (!getState().sessions[sid]) return;
+        setMaximized(null);
+        update((l) => openSession(l, sid, isWaiting));
+        return;
+      }
       const t = parseTodoUrl(url);
       if (!t) return;
       setMaximized(null);
       update((l) => openTodo(l, t.db, t.path, t.agent));
       if (t.id) requestTodoFocus(t.db, t.coll, t.id);
     };
-    if (location.hash.startsWith('#/t/')) {
+    if (location.hash.startsWith('#/t/') || location.hash.startsWith('#/s/')) {
       open(location.hash);
       history.replaceState(null, '', location.pathname);
     }

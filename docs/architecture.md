@@ -68,7 +68,7 @@ iPhone / iPad / Web から、Claude と Codex の複数セッションを同時�
 5. あとで返信（「あとで返信」の印を付けたもの。許可待ちを除き、状態にかかわらずここに入れる）
 6. アイドル・停止（`idle` で既読、`error`、`stopped`）
 
-同じ順位の中では、待ちが長い順に並べます（5 の「あとで返信」は印を付けた順、6 の「アイドル・停止」は待ちではないので最近動いた順にします）。1〜3 の件数をアプリアイコンのバッジに出します（PWA を開いている間）。状態が 1〜3 に変わったときの Web Push の通知は、まだ作っていません（8 のフェーズ 2。Web Push の仕組み自体は 5.3 で aidb の Todo のために作った）。
+同じ順位の中では、待ちが長い順に並べます（5 の「あとで返信」は印を付けた順、6 の「アイドル・停止」は待ちではないので最近動いた順にします）。1〜3 の件数をアプリアイコンのバッジに出します（PWA を開いている間）。許可待ち・質問・返答の終わり（未読）・エラーは、5.3 の通知（画面の中のトースト・ブラウザの通知・Web Push・Hub のPCの Windows の通知）でも知らせます。
 
 **ピン止めと未読の印**: セッションのメニュー（ペインの「⋯」、一覧の行の右クリック・長押し、iPhone は行の左スワイプ）から、ピン止めと「未読にする / 既読にする」を切り替えられます。どちらも Hub が記録し、全端末で共有します。
 
@@ -275,16 +275,35 @@ iPhone / iPad / Web から、Claude と Codex の複数セッションを同時�
 | 画面 → HTML | `agentpwa:aidb-result` | `req`、`status`、`body`（aidb の応答そのまま） |
 | 画面 → HTML | `agentpwa:aidb-change` | `change`（変更の通知。`null` なら全部読み直す） |
 
-### 5.3 通知（Web Push）
+### 5.3 通知
 
-aidb の Todo で、人に聞くもの（スキーマの `ui.questions` に合い、完了していないもの）が新しくできたときと、AI が担当（`workflow.assignee`）を人にしたときに、登録した端末へ Web Push で知らせます。押すとその Todo を開きます（iPad・Web はペインで、iPhone は全画面で）。
+Hub が知らせる出来事（`Notice`）を見つけ、いくつかの経路に配ります。押すと、そのセッション（`/#/s/<id>`）や Todo を開きます（iPad・Web はペインで、iPhone は全画面で）。
 
-- 登録は端末ごとに、設定タブの「通知」で行います（許可 → Hub に登録。「試しに送る」「通知をやめる」）。iPhone / iPad は、ホーム画面に追加した PWA の中でだけ使えます。
-- Hub は依存のパッケージを増やさず、`node:crypto` だけで送ります（RFC 8291 の aes128gcm と RFC 8292 の VAPID）。VAPID の鍵は `dataDir/vapid.json` に1つ作って使い続け、VAPID の `sub` には PWA のオリジンを使います（メールアドレスは送らない）。登録は `hub.db` の `push_subs` 表に置き、Push サービスが 404 / 410 を返したら消します。API は `GET /api/push`（公開鍵と、この端末が登録済みか）、`POST /api/push/subscribe`・`/unsubscribe`・`/test` です。宛先は Push サービスの https の URL だけを受け付けます。
-- 見つけ方: Hub は DB の変更の通知を受けて件数を数え直すときに、既定のコレクションの人に聞くものの ID と担当を覚えておき、前と比べて増えたもの・担当が人の名前に変わったものを知らせます。Hub が起動して最初に数えたときは覚えるだけで、知らせません。人が自分で変えたもの（変更の通知の actor が `human:`）は知らせません。一度に知らせるのは 5 件までです。
+| 種類 | いつ |
+|---|---|
+| 許可待ち（`approval`） | セッションに新しい許可の依頼が出たとき |
+| 質問（`question`） | セッションに新しい質問が出たとき。質問と完了は、「あとで返信」の印があるセッションでは知らせない（4） |
+| 完了（`done`） | 動いていたセッションが `idle` になり、未読のとき。本文は最後の AI の発言の頭 |
+| エラー（`error`） | セッションが `error` になったとき |
+| aidb の Todo（`todo`） | 人に聞くもの（スキーマの `ui.questions` に合い、完了していないもの）が新しくできたとき、AI が担当（`workflow.assignee`）を人にしたとき |
+
+| 経路 | 届くとき | 設定 |
+|---|---|---|
+| 画面の中のトースト | 画面を見ている（表示中でフォーカスがある）とき。パソコンは右上、iPhone は上に出し、押すと開く | 端末ごと（既定で使う） |
+| ブラウザの通知 | 画面を開いているが見ていないとき（別のウィンドウ・タブ）。Notification API で OS の通知（Windows のトーストなど）を出す。Web Push の登録は要らない | 端末ごと（許可を聞いてから使う） |
+| Web Push | 画面を閉じていても（パソコンはブラウザが動いている間、iPhone / iPad はホーム画面の PWA）。画面を見ている端末には送らない | 端末ごとに登録 |
+| Hub のPCの Windows の通知 | Hub が Windows で動いているとき、Hub が直接トーストを出す。ブラウザが無くても届き、押すと既定のブラウザで開く。このPCで画面を見ている間は出さない | Hub の設定（設定ファイルの `desktopNotify`。全端末で共通） |
+
+- 知らせる種類は、端末ごと（画面の中のトースト・ブラウザの通知・その端末の Web Push）と、Hub のPCの Windows の通知とで別に選べます。設定タブの「通知」で変えます。
+- 見ている人には出さない: Web は WebSocket で `presence`（画面を見ているか、表示しているセッション、その端末の Web Push の endpoint）を Hub に送ります。どこかの端末で画面を見ていて、そのセッションを表示していれば、どこにも出しません。画面を見ている端末には Web Push を送りません（画面の中のトーストで知らせる）。このPCのブラウザで画面を見ている間は、Windows の通知を出しません。このPCのブラウザかどうかは、`tailscale serve` の `X-Forwarded-For` がこのPCの IP か（直接開いたときは接続元がループバックか）で決めます。
+- Hub は出来事から 1.5 秒待ち、まだ意味があるか（許可が済んでいない・まだ未読か）を確かめてから配ります。Hub が起動した時点の状態は覚えるだけで、知らせません。同じセッションの通知は `tag`（`session:<id>`）で置き換えます。
+- Web Push に登録した端末では、ブラウザの通知は出さず Web Push に任せます（二重に出さないため）。WebSocket の `notice` は全部の画面に流し、出すかどうかは画面が決めます（`packages/web/src/lib/notify.ts`）。
+- Windows の通知は、依存のパッケージを増やさず、Windows PowerShell から WinRT の `ToastNotificationManager` を呼んで出します（`packages/hub/src/desktop-notify.ts`）。送り手は AUMID `AgentPWA.Hub` で、`HKCUSoftwareClassesAppUserModelIdAgentPWA.Hub` に表示名「AgentPWA」とアイコンを書きます。押したときは `activationType="protocol"` で PWA の URL（このPCのブラウザが最後に使ったオリジン、無ければ `tailscale serve` の名前、それも無ければ `http://127.0.0.1:<port>`）を開きます。1件ずつ順に出します。API は `PATCH /api/notify`（`{ desktop: { enabled, events } }`）と `POST /api/notify/test-desktop` です。
+- Web Push の登録は端末ごとに、設定タブの「通知」で行います（許可 → Hub に登録。「試しに送る」「通知をやめる」）。iPhone / iPad は、ホーム画面に追加した PWA の中でだけ使えます。登録には届ける種類（`events`）を持たせ、`POST /api/push/events` で変えます。種類を選べるようになる前に登録した端末には、全部の種類を送ります。
+- Hub は依存のパッケージを増やさず、`node:crypto` だけで送ります（RFC 8291 の aes128gcm と RFC 8292 の VAPID）。VAPID の鍵は `dataDir/vapid.json` に1つ作って使い続け、VAPID の `sub` には PWA のオリジンを使います（メールアドレスは送らない）。登録は `hub.db` の `push_subs` 表に置き、Push サービスが 404 / 410 を返したら消します。API は `GET /api/push`（公開鍵と、この端末が登録済みか）、`POST /api/push/subscribe`・`/unsubscribe`・`/events`・`/test` です。宛先は Push サービスの https の URL だけを受け付けます。
+- aidb の Todo の見つけ方: Hub は DB の変更の通知を受けて件数を数え直すときに、既定のコレクションの人に聞くものの ID と担当を覚えておき、前と比べて増えたもの・担当が人の名前に変わったものを知らせます。Hub が起動して最初に数えたときは覚えるだけで、知らせません。人が自分で変えたもの（変更の通知の actor が `human:`）は知らせません。一度に知らせるのは 5 件までです。
 - 人の名前かどうか: 設定ファイルの `aidb.people`（例 `["西部"]`）があれば、そこにある名前だけを人とみなします。無ければ、`claude`・`codex`・`ai` などに見えない名前を人とみなします。
-- Service Worker（vite-plugin-pwa が作る）には `public/push-sw.js` を取り込み、通知の表示と、押したときに開いている画面へ `{ type: 'agentpwa:open', url }` を送る（無ければその URL で開く）処理をします。URL は `/#/t/<DB>?path=&agent=&coll=&id=` です。
-- セッションの状態（許可待ち・質問など）が変わったときの通知は、まだ作っていません（同じ仕組みで足せます）。
+- Service Worker（vite-plugin-pwa が作る）には `public/push-sw.js` を取り込み、通知の表示と、押したときに開いている画面へ `{ type: 'agentpwa:open', url }` を送る（無ければその URL で開く）処理をします。URL はセッションが `/#/s/<id>`、Todo が `/#/t/<DB>?path=&agent=&coll=&id=` です。ブラウザの通知も、Service Worker があればそこから出して同じ処理にします。
 
 ## 6. プロジェクトとマシン
 
@@ -487,7 +506,7 @@ SSH 先の CLI から見ると、`127.0.0.1` は自分のマシンです。そ�
   - Hub は、`/api/` の GET 以外のリクエストと `/ws` への接続で `Origin` ヘッダーを確かめ、PWA 自身のオリジン（serve のホスト名）以外は 403 にします。`Origin` が `null`（サンドボックスの iframe から）のものも拒否します。本文のある `/api/` のリクエストは `application/json` だけを受け付けます。
   - `/api/` の GET の応答には CORS のヘッダーを付けません（別のオリジンからは読めない）。
   - HTML から PWA の画面へは、`postMessage` で「入力欄に絵を添付して」「この HTML のデータを残して」と頼むことだけができます（5.1「HTML からの添付」「HTML の保存」）。画面は、そのビュワーの iframe から届いた `image/png` だけを、大きさと数の上限付きで入力欄に足し、ユーザーが押すまで送信しません。データを残すときは、そのビュワーで開いている HTML 自身の分だけを読み書きし、ほかのファイルのデータには触れさせません。iframe の中で別のページへ移ったものも同じ iframe からとして扱いますが、できるのは送信前の添付を足すことだけです。
-- **Web Push**（5.3）: 通知の宛先は Push サービスの https の URL だけを受け付け（Hub から任意の宛先へ送らせないため）、登録と解除は PWA 自身のページからだけ（Origin の確認）です。VAPID の秘密鍵は `dataDir/vapid.json` に置きます。
+- **Web Push**（5.3）: 通知の宛先は Push サービスの https の URL だけを受け付け（Hub から任意の宛先へ送らせないため）、登録と解除は PWA 自身のページからだけ（Origin の確認）です。VAPID の秘密鍵は `dataDir/vapid.json` に置きます。Push サービスに渡る本文は端末の鍵で暗号化され、Push サービスからは読めません。Hub のPCの Windows の通知は、Hub の設定ファイルで有効にしたときだけ出し、押したときに開くのは PWA の URL だけです。
 - **aidb の Todo**（5.2）: aidb のトークンは Hub だけが持ち、ブラウザには出しません。Hub は結び付いた DB の決まった操作だけを中継し、送り先はこのPCの aidb サーバーに限ります。人が書ける項目かどうかは aidb の API が判定します。
 - オリジンを完全に分けたい場合は、ファイルの配信だけを別のポートで待ち受け、`tailscale serve` で別に公開する方法もあります。設定が1つ増えるので、MVP では上の3つで足りるものとし、必要になったら移します。
 
@@ -505,7 +524,7 @@ Hub は不具合と性能の手がかりを `dataDir/logs`（既定 `~/.agentpwa
 
 ## 8. フェーズ
 
-いまの状態（2026-11-30）: 1 は済み。2 は再起動後の再開・差分表示・ファイルビュワーが済み、Web Push は aidb の Todo の通知だけ（5.3。セッションの状態の通知はまだで、アプリアイコンのバッジだけ）。3 は、Runner（このPCは設定ファイルの `localRunner` で任意）、SSH のマシン（設定ファイルの `machines`、設定タブの「マシン」）、SSH 先での Claude のセッション・添付ファイル・ファイルビュワー・Hub の API の中継、プロジェクトの作成（このPCと SSH 先。既存のフォルダ・新しいフォルダと `git init`・`git clone`）まで済み（下の TODO）。起動役の `packages/shared` への移動と、Codex の SSH 先対応はまだ。4 は Windows のログオン時の自動起動（`npm run setup`）まで済み。
+いまの状態（2026-11-30）: 1 は済み。2 は再起動後の再開・差分表示・ファイルビュワーが済み、通知はセッションの許可待ち・質問・完了・エラーと aidb の Todo を、画面の中のトースト・ブラウザの通知・Web Push・Hub のPCの Windows の通知で出す（5.3）。3 は、Runner（このPCは設定ファイルの `localRunner` で任意）、SSH のマシン（設定ファイルの `machines`、設定タブの「マシン」）、SSH 先での Claude のセッション・添付ファイル・ファイルビュワー・Hub の API の中継、プロジェクトの作成（このPCと SSH 先。既存のフォルダ・新しいフォルダと `git init`・`git clone`）まで済み（下の TODO）。起動役の `packages/shared` への移動と、Codex の SSH 先対応はまだ。4 は Windows のログオン時の自動起動（`npm run setup`）まで済み。
 
 1. **MVP**: このPCのみ。Claude と Codex それぞれで、複数セッション・優先表示・許可操作ができる。iPhone 表示と、iPad/Web の複数ペイン表示。ペインの並びは端末ごとに自動保存し、次に開いたときに復元する。セッションは最初からプロジェクト（`local` のマシンだけ）で起動し、Driver も起動役を通して子プロセスを起動する（後で SSH を足すときに作り直さないため）。
 2. Web Push、再起動後の再開、差分表示、ファイルビュワー（5.1。`local` のマシンだけ）

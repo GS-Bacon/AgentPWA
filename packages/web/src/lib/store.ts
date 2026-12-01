@@ -2,7 +2,7 @@
 // useSyncExternalStore で購読する小さなストア。
 import { useSyncExternalStore } from 'react';
 import type { AgentKind, EffortLevel, SessionEvent } from '@agentpwa/shared';
-import type { AidbChange, AidbDbStatus, AidbViewPrefs, HubInfo, ProjectColor, ProjectTag, ServerMessage, SessionSummary, UsageInfo } from '@agentpwa/hub/api';
+import type { AidbChange, AidbDbStatus, AidbViewPrefs, ClientMessage, HubInfo, Notice, ProjectColor, ProjectTag, ServerMessage, SessionSummary, UsageInfo } from '@agentpwa/hub/api';
 import { api } from './api.ts';
 import { logClientError, logClientPerf } from './clientLog.ts';
 
@@ -188,6 +188,30 @@ function aidbMap(dbs: AidbDbStatus[] | undefined): Record<string, AidbDbStatus> 
   return Object.fromEntries((dbs ?? []).map((d) => [d.db, d]));
 }
 
+// ---- 通知（docs/architecture.md の 5.3） ----
+// Hub の notice を lib/notify.ts が受け取り、この端末での出し方（画面の中のトースト・ブラウザの通知）を決める。
+// presence（画面を見ているか）は lib/notify.ts が sendToHub で送り、つなぎ直したら onConnected で送り直す
+
+const noticeListeners = new Set<(n: Notice) => void>();
+
+export function onNotice(cb: (n: Notice) => void): () => void {
+  noticeListeners.add(cb);
+  return () => noticeListeners.delete(cb);
+}
+
+const connectedListeners = new Set<() => void>();
+
+/** Hub につながったとき（つなぎ直したときも） */
+export function onConnected(cb: () => void): () => void {
+  connectedListeners.add(cb);
+  return () => connectedListeners.delete(cb);
+}
+
+/** WebSocket で Hub へ送る（つながっていなければ捨てる。つなぎ直したときに onConnected で送り直す） */
+export function sendToHub(m: ClientMessage): void {
+  if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(m));
+}
+
 // ---- AI が作ったセッション ----
 // セッションの中の AI が Hub の API で新しいセッションを作ったら（parentSessionId 付きで届いたら）、画面で開く。
 
@@ -250,6 +274,7 @@ function onMessage(m: ServerMessage): void {
       if (reconnected) for (const db of Object.keys(state.aidb)) notifyAidb(db, null);
       // 再接続時: 読み込み済みのセッションは差分を取り直す
       for (const id of Object.keys(state.events)) void loadEvents(id);
+      for (const l of connectedListeners) l();
       break;
     }
     case 'session': {
@@ -303,6 +328,9 @@ function onMessage(m: ServerMessage): void {
       break;
     case 'aidb_prefs':
       for (const l of aidbPrefsListeners) l(m.db, m.collection, m.prefs);
+      break;
+    case 'notice':
+      for (const l of noticeListeners) l(m.notice);
       break;
   }
 }

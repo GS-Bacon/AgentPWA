@@ -8,7 +8,8 @@ iPhone / iPad / Web から、PC で動く Claude Code と Codex の複数セッ�
 
 ## できること
 
-- **セッションの一覧**: プロジェクト（作業フォルダと AI の組）ごとにまとめ、許可待ち・質問待ち・未読を先頭に出します。ピン止め、「未読にする」、「あとで返信」の印を付けられ、全端末で共有します。待ちの件数をアプリアイコンのバッジに出します（Web Push の通知はまだありません）。
+- **セッションの一覧**: プロジェクト（作業フォルダと AI の組）ごとにまとめ、許可待ち・質問待ち・未読を先頭に出します。ピン止め、「未読にする」、「あとで返信」の印を付けられ、全端末で共有します。待ちの件数をアプリアイコンのバッジに出します。
+- **通知**: 許可待ち・質問・完了・エラー（と aidb の Todo）を、画面の中のトースト、ブラウザの通知、Web Push、Hub のPCの Windows の通知で知らせます。見ているセッションの出来事は知らせません。設定タブの「通知」で、端末ごとに方法と種類を選べます（[docs/architecture.md](docs/architecture.md) の 5.3）。
 - **ペイン**: iPad / Web ではペインを何枚でも並べられます。見出しをドラッグして分割・入れ替えでき、並びは端末ごとに自動で復元します。iPhone は1画面ずつ遷移します。
 - **操作**: 許可・質問への回答、中断（Esc）、権限モード（毎回確認 / 編集は自動 / 自動承認 / すべて自動 / 計画のみ）、モデルとエフォートの切り替え、コンテキストと使用量の表示。
 - **入力欄**: ファイルや画像の添付、`/` でスラッシュコマンド、`@` でファイル、`#` でプロジェクトごとの候補（案件の記号など）を補完します。
@@ -99,6 +100,7 @@ npm run setup
 | `viewerRoots` | プロジェクトのフォルダのほかに、ファイルビュワーで開いてよいフォルダ（絶対パスの配列）。パソコン版 Google ドライブは自動で加わる | `[]` |
 | `agentDefaults` | AI ごとの既定のモデルとエフォート（例: `{ "claude": { "model": "opus", "effort": "high" } }`）。新しいセッションでモデル・エフォートを選ばなかったとき（と、ペインのメニューで「既定」に戻したとき）に使う。画面の「設定 → エージェント」で変えられる | 指定なし（CLI の既定） |
 | `aidb` | [aidb](https://github.com/GS-Bacon/AIDBMS) の Todo をペインで開く（[docs/architecture.md](docs/architecture.md) の 5.2）。`{ "token": "…" }`。トークンは `aidb token create agentpwa --role human --db A,B` で、使う DB に限って作る。ブラウザには出さない。`url` で aidb サーバーを変えられる（このPCだけ）。`people`（人の名前の配列）を書くと、担当がその名前になったときだけ通知する（[docs/architecture.md](docs/architecture.md) の 5.3） | なし（使わない） |
+| `desktopNotify` | Hub のPCに直接出す Windows の通知（[docs/architecture.md](docs/architecture.md) の 5.3）。`{ "enabled": true, "events": ["approval", "question", "done", "error", "todo"] }`。画面の「設定 → 通知」で変えられる。Hub が Windows で動いているときだけ使える | なし（出さない） |
 | `claudePath` | `claude` CLI のパス | PATH と `~/.local/bin` を探す |
 | `codex` | `"driver"`（本物の Codex を `@agentpwa/driver-codex` で動かす）か `"fake"`（フィクスチャを流す表示確認用）。変えたら Hub の再起動が要る | `"fake"` |
 | `codexPath` | `codex` CLI のパス（`codex: "driver"` のとき） | PATH を探し、無ければ Codex デスクトップアプリのいまの版の `codex.exe` を使う。アプリが更新されて場所が変わっても、次のセッション開始で追いかける |

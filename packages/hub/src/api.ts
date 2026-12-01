@@ -226,6 +226,49 @@ export interface HubInfo {
   hubCommit?: string;
   /** aidb の Todo（docs/architecture.md の 5.2）。設定ファイルに aidb のトークンが無ければ undefined */
   aidb?: AidbInfo;
+  /** 通知（docs/architecture.md の 5.3）。Hub のPCに直接出すデスクトップ通知の設定 */
+  notify: NotifyInfo;
+}
+
+// ---- 通知（docs/architecture.md の 5.3） ----
+
+/**
+ * 通知の種類。approval: 許可待ち、question: 質問、done: 返答が終わった（未読）、error: エラーで止まった、
+ * todo: aidb の Todo（人に聞くものができた・担当が人になった）
+ */
+export type NoticeKind = 'approval' | 'question' | 'done' | 'error' | 'todo';
+
+export const NOTICE_KINDS: readonly NoticeKind[] = ['approval', 'question', 'done', 'error', 'todo'];
+
+/** Hub が見つけた、知らせる出来事。WebSocket の notice・Web Push・デスクトップ通知で同じものを配る */
+export interface Notice {
+  kind: NoticeKind;
+  title: string;
+  body: string;
+  /** 押したときに開く画面（PWA の中の URL。セッションは /#/s/<id>、Todo は /#/t/<db>?…） */
+  url: string;
+  /** 同じ tag の通知は置き換える（セッションごと・Todo のレコードごと） */
+  tag: string;
+  /** セッションの出来事なら、そのセッション */
+  sessionId?: string;
+}
+
+/** Hub のPCに直接出すデスクトップ通知（いまは Windows のトーストだけ。設定ファイルの desktopNotify） */
+export interface DesktopNotifySettings {
+  enabled: boolean;
+  /** 知らせる種類 */
+  events: NoticeKind[];
+}
+
+export interface NotifyInfo {
+  /** Hub のPCでデスクトップ通知を出せるか（Hub が Windows で動いているときだけ） */
+  desktopAvailable: boolean;
+  desktop: DesktopNotifySettings;
+}
+
+/** PATCH /api/notify の本文（省いた項目は変えない） */
+export interface UpdateNotifyRequest {
+  desktop?: Partial<DesktopNotifySettings>;
 }
 
 // ---- aidb の Todo（docs/architecture.md の 5.2） ----
@@ -510,4 +553,13 @@ export type ServerMessage =
   /** aidb の DB の変更を送り直せなかったとき（開いている Todo のペインは全部読み直す） */
   | { type: 'aidb_reset'; db: string }
   /** aidb の Todo の見た目の好みが変わったとき（ほかの端末で変えたものも届く） */
-  | { type: 'aidb_prefs'; db: string; collection: string; prefs: AidbViewPrefs | null };
+  | { type: 'aidb_prefs'; db: string; collection: string; prefs: AidbViewPrefs | null }
+  /** 知らせる出来事（docs/architecture.md の 5.3。画面の中のトーストと、Web Push を使わないブラウザの通知に使う） */
+  | { type: 'notice'; notice: Notice };
+
+/**
+ * WebSocket で Web から Hub へ送るメッセージ（ほかの操作は REST で受ける）。
+ * presence: この画面を見ているか（表示中でフォーカスがある）と、表示しているセッション。
+ * Hub は、見ているセッションの出来事を知らせず、見ている端末（endpoint）には Web Push を送らない（画面の中のトーストで知らせる）
+ */
+export type ClientMessage = { type: 'presence'; active: boolean; sessions: string[]; endpoint?: string };

@@ -3,6 +3,7 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, use
 import type { SessionSummary } from '@agentpwa/hub/api';
 import { api } from '../lib/api.ts';
 import { getState, loadEvents, run, useStore } from '../lib/store.ts';
+import { useViewingSession } from '../lib/notify.ts';
 import { relPath } from '../lib/format.ts';
 import { unarchiveSession } from '../lib/sessionActions.ts';
 import { buildItems, buildSubagents, rewoundEvents, type Item, type SubagentInfo, type ToolItem } from '../lib/transcript.ts';
@@ -216,6 +217,8 @@ export function SessionView({
   subLayout?: 'split' | 'full';
 }) {
   const rawEvents = useStore((s) => s.events[session.id]);
+  // 表示している間は、このセッションの通知を出さない（Hub に presence で伝える）
+  useViewingSession(session.id);
   // 巻き戻した範囲は、会話にもサブエージェントの一覧にも出さない
   const events = useMemo(() => rawEvents && rewoundEvents(rawEvents), [rawEvents]);
   const items = useMemo(() => buildItems(events ?? []), [events]);

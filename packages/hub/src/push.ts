@@ -5,6 +5,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import type { NoticeKind } from './api.ts';
 import type { Store } from './db.ts';
 
 /** ブラウザの PushSubscription.toJSON() の形 */
@@ -23,6 +24,8 @@ export interface PushSubRecord {
   /** 端末の説明（User-Agent の一部。設定タブに出す） */
   label?: string;
   createdAt: string;
+  /** 届ける通知の種類（docs/architecture.md の 5.3）。省略は全部（種類を選べるようになる前に登録した端末） */
+  events?: NoticeKind[];
 }
 
 /** 通知の中身（Service Worker の public/push-sw.js が受け取る） */
@@ -152,6 +155,18 @@ export class PushService {
 
   has(endpoint: string): boolean {
     return this.list().some((s) => s.subscription.endpoint === endpoint);
+  }
+
+  find(endpoint: string): PushSubRecord | undefined {
+    return this.list().find((s) => s.subscription.endpoint === endpoint);
+  }
+
+  /** 届ける通知の種類を変える。登録が無ければ false */
+  setEvents(endpoint: string, events: NoticeKind[]): boolean {
+    const rec = this.find(endpoint);
+    if (!rec) return false;
+    this.subscribe({ ...rec, events });
+    return true;
   }
 
   /** 1つの端末へ送る。Push サービスが 404 / 410（購読が切れた）を返したら登録を消す */

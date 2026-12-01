@@ -1,5 +1,6 @@
 // Web Push（docs/architecture.md の 5.3）。この端末を Hub の通知の送り先に登録する・外す。
 // iPhone / iPad は、ホーム画面に追加した PWA の中でだけ使える（Safari のタブでは使えない）。
+import type { NoticeKind } from '@agentpwa/hub/api';
 
 export type PushState = 'unsupported' | 'needs-install' | 'denied' | 'off' | 'on';
 
@@ -18,7 +19,29 @@ function keyBytes(b64u: string): Uint8Array<ArrayBuffer> {
   return out;
 }
 
-async function registration(): Promise<ServiceWorkerRegistration | null> {
+/**
+ * この端末が Hub に登録済みなら、その endpoint（pushState・enablePush・disablePush で更新する）。
+ * 画面の presence で Hub に送り、画面を見ている間は Web Push を止めてもらう。登録済みなら、ブラウザの通知は Web Push に任せる
+ */
+let endpoint: string | null = null;
+const endpointListeners = new Set<(ep: string | null) => void>();
+
+export function pushEndpoint(): string | null {
+  return endpoint;
+}
+
+export function onPushEndpoint(cb: (ep: string | null) => void): () => void {
+  endpointListeners.add(cb);
+  return () => endpointListeners.delete(cb);
+}
+
+function setEndpoint(ep: string | null): void {
+  if (ep === endpoint) return;
+  endpoint = ep;
+  for (const l of endpointListeners) l(ep);
+}
+
+export async function registration(): Promise<ServiceWorkerRegistration | null> {
   if (!('serviceWorker' in navigator)) return null;
   return (await navigator.serviceWorker.getRegistration()) ?? null;
 }
@@ -42,15 +65,20 @@ export async function pushState(): Promise<PushState> {
   if (Notification.permission === 'denied') return 'denied';
   const reg = await registration();
   const sub = await reg?.pushManager.getSubscription();
-  if (!sub) return 'off';
+  if (!sub) {
+    setEndpoint(null);
+    return 'off';
+  }
   // Hub に登録が残っているか（Hub のデータを消したときなど）
   const r = await fetch(`/api/push?endpoint=${encodeURIComponent(sub.endpoint)}`, { credentials: 'same-origin' }).catch(() => null);
-  if (!r?.ok) return 'off';
-  return ((await r.json()) as { subscribed: boolean }).subscribed ? 'on' : 'off';
+  if (!r?.ok) return endpoint ? 'on' : 'off'; // 確かめられないときは、前の値のまま
+  const on = ((await r.json()) as { subscribed: boolean }).subscribed;
+  setEndpoint(on ? sub.endpoint : null);
+  return on ? 'on' : 'off';
 }
 
 /** 通知を許可して、Hub に登録する（ボタンを押したときに呼ぶ。iPhone は押したときでないと許可を聞けない） */
-export async function enablePush(): Promise<void> {
+export async function enablePush(events: NoticeKind[]): Promise<void> {
   const perm = await Notification.requestPermission();
   if (perm !== 'granted') throw new Error('通知が許可されませんでした');
   const reg = (await registration()) ?? (await navigator.serviceWorker.ready);
@@ -65,13 +93,21 @@ export async function enablePush(): Promise<void> {
     sub = null;
   }
   sub ??= await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(publicKey) });
-  await post('/api/push/subscribe', { subscription: sub.toJSON() });
+  await post('/api/push/subscribe', { subscription: sub.toJSON(), events });
+  setEndpoint(sub.endpoint);
+}
+
+/** この端末に Web Push で届ける種類を変える（登録していなければ何もしない） */
+export async function setPushEvents(events: NoticeKind[]): Promise<void> {
+  if (!endpoint) return;
+  await post('/api/push/events', { endpoint, events });
 }
 
 /** Hub の登録を外し、この端末の購読もやめる */
 export async function disablePush(): Promise<void> {
   const reg = await registration();
   const sub = await reg?.pushManager.getSubscription();
+  setEndpoint(null);
   if (!sub) return;
   await post('/api/push/unsubscribe', { endpoint: sub.endpoint }).catch(() => {});
   await sub.unsubscribe();
@@ -95,6 +131,18 @@ const openListeners = new Set<OpenListener>();
 export function onPushOpen(cb: OpenListener): () => void {
   openListeners.add(cb);
   return () => openListeners.delete(cb);
+}
+
+/** 通知の URL の画面を開く（画面の中のトーストや、Service Worker を通さない通知を押したとき） */
+export function openNoticeUrl(url: string): void {
+  for (const l of openListeners) l(url);
+}
+
+/** 通知の URL（/#/s/<id>）を読む。セッションを指していなければ null */
+export function parseSessionUrl(url: string): string | null {
+  const hash = url.includes('#') ? url.slice(url.indexOf('#')) : url;
+  const m = /^#\/s\/([^/?]+)/.exec(hash);
+  return m ? decodeURIComponent(m[1]) : null;
 }
 
 if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {

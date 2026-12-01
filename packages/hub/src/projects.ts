@@ -5,8 +5,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { DEFAULT_PERMISSION_MODE, PERMISSION_MODES, type AgentKind } from '@agentpwa/shared';
-import type { AgentDefaults, CreateProjectRequest, DirListing, FolderEntry, ProjectTag } from './api.ts';
-import { findAllowedFolder, normalizeAgentDefaults, normalizeTags, PROJECT_COLORS, type HubConfig } from './config.ts';
+import type { AgentDefaults, CreateProjectRequest, DesktopNotifySettings, DirListing, FolderEntry, ProjectTag, UpdateNotifyRequest } from './api.ts';
+import { findAllowedFolder, normalizeAgentDefaults, normalizeNoticeKinds, normalizeTags, NOTICE_KINDS, PROJECT_COLORS, type HubConfig } from './config.ts';
 import { localFs, type MachineFs } from './machine-fs.ts';
 import { HttpError } from './sessions.ts';
 
@@ -385,6 +385,33 @@ export async function updateAgentDefaults(deps: ProjectDeps, body: unknown): Pro
   deps.config.agentDefaults = { claude: {}, codex: {}, ...deps.config.agentDefaults, [agent]: value };
   deps.onChanged();
   return deps.config.agentDefaults;
+}
+
+/**
+ * Hub のPCに直接出すデスクトップ通知の設定を変える（設定ファイルの desktopNotify。UpdateNotifyRequest）。
+ * 本文で省いた項目は変えない。応答は変えたあとの設定
+ */
+export async function updateDesktopNotify(deps: ProjectDeps, body: unknown): Promise<DesktopNotifySettings> {
+  const d = ((body ?? {}) as UpdateNotifyRequest).desktop;
+  if (!d || typeof d !== 'object') throw new HttpError(400, 'desktop を指定してください');
+  const cur = deps.config.desktopNotify ?? { enabled: false, events: [...NOTICE_KINDS] };
+  const next: DesktopNotifySettings = { ...cur };
+  if (d.enabled !== undefined) {
+    if (typeof d.enabled !== 'boolean') throw new HttpError(400, 'desktop.enabled は true か false にしてください');
+    next.enabled = d.enabled;
+  }
+  if (d.events !== undefined) {
+    const events = normalizeNoticeKinds(d.events, 'desktop.events');
+    if (typeof events === 'string') throw new HttpError(400, events);
+    next.events = events;
+  }
+  await editConfig(deps.configPath, (raw) => {
+    raw.desktopNotify = next;
+    return true;
+  });
+  deps.config.desktopNotify = next;
+  deps.onChanged();
+  return next;
 }
 
 /**
