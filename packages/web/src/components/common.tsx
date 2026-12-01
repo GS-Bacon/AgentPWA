@@ -5,8 +5,8 @@ import type { SessionSummary, UsageInfo } from '@agentpwa/hub/api';
 import { api } from '../lib/api.ts';
 import { dismissToast, run, useStore } from '../lib/store.ts';
 import { archiveSession, deleteSession, setLater, setPinned, setUnread, unarchiveSession } from '../lib/sessionActions.ts';
-import { elapsed, statusView } from '../lib/format.ts';
-import { IconClock, IconMore, IconPin } from './Icons.tsx';
+import { elapsed, resetLabel, statusView } from '../lib/format.ts';
+import { AgentIcon, IconClock, IconMore, IconPin } from './Icons.tsx';
 
 export function StatusLabel({ s, withTime, now }: { s: SessionSummary; withTime?: boolean; now?: number }) {
   const v = statusView(s);
@@ -272,7 +272,7 @@ function usageTicks(u: UsageInfo): number {
   }
   // windowMinutes を送らない Driver 向けに、ラベルから推し量る
   if (/週|week/i.test(u.label)) return 7;
-  if (/5s*時間|5h|five/i.test(u.label)) return 5;
+  if (/5\s*時間|5h|five/i.test(u.label)) return 5;
   return 0;
 }
 
@@ -283,7 +283,42 @@ export function usageColor(percent: number): string {
   return `hsl(${hue.toFixed(0)} 85% 60%)`;
 }
 
-export function UsageBars({ usage }: { usage: UsageInfo[] }) {
+/** 枠の短い名前（5時間 / 週） */
+function usageShortLabel(u: UsageInfo): string {
+  const m = u.windowMinutes;
+  if (m === 300 || (m === undefined && /5\s*時間|5h|five/i.test(u.label))) return '5時間';
+  if (m === 10080 || (m === undefined && /週|week/i.test(u.label))) return '週';
+  return u.label;
+}
+
+/**
+ * 一覧の上の詰めた表示。1つの枠を1行（「5時間 ▬▬▬ 15% あと2時間 · 15:30」）にし、AI のアイコンを先頭に添える。
+ */
+export function UsageCompact({ agent, usage, now }: { agent: AgentKind; usage: UsageInfo[]; now?: number }) {
+  if (usage.length === 0) return null;
+  return (
+    <div className="usage-compact">
+      {usage.map((u, i) => {
+        const p = u.percent ?? 0;
+        const color = usageColor(p);
+        const reset = resetLabel(u.resetsAt, now);
+        return (
+          <div key={u.label} className="usage-line" title={`${u.label}: ${u.percent !== undefined ? `${u.percent}%` : '不明'}${reset ? ` · ${reset.full}` : ''}`}>
+            <span className="usage-agent">{i === 0 && <AgentIcon agent={agent} size={12} />}</span>
+            <span className="usage-name">{usageShortLabel(u)}</span>
+            <span className="usage-bar usage-bar-thin">
+              <span style={{ width: `${Math.min(100, p)}%`, background: color }} />
+            </span>
+            <span className="usage-pct" style={{ color: u.percent !== undefined ? color : 'var(--fg)' }}>{u.percent !== undefined ? `${u.percent}%` : '—'}</span>
+            <span className="usage-reset ellipsis">{reset?.short ?? ''}</span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+export function UsageBars({ usage, now }: { usage: UsageInfo[]; now?: number }) {
   if (usage.length === 0) return null;
   return (
     <div className="usage">
@@ -294,7 +329,10 @@ export function UsageBars({ usage }: { usage: UsageInfo[] }) {
         return (
           <div key={u.label} style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
             <div className="usage-row">
-              <span>{u.label}</span>
+              <span>
+                {u.label}
+                {u.resetsAt && <span className="muted"> · {resetLabel(u.resetsAt, now)?.full}</span>}
+              </span>
               <span style={{ color: u.percent !== undefined ? color : 'var(--fg)' }}>{u.percent !== undefined ? `${u.percent}%` : '—'}</span>
             </div>
             <div className="usage-bar">

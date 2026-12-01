@@ -4,11 +4,11 @@ import { useCallback, useState } from 'react';
 import type { AgentKind } from '@agentpwa/shared';
 import type { SessionSummary } from '@agentpwa/hub/api';
 import { getState, moveProject, needsAnswer, useStore, waitingCount } from '../lib/store.ts';
-import { AGENT_COLOR, AGENT_LABEL, elapsed, timeLabel } from '../lib/format.ts';
+import { AGENT_LABEL, elapsed, timeLabel } from '../lib/format.ts';
 import { openSessionInNewPane, type LayoutState } from '../lib/layout.ts';
 import { archivedSessions, buildProjects, projectKey, type Project, type ProjectRef } from '../lib/projects.ts';
 import { useNow } from '../components/Requests.tsx';
-import { AutoWarn, ConnState, ContextMenu, PinMark, sessionMenuItems, ShowMoreButton, StatusLabel, UsageBars, useLongPress, useShowMore } from '../components/common.tsx';
+import { AutoWarn, ConnState, ContextMenu, PinMark, sessionMenuItems, ShowMoreButton, StatusLabel, UsageCompact, useLongPress, useShowMore } from '../components/common.tsx';
 import { AgentIcon, IconGear, IconPlus, ProjectSwatch } from '../components/Icons.tsx';
 
 export const DRAG_TYPE = 'application/x-agentpwa-session';
@@ -50,11 +50,10 @@ function SideRow({ s, paneNo, selected, now, onOpen, onMenu }: { s: SessionSumma
       <span className="srow-sub ellipsis">
         <StatusLabel s={s} /> <span className="muted">· {timeLabel(s, now)}</span>
       </span>
-    ) : (
-      <span className="srow-sub ellipsis muted">
-        {s.status === 'stopped' ? '停止' : s.status === 'error' ? 'エラー' : 'アイドル'} · {elapsed(s.updatedAt, now)}
-      </span>
-    );
+    ) : s.status === 'error' ? (
+      <span className="srow-sub ellipsis muted">エラー · {elapsed(s.updatedAt, now)}</span>
+    ) : // アイドル・停止は「アイドル · 11分」を出さず1行にする（行の点の色で分かり、時間は title に出す）
+    null;
   return (
     <div
       className={`srow${s.rank === 1 ? ' srow-attention' : ''}${selected ? ' selected' : ''}`}
@@ -81,7 +80,7 @@ function SideRow({ s, paneNo, selected, now, onOpen, onMenu }: { s: SessionSumma
           onMenu(s.id, r.left + 24, r.bottom);
         }
       }}
-      title={s.title}
+      title={sub ? s.title : `${s.title}\n${s.status === 'stopped' ? '停止' : 'アイドル'} · ${elapsed(s.updatedAt, now)}`}
       style={{ paddingLeft: selected ? 26 : 28 }}
     >
       {(s.rank === 4 || s.rank === 6 || s.archived) && (
@@ -257,14 +256,9 @@ export function Sidebar({
         )}
       </div>
       {usageAgents.length > 0 && (
-        <div style={{ padding: '10px 14px', borderBottom: '1px solid var(--border)', flex: 'none', display: 'flex', flexDirection: 'column', gap: 8 }}>
+        <div style={{ padding: '6px 12px', borderBottom: '1px solid var(--border)', flex: 'none', display: 'flex', flexDirection: 'column', gap: 4 }}>
           {usageAgents.map((a) => (
-            <div key={a} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-              <span style={{ fontSize: 11, fontWeight: 600, color: AGENT_COLOR[a], display: 'flex', alignItems: 'center', gap: 4 }}>
-                <AgentIcon agent={a} size={12} /> {AGENT_LABEL[a]}
-              </span>
-              <UsageBars usage={usage[a]} />
-            </div>
+            <UsageCompact key={a} agent={a} usage={usage[a]} now={now} />
           ))}
         </div>
       )}

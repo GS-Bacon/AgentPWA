@@ -105,6 +105,24 @@ export function timeLabel(s: SessionSummary, now = Date.now()): string {
   return elapsed(s.updatedAt, now);
 }
 
+/** 使用量の枠が次に戻る日時の表示（例: 「あと2時間 · 15:30」「あと5日 · 6(土) 15:00」） */
+export function resetLabel(resetsAt: string | undefined, now = Date.now()): { short: string; full: string } | null {
+  if (!resetsAt) return null;
+  const at = new Date(resetsAt);
+  const ms = at.getTime() - now;
+  if (Number.isNaN(ms)) return null;
+  const hm = at.toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' });
+  const wd = '日月火水木金土'[at.getDay()];
+  const sameDay = new Date(now).toDateString() === at.toDateString();
+  const when = sameDay ? hm : `${at.getDate()}(${wd}) ${hm}`;
+  const fullWhen = `${at.getMonth() + 1}/${at.getDate()}(${wd}) ${hm}`;
+  if (ms <= 0) return { short: 'まもなく', full: `まもなく更新（${fullWhen}）` };
+  const min = Math.floor(ms / 60_000);
+  const left = min < 60 ? `${min}分` : min < 24 * 60 ? `${Math.floor(min / 60)}時間` : `${Math.floor(min / (24 * 60))}日`;
+  const leftFull = min < 60 ? `${min}分` : min < 24 * 60 ? `${Math.floor(min / 60)}時間${min % 60}分` : `${Math.floor(min / (24 * 60))}日${Math.floor((min % (24 * 60)) / 60)}時間`;
+  return { short: `あと${left} · ${when}`, full: `あと${leftFull}で更新（${fullWhen}）` };
+}
+
 export function shortPath(p: string): string {
   return p.replace(/^[A-Za-z]:\\Users\\[^\\]+/, '~').replace(/^\/(home|Users)\/[^/]+/, '~');
 }

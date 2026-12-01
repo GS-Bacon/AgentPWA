@@ -578,3 +578,13 @@ body.dragging iframe, body.dragging embed, body.dragging object { pointer-events
 .ctx-bar > span { position: absolute; left: 0; top: 0; bottom: 0; }
 /* 「⋯」のメニューの先頭の説明（題名の全文・プロジェクト） */
 .menu-info { padding: 6px 14px 8px; margin-bottom: 4px; border-bottom: 1px solid var(--border); display: flex; flex-direction: column; gap: 2px; font-size: 12px; max-width: 280px; white-space: normal; word-break: break-word; }
+
+/* ---- 使用量の詰めた表示（一覧の上）。1つの枠を1行にする ---- */
+.usage-compact { display: flex; flex-direction: column; gap: 2px; }
+.usage-line { display: grid; grid-template-columns: 14px 28px minmax(40px, 1fr) 32px 112px; align-items: center; gap: 6px; font-size: 11px; color: var(--fg-muted); line-height: 18px; }
+.usage-agent { display: inline-flex; }
+.usage-name { white-space: nowrap; }
+.usage-bar-thin { height: 4px; display: block; }
+.usage-bar-thin > span { display: block; height: 100%; }
+.usage-pct { text-align: right; font-variant-numeric: tabular-nums; }
+.usage-reset { font-variant-numeric: tabular-nums; }
