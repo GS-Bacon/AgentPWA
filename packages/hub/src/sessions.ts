@@ -46,6 +46,9 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
   private starting = new Map<string, Promise<DriverSession>>();
   private usage = new Map<AgentKind, Map<string, UsageInfo>>();
   private authCache = new Map<string, { at: number; value: AuthCheck }>();
+  /** 取り直し中の認証の確かめ（同じものを何本も起動しないよう共有する） */
+  private authLoads = new Map<string, Promise<AuthCheck>>();
+  private authTokens = new Map<string, object>();
   /** `${agent}|${cwd}` → スラッシュコマンドの一覧 */
   private commandCache = new Map<string, { at: number; value: SlashCommand[] }>();
   private commandLoads = new Map<string, Promise<SlashCommand[]>>();
@@ -170,28 +173,66 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
     return rec ? (this.remoteMachineOf(rec.agent, rec.cwd)?.machine ?? undefined) : undefined;
   }
 
-  async checkAuth(agent: AgentKind, force = false, cwd?: string): Promise<AuthCheck> {
+  /**
+   * 認証の確かめ。結果は AUTH_CACHE_MS のあいだ覚えておく。
+   * allowStale なら、期限が切れていても前の結果をすぐ返し、裏で取り直す（画面の表示用。
+   * claude CLI の起動を待つと 1 秒以上かかるため）。セッションの起動前の確かめでは使わない。
+   */
+  async checkAuth(agent: AgentKind, force = false, cwd?: string, opts: { allowStale?: boolean } = {}): Promise<AuthCheck> {
     const remote = cwd ? this.remoteResolver?.(agent, cwd) : null;
     const driver = remote ? remote.driver : this.drivers.get(agent);
     if (!driver) {
       return { ok: false, auth: 'unknown', detail: remote ? `マシン「${remote.name}」では ${agent} をまだ使えません` : `${agent} の Driver がありません` };
     }
     const cacheKey = remote ? `${agent}@${remote.machine}` : agent;
+    if (force) return this.loadAuth(cacheKey, driver, true);
     const cached = this.authCache.get(cacheKey);
-    if (!force && cached && Date.now() - cached.at < AUTH_CACHE_MS) return cached.value;
-    let value: AuthCheck;
-    try {
-      value = await driver.checkAuth();
-    } catch (e) {
-      value = { ok: false, auth: 'unknown', detail: (e as Error).message };
+    if (cached && Date.now() - cached.at < AUTH_CACHE_MS) return cached.value;
+    const load = this.loadAuth(cacheKey, driver, false);
+    if (cached && opts.allowStale) {
+      load.catch(() => {});
+      return cached.value;
     }
-    this.authCache.set(cacheKey, { at: Date.now(), value });
-    return value;
+    return load;
+  }
+
+  /** Driver に認証を確かめさせて覚える。force でなければ取り直し中のものに相乗りする */
+  private loadAuth(cacheKey: string, driver: AgentDriver, force: boolean): Promise<AuthCheck> {
+    const pending = this.authLoads.get(cacheKey);
+    if (pending && !force) return pending;
+    const token = {};
+    const run = async (): Promise<AuthCheck> => {
+      let value: AuthCheck;
+      try {
+        value = await driver.checkAuth();
+      } catch (e) {
+        value = { ok: false, auth: 'unknown', detail: (e as Error).message };
+      }
+      // 途中で設定が読み直された（キャッシュが消された）・force で取り直されたときは、古い結果で上書きしない
+      if (this.authTokens.get(cacheKey) === token) {
+        this.authCache.set(cacheKey, { at: Date.now(), value });
+        this.authTokens.delete(cacheKey);
+        this.authLoads.delete(cacheKey);
+      }
+      return value;
+    };
+    this.authTokens.set(cacheKey, token);
+    const p = run();
+    // run が同期的に終わっていたら（Driver がすぐ返したとき）、もう片付いているので登録しない
+    if (this.authTokens.get(cacheKey) === token) this.authLoads.set(cacheKey, p);
+    return p;
+  }
+
+  /** 認証の確かめを裏で済ませておく（Hub の起動直後の最初の画面で待たないように） */
+  warmAuth(agents: readonly AgentKind[]): void {
+    for (const a of agents) this.checkAuth(a).catch(() => {});
   }
 
   /** 設定ファイルが読み直されたことを Web に知らせる */
   notifyConfigChanged(): void {
     this.authCache.clear();
+    this.authLoads.clear();
+    this.authTokens.clear();
     this.commandCache.clear();
     // full_auto の許可を外されたプロジェクトで動いているセッションは「毎回確認」に戻す
     for (const [id, s] of this.live) {

@@ -37,7 +37,12 @@ export function detectApiKeyEnv(env: NodeJS.ProcessEnv): string | undefined {
 
 export async function checkClaudeAuth(launcher: ProcessLauncher, claudePath: string, env: NodeJS.ProcessEnv): Promise<AuthCheck> {
   const keyVar = detectApiKeyEnv(env);
-  const ver = await launcher.run({ command: claudePath, args: ['--version'], env });
+  // --version と auth status は互いに関係ないので並べて起動する（Windows では 1 回 0.5 秒以上かかる）。
+  // API キーの環境変数があるときは auth status を見ないので起動しない
+  const [ver, st] = await Promise.all([
+    launcher.run({ command: claudePath, args: ['--version'], env }),
+    keyVar ? undefined : launcher.run({ command: claudePath, args: ['auth', 'status'], env }),
+  ]);
   if (ver.code === -1) {
     return { ok: false, auth: 'unknown', detail: `claude CLI が見つかりません（${claudePath}）` };
   }
@@ -45,7 +50,7 @@ export async function checkClaudeAuth(launcher: ProcessLauncher, claudePath: str
   if (keyVar) {
     return { ok: false, version, auth: 'api_key', detail: `${keyVar} が設定されています。従量課金を避けるため起動しません` };
   }
-  const st = await launcher.run({ command: claudePath, args: ['auth', 'status'], env });
+  if (!st) return { ok: false, version, auth: 'unknown', detail: '`claude auth status` を実行できませんでした' };
   let parsed: { loggedIn?: boolean; authMethod?: string; subscriptionType?: string } = {};
   try {
     parsed = JSON.parse(st.stdout);

@@ -110,6 +110,8 @@ async function main(): Promise<void> {
   });
   await machines.start().catch((e: Error) => console.warn(`[hub] SSH のマシンにつなげません: ${e.message}`));
   manager.init();
+  // 最初の画面（info・hello）で claude CLI の起動を待たないよう、認証の確かめを先に始めておく
+  manager.warmAuth(['claude', 'codex']);
   // 集計の時点のセッションの数（状態ごと。アーカイブしたものは数えない）
   sessionCounts = () => {
     const counts: Record<string, number> = {};
