@@ -204,7 +204,8 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
   }
 
   async function info(req: FastifyRequest): Promise<HubInfo> {
-    const auths = await Promise.all(AGENTS.map((a) => manager.checkAuth(a)));
+    // 画面の表示用なので、期限切れでも前の結果をすぐ返す（裏で取り直す）
+    const auths = await Promise.all(AGENTS.map((a) => manager.checkAuth(a, false, undefined, { allowStale: true })));
     return {
       machine: config.machineName,
       user: req.tailscaleUser,

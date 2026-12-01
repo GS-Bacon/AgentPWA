@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentDriver, DriverEvent, DriverSession, StartOptions, UserAction } from '@agentpwa/shared';
 import { checkRequest, hostnameOf } from '../src/auth.ts';
 import { findAllowedFolder, isModeAllowed, loadConfig, type HubConfig } from '../src/config.ts';
@@ -730,6 +730,73 @@ describe('巻き戻しとフォーク（v11）', () => {
     driver.emit({ type: 'status', status: 'running' });
     await expect(manager.fork(s.id, 'u2')).rejects.toThrow('終わって');
     await expect(manager.fork(s.id, 'u1')).resolves.toBeTruthy();
+    store.close();
+  });
+});
+
+describe('認証の確かめのキャッシュ', () => {
+  /** checkAuth の呼ばれた回数を数え、resolve を外から呼べる Driver */
+  class SlowAuthDriver extends TestDriver {
+    calls = 0;
+    pending: ((v: Awaited<ReturnType<AgentDriver['checkAuth']>>) => void)[] = [];
+    override checkAuth() {
+      this.calls++;
+      return new Promise<Awaited<ReturnType<AgentDriver['checkAuth']>>>((r) => this.pending.push(r));
+    }
+  }
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('allowStale なら期限切れでも前の結果をすぐ返し、裏で 1 本だけ取り直す', async () => {
+    const driver = new SlowAuthDriver();
+    const { manager, store } = setup(driver);
+    let now = 1_000_000;
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+
+    // 初めては結果が無いので待つ（同時の呼び出しは相乗りする）
+    const first = manager.checkAuth('claude', false, undefined, { allowStale: true });
+    const second = manager.checkAuth('claude');
+    expect(driver.calls).toBe(1);
+    driver.pending.shift()!({ ok: true, auth: 'subscription', detail: 'old' });
+    expect(await first).toMatchObject({ detail: 'old' });
+    expect(await second).toMatchObject({ detail: 'old' });
+
+    // 期限切れ: すぐ前の結果が返り、取り直しは 1 本だけ
+    now += 61_000;
+    expect(await manager.checkAuth('claude', false, undefined, { allowStale: true })).toMatchObject({ detail: 'old' });
+    expect(await manager.checkAuth('claude', false, undefined, { allowStale: true })).toMatchObject({ detail: 'old' });
+    expect(driver.calls).toBe(2);
+    driver.pending.shift()!({ ok: false, auth: 'none', detail: 'new' });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(await manager.checkAuth('claude', false, undefined, { allowStale: true })).toMatchObject({ detail: 'new' });
+    expect(driver.calls).toBe(2);
+    store.close();
+  });
+
+  it('allowStale でなければ（セッションの起動前など）期限切れのときは取り直しを待つ', async () => {
+    const driver = new SlowAuthDriver();
+    const { manager, store } = setup(driver);
+    let now = 1_000_000;
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+    const first = manager.checkAuth('claude');
+    driver.pending.shift()!({ ok: true, auth: 'subscription', detail: 'old' });
+    await first;
+
+    now += 61_000;
+    let done = false;
+    const p = manager.checkAuth('claude').then((v) => ((done = true), v));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(done).toBe(false);
+    driver.pending.shift()!({ ok: false, auth: 'api_key', detail: 'new' });
+    expect(await p).toMatchObject({ detail: 'new' });
+
+    // force は期限内でも必ず取り直す
+    const forced = manager.checkAuth('claude', true);
+    expect(driver.calls).toBe(3);
+    driver.pending.shift()!({ ok: true, auth: 'subscription', detail: 'forced' });
+    expect(await forced).toMatchObject({ detail: 'forced' });
     store.close();
   });
 });

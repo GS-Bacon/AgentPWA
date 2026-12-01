@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { detectApiKeyEnv, mapAuthMethod } from '../src/auth.ts';
+import { checkClaudeAuth, detectApiKeyEnv, mapAuthMethod } from '../src/auth.ts';
+import type { ProcessLauncher } from '../src/launcher.ts';
 import { StreamMapper } from '../src/mapper.ts';
 import { answerToUpdatedInput, buildPrompt, fromClaudePermissionMode, sessionAllowKey, summarizeTool, toClaudePermissionMode } from '../src/permissions.ts';
 import { projectDirName } from '../src/index.ts';
@@ -21,6 +22,40 @@ describe('auth', () => {
     expect(detectApiKeyEnv({ CLAUDE_CODE_USE_BEDROCK: '1' })).toBe('CLAUDE_CODE_USE_BEDROCK');
     expect(detectApiKeyEnv({ CLAUDE_CODE_USE_BEDROCK: '0' })).toBeUndefined();
     expect(detectApiKeyEnv({ ANTHROPIC_BASE_URL: 'http://x' })).toBeUndefined();
+  });
+
+  /** run だけを持つ起動役。呼ばれた引数と、同時に走っていた数を記録する */
+  function fakeLauncher(out: Record<string, string>) {
+    const calls: string[] = [];
+    let running = 0;
+    let maxRunning = 0;
+    const launcher = {
+      run: async (spec: { args: string[] }) => {
+        const key = spec.args.join(' ');
+        calls.push(key);
+        running++;
+        maxRunning = Math.max(maxRunning, running);
+        await new Promise((r) => setTimeout(r, 10));
+        running--;
+        return { code: 0, stdout: out[key] ?? '', stderr: '' };
+      },
+    } as unknown as ProcessLauncher;
+    return { launcher, calls, maxRunning: () => maxRunning };
+  }
+
+  it('--version と auth status を並べて起動する', async () => {
+    const f = fakeLauncher({ '--version': '2.1.0 (Claude Code)', 'auth status': JSON.stringify({ loggedIn: true, authMethod: 'claude.ai', subscriptionType: 'max' }) });
+    const r = await checkClaudeAuth(f.launcher, 'claude', {});
+    expect(r).toMatchObject({ ok: true, version: '2.1.0', auth: 'subscription' });
+    expect(f.calls.sort()).toEqual(['--version', 'auth status']);
+    expect(f.maxRunning()).toBe(2);
+  });
+
+  it('API キーの環境変数があれば auth status は起動しない', async () => {
+    const f = fakeLauncher({ '--version': '2.1.0' });
+    const r = await checkClaudeAuth(f.launcher, 'claude', { ANTHROPIC_API_KEY: 'sk-xxx' });
+    expect(r).toMatchObject({ ok: false, auth: 'api_key' });
+    expect(f.calls).toEqual(['--version']);
   });
 });
 
