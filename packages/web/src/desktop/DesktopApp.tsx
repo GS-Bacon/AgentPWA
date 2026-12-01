@@ -288,6 +288,7 @@ function PaneView({
         <TodoPane
           db={pane.todo.db}
           path={pane.todo.path}
+          agent={pane.todo.agent}
           lead={<span className="pane-tag" style={focused ? { borderColor: 'var(--link)', color: 'var(--fg)' } : undefined}>{index + 1}</span>}
           trail={paneButtons}
           onHeadDragStart={onHeadDragStart}

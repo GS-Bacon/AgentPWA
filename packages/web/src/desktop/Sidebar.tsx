@@ -196,7 +196,7 @@ function ProjectGroup({
         <button
           className={`todo-entry${todoPane && todoPane.id === layout.focused ? ' on' : ''}`}
           title={`Todo を開く（aidb: ${todoDb}）`}
-          onClick={() => update((l) => openTodo(l, todoDb, p.path))}
+          onClick={() => update((l) => openTodo(l, todoDb, p.path, p.agent))}
         >
           <IconTodo size={14} />
           <TodoCounts db={todoDb} />

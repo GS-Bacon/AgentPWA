@@ -1,6 +1,7 @@
 // iPad / Web のペインの並び。端末ごとに localStorage へ自動保存し、次に開いたときに復元する。
 // （名前を付けて保存する「ワークスペース」は MVP では作らない）
 import { useEffect, useState } from 'react';
+import type { AgentKind } from '@agentpwa/shared';
 
 export interface Pane {
   id: string;
@@ -8,7 +9,7 @@ export interface Pane {
   /** ビュワーのペイン（docs/architecture.md の 5.1）。このときの sessionId は null */
   view?: { sessionId: string; path: string };
   /** aidb の Todo のペイン（docs/architecture.md の 5.2）。db は aidb の DB 名、path は開いたプロジェクトのフォルダ。このときの sessionId は null */
-  todo?: { db: string; path: string };
+  todo?: { db: string; path: string; agent?: AgentKind };
 }
 
 /** セッションもファイルも表示していないペイン */
@@ -206,14 +207,14 @@ export function openViewer(s: LayoutState, sessionId: string, path: string): Lay
  * aidb の Todo をペインで開く。同じ DB の Todo のペインがあれば、そこへ移る（同じ DB を2枚出さない）。
  * なければ、フォーカス中のペインが空ならそこに、そうでなければその右に列を足して置く。
  */
-export function openTodo(s: LayoutState, db: string, path: string): LayoutState {
+export function openTodo(s: LayoutState, db: string, path: string, agent?: AgentKind): LayoutState {
   const existing = s.panes.find((p) => p.todo?.db === db);
   if (existing) return { ...s, focused: existing.id };
   const target = s.panes.find((p) => p.id === s.focused);
   if (target && isEmptyPane(target)) {
-    return { ...s, panes: s.panes.map((p) => (p.id === target.id ? { id: p.id, sessionId: null, todo: { db, path } } : p)), focused: target.id };
+    return { ...s, panes: s.panes.map((p) => (p.id === target.id ? { id: p.id, sessionId: null, todo: { db, path, agent } } : p)), focused: target.id };
   }
-  const p: Pane = { id: newId(), sessionId: null, todo: { db, path } };
+  const p: Pane = { id: newId(), sessionId: null, todo: { db, path, agent } };
   const custom = target ? insertAt(s.custom, p.id, target.id, 'right') : s.custom;
   return { ...s, panes: [...s.panes, p], custom, focused: p.id };
 }

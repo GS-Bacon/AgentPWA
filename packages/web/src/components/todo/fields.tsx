@@ -128,7 +128,7 @@ export function PropInput({ f, value, onSave, label, live }: { f: AidbField; val
     );
   }
   if (f.type === 'date') {
-    return <input className="todo-prop-input" type="date" aria-label={label} value={typeof value === 'string' ? value : ''} onChange={(e) => onSave(e.target.value || null)} />;
+    return <input className={`todo-prop-input${value ? '' : ' empty'}`} type="date" aria-label={label} value={typeof value === 'string' ? value : ''} onChange={(e) => onSave(e.target.value || null)} />;
   }
   return <LineInput f={f} value={value} onSave={onSave} className="todo-prop-input" ariaLabel={label} live={live} />;
 }
