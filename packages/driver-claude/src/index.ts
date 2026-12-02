@@ -5,7 +5,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import type { AgentDriver, AuthCheck, DriverEvent, DriverSession, SlashCommand, StartOptions } from '@agentpwa/shared';
 import { createLocalAttachmentStore, type AttachmentStore } from './attachments.ts';
-import { checkClaudeAuth } from './auth.ts';
+import { checkClaudeAuth, detectApiKeyEnv } from './auth.ts';
 import { createLocalLauncher, pathFor, type ProcessLauncher } from './launcher.ts';
 import { probeControl } from './probe.ts';
 import { forkPoint, formatResumeToken, parseResumeToken, parseTranscript, projectDirName, transcriptPath } from './history.ts';
@@ -86,6 +86,10 @@ export function createClaudeDriver(options: ClaudeDriverOptions = {}): AgentDriv
       return checkClaudeAuth(launcher, claudePath, env);
     },
     async start(opts: StartOptions, emit: (event: DriverEvent) => void): Promise<DriverSession> {
+      // API キー（従量課金）の環境変数があれば、Hub の認証の確かめの結果に関わらず起動しない。
+      // Hub はセッションの作成で直前の確かめの結果を使い回すことがあるので、ここで毎回確かめる（CLI は起動しない）
+      const keyVar = detectApiKeyEnv(env);
+      if (keyVar) throw new Error(`${keyVar} が設定されています。従量課金を避けるため起動しません`);
       const session = new ClaudeSession(opts, emit, { launcher, claudePath, env, resolveDefaults: options.resolveDefaults ?? true, attachments, configDir, rewind: canRewind, idleTimeoutMs: options.idleTimeoutMs });
       await session.init();
       return session;

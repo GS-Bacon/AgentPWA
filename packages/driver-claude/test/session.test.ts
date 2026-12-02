@@ -293,6 +293,25 @@ describe('deleteHistory', () => {
   });
 });
 
+describe('API キーの環境変数', () => {
+  it('あれば start は CLI を起動せずに断る（Hub の認証の確かめの結果に関わらず）', async () => {
+    let spawned = 0;
+    const launcher: ProcessLauncher = {
+      os: 'linux',
+      homeDir: async () => '/home/me',
+      spawn: () => {
+        spawned++;
+        throw new Error('not used');
+      },
+      run: async () => ({ code: 0, stdout: '', stderr: '' }),
+      remove: async () => {},
+    };
+    const driver = createClaudeDriver({ launcher, claudePath: 'claude', env: { ANTHROPIC_API_KEY: 'sk-test' } });
+    await expect(driver.start({ sessionId: 's1', cwd: '/home/me/app', permissionMode: 'ask', initialPrompt: 'こんにちは' }, () => {})).rejects.toThrow('ANTHROPIC_API_KEY');
+    expect(spawned).toBe(0);
+  });
+});
+
 describe('AI からのセッション作成（hub-guide）', () => {
   function launch(env: NodeJS.ProcessEnv, hubGuide?: string) {
     const specs: LaunchSpec[] = [];
