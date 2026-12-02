@@ -12,9 +12,8 @@ import { projectTags } from '../lib/projects.ts';
 import { formatBytes, MAX_ATTACHMENTS, MAX_TOTAL_BYTES, nameForPasted, toAttachment, viewerNotes, type PendingFile } from '../lib/attachments.ts';
 import { addFiles, removePending, takeSent, usePending } from '../lib/pendingFiles.ts';
 import { getDraftText, setDraftText, useDraftText } from '../lib/drafts.ts';
-import { insertRefText, prefixesOf, refTargetFor, refUrl, registerComposer, sessionDb, useComposerVersion, useDescribe, useModHeld, useRefInfo, useTodoHover } from '../lib/aidbRefs.ts';
+import { insertRefText, prefixesOf, openRef, refTargetFor, registerComposer, sessionDb, useComposerVersion, useDescribe, useModHeld, useRefInfo, useTodoHover } from '../lib/aidbRefs.ts';
 import { defaultCollection } from '../lib/aidb.ts';
-import { openNoticeUrl } from '../lib/push.ts';
 import { IconClose, IconFile, IconPaperclip, IconSend, IconStop } from './Icons.tsx';
 import { usePermissionSwitch } from './PermissionMode.tsx';
 
@@ -61,7 +60,7 @@ function RefChip({ db, id, session, onRemove, disabled, flash }: { db: string; i
   const r = useRefInfo(db, id);
   return (
     <div className={`attach-chip ref-chip${flash ? ' flash' : ''}`} title={r ? `${id} ${r.title}` : r === null ? `${id} は見つかりません` : id}>
-      <button type="button" className="ref-chip-open" onClick={() => openNoticeUrl(refUrl(db, id, session))} title={`${id} を Todo のペインで開く`}>
+      <button type="button" className="ref-chip-open" onClick={() => openRef(session.id, id, db)} title={`${id} を Todo のペインで開く`}>
         <span className="ref-chip-id">{id}</span>
         {r?.label && <span className="muted">{r.label}</span>}
         <span className="ellipsis">{r === null ? '見つかりません' : (r?.title ?? '')}</span>

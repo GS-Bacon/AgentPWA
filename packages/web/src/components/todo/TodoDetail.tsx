@@ -30,7 +30,8 @@ export function TodoDetail({
   record: AidbRecord;
   titles: Map<string, string>;
   onSave: (r: AidbRecord, key: string, value: unknown) => void;
-  onClose: () => void;
+  /** 詳細を閉じる（無ければ閉じるボタンを出さない。ペインの閉じるボタンで閉じるとき） */
+  onClose?: () => void;
   /** relation の先のレコードを開く（同じコレクションのものだけ） */
   onOpenRecord: (id: string) => void;
   /** ほかのコレクションのレコードへ移る（「← 戻る」で戻れる） */
@@ -77,9 +78,11 @@ export function TodoDetail({
           {record.id}
           <span style={{ color: 'var(--fg-faint)' }}> · 版 {record.rev}</span>
         </span>
-        <button className="btn btn-ghost btn-icon-sm" aria-label="詳細を閉じる" title="閉じる" onClick={onClose}>
-          <IconClose size={14} />
-        </button>
+        {onClose && (
+          <button className="btn btn-ghost btn-icon-sm" aria-label="詳細を閉じる" title="閉じる" onClick={onClose}>
+            <IconClose size={14} />
+          </button>
+        )}
       </div>
       <div className="todo-detail-body">
         {tKey && tf && (humanWritable(tf) ? (

@@ -87,7 +87,7 @@ npm run setup
 
 ## 設定ファイル（`~/.agentpwa/config.json`）
 
-ふだんは画面から設定できるので、編集しなくてかまいません。保存すると Hub が自動で読み直します（`port`・`claudePath`・`codex`・`codexPath` を除く）。書き方の例: [packages/hub/config.example.json](packages/hub/config.example.json)
+ふだんは画面から設定できるので、編集しなくてかまいません。保存すると Hub が自動で読み直します（`port`・`claudePath`・`codex`・`codexPath`・`dataDir`・`localRunner` を除く）。書き方の例: [packages/hub/config.example.json](packages/hub/config.example.json)
 
 | キー | 内容 | 既定 |
 |---|---|---|

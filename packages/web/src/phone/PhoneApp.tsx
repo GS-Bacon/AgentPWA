@@ -22,6 +22,8 @@ import { aidbDbFor } from '../lib/aidb.ts';
 import { onPushOpen, parseSessionUrl, parseTodoUrl } from '../lib/push.ts';
 import { requestTodoFocus } from '../lib/store.ts';
 import { onOpenFile } from '../lib/viewer.ts';
+import { onOpenRef } from '../lib/aidbRefs.ts';
+import { TodoRefPane } from '../components/todo/TodoRefPane.tsx';
 import { AgentIcon, IconBack, IconGear, IconPlus, IconTodo, ProjectSwatch } from '../components/Icons.tsx';
 
 type Route =
@@ -31,6 +33,8 @@ type Route =
   | { name: 'file'; id: string; path: string }
   /** aidb の Todo（docs/architecture.md の 5.2）。db は DB 名、path はプロジェクトのフォルダ */
   | { name: 'todo'; db: string; path: string; agent?: 'claude' | 'codex' }
+  /** 会話の中の番号から開いた Todo の詳細（docs/architecture.md の 5.2「会話の中の番号」）。id はセッション、ref はレコード */
+  | { name: 'ref'; id: string; ref: string; db?: string }
   | { name: 'new'; project?: ProjectRef };
 
 function parse(hash: string): Route {
@@ -39,6 +43,10 @@ function parse(hash: string): Route {
   if (a === 'settings') return { name: 'settings' };
   if (a === 's' && b) return { name: 'session', id: b };
   if (a === 'f' && b) return { name: 'file', id: b, path: new URLSearchParams(query).get('path') ?? '' };
+  if (a === 'r' && b) {
+    const q = new URLSearchParams(query);
+    return { name: 'ref', id: b, ref: q.get('id') ?? '', db: q.get('db') || undefined };
+  }
   if (a === 'p' && b) return { name: 'list', project: decodeURIComponent(b) };
   if (a === 't' && b) {
     const q = new URLSearchParams(query);
@@ -526,12 +534,22 @@ export function PhoneApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProps)
     () =>
       onSessionsClosed((ids) => {
         const r = routeRef.current;
-        if ((r.name === 'session' || r.name === 'file') && ids.includes(r.id)) goRef.current('#/', true);
+        if ((r.name === 'session' || r.name === 'file' || r.name === 'ref') && ids.includes(r.id)) goRef.current('#/', true);
       }),
     [],
   );
   // 会話の中のパスをタップしたら、全画面のビュワーを重ねて開く（戻るで会話に戻る）
   useEffect(() => onOpenFile((sid, path) => goRef.current(`#/f/${sid}?path=${encodeURIComponent(path)}`)), []);
+  // 会話の中の Todo の番号を押したら、全画面の Todo の詳細を重ねて開く（戻るで会話に戻る）。
+  // 詳細を開いたまま別の番号を押したとき（詳細の中の会話は無いので、ふつうは起きない）は、重ねずに置き換える
+  useEffect(
+    () =>
+      onOpenRef((sid, id, db) => {
+        const hash = `#/r/${sid}?${new URLSearchParams({ id, ...(db ? { db } : {}) })}`;
+        goRef.current(hash, routeRef.current.name === 'ref');
+      }),
+    [],
+  );
   // 通知を押したとき: そのセッション・Todo を全画面で開く（Service Worker と画面の中のトーストから届く）
   useEffect(
     () =>
@@ -552,7 +570,7 @@ export function PhoneApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProps)
   // AI が作ったセッションは、その会話の画面を開く（戻るで元の画面に戻る）
   useEffect(() => onSessionCreatedByAgent((id) => goRef.current(`#/s/${id}`)), []);
   // 表示していたセッションから離れたとき（一覧に戻った・別のセッションを開いた）、空なら消す
-  const shownId = route.name === 'session' || route.name === 'file' ? route.id : null;
+  const shownId = route.name === 'session' || route.name === 'file' || route.name === 'ref' ? route.id : null;
   const prevShown = useRef(shownId);
   useEffect(() => {
     const prev = prevShown.current;
@@ -567,6 +585,22 @@ export function PhoneApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProps)
         <FileViewer
           sessionId={route.id}
           path={route.path}
+          lead={
+            <button className="btn btn-ghost" aria-label="閉じる" onClick={back} style={{ width: 44, height: 44, padding: 0, color: 'var(--fg)', flex: 'none' }}>
+              <IconBack size={20} />
+            </button>
+          }
+        />
+      </div>
+    );
+  }
+  if (route.name === 'ref') {
+    return (
+      <div style={{ position: 'fixed', inset: 0, display: 'flex', flexDirection: 'column', background: 'var(--bg)', paddingTop: 'var(--safe-top)', paddingBottom: 'var(--safe-bottom)' }}>
+        <TodoRefPane
+          sessionId={route.id}
+          id={route.ref}
+          db={route.db}
           lead={
             <button className="btn btn-ghost" aria-label="閉じる" onClick={back} style={{ width: 44, height: 44, padding: 0, color: 'var(--fg)', flex: 'none' }}>
               <IconBack size={20} />

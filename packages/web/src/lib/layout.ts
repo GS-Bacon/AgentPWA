@@ -10,11 +10,16 @@ export interface Pane {
   view?: { sessionId: string; path: string };
   /** aidb の Todo のペイン（docs/architecture.md の 5.2）。db は aidb の DB 名、path は開いたプロジェクトのフォルダ。このときの sessionId は null */
   todo?: { db: string; path: string; agent?: AgentKind };
+  /**
+   * 会話の中の番号から開いた Todo の詳細のペイン（docs/architecture.md の 5.2「会話の中の番号」）。セッションごとに 1 枚。
+   * db は分かっていれば（発言の @ID の DB）。無ければペインが探す。このときの sessionId は null
+   */
+  todoRef?: { sessionId: string; id: string; db?: string };
 }
 
 /** セッションもファイルも表示していないペイン */
 export function isEmptyPane(p: Pane): boolean {
-  return !p.sessionId && !p.view && !p.todo;
+  return !p.sessionId && !p.view && !p.todo && !p.todoRef;
 }
 
 /** ペインの並び: 列の並び。各列にペインを縦に積む。weight は相対的な大きさ（VS Code のエディターグループに近い形）。 */
@@ -216,6 +221,22 @@ export function openTodo(s: LayoutState, db: string, path: string, agent?: Agent
   }
   const p: Pane = { id: newId(), sessionId: null, todo: { db, path, agent } };
   const custom = target ? insertAt(s.custom, p.id, target.id, 'right') : s.custom;
+  return { ...s, panes: [...s.panes, p], custom, focused: p.id };
+}
+
+/**
+ * 会話の中の Todo の番号を、そのセッションの Todo の詳細のペインで開く。
+ * そのセッションから開いた詳細のペインがあれば中身を替える（ペインを増やさない。ほかの Todo のペインには触れない）。
+ * なければ、そのセッションのペインの右に列を足して置く。フォーカスはそのペインに移す。
+ */
+export function openTodoRef(s: LayoutState, sessionId: string, id: string, db?: string): LayoutState {
+  const existing = s.panes.find((p) => p.todoRef?.sessionId === sessionId);
+  if (existing) {
+    return { ...s, panes: s.panes.map((p) => (p.id === existing.id ? { ...p, todoRef: { sessionId, id, db } } : p)), focused: existing.id };
+  }
+  const p: Pane = { id: newId(), sessionId: null, todoRef: { sessionId, id, db } };
+  const src = s.panes.find((x) => x.sessionId === sessionId);
+  const custom = src ? insertAt(s.custom, p.id, src.id, 'right') : s.custom;
   return { ...s, panes: [...s.panes, p], custom, focused: p.id };
 }
 
