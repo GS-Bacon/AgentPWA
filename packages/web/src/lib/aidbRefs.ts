@@ -7,7 +7,7 @@ import { useSyncExternalStore } from 'react';
 import type { AidbCollection, AidbDescribe, AidbRecord, HubInfo, SessionSummary } from '@agentpwa/hub/api';
 import { aidbApi, aidbDbFor, isDone, titleField } from './aidb.ts';
 import { getDraftText, setDraftText } from './drafts.ts';
-import { getState, sortedSessions, useStore } from './store.ts';
+import { getState, onAidbChange, sortedSessions, useStore } from './store.ts';
 
 // ---- 小さな購読の仕組み ----
 
@@ -27,31 +27,67 @@ function createSignal() {
   };
 }
 
+// ---- 読みに行く間合い（描き直しを引き金に読みに行き続けないため） ----
+// - 画面が隠れている（document.hidden）あいだは読みに行かない。見えるようになったら描き直して、要るものだけ読む
+// - 失敗したら、すぐには読み直さず間を空ける（続けて失敗するほど長く。最長 5 分）
+
+function pageHidden(): boolean {
+  return typeof document !== 'undefined' && document.hidden === true;
+}
+
+const RETRY_BASE_MS = 5_000;
+const RETRY_MAX_MS = 5 * 60_000;
+
+function retryDelay(failures: number): number {
+  return Math.min(RETRY_MAX_MS, RETRY_BASE_MS * 2 ** Math.max(0, failures - 1));
+}
+
 // ---- describe（接頭辞 → コレクション）を覚える ----
 
 const DESCRIBE_TTL_MS = 5 * 60_000;
-const describes = new Map<string, { at: number; value?: AidbDescribe; loading: boolean }>();
+interface DescribeEntry {
+  /** 読み終えた時刻（成功したとき） */
+  at: number;
+  value?: AidbDescribe;
+  loading: boolean;
+  /** 続けて失敗した回数と、次に読んでよい時刻 */
+  failures: number;
+  retryAt: number;
+}
+const describes = new Map<string, DescribeEntry>();
 const describeSignal = createSignal();
+
+function describeStale(c: DescribeEntry | undefined, now: number): boolean {
+  if (!c) return true;
+  if (c.loading) return false;
+  if (c.failures > 0) return now >= c.retryAt;
+  return now - c.at > DESCRIBE_TTL_MS;
+}
 
 /** 覚えている describe（無ければ読みに行き、届いたら useDescribe が描き直す） */
 export function describeOf(db: string): AidbDescribe | undefined {
   const c = describes.get(db);
-  if (!c || (!c.loading && Date.now() - c.at > DESCRIBE_TTL_MS)) {
-    const entry: { at: number; value?: AidbDescribe; loading: boolean } = { at: Date.now(), value: c?.value, loading: true };
+  const now = Date.now();
+  if (describeStale(c, now) && !pageHidden()) {
+    const entry: DescribeEntry = { at: c?.at ?? 0, value: c?.value, loading: true, failures: c?.failures ?? 0, retryAt: 0 };
     describes.set(db, entry);
     aidbApi
       .describe(db)
       .then((d) => {
         entry.value = d;
         entry.at = Date.now();
+        entry.failures = 0;
       })
       .catch(() => {
-        // 失敗したら次に聞いたときにまた読む
-        entry.at = 0;
+        // 失敗したら間を空けてから読み直す
+        entry.failures++;
+        entry.retryAt = Date.now() + retryDelay(entry.failures);
       })
       .finally(() => {
         entry.loading = false;
         describeSignal.bump();
+        // 見出しのコレクションは describe から決めるので、見出しも描き直す
+        recordSignal.bump();
       });
   }
   return c?.value;
@@ -73,6 +109,8 @@ export function prefixesOf(d: AidbDescribe | undefined): Set<string> {
 }
 
 // ---- レコードの見出し（入力欄のチップ・発言のリンクの title） ----
+// 読んだレコード（無いレコードの 404 も）は、aidb の変更の通知（forgetRefInfo）が来るまで覚えておく。
+// 時間では切らない（表示されている ID の数だけ読み直しが続かないように）。describe はキャッシュ（describeOf）を使う
 
 export interface RefInfo {
   id: string;
@@ -83,51 +121,114 @@ export interface RefInfo {
   done: boolean;
 }
 
-const RECORD_TTL_MS = 60_000;
-const records = new Map<string, { at: number; value?: RefInfo | null; loading: boolean }>();
+interface RecordEntry {
+  /** 読んだレコード。null は無いレコード（404）、undefined はまだ分からない */
+  record?: AidbRecord | null;
+  loading: boolean;
+  failures: number;
+  retryAt: number;
+  /** 見出しを作ったときの describe と結果（同じものを返すため） */
+  infoFor?: AidbDescribe;
+  info?: RefInfo;
+}
+const records = new Map<string, RecordEntry>();
 const recordSignal = createSignal();
 
-function recordOf(db: string, id: string): RefInfo | null | undefined {
+function infoOf(entry: RecordEntry, d: AidbDescribe | undefined, id: string): RefInfo {
+  if (entry.info && entry.infoFor === d) return entry.info;
+  const r: AidbRecord = entry.record ?? ({} as AidbRecord);
+  const coll = collectionOfId(d, id);
+  const tf = coll ? titleField(coll) : undefined;
+  entry.infoFor = d;
+  entry.info = {
+    id,
+    title: tf && r[tf] !== undefined && r[tf] !== null ? String(r[tf]) : '',
+    label: coll?.label || coll?.name || '',
+    collection: coll?.name ?? '',
+    done: coll ? isDone(coll, r) : false,
+  };
+  return entry.info;
+}
+
+/** レコードの見出し（描き直しのたびに呼ばれる。要るときだけ読みに行く） */
+export function refInfoOf(db: string, id: string): RefInfo | null | undefined {
   const key = `${db}\n${id}`;
   const c = records.get(key);
-  if (!c || (!c.loading && Date.now() - c.at > RECORD_TTL_MS)) {
-    const entry: { at: number; value?: RefInfo | null; loading: boolean } = { at: Date.now(), value: c?.value, loading: true };
+  const now = Date.now();
+  const need = !c || (!c.loading && c.record === undefined && now >= c.retryAt);
+  if (need && !pageHidden()) {
+    const entry: RecordEntry = { record: undefined, loading: true, failures: c?.failures ?? 0, retryAt: 0 };
     records.set(key, entry);
-    Promise.all([aidbApi.get(db, id), aidbApi.describe(db)])
-      .then(([r, d]) => {
-        const coll = collectionOfId(d, id);
-        const tf = coll ? titleField(coll) : undefined;
-        entry.value = {
-          id,
-          title: tf && r[tf] !== undefined && r[tf] !== null ? String(r[tf]) : '',
-          label: coll?.label || coll?.name || '',
-          collection: coll?.name ?? '',
-          done: coll ? isDone(coll, r) : false,
-        };
+    aidbApi
+      .get(db, id)
+      .then((r) => {
+        entry.record = r;
+        entry.failures = 0;
       })
       .catch((e: { status?: number }) => {
-        // 無いレコード（404）は「見つからない」、それ以外は分からないまま
-        if (e?.status === 404) entry.value = null;
+        // 無いレコード（404）は「見つからない」と覚える。それ以外は間を空けてから読み直す
+        if (e?.status === 404) entry.record = null;
+        else {
+          entry.failures++;
+          entry.retryAt = Date.now() + retryDelay(entry.failures);
+        }
       })
       .finally(() => {
-        entry.at = Date.now();
         entry.loading = false;
-        recordSignal.bump();
+        // 消されて（forgetRefInfo）入れ替わったものは知らせない
+        if (records.get(key) === entry) recordSignal.bump();
       });
   }
-  return c?.value;
+  const e = records.get(key);
+  if (!e || e.record === undefined) return undefined;
+  if (e.record === null) return null;
+  return infoOf(e, describeOf(db), id);
 }
 
 /** レコードの見出し。undefined は読み込み中か分からない、null は無いレコード */
 export function useRefInfo(db: string | undefined, id: string): RefInfo | null | undefined {
   useSyncExternalStore(recordSignal.subscribe, recordSignal.get);
-  return db ? recordOf(db, id) : undefined;
+  useSyncExternalStore(describeSignal.subscribe, describeSignal.get);
+  return db ? refInfoOf(db, id) : undefined;
 }
 
 /** 変わったレコードの見出しを読み直す（aidb の変更の通知） */
 export function forgetRefInfo(db: string, id?: string): void {
-  for (const k of records.keys()) if (k.startsWith(`${db}\n`) && (!id || k === `${db}\n${id}`)) records.delete(k);
+  for (const k of [...records.keys()]) if (k.startsWith(`${db}\n`) && (!id || k === `${db}\n${id}`)) records.delete(k);
   recordSignal.bump();
+}
+
+/** describe を読み直す（aidb のスキーマが変わったとき） */
+function forgetDescribe(db: string): void {
+  const c = describes.get(db);
+  if (c && !c.loading) {
+    c.at = 0;
+    c.failures = 0;
+    c.retryAt = 0;
+  }
+  describeSignal.bump();
+}
+
+// aidb の変更の通知で、覚えている見出しを消す（id の無い変更・送り直せなかったときは、その DB の全部）
+onAidbChange((db, change) => {
+  const whole = !change || change.type === 'schema' || change.type === 'external';
+  if (whole) forgetDescribe(db);
+  forgetRefInfo(db, whole ? undefined : change.id);
+});
+
+// 画面が見えるようになったら描き直す（隠れている間に読まなかったものを読む）
+if (typeof document !== 'undefined') {
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) return;
+    describeSignal.bump();
+    recordSignal.bump();
+  });
+}
+
+/** 試験用: 覚えているものを全部消す */
+export function resetRefCachesForTest(): void {
+  records.clear();
+  describes.clear();
 }
 
 // ---- 入力欄への差し込み ----
