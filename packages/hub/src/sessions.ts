@@ -218,6 +218,22 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
     return load;
   }
 
+  /**
+   * セッションを作る前の認証の確かめ。直前（AUTH_CACHE_MS 以内）に ok（API キー方式でない）と確かめていれば、
+   * それを使って claude CLI の起動を待たず、裏で取り直しておく（次の作成のため）。
+   * 結果が無い・古い・ok でないときは、今までどおり取り直しを待つ。
+   * API キーの環境変数は、Driver の start が CLI を起動せずに毎回確かめて断る（driver-claude の createClaudeDriver）。
+   */
+  private authForCreate(agent: AgentKind): Promise<AuthCheck> {
+    const driver = this.drivers.get(agent);
+    const cached = this.authCache.get(agent);
+    if (driver && cached && Date.now() - cached.at < AUTH_CACHE_MS && cached.value.ok && cached.value.auth !== 'api_key') {
+      this.loadAuth(agent, driver, false).catch(() => {});
+      return Promise.resolve(cached.value);
+    }
+    return this.checkAuth(agent, true);
+  }
+
   /** Driver に認証を確かめさせて覚える。force でなければ取り直し中のものに相乗りする */
   private loadAuth(cacheKey: string, driver: AgentDriver, force: boolean): Promise<AuthCheck> {
     const pending = this.authLoads.get(cacheKey);
@@ -304,7 +320,7 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
     if (model !== undefined && !isModelName(model)) throw new HttpError(400, MODEL_INVALID);
     if (req.effort !== undefined && !EFFORT_LEVELS.includes(req.effort)) throw new HttpError(400, 'エフォートが正しくありません');
     const effort = req.effort ?? defaults.effort;
-    const auth = await this.checkAuth(agent, true);
+    const auth = await this.authForCreate(agent);
     if (!auth.ok || auth.auth === 'api_key') {
       throw new HttpError(409, auth.detail ?? '認証を確認できないため起動しません');
     }

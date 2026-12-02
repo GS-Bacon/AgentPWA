@@ -799,4 +799,57 @@ describe('認証の確かめのキャッシュ', () => {
     expect(await forced).toMatchObject({ detail: 'forced' });
     store.close();
   });
+
+  it('セッションの作成は、直前に ok と確かめていれば待たずに作り、裏で取り直す', async () => {
+    const driver = new SlowAuthDriver();
+    const { manager, store } = setup(driver);
+    let now = 1_000_000;
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+    const cwd = config.folders[0].path;
+
+    // 結果が無いときは待つ
+    let created = false;
+    const first = manager.create({ cwd, permissionMode: 'ask' }).then((v) => ((created = true), v));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(created).toBe(false);
+    expect(driver.calls).toBe(1);
+    driver.pending.shift()!({ ok: true, auth: 'subscription', detail: 'ok' });
+    await first;
+
+    // 60 秒以内の ok: 待たずに作り、裏で 1 本取り直す
+    now += 30_000;
+    await manager.create({ cwd, permissionMode: 'ask' });
+    expect(driver.calls).toBe(2);
+    driver.pending.shift()!({ ok: true, auth: 'subscription', detail: 'ok2' });
+    await new Promise((r) => setTimeout(r, 0));
+
+    // 古いときは取り直しを待つ
+    now += 61_000;
+    created = false;
+    const stale = manager.create({ cwd, permissionMode: 'ask' }).then((v) => ((created = true), v));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(created).toBe(false);
+    expect(driver.calls).toBe(3);
+    driver.pending.shift()!({ ok: true, auth: 'subscription', detail: 'ok3' });
+    await stale;
+    store.close();
+  });
+
+  it('セッションの作成は、直前の結果が ok でない・API キー方式なら使わず、取り直しを待って断る', async () => {
+    const driver = new SlowAuthDriver();
+    const { manager, store } = setup(driver);
+    const now = 1_000_000;
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+    const cwd = config.folders[0].path;
+    const p0 = manager.checkAuth('claude');
+    driver.pending.shift()!({ ok: false, auth: 'api_key', detail: 'key' });
+    await p0;
+
+    const p = manager.create({ cwd, permissionMode: 'ask' });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(driver.calls).toBe(2);
+    driver.pending.shift()!({ ok: false, auth: 'api_key', detail: 'API キー方式' });
+    await expect(p).rejects.toThrow('API キー方式');
+    store.close();
+  });
 });
