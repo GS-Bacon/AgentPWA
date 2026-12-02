@@ -5,13 +5,15 @@
 // - 巻き戻し: 戻すもの（会話とコード / 会話だけ / コードだけ）を選ぶダイアログを出す。会話を戻したら発言を入力欄に戻す
 // - フォーク: このターンまでの会話を引き継ぐ新しいセッションを作って開く
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { parsePeerMessage, type AttachmentInfo, type PeerMessageFrom, type RewindRestore } from '@agentpwa/shared';
+import { aidbRefRanges, parsePeerMessage, splitAidbRefs, type AttachmentInfo, type PeerMessageFrom, type RewindRestore } from '@agentpwa/shared';
 import type { SessionSummary } from '@agentpwa/hub/api';
 import { api } from '../lib/api.ts';
 import { openSession, run, setDraft, showInfo, showToast, useStore } from '../lib/store.ts';
 import { elapsed } from '../lib/format.ts';
 import { isActive } from '../lib/sessionActions.ts';
 import { formatBytes } from '../lib/attachments.ts';
+import { prefixesOf, refUrl, useDescribe, useRefInfo } from '../lib/aidbRefs.ts';
+import { openNoticeUrl } from '../lib/push.ts';
 import { copyText } from './PathMarkdown.tsx';
 import { AgentIcon, IconCheck, IconCopy, IconFile, IconFork, IconPencil, IconRewind } from './Icons.tsx';
 
@@ -161,6 +163,31 @@ function EditBox({ initial, busy, onSubmit, onCancel }: { initial: string; busy:
   );
 }
 
+/** 文の中の @ID を、Todo のペインでそのレコードを開くリンクにする */
+function RefText({ text, db, session }: { text: string; db: string; session: SessionSummary }) {
+  const d = useDescribe(db);
+  const ranges = aidbRefRanges(text, d ? prefixesOf(d) : undefined);
+  if (ranges.length === 0) return <>{text}</>;
+  const out: React.ReactNode[] = [];
+  let at = 0;
+  for (const r of ranges) {
+    if (r.start > at) out.push(text.slice(at, r.start));
+    out.push(<RefLink key={r.start} db={db} id={r.id} session={session} label={text.slice(r.start, r.end)} />);
+    at = r.end;
+  }
+  if (at < text.length) out.push(text.slice(at));
+  return <>{out}</>;
+}
+
+function RefLink({ db, id, session, label }: { db: string; id: string; session: SessionSummary; label: string }) {
+  const r = useRefInfo(db, id);
+  return (
+    <button type="button" className="inline-ref" title={r ? `${id} ${r.title}` : r === null ? `${id} は見つかりません` : id} onClick={() => openNoticeUrl(refUrl(db, id, session))}>
+      {label}
+    </button>
+  );
+}
+
 function ActionButton({ label, disabled, onClick, children }: { label: string; disabled?: boolean; onClick: () => void; children: React.ReactNode }) {
   return (
     <button type="button" className="msg-action" title={label} aria-label={label} disabled={disabled} onClick={onClick}>
@@ -172,7 +199,9 @@ function ActionButton({ label, disabled, onClick, children }: { label: string; d
 export function UserMessage({ session, messageId, text: raw, at, attachments, rewindable, last }: UserMessageProps) {
   // 別のセッションから届いたものは、先頭の送り元の段落を外して「〇〇から」と出す
   const peer = parsePeerMessage(raw);
-  const text = peer ? peer.text : raw;
+  // @ID（aidb のレコードの参照）があれば、Hub が末尾に足した読み方の段落を外す（@ID はリンクにする）
+  const refs = splitAidbRefs(peer ? peer.text : raw);
+  const text = refs ? refs.text : peer ? peer.text : raw;
   const features = useStore((s) => s.info?.agents[session.agent]);
   const [mode, setMode] = useState<'view' | 'edit' | 'rewind'>('view');
   const [busy, setBusy] = useState(false);
@@ -239,7 +268,7 @@ export function UserMessage({ session, messageId, text: raw, at, attachments, re
       ) : (
         <div className="msg-user">
           {peer && <PeerFrom from={peer.from} />}
-          {text}
+          {refs ? <RefText text={text} db={refs.db} session={session} /> : text}
           {attachments && attachments.length > 0 && <AttachmentList items={attachments} />}
         </div>
       )}

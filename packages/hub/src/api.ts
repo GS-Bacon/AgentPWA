@@ -186,9 +186,14 @@ export interface UpdateProjectRequest {
 
 /** GET /api/sessions/:id/mentions?q= の応答の1件（入力欄の @ の候補） */
 export interface MentionItem {
-  /** セッションの作業フォルダからの相対パス（区切りは /。フォルダは末尾に / を付ける） */
+  /** セッションの作業フォルダからの相対パス（区切りは /。フォルダは末尾に / を付ける）。record のときはレコードの ID */
   path: string;
-  kind: 'file' | 'dir';
+  /** record: プロジェクトに結び付いた aidb の DB のレコード（docs/architecture.md の 5.2「セッションからの参照」） */
+  kind: 'file' | 'dir' | 'record';
+  /** record: レコードの見出し */
+  title?: string;
+  /** record: コレクションの表示名 */
+  collection?: string;
 }
 
 export interface AgentInfo {
@@ -411,6 +416,16 @@ export interface AidbChange {
   ts: string;
 }
 
+/**
+ * GET /api/aidb-refs/:db/:id の応答の1件: そのレコードを入力欄の @ID で参照したセッション（docs/architecture.md の 5.2「セッションからの参照」）。
+ * first は、そのセッションの最初の発言で参照した（「ここから始めた」）。at は最後に参照した時刻
+ */
+export interface AidbRefSession {
+  session: SessionSummary;
+  first: boolean;
+  at: string;
+}
+
 /** 許可されていないのに開こうとした Tailscale ユーザー（Hub のメモリだけに覚える） */
 export interface PendingUser {
   /** Tailscale-User-Login */
@@ -554,6 +569,8 @@ export type ServerMessage =
   | { type: 'aidb_reset'; db: string }
   /** aidb の Todo の見た目の好みが変わったとき（ほかの端末で変えたものも届く） */
   | { type: 'aidb_prefs'; db: string; collection: string; prefs: AidbViewPrefs | null }
+  /** aidb のレコードを参照したセッションが増えたとき（開いている詳細が「セッション」の欄を読み直す） */
+  | { type: 'aidb_refs'; db: string; ids: string[] }
   /** 知らせる出来事（docs/architecture.md の 5.3。画面の中のトーストと、Web Push を使わないブラウザの通知に使う） */
   | { type: 'notice'; notice: Notice };
 

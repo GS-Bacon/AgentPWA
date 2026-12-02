@@ -8,7 +8,7 @@
  *   Hub と Web はエージェントの違いを知らなくても動くことを目標にする。
  */
 
-export const PROTOCOL_VERSION = 13;
+export const PROTOCOL_VERSION = 14;
 
 /** エージェントの種類。UI ではタブ（Claude / Codex）の切り分けに使う。 */
 export type AgentKind = 'claude' | 'codex';
@@ -105,6 +105,52 @@ export function parsePeerMessage(text: string): { from: PeerMessageFrom; text: s
   if (!m) return null;
   const agent: AgentKind = m[2] === 'Codex' ? 'codex' : 'claude';
   return { from: { title: m[1], agent, sessionId: m[3] }, text: text.slice(m[0].length) };
+}
+
+/**
+ * v14: aidb のレコードの参照（入力欄の `@AP-7C4B` のような `@ID`）。
+ * ID は aidb のコレクションの接頭辞（英字で始まる英数字）+ `-` + 英数字。後ろにパスの続きのような文字（/ \ - _、英数字の前の .）が続くものは除く（ファイルの @ と見分ける）。
+ * Hub は、セッションのプロジェクトに結び付いた DB の接頭辞に合う `@ID` があれば、本文の末尾に読み方の段落（`formatAidbRefs`）を足して Driver に渡す。
+ * Driver は特別な扱いをしない（ユーザーの発言と同じ）。Web は `splitAidbRefs` で末尾の段落を外して表示する。
+ */
+const AIDB_REF_SRC = '(^|[^A-Za-z0-9_@＠])[@＠]([A-Za-z][A-Za-z0-9]*-[A-Za-z0-9]+)(?![A-Za-z0-9_/\\\\-]|\\.[A-Za-z0-9_])';
+
+/** 本文の中の `@ID`（出てきた順、重複なし）。prefixes を渡すと、その接頭辞の ID だけ */
+export function findAidbRefIds(text: string, prefixes?: ReadonlySet<string>): string[] {
+  const out: string[] = [];
+  for (const r of aidbRefRanges(text, prefixes)) if (!out.includes(r.id)) out.push(r.id);
+  return out;
+}
+
+/** 本文の中の `@ID` の位置（表示でリンクにする）。start は @ の位置、end は ID の終わり */
+export function aidbRefRanges(text: string, prefixes?: ReadonlySet<string>): { id: string; start: number; end: number }[] {
+  const out: { id: string; start: number; end: number }[] = [];
+  for (const m of text.matchAll(new RegExp(AIDB_REF_SRC, 'g'))) {
+    const id = m[2];
+    if (prefixes && !prefixes.has(id.slice(0, id.indexOf('-')))) continue;
+    const start = (m.index ?? 0) + m[1].length;
+    out.push({ id, start, end: start + 1 + id.length });
+  }
+  return out;
+}
+
+const AIDB_REFS_TAIL = /\n*<agentpwa-refs db="([A-Za-z0-9._-]+)">\n[\s\S]*?\n<\/agentpwa-refs>\s*$/;
+
+/** 本文の末尾に、`@ID` の読み方の段落を足す（AI はこれを見て aidb の CLI で読みに行く）。ids は本文の中の ID（読み方の例に使う） */
+export function formatAidbRefs(text: string, db: string, ids: readonly string[] = []): string {
+  const which = ids.length > 0 ? ids.map((id) => `\`@${id}\``).join('、') : '@ の後ろの ID';
+  return (
+    `${text.trimEnd()}\n\n<agentpwa-refs db="${db}">\n` +
+    `${which} は、aidb の DB ${db} のレコードです。\`aidb --db ${db} get <ID>\` で読めます。\n` +
+    '</agentpwa-refs>'
+  );
+}
+
+/** formatAidbRefs で足した段落を外す（無ければ null） */
+export function splitAidbRefs(text: string): { text: string; db: string } | null {
+  const m = AIDB_REFS_TAIL.exec(text);
+  if (!m) return null;
+  return { text: text.slice(0, m.index), db: m[1] };
 }
 
 /**

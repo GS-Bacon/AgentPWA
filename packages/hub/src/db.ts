@@ -30,6 +30,15 @@ CREATE TABLE IF NOT EXISTS push_subs (
   data TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS aidb_refs (
+  db TEXT NOT NULL,
+  rid TEXT NOT NULL,
+  session_id TEXT NOT NULL,
+  first INTEGER NOT NULL,
+  at TEXT NOT NULL,
+  PRIMARY KEY (db, rid, session_id)
+);
+CREATE INDEX IF NOT EXISTS aidb_refs_session ON aidb_refs (session_id);
 `;
 
 export class Store {
@@ -62,6 +71,11 @@ export class Store {
       ),
       viewerDelete: this.db.prepare('DELETE FROM viewer_store WHERE file = ? AND key = ?'),
       viewerCount: this.db.prepare('SELECT COUNT(*) AS n FROM viewer_store WHERE file = ? AND key <> ?'),
+      refAdd: this.db.prepare(
+        'INSERT INTO aidb_refs (db, rid, session_id, first, at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(db, rid, session_id) DO UPDATE SET first = MAX(first, excluded.first), at = excluded.at',
+      ),
+      refList: this.db.prepare('SELECT session_id, first, at FROM aidb_refs WHERE db = ? AND rid = ? ORDER BY at DESC'),
+      refDeleteSession: this.db.prepare('DELETE FROM aidb_refs WHERE session_id = ?'),
     };
   }
 
@@ -70,7 +84,20 @@ export class Store {
     this.transaction(() => {
       this.stmts.deleteEvents.run(sessionId);
       this.stmts.deleteSession.run(sessionId);
+      this.stmts.refDeleteSession.run(sessionId);
     });
+  }
+
+  /** aidb のレコードの参照（入力欄の @ID）を、送ったセッションと一緒に覚える。first は最初の発言で送ったか */
+  addAidbRefs(db: string, ids: readonly string[], sessionId: string, first: boolean, at: string): void {
+    this.transaction(() => {
+      for (const id of ids) this.stmts.refAdd.run(db, id, sessionId, first ? 1 : 0, at);
+    });
+  }
+
+  /** そのレコードを参照したセッション（新しい順） */
+  aidbRefs(db: string, id: string): { sessionId: string; first: boolean; at: string }[] {
+    return (this.stmts.refList.all(db, id) as { session_id: string; first: number; at: string }[]).map((r) => ({ sessionId: r.session_id, first: r.first === 1, at: r.at }));
   }
 
   loadSessions(): SessionRecord[] {

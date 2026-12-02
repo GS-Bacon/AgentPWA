@@ -2,6 +2,7 @@
 import type { SessionEvent, SlashCommand, UserAction } from '@agentpwa/shared';
 import type {
   AccessInfo,
+  AidbRefSession,
   CreateProjectRequest,
   CreateSessionRequest,
   DeleteSessionResult,
@@ -59,6 +60,8 @@ export const api = {
   /** 入力欄のスラッシュコマンドの補完（Hub が CLI に聞くので、初回は数秒かかる） */
   commands: (id: string) => req<SlashCommand[]>('GET', `/api/sessions/${id}/commands`),
   mentions: (id: string, q: string) => req<MentionItem[]>('GET', `/api/sessions/${id}/mentions?q=${encodeURIComponent(q)}`),
+  /** aidb のレコードを入力欄の @ID で参照したセッション */
+  aidbRefs: (db: string, id: string) => req<{ sessions: AidbRefSession[] }>('GET', `/api/aidb-refs/${encodeURIComponent(db)}/${encodeURIComponent(id)}`),
   /** 名前の変更とアーカイブ・解除（アーカイブすると Hub が動いているセッションを止める） */
   update: (id: string, patch: UpdateSessionRequest) => req<SessionSummary>('PATCH', `/api/sessions/${id}`, patch),
   /** 1件ずつ削除する（元に戻せない） */

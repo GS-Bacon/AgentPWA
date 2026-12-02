@@ -355,6 +355,16 @@ kbd {
 .slash-desc { color: var(--fg-muted); font-size: 12px; flex: 1 1 auto; }
 .slash-empty { padding: 6px 12px; font-size: 12px; color: var(--fg-muted); }
 .composer-row .textarea { flex: 1 1 auto; min-height: 36px; max-height: 160px; padding: 5px 10px; }
+/* @ID（aidb のレコードの参照）。docs/architecture.md の 5.2「セッションからの参照」 */
+.composer.ref-target { outline: 2px solid var(--link); outline-offset: -2px; }
+.ref-chip { max-width: 320px; padding-left: 0; }
+.ref-chip.flash { border-color: var(--link); }
+.ref-chip-open { all: unset; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; min-width: 0; height: 100%; padding: 0 2px 0 8px; }
+.ref-chip-open:hover .ellipsis { color: var(--fg); text-decoration: underline; }
+.ref-chip-id { font-family: var(--mono); color: var(--link); flex: none; }
+.slash-ref { color: var(--link); }
+.inline-ref { all: unset; cursor: pointer; color: var(--link); font-family: var(--mono); font-size: 0.95em; }
+.inline-ref:hover { text-decoration: underline; }
 
 /* ---- 状態のバナー ---- */
 .banner { padding: 8px 12px; font-size: 12px; border-bottom: 1px solid var(--border); display: flex; gap: 8px; align-items: center; justify-content: space-between; }
@@ -628,6 +638,11 @@ body.dragging iframe, body.dragging embed, body.dragging object { pointer-events
 
 /* ---- aidb の Todo のペイン（docs/architecture.md の 5.2） ---- */
 .todo-root { position: relative; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; background: var(--bg); }
+/* Ctrl / ⌘ を押したまま乗せているとき: 行を押すと入力欄に @ID が入る */
+.todo-root.ref-mode .todo-table tr[data-row] { cursor: copy; }
+.todo-root.ref-mode .todo-table tr[data-row]:hover > td { background: var(--btn-bg); }
+.todo-refbar { flex: none; padding: 4px 10px; font-size: 12px; color: var(--link); background: var(--bg-muted); border-top: 1px solid var(--border); }
+.todo-refbar.none { color: var(--attention); }
 /* 見出しはセッションのペインと同じ 26px の1行（プロジェクトの色は projectHeadStyle で塗る）。
    ボタンも見出しの小さな大きさ（20〜24px）に揃える */
 .todo-head { flex: none; min-height: 26px; padding: 0 2px 0 6px; background: var(--bg-muted); border-bottom: 1px solid var(--border); display: flex; align-items: center; gap: 6px; min-width: 0; }

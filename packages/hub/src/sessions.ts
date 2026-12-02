@@ -25,6 +25,12 @@ export class HttpError extends Error {
   }
 }
 
+/** aidb のレコードの参照を扱うもの（aidb-refs.ts の AidbRefs） */
+export interface AidbRefsHook {
+  expand(cwd: string, text: string): Promise<{ text: string; db?: string; ids: string[] }>;
+  record(db: string, ids: string[], sessionId: string, first: boolean, at: string): void;
+}
+
 const AUTH_CACHE_MS = 60_000;
 /** スラッシュコマンドの一覧を覚えておく時間（スキルを足したときなどは、この時間で反映される） */
 const COMMANDS_CACHE_MS = 5 * 60_000;
@@ -152,6 +158,22 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
 
   setRemoteResolver(fn: (agent: AgentKind, cwd: string) => { machine: string; name: string; driver: AgentDriver | undefined } | null): void {
     this.remoteResolver = fn;
+  }
+
+  /** aidb のレコードの参照（入力欄の @ID）を扱うもの（aidb-refs.ts）。無ければ送る文をそのまま渡す */
+  private refs: AidbRefsHook | null = null;
+  setAidbRefs(refs: AidbRefsHook | null): void {
+    this.refs = refs;
+  }
+
+  /** 送る文の @ID に読み方の段落を足す。aidb につながらないなどで失敗しても、送るのは止めない */
+  private async expandRefs(cwd: string, text: string): Promise<{ text: string; db?: string; ids: string[] }> {
+    if (!this.refs) return { text, ids: [] };
+    try {
+      return await this.refs.expand(cwd, text);
+    } catch {
+      return { text, ids: [] };
+    }
   }
 
   /** そのセッション（AI と作業フォルダ）の Driver。SSH 先のマシンのプロジェクトなら、そのマシンの Driver */
@@ -304,7 +326,10 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
     this.records.set(rec.id, rec);
     this.store.saveSession(rec);
     this.emit('session', this.summary(rec));
-    await this.startDriver(rec.id, req.prompt?.trim() || undefined);
+    // 最初の指示の @ID（aidb のレコードの参照）には読み方の段落を足し、「ここから始めた」として覚える
+    const refs = req.prompt?.trim() ? await this.expandRefs(folder.path, req.prompt.trim()) : undefined;
+    await this.startDriver(rec.id, refs?.text);
+    if (refs?.db) this.refs?.record(refs.db, refs.ids, rec.id, true, now);
     return this.get(rec.id);
   }
 
@@ -350,6 +375,10 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
       if (action.attachments?.length) throw new HttpError(400, 'ほかのセッションからはファイルを添付できません');
       action = { type: 'send', text: formatPeerMessage({ sessionId: from.id, title: from.title, agent: from.agent }, action.text) };
     }
+    // @ID（aidb のレコードの参照）があれば読み方の段落を足す。最初の発言で参照したら「ここから始めた」
+    const first = isEmptySession(rec);
+    const refs = action.type === 'send' && action.text ? await this.expandRefs(rec.cwd, action.text) : undefined;
+    if (refs && action.type === 'send') action = { ...action, text: refs.text };
     if (action.type === 'set_permission_mode') return this.setPermissionMode(id, action.mode);
     if (action.type === 'set_model') return this.setModel(id, action);
     if (action.type === 'send' && action.attachments?.length && !this.driverFor(rec.agent, rec.cwd)?.supportsAttachments) {
@@ -372,6 +401,7 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
     } catch (e) {
       throw new HttpError(409, (e as Error).message);
     }
+    if (refs?.db) this.refs?.record(refs.db, refs.ids, id, first, this.now());
     // ユーザーが送信・回答したら「あとで返信」の印を外す（ほかのセッションの AI から届いたものでは外さない）
     if (!fromSessionId && (action.type === 'send' || action.type === 'answer')) this.dropLater(id);
   }

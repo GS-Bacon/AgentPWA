@@ -2,6 +2,7 @@
 // 振る舞いは Claude のデスクトップアプリに合わせる（/ と @ で補完が出る、画像は貼り付けで添付できる）。
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { SessionSummary } from '@agentpwa/hub/api';
+import { findAidbRefIds } from '@agentpwa/shared';
 import { api } from '../lib/api.ts';
 import { clearDraft, run, useStore } from '../lib/store.ts';
 import { isRunning } from '../lib/format.ts';
@@ -11,6 +12,9 @@ import { projectTags } from '../lib/projects.ts';
 import { formatBytes, MAX_ATTACHMENTS, MAX_TOTAL_BYTES, nameForPasted, toAttachment, viewerNotes, type PendingFile } from '../lib/attachments.ts';
 import { addFiles, removePending, takeSent, usePending } from '../lib/pendingFiles.ts';
 import { getDraftText, setDraftText, useDraftText } from '../lib/drafts.ts';
+import { insertRefText, prefixesOf, refTargetFor, refUrl, registerComposer, sessionDb, useComposerVersion, useDescribe, useModHeld, useRefInfo, useTodoHover } from '../lib/aidbRefs.ts';
+import { defaultCollection } from '../lib/aidb.ts';
+import { openNoticeUrl } from '../lib/push.ts';
 import { IconClose, IconFile, IconPaperclip, IconSend, IconStop } from './Icons.tsx';
 import { usePermissionSwitch } from './PermissionMode.tsx';
 
@@ -34,6 +38,39 @@ export function useFiles(sessionId: string): FilesState {
     remove: (id) => removePending(sessionId, id),
     sent: (list) => takeSent(sessionId, list),
   };
+}
+
+/** 文から @ID を外す（後ろの空白も1つ） */
+function removeRef(text: string, id: string): string {
+  return text.replace(new RegExp(`(^|[^A-Za-z0-9_])[@＠]${id.replace(/-/g, '\\-')}(?![A-Za-z0-9_\\-]) ?`, 'g'), '$1');
+}
+
+/** 文の中の @ID（aidb のレコードの参照）のチップ。見出しは人が確かめるためだけに出す（AI には送らない） */
+function RefChips({ db, ids, session, onRemove, disabled, flash }: { db: string; ids: string[]; session: SessionSummary; onRemove: (id: string) => void; disabled?: boolean; flash: string | null }) {
+  if (ids.length === 0) return null;
+  return (
+    <div className="attach-list">
+      {ids.map((id) => (
+        <RefChip key={id} db={db} id={id} session={session} onRemove={() => onRemove(id)} disabled={disabled} flash={flash === id} />
+      ))}
+    </div>
+  );
+}
+
+function RefChip({ db, id, session, onRemove, disabled, flash }: { db: string; id: string; session: SessionSummary; onRemove: () => void; disabled?: boolean; flash: boolean }) {
+  const r = useRefInfo(db, id);
+  return (
+    <div className={`attach-chip ref-chip${flash ? ' flash' : ''}`} title={r ? `${id} ${r.title}` : r === null ? `${id} は見つかりません` : id}>
+      <button type="button" className="ref-chip-open" onClick={() => openNoticeUrl(refUrl(db, id, session))} title={`${id} を Todo のペインで開く`}>
+        <span className="ref-chip-id">{id}</span>
+        {r?.label && <span className="muted">{r.label}</span>}
+        <span className="ellipsis">{r === null ? '見つかりません' : (r?.title ?? '')}</span>
+      </button>
+      <button type="button" className="btn-x" aria-label={`${id} を外す`} disabled={disabled} onClick={onRemove}>
+        <IconClose size={12} />
+      </button>
+    </div>
+  );
 }
 
 function FileChips({ files, onRemove, disabled }: { files: PendingFile[]; onRemove: (id: string) => void; disabled?: boolean }) {
@@ -64,6 +101,8 @@ interface MenuItem {
   desc?: string;
   /** フォルダ（選んでも閉じず、中の候補を続けて出す） */
   dir?: boolean;
+  /** aidb のレコード（@ID） */
+  record?: boolean;
 }
 
 const MENU_LABEL: Record<Trigger['kind'], string> = { command: 'コマンド', file: 'ファイル', tag: '候補' };
@@ -101,6 +140,45 @@ export function Composer({ session, files }: { session: SessionSummary; files: F
   // カーソルの位置で決まるので、入力と選択のたびに覚えておく
   const [caret, setCaret] = useState(0);
   const tags = useStore((s) => projectTags(s.info, session));
+
+  // ---- @ID（aidb のレコードの参照。lib/aidbRefs.ts） ----
+  // Todo などの行の Ctrl+クリック・メニューから、カーソルの位置に入れる（まだ触っていなければ末尾に）
+  const info = useStore((s) => s.info);
+  const db = sessionDb(info, session);
+  const describe = useDescribe(db);
+  const refIds = db && describe ? findAidbRefIds(text, prefixesOf(describe)) : [];
+  const caretRef = useRef<number | null>(null);
+  const touchRef = useRef<() => void>(() => {});
+  const [flashRef, setFlashRef] = useState<string | null>(null);
+  useEffect(() => {
+    if (archived) return;
+    const reg = registerComposer(session.id, (ids) => {
+      const cur = getDraftText(session.id);
+      const r = insertRefText(cur, caretRef.current ?? cur.length, ids);
+      if (r.added.length) {
+        setDraftText(session.id, r.text);
+        caretRef.current = r.caret;
+        setCaret(r.caret);
+      }
+      setFlashRef(ids[ids.length - 1] ?? null);
+      return r.added;
+    });
+    touchRef.current = reg.touch;
+    return reg.unregister;
+  }, [session.id, archived]);
+  useEffect(() => {
+    if (!flashRef) return;
+    const t = setTimeout(() => setFlashRef(null), 900);
+    return () => clearTimeout(t);
+  }, [flashRef]);
+  // Ctrl を押したまま、この DB の Todo のペインにマウスを乗せているとき、入る先なら枠を出す
+  const modHeld = useModHeld();
+  const hoverDb = useTodoHover();
+  useComposerVersion();
+  const sessions = useStore((s) => s.sessions);
+  const isRefTarget = !!db && modHeld && hoverDb === db && refTargetFor(db, info, sessions) === session.id;
+  const refColl = describe ? defaultCollection(describe) : undefined;
+  const refLabel = refColl ? refColl.label || refColl.name : undefined;
   const found = archived ? null : findTrigger(text, Math.min(caret, text.length));
   const trigger: Trigger | null =
     found && ((found.kind === 'command' && features?.commands === true) || found.kind === 'file' || (found.kind === 'tag' && tags.length > 0)) ? found : null;
@@ -114,7 +192,11 @@ export function Composer({ session, files }: { session: SessionSummary; files: F
       ? filterCommands(commands.list, trigger.query).map((c) => ({ key: c.name, value: c.name, label: `/${c.name}`, hint: c.argumentHint, desc: c.description }))
       : trigger.kind === 'tag'
         ? filterTags(tags, trigger.query).map((t) => ({ key: t.name, value: t.name, label: `#${t.name}`, desc: t.description }))
-        : mentions.list.map((m) => ({ key: m.path, value: m.path, label: m.path, dir: m.kind === 'dir' }));
+        : mentions.list.map((m) =>
+            m.kind === 'record'
+              ? { key: `r:${m.path}`, value: m.path, label: m.path, hint: m.collection, desc: m.title, record: true }
+              : { key: m.path, value: m.path, label: m.path, dir: m.kind === 'dir' },
+          );
   const source: { loading: boolean; error?: string } = trigger?.kind === 'command' ? commands : trigger?.kind === 'file' ? mentions : { loading: false };
   const menuOpen = menuWanted && (items.length > 0 || source.loading || !!source.error);
   const [sel, setSel] = useState(0);
@@ -184,10 +266,10 @@ export function Composer({ session, files }: { session: SessionSummary; files: F
         ? '実行中も追加の指示を送れます…'
         : isTouch
           ? '指示を入力…'
-          : `指示を入力（${[features?.commands ? '/ でコマンド' : '', '@ でファイル', tags.length > 0 ? '# で候補' : ''].filter(Boolean).join('、')}）…`;
+          : `指示を入力（${[features?.commands ? '/ でコマンド' : '', db && refLabel ? `@ でファイル・${refLabel}など` : '@ でファイル', tags.length > 0 ? '# で候補' : ''].filter(Boolean).join('、')}）…`;
 
   return (
-    <footer className="composer">
+    <footer className={`composer${isRefTarget ? ' ref-target' : ''}`} onPointerDownCapture={() => touchRef.current()}>
       {menuOpen && trigger && (
         <div className="slash-menu" role="listbox" aria-label={MENU_LABEL[trigger.kind]} ref={menuRef}>
           {items.length === 0 && (
@@ -209,7 +291,7 @@ export function Composer({ session, files }: { session: SessionSummary; files: F
               }}
               onClick={() => complete(c)}
             >
-              <span className={trigger.kind === 'file' ? 'slash-name slash-path' : 'slash-name'}>{c.label}</span>
+              <span className={c.record ? 'slash-name slash-ref' : trigger.kind === 'file' ? 'slash-name slash-path' : 'slash-name'}>{c.label}</span>
               {c.hint && <span className="slash-hint">{c.hint}</span>}
               {c.desc && <span className="slash-desc ellipsis">{c.desc}</span>}
             </button>
@@ -217,6 +299,7 @@ export function Composer({ session, files }: { session: SessionSummary; files: F
         </div>
       )}
       <FileChips files={files.files} onRemove={files.remove} disabled={busy} />
+      {db && <RefChips db={db} ids={refIds} session={session} flash={flashRef} disabled={busy || archived} onRemove={(id) => setText(removeRef(text, id))} />}
       <div className="composer-row">
         {canAttach && (
           <>
@@ -250,8 +333,13 @@ export function Composer({ session, files }: { session: SessionSummary; files: F
           onChange={(e) => {
             setText(e.target.value);
             setCaret(e.target.selectionStart ?? e.target.value.length);
+            caretRef.current = e.target.selectionStart ?? e.target.value.length;
           }}
-          onSelect={(e) => setCaret(e.currentTarget.selectionStart ?? 0)}
+          onSelect={(e) => {
+            setCaret(e.currentTarget.selectionStart ?? 0);
+            caretRef.current = e.currentTarget.selectionStart ?? 0;
+          }}
+          onFocus={() => touchRef.current()}
           onPaste={(e) => {
             // スクリーンショットなどの画像・ファイルを貼り付けたら添付にする（文字だけなら普通に貼り付け）
             if (!canAttach) return;
