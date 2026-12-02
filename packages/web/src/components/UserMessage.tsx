@@ -5,15 +5,14 @@
 // - 巻き戻し: 戻すもの（会話とコード / 会話だけ / コードだけ）を選ぶダイアログを出す。会話を戻したら発言を入力欄に戻す
 // - フォーク: このターンまでの会話を引き継ぐ新しいセッションを作って開く
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { aidbRefRanges, parsePeerMessage, splitAidbRefs, type AttachmentInfo, type PeerMessageFrom, type RewindRestore } from '@agentpwa/shared';
+import { parsePeerMessage, splitAidbRefs, type AttachmentInfo, type PeerMessageFrom, type RewindRestore } from '@agentpwa/shared';
 import type { SessionSummary } from '@agentpwa/hub/api';
 import { api } from '../lib/api.ts';
 import { openSession, run, setDraft, showInfo, showToast, useStore } from '../lib/store.ts';
 import { elapsed } from '../lib/format.ts';
 import { isActive } from '../lib/sessionActions.ts';
 import { formatBytes } from '../lib/attachments.ts';
-import { prefixesOf, refUrl, useDescribe, useRefInfo } from '../lib/aidbRefs.ts';
-import { openNoticeUrl } from '../lib/push.ts';
+import { openRef, refIdRanges, sessionDb, useRefInfo, useRefPrefixes } from '../lib/aidbRefs.ts';
 import { copyText } from './PathMarkdown.tsx';
 import { AgentIcon, IconCheck, IconCopy, IconFile, IconFork, IconPencil, IconRewind } from './Icons.tsx';
 
@@ -163,10 +162,13 @@ function EditBox({ initial, busy, onSubmit, onCancel }: { initial: string; busy:
   );
 }
 
-/** 文の中の @ID を、Todo のペインでそのレコードを開くリンクにする */
-function RefText({ text, db, session }: { text: string; db: string; session: SessionSummary }) {
-  const d = useDescribe(db);
-  const ranges = aidbRefRanges(text, d ? prefixesOf(d) : undefined);
+/**
+ * 文の中の Todo の番号（@ID と、@ の無い T-1S7Q など）を、そのセッションの Todo の詳細のペインで開くリンクにする。
+ * db は @ID を Hub が読み方を足した DB（無ければセッションのプロジェクトの DB を先に探す）
+ */
+function RefText({ text, db, session }: { text: string; db: string | undefined; session: SessionSummary }) {
+  const prefixes = useRefPrefixes();
+  const ranges = refIdRanges(text, prefixes);
   if (ranges.length === 0) return <>{text}</>;
   const out: React.ReactNode[] = [];
   let at = 0;
@@ -179,10 +181,11 @@ function RefText({ text, db, session }: { text: string; db: string; session: Ses
   return <>{out}</>;
 }
 
-function RefLink({ db, id, session, label }: { db: string; id: string; session: SessionSummary; label: string }) {
-  const r = useRefInfo(db, id);
+function RefLink({ db, id, session, label }: { db: string | undefined; id: string; session: SessionSummary; label: string }) {
+  const info = useStore((s) => s.info);
+  const r = useRefInfo(db ?? sessionDb(info, session), id);
   return (
-    <button type="button" className="inline-ref" title={r ? `${id} ${r.title}` : r === null ? `${id} は見つかりません` : id} onClick={() => openNoticeUrl(refUrl(db, id, session))}>
+    <button type="button" className="inline-ref" title={r ? `${id} ${r.title}` : id} onClick={() => openRef(session.id, id, db)}>
       {label}
     </button>
   );
@@ -268,7 +271,7 @@ export function UserMessage({ session, messageId, text: raw, at, attachments, re
       ) : (
         <div className="msg-user">
           {peer && <PeerFrom from={peer.from} />}
-          {refs ? <RefText text={text} db={refs.db} session={session} /> : text}
+          <RefText text={text} db={refs?.db} session={session} />
           {attachments && attachments.length > 0 && <AttachmentList items={attachments} />}
         </div>
       )}

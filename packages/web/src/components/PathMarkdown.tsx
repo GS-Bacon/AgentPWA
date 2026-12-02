@@ -2,21 +2,78 @@
 // タップするとファイルビュワーで開く（docs/architecture.md の 5.1）。会話の返答とビュワーの Markdown で共通に使う。
 // リンク（[名前](G:\a\b.html) など）も、リンク先が手元のファイルならビュワーで開く。
 // ふつうの <a href> にすると、ドライブ文字のパスは安全でない URL として href が空になり、押すとページが読み直されてしまう。
+// aidb の Todo の番号（T-1S7Q など。結び付いた DB の接頭辞のもの）は、押すとそのセッションの Todo の詳細のペインで開く（docs/architecture.md の 5.2）。
 // コードブロックには右上にコピーボタンを付ける。
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import ReactMarkdown, { defaultUrlTransform } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { IconCheck, IconCopy } from './Icons.tsx';
 import { linkToFilePath, looksLikePath, openFile, stripLineNo } from '../lib/viewer.ts';
+import { isRefId, openRef, refIdRanges, useRefPrefixes } from '../lib/aidbRefs.ts';
 
-/** 手元のファイルへのリンクは、そのまま残す（既定の変換はドライブ文字のパスを空にしてしまう） */
-const urlTransform = (url: string) => (linkToFilePath(url) !== null ? url : defaultUrlTransform(url));
+/** Todo の番号のリンクの URL（Markdown の木の中だけで使う。画面には出さない） */
+const REF_SCHEME = 'agentpwa-ref:';
+
+interface MdNode {
+  type: string;
+  value?: string;
+  url?: string;
+  children?: MdNode[];
+}
+
+/** 本文の中の Todo の番号を、リンクの節に替える remark のプラグイン（リンクの中・コードの中は替えない） */
+export function remarkRefs(prefixes: ReadonlySet<string>) {
+  return () => (tree: MdNode) => {
+    if (prefixes.size === 0) return;
+    const walk = (node: MdNode) => {
+      if (!node.children || node.type === 'link' || node.type === 'linkReference') return;
+      const out: MdNode[] = [];
+      for (const ch of node.children) {
+        if (ch.type !== 'text' || !ch.value) {
+          walk(ch);
+          out.push(ch);
+          continue;
+        }
+        const text = ch.value;
+        const ranges = refIdRanges(text, prefixes);
+        if (ranges.length === 0) {
+          out.push(ch);
+          continue;
+        }
+        let at = 0;
+        for (const r of ranges) {
+          if (r.start > at) out.push({ type: 'text', value: text.slice(at, r.start) });
+          out.push({ type: 'link', url: REF_SCHEME + r.id, children: [{ type: 'text', value: text.slice(r.start, r.end) }] });
+          at = r.end;
+        }
+        if (at < text.length) out.push({ type: 'text', value: text.slice(at) });
+      }
+      node.children = out;
+    };
+    walk(tree);
+  };
+}
+
+/** 手元のファイルへのリンクと Todo の番号は、そのまま残す（既定の変換はドライブ文字のパスを空にしてしまう） */
+const urlTransform = (url: string) => (url.startsWith(REF_SCHEME) || linkToFilePath(url) !== null ? url : defaultUrlTransform(url));
 
 export const PathMarkdown = memo(function PathMarkdown({ text, sessionId, className = 'msg-assistant' }: { text: string; sessionId: string; className?: string }) {
+  const prefixes = useRefPrefixes();
+  const prefixKey = [...prefixes].sort().join(',');
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const plugins = useMemo(() => [remarkGfm, remarkRefs(prefixes)], [prefixKey]);
   const components = useMemo(
     () => ({
       a({ href, children, ...rest }: React.ComponentProps<'a'> & { node?: unknown }) {
         const { node: _n, ...props } = rest;
+        if (href?.startsWith(REF_SCHEME)) {
+          const id = href.slice(REF_SCHEME.length);
+          return (
+            <button type="button" className="inline-ref" title={`${id} を Todo のペインで開く`} onClick={() => openRef(sessionId, id)}>
+              {children}
+            </button>
+          );
+        }
         const file = linkToFilePath(href);
         if (file !== null) {
           return (
@@ -37,7 +94,19 @@ export const PathMarkdown = memo(function PathMarkdown({ text, sessionId, classN
         const { node: _n, ...props } = rest;
         const raw = typeof children === 'string' ? children : Array.isArray(children) && children.every((c) => typeof c === 'string') ? children.join('') : null;
         // コードブロック（言語の指定や改行がある）はそのまま
-        if (cls || raw === null || raw.includes('\n') || !looksLikePath(raw)) return <code className={cls} {...props}>{children}</code>;
+        if (cls || raw === null || raw.includes('\n')) return <code className={cls} {...props}>{children}</code>;
+        // `T-1S7Q` のように番号だけを書いたもの
+        const refId = isRefId(raw, prefixes);
+        if (refId) {
+          return (
+            <code {...props}>
+              <button type="button" className="path-link" title={`${refId} を Todo のペインで開く`} onClick={() => openRef(sessionId, refId)}>
+                {raw}
+              </button>
+            </code>
+          );
+        }
+        if (!looksLikePath(raw)) return <code className={cls} {...props}>{children}</code>;
         return (
           <code {...props}>
             <button className="path-link" title="ビュワーで開く" onClick={() => openFile(sessionId, stripLineNo(raw))}>
@@ -47,11 +116,12 @@ export const PathMarkdown = memo(function PathMarkdown({ text, sessionId, classN
         );
       },
     }),
-    [sessionId],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [sessionId, prefixKey],
   );
   return (
     <div className={className}>
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={components} urlTransform={urlTransform}>{text}</ReactMarkdown>
+      <ReactMarkdown remarkPlugins={plugins} components={components} urlTransform={urlTransform}>{text}</ReactMarkdown>
     </div>
   );
 });

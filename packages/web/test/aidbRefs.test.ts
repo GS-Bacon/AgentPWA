@@ -1,7 +1,7 @@
 // 入力欄の @ID（aidb のレコードの参照）: 文への差し込みと、Ctrl+クリックで入る先の決め方。データは架空のもの。
 import { describe, expect, it } from 'vitest';
 import type { AidbDescribe, HubInfo, SessionSummary } from '@agentpwa/hub/api';
-import { collectionOfId, insertRefText, prefixesOf, refTargetFor, registerComposer } from '../src/lib/aidbRefs.ts';
+import { collectionOfId, insertRefText, isRefId, prefixesOf, refDbCandidates, refIdRanges, refTargetFor, registerComposer } from '../src/lib/aidbRefs.ts';
 
 describe('insertRefText', () => {
   it('カーソルの位置に入れ、前後に空白を足す', () => {
@@ -68,5 +68,48 @@ describe('refTargetFor', () => {
     } finally {
       for (const r of [ra, rb, rc, rd]) r.unregister();
     }
+  });
+});
+
+describe('会話の中の Todo の番号', () => {
+  const P = new Set(['T', 'AP']);
+
+  it('@ の有無にかかわらず、接頭辞の合う番号を見つける', () => {
+    expect(refIdRanges('T-1S7Q と @AP-7C4B を見て', P)).toEqual([
+      { id: 'T-1S7Q', start: 0, end: 6 },
+      { id: 'AP-7C4B', start: 9, end: 17 },
+    ]);
+    expect(refIdRanges('（T-XSJ1）、T-ABCD。', P).map((r) => r.id)).toEqual(['T-XSJ1', 'T-ABCD']);
+  });
+
+  it('知らない接頭辞・短い番号・パスやメールの一部は番号にしない', () => {
+    expect(refIdRanges('X-1S7Q', P)).toEqual([]);
+    expect(refIdRanges('T-800 と T-12', P)).toEqual([]);
+    expect(refIdRanges('jobs/T-1S7Q/render.png', P)).toEqual([]);
+    expect(refIdRanges('T-1S7Q.png と T-1S7Q-old', P)).toEqual([]);
+    expect(refIdRanges('a@T-1S7Q', P)).toEqual([]);
+    expect(refIdRanges('AT-1S7Q', P)).toEqual([]);
+  });
+
+  it('文末の句点の前の番号は見つける', () => {
+    expect(refIdRanges('T-1S7Q.', P).map((r) => r.id)).toEqual(['T-1S7Q']);
+  });
+
+  it('番号だけの文字か', () => {
+    expect(isRefId(' T-1S7Q ', P)).toBe('T-1S7Q');
+    expect(isRefId('@AP-7C4B', P)).toBe('AP-7C4B');
+    expect(isRefId('T-1S7Q を', P)).toBeNull();
+    expect(isRefId('src/a.ts', P)).toBeNull();
+  });
+
+  it('探す DB の順: 渡された DB → セッションの DB → ほかの結び付いた DB（接頭辞の合うものだけ）', () => {
+    const info = { aidb: { links: [{ path: 'C:\a', db: 'aicad' }, { path: 'C:\b', db: 'agentpwa' }, { path: 'C:\c', db: 'jobs' }], dbs: [] } } as unknown as HubInfo;
+    const d = (prefixes: string[]) => ({ db: '', meta_fields: [], collections: prefixes.map((p) => ({ name: p, prefix: p, count: 0, human_create: true, human_delete: true, fields: {} })) }) as unknown as AidbDescribe;
+    const ds: Record<string, AidbDescribe | undefined> = { aicad: d(['T']), agentpwa: d(['AP', 'CM']), jobs: d(['T']) };
+    expect(refDbCandidates('T-1S7Q', info, 'jobs', undefined, (x) => ds[x])).toEqual(['jobs', 'aicad']);
+    expect(refDbCandidates('T-1S7Q', info, 'agentpwa', undefined, (x) => ds[x])).toEqual(['aicad', 'jobs']);
+    expect(refDbCandidates('AP-7C4B', info, undefined, 'agentpwa', (x) => ds[x])).toEqual(['agentpwa']);
+    // describe が読めていない DB は候補に残す。結び付いていない DB は除く
+    expect(refDbCandidates('T-1S7Q', info, 'other', undefined, (x) => (x === 'jobs' ? undefined : ds[x]))).toEqual(['aicad', 'jobs']);
   });
 });

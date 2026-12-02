@@ -4,7 +4,7 @@
 // - 入力欄のチップと発言のリンクに使う、レコードの見出しとコレクション（describe の接頭辞から決める）
 // AI に渡すのは文の中の @ID と、Hub が足す読み方の1行だけ（見出しは人が確かめるためだけに画面に出す）。
 import { useSyncExternalStore } from 'react';
-import type { AidbCollection, AidbDescribe, HubInfo, SessionSummary } from '@agentpwa/hub/api';
+import type { AidbCollection, AidbDescribe, AidbRecord, HubInfo, SessionSummary } from '@agentpwa/hub/api';
 import { aidbApi, aidbDbFor, isDone, titleField } from './aidb.ts';
 import { getDraftText, setDraftText } from './drafts.ts';
 import { getState, sortedSessions, useStore } from './store.ts';
@@ -279,4 +279,105 @@ export function refUrl(db: string, id: string, project: { cwd: string; agent: 'c
   const coll = collectionOfId(describes.get(db)?.value, id)?.name;
   const q = new URLSearchParams({ path: project.cwd, agent: project.agent, ...(coll ? { coll } : {}), id });
   return `#/t/${encodeURIComponent(db)}?${q}`;
+}
+
+// ---- 会話の中の Todo の番号（T-1S7Q など）を、そのセッションの Todo の詳細のペインで開く ----
+// docs/architecture.md の 5.2「会話の中の番号」。
+// - 番号は、プロジェクトに結び付いた DB のどれかのコレクションの接頭辞 + `-` + aidb の ID の文字（大文字の英数字）
+// - 開くのは、セッションごとに 1 枚の「Todo の詳細」のペイン（ファイルビュワーのペインと同じ考え方）。
+//   同じセッションで別の番号を押すと、そのペインの中身を替える。Todo の一覧のペインは乗っ取らない
+
+/** aidb の ID の後ろ半分（Crockford base32。aidb の util.ts と同じ文字。aidb は 4 文字から作る） */
+const REF_CODE = '[0-9A-HJKMNP-TV-Z]{4,12}';
+
+/** 本文の中の Todo の番号（`@T-1S7Q` と `T-1S7Q` のどちらも）の位置。prefixes の接頭辞のものだけ。start は @ を含む */
+export function refIdRanges(text: string, prefixes: ReadonlySet<string>): { id: string; start: number; end: number }[] {
+  if (prefixes.size === 0) return [];
+  const alt = [...prefixes]
+    .filter((p) => /^[A-Za-z][A-Za-z0-9]*$/.test(p))
+    .sort((a, b) => b.length - a.length)
+    .join('|');
+  if (!alt) return [];
+  // 前: 英数字・_・-・/・\・.・@ の続きでない（メールの @ などを除く）。後ろ: パスの続き（/ \ - _、英数字の前の .）でない
+  const re = new RegExp(
+    String.raw`(^|[^A-Za-z0-9_\-/\\.@＠])([@＠]?)((?:${alt})-${REF_CODE})(?![A-Za-z0-9_/\\\-]|\.[A-Za-z0-9_])`,
+    'g',
+  );
+  const out: { id: string; start: number; end: number }[] = [];
+  for (const m of text.matchAll(re)) {
+    const start = (m.index ?? 0) + m[1].length;
+    out.push({ id: m[3], start, end: start + m[2].length + m[3].length });
+  }
+  return out;
+}
+
+/** 文字だけで書かれた番号か（インラインコードの `T-1S7Q` など） */
+export function isRefId(text: string, prefixes: ReadonlySet<string>): string | null {
+  const t = text.trim();
+  const r = refIdRanges(t, prefixes);
+  return r.length === 1 && r[0].start === 0 && r[0].end === t.length ? r[0].id : null;
+}
+
+/** プロジェクトに結び付いた DB（重複なし。設定の folders の順） */
+export function linkedDbs(info: HubInfo | null): string[] {
+  return [...new Set((info?.aidb?.links ?? []).map((l) => l.db))];
+}
+
+/** 番号として見分ける接頭辞（結び付いた DB のすべてのコレクションの接頭辞） */
+export function useRefPrefixes(): ReadonlySet<string> {
+  useSyncExternalStore(describeSignal.subscribe, describeSignal.get);
+  const info = useStore((s) => s.info);
+  const out = new Set<string>();
+  for (const db of linkedDbs(info)) for (const p of prefixesOf(describeOf(db))) out.add(p);
+  return out;
+}
+
+/**
+ * 番号のレコードがどの DB にあるかの候補の順: 渡された DB（発言の @ID の DB）→ セッションのプロジェクトの DB →
+ * ほかの結び付いた DB。接頭辞が分かっている DB では、その接頭辞を持つものだけ
+ */
+export function refDbCandidates(id: string, info: HubInfo | null, sessionDb: string | undefined, hint: string | undefined, describeFor: (db: string) => AidbDescribe | undefined): string[] {
+  const prefix = id.slice(0, id.indexOf('-'));
+  const order = [hint, sessionDb, ...linkedDbs(info)].filter((x): x is string => !!x);
+  const linked = new Set(linkedDbs(info));
+  return [...new Set(order)].filter((db) => {
+    if (!linked.has(db)) return false;
+    const d = describeFor(db);
+    return !d || prefixesOf(d).has(prefix);
+  });
+}
+
+/** 番号のレコードを探す。見つからなければ null */
+export async function resolveRef(sessionId: string, id: string, hint?: string): Promise<{ db: string; record: AidbRecord; describe: AidbDescribe } | null> {
+  const { info, sessions } = getState();
+  const own = sessionDb(info, sessions[sessionId]);
+  // describe がまだ無い DB は先に読む（接頭辞で候補を絞るため）
+  const dbs = linkedDbs(info);
+  const ds = new Map<string, AidbDescribe>();
+  await Promise.all(dbs.map((db) => aidbApi.describe(db).then((d) => void ds.set(db, d)).catch(() => {})));
+  let lastError: unknown = null;
+  for (const db of refDbCandidates(id, info, own, hint, (x) => ds.get(x))) {
+    try {
+      const record = await aidbApi.get(db, id);
+      const d = ds.get(db) ?? (await aidbApi.describe(db));
+      return { db, record, describe: d };
+    } catch (e) {
+      if ((e as { status?: number })?.status !== 404) lastError = e;
+    }
+  }
+  if (lastError) throw lastError;
+  return null;
+}
+
+type RefOpenListener = (sessionId: string, id: string, db?: string) => void;
+const refOpenListeners = new Set<RefOpenListener>();
+
+/** 会話の中の番号を、そのセッションの Todo の詳細のペインで開く（開き方は DesktopApp / PhoneApp が決める） */
+export function openRef(sessionId: string, id: string, db?: string): void {
+  for (const l of refOpenListeners) l(sessionId, id, db);
+}
+
+export function onOpenRef(cb: RefOpenListener): () => void {
+  refOpenListeners.add(cb);
+  return () => void refOpenListeners.delete(cb);
 }

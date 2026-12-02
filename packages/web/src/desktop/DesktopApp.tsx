@@ -21,6 +21,7 @@ import {
   openSession,
   openSessionInNewPane,
   openTodo,
+  openTodoRef,
   openViewer,
   resizeWeights,
   setPaneSession,
@@ -39,6 +40,8 @@ import { NewSessionForm, startSessionIn } from '../components/NewSession.tsx';
 import { Settings } from '../components/Settings.tsx';
 import { FileViewer } from '../components/FileViewer.tsx';
 import { TodoPane } from '../components/todo/TodoPane.tsx';
+import { TodoRefPane } from '../components/todo/TodoRefPane.tsx';
+import { onOpenRef } from '../lib/aidbRefs.ts';
 import { onPushOpen, parseSessionUrl, parseTodoUrl } from '../lib/push.ts';
 import { requestTodoFocus } from '../lib/store.ts';
 import { onOpenFile } from '../lib/viewer.ts';
@@ -83,15 +86,15 @@ if (typeof document !== 'undefined') {
 
 // ---- ペイン ----
 
-/** ペインが表示しているセッション（ビュワーのペインは、開いたファイルのセッション） */
+/** ペインが表示しているセッション（ビュワー・Todo の詳細のペインは、開いた元のセッション） */
 function paneSession(p: Pane): string | null {
-  return p.sessionId ?? p.view?.sessionId ?? null;
+  return p.sessionId ?? p.view?.sessionId ?? p.todoRef?.sessionId ?? null;
 }
 
 /** ドラッグ中の説明に出す、ペインの番号と名前（番号は見出しの左の数字と同じ） */
 function paneTitle(p: Pane | undefined, sessions: Record<string, SessionSummary>, panes: Pane[]): string {
   if (!p) return '';
-  const name = p.todo ? `Todo（${p.todo.db}）` : p.view ? p.view.path.split(/[\\/]/).pop() || p.view.path : (p.sessionId && sessions[p.sessionId]?.title) || '空のペイン';
+  const name = p.todo ? `Todo（${p.todo.db}）` : p.todoRef ? p.todoRef.id : p.view ? p.view.path.split(/[\\/]/).pop() || p.view.path : (p.sessionId && sessions[p.sessionId]?.title) || '空のペイン';
   return `ペイン${panes.indexOf(p) + 1}「${name}」`;
 }
 
@@ -292,6 +295,33 @@ function PaneView({
           db={pane.todo.db}
           path={pane.todo.path}
           agent={pane.todo.agent}
+          lead={<span className="pane-tag" style={focused ? { borderColor: 'var(--link)', color: 'var(--fg)' } : undefined}>{index + 1}</span>}
+          trail={paneButtons}
+          onHeadDragStart={onHeadDragStart}
+        />
+        {dropOverlay}
+        {sourceOverlay}
+      </section>
+    );
+  }
+
+  // 会話の中の番号から開いた Todo の詳細のペイン（docs/architecture.md の 5.2「会話の中の番号」）
+  if (pane.todoRef) {
+    return (
+      <section
+        data-pane={pane.id}
+        aria-label={`ペイン${index + 1}（Todo ${pane.todoRef.id}）`}
+        tabIndex={-1}
+        onMouseDownCapture={focusPane}
+        onFocusCapture={focusPane}
+        {...dropTarget}
+        onDragEnd={onHeadDragEnd}
+        style={{ position: 'relative', minWidth: 0, minHeight: 0, background: 'var(--bg)', display: 'flex', flexDirection: 'column', height: '100%' }}
+      >
+        <TodoRefPane
+          sessionId={pane.todoRef.sessionId}
+          id={pane.todoRef.id}
+          db={pane.todoRef.db}
           lead={<span className="pane-tag" style={focused ? { borderColor: 'var(--link)', color: 'var(--fg)' } : undefined}>{index + 1}</span>}
           trail={paneButtons}
           onHeadDragStart={onHeadDragStart}
@@ -575,6 +605,17 @@ export function DesktopApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProp
       onOpenFile((sessionId, path) => {
         setMaximized(null);
         update((l) => openViewer(l, sessionId, path));
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
+
+  // 会話の中の Todo の番号を押したら、そのセッションの Todo の詳細のペインで開く
+  useEffect(
+    () =>
+      onOpenRef((sessionId, id, db) => {
+        setMaximized(null);
+        update((l) => openTodoRef(l, sessionId, id, db));
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [],

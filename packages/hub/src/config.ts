@@ -425,7 +425,7 @@ export function isModeAllowed(config: HubConfig, cwd: string, agent: AgentKind, 
 }
 
 /**
- * 設定ファイルの変更を見張り、再起動なしで反映できる項目（folders / projectRoots / allowedUsers / allowLocalhost / machineName / agentDefaults / aidb / desktopNotify）を
+ * 設定ファイルの変更を見張り、再起動なしで反映できる項目（folders / projectRoots / allowedUsers / allowLocalhost / machineName / agentDefaults / aidb / desktopNotify / viewerRoots）を
  * config に書き戻す。port・claudePath・codex・codexPath・dataDir・localRunner の変更は Hub の再起動が必要。
  */
 export function watchConfig(file: string, config: HubConfig, onChange: () => void): () => void {
@@ -442,6 +442,7 @@ export function watchConfig(file: string, config: HubConfig, onChange: () => voi
       config.machines = next.machines;
       config.aidb = next.aidb;
       config.desktopNotify = next.desktopNotify;
+      config.viewerRoots = next.viewerRoots;
       console.log(`[hub] 設定を読み直しました（フォルダ ${config.folders.length} 件）`);
       onChange();
     } catch (e) {
