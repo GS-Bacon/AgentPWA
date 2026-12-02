@@ -506,6 +506,13 @@ export class AidbHub extends EventEmitter {
     return this.linkList.some((l) => l.db === db);
   }
 
+  /** プロジェクトのフォルダに結び付いた DB（無ければ undefined） */
+  dbForPath(folder: string): string | undefined {
+    if (!this.settings) return undefined;
+    const key = normPath(folder);
+    return this.linkList.find((l) => normPath(l.path) === key)?.db;
+  }
+
   /** aidb サーバーを呼ぶ（Hub の中で使う。sub は DB の下のパスとクエリ） */
   async call(db: string, method: string, sub: string, body?: unknown): Promise<AidbRelayResult> {
     const s = this.settings;

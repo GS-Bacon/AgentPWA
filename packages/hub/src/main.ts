@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import type { AgentDriver, AgentKind } from '@agentpwa/shared';
 import { createClaudeDriver } from '@agentpwa/driver-claude';
 import { AidbHub, type AidbNotice } from './aidb.ts';
+import { AidbRefs } from './aidb-refs.ts';
 import { PushService } from './push.ts';
 import { DesktopNotifier } from './desktop-notify.ts';
 import { Notifier, Presence, todoNotice } from './notifier.ts';
@@ -122,6 +123,9 @@ async function main(): Promise<void> {
   // aidb の Todo（docs/architecture.md の 5.2）。設定ファイルに aidb のトークンがあるときだけ、結び付いた DB の変更の通知を受ける
   const aidb = new AidbHub(config);
   aidb.on('links', () => manager.emit('config'));
+  // 入力欄の @ID（aidb のレコードの参照）: 送る文に読み方の段落を足し、参照したセッションを覚える
+  const refs = new AidbRefs(aidb, store);
+  manager.setAidbRefs(refs);
   // 通知（docs/architecture.md の 5.3）。セッションの許可待ち・質問・完了・エラーと、aidb の人に聞くもの・担当が人になったものを、
   // 画面の中のトースト（WebSocket）・Web Push・このPCのデスクトップ通知（Windows のトースト）で知らせる
   const webDist = path.resolve(here, '../../web/dist');
@@ -142,7 +146,7 @@ async function main(): Promise<void> {
   aidb.on('notify', (n: AidbNotice) => void notifier.dispatch(todoNotice(n, aidb.noticeTarget(n))));
   aidb.sync();
 
-  const app = await buildServer({ manager, machines, aidb, push, notifier, presence, desktop, config, configPath, webDist, log: hubLog, hubCommit: gitCommit(), fakeAgents: codex.fake ? ['codex'] : [] });
+  const app = await buildServer({ manager, machines, aidb, refs, push, notifier, presence, desktop, config, configPath, webDist, log: hubLog, hubCommit: gitCommit(), fakeAgents: codex.fake ? ['codex'] : [] });
   await app.listen({ host: HOST, port: config.port });
   console.log(`[hub] http://${HOST}:${config.port} で待ち受けています（設定: ${configPath}）`);
   if (!fs.existsSync(path.join(webDist, 'index.html'))) console.log('[hub] Web は未ビルドです。開発中は npm run dev の Vite（http://127.0.0.1:5173）を開いてください');

@@ -111,6 +111,10 @@ Web では、送ったメッセージの下に「フォーク・巻き戻し・�
 - Hub は起動・再開のたびに `StartOptions.hubGuide`（Markdown）を渡す。Hub の API の使い方（新しいセッションの作成、ほかのセッションへのメッセージ、入力欄の # の候補）と、このセッションの ID を含む。Driver はこれを、エージェントのシステムプロンプト（開発者向けの指示）にそのまま足す。省略されたら何も足さない。
 - ほかのセッションから届いたメッセージは、Hub が本文の先頭に送り元の段落（`formatPeerMessage`）を付けた、ふつうの `send` として届く。Driver は特別な扱いをしない（ユーザーの発言と同じく送り、`message`（`role: 'user'`）にもそのままの本文を入れる）。Web が `parsePeerMessage` で送り元を取り出して表示する。
 
+### 3.9 aidb のレコードの参照（v14）
+
+- ユーザーが入力欄に書いた `@ID`（aidb のレコードの ID。例 `@AP-7C4B`）が、セッションのプロジェクトに結び付いた DB の接頭辞に合うときは、Hub が本文の末尾に読み方の段落（`formatAidbRefs`。`<agentpwa-refs db="<DB>">` で囲み、`aidb --db <DB> get <ID>` で読めると書く）を足した、ふつうの `send`（作成時は `initialPrompt`）として届く。Driver は特別な扱いをしない（ユーザーの発言と同じく送り、`message`（`role: 'user'`）にもそのままの本文を入れる）。Web が `splitAidbRefs` で段落を外して表示する。本文の中の `@ID` は `findAidbRefIds` / `aidbRefRanges` で見つける。
+
 ## 4. 単体での開発とフィクスチャ
 
 Hub ができる前でも、各 Driver を単独で開発・確認できるようにします。
@@ -291,3 +295,4 @@ SSH 先のマシンは、そのマシンで常駐する Runner（`packages/runne
 | 2026-11-24 | 11 | 巻き戻しとフォーク（3.7）。`message` に `rewindable`、`DriverEvent` に `rewound`、`UserAction` に `rewind`（`RewindRestore`）、`AgentDriver` に `supportsRewind` / `forkToken` を追加。どれも省略可で、Codex 側の対応は任意 | Claude |
 | 2026-11-24 | 12 | `DriverEvent` に `context`（コンテキストの使用量。`usedTokens` と、上限の `windowTokens`（省略可））を追加。UI はペインのモデルとエフォートのボタンの横に使用率を出す。足しただけで、Codex 側の対応は任意 | Claude |
 | 2026-11-26 | 13 | `StartOptions.hubGuide`（Hub が AI に伝える Hub の API の説明。セッション ID を含む）と、セッション間のメッセージ（`PeerMessageFrom` / `formatPeerMessage` / `parsePeerMessage`）を追加（3.8）。足しただけで、Codex 側は `hubGuide` を指示に足す対応をお願いしたい（Codex への依頼） | Claude |
+| 2026-12-02 | 14 | aidb のレコードの参照（3.9）。`findAidbRefIds` / `aidbRefRanges` / `formatAidbRefs` / `splitAidbRefs` を追加。Hub が `@ID` の読み方の段落を本文に足すだけで、Driver の型は変えない。Codex 側の対応は不要 | Claude |

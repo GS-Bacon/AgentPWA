@@ -184,6 +184,15 @@ export function onAidbPrefs(cb: AidbPrefsListener): () => void {
   return () => aidbPrefsListeners.delete(cb);
 }
 
+// aidb のレコードを参照したセッションが増えたとき（Todo の詳細の「セッション」の欄が読み直す）
+type AidbRefsListener = (db: string, ids: string[]) => void;
+const aidbRefsListeners = new Set<AidbRefsListener>();
+
+export function onAidbRefs(cb: AidbRefsListener): () => void {
+  aidbRefsListeners.add(cb);
+  return () => aidbRefsListeners.delete(cb);
+}
+
 function aidbMap(dbs: AidbDbStatus[] | undefined): Record<string, AidbDbStatus> {
   return Object.fromEntries((dbs ?? []).map((d) => [d.db, d]));
 }
@@ -328,6 +337,9 @@ function onMessage(m: ServerMessage): void {
       break;
     case 'aidb_prefs':
       for (const l of aidbPrefsListeners) l(m.db, m.collection, m.prefs);
+      break;
+    case 'aidb_refs':
+      for (const l of aidbRefsListeners) l(m.db, m.ids);
       break;
     case 'notice':
       for (const l of noticeListeners) l(m.notice);

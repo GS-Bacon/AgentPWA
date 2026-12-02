@@ -5,7 +5,7 @@ import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
 import fastifyWebsocket from '@fastify/websocket';
 import fastifyStatic from '@fastify/static';
 import { EFFORT_LEVELS, PERMISSION_MODES, PROTOCOL_VERSION, type AgentKind, type Attachment, type EffortLevel, type PermissionMode, type SessionEvent, type SlashCommand, type UserAction } from '@agentpwa/shared';
-import type { AidbChange, AidbDbStatus, AidbViewPrefs, ClientMessage, CreateProjectRequest, ReorderProjectsRequest, CreateSessionRequest, FileInfo, HubInfo, Notice, ViewerStoreValue, MentionItem, ServerMessage, SessionSummary, UpdateSessionRequest, UsageInfo } from './api.ts';
+import type { AidbChange, AidbDbStatus, AidbRefSession, AidbViewPrefs, ClientMessage, CreateProjectRequest, ReorderProjectsRequest, CreateSessionRequest, FileInfo, HubInfo, Notice, ViewerStoreValue, MentionItem, ServerMessage, SessionSummary, UpdateSessionRequest, UsageInfo } from './api.ts';
 import { AccessRequests, accessInfo, allowUser, deniedPage, dismissUser, revokeUser, type AccessDeps } from './access.ts';
 import { checkOrigin, checkRequest } from './auth.ts';
 import { findAllowedFolder, findMachine, normalizeNoticeKinds, NOTICE_KINDS, type HubConfig } from './config.ts';
@@ -19,6 +19,7 @@ import type { MachineManager } from './machines.ts';
 import { HttpError, type SessionManager } from './sessions.ts';
 import type { HubLog } from './hub-log.ts';
 import type { AidbHub } from './aidb.ts';
+import type { AidbRefs } from './aidb-refs.ts';
 import { checkSubscription, type PushService } from './push.ts';
 import type { DesktopNotifier } from './desktop-notify.ts';
 import { isLocalClient, type Notifier, type Presence } from './notifier.ts';
@@ -47,6 +48,8 @@ export interface ServerOptions {
   log?: HubLog;
   /** aidb の Todo（docs/architecture.md の 5.2）。省略時は使わない */
   aidb?: AidbHub;
+  /** aidb のレコードの参照（入力欄の @ID。docs/architecture.md の 5.2）。省略時は使わない */
+  refs?: AidbRefs;
   /** Web Push（docs/architecture.md の 5.3）。省略時は使わない */
   push?: PushService;
   /** 通知を配る（docs/architecture.md の 5.3）。省略時は notice を送らない */
@@ -377,12 +380,16 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
   });
   // 入力欄のスラッシュコマンドの補完
   app.get<{ Params: { id: string } }>('/api/sessions/:id/commands', async (req): Promise<SlashCommand[]> => manager.commands(req.params.id));
-  // 入力欄の @ の候補（作業フォルダの下のファイルとフォルダ）
+  // 入力欄の @ の候補（プロジェクトに結び付いた aidb の DB のレコードと、作業フォルダの下のファイルとフォルダ）
   app.get<{ Params: { id: string }; Querystring: { q?: string } }>('/api/sessions/:id/mentions', async (req): Promise<MentionItem[]> => {
     const s = manager.get(req.params.id);
-    // SSH のマシンのプロジェクトでは、いまは候補を出さない
-    if (findAllowedFolder(config, s.cwd, s.agent)?.machine) return [];
-    return filterMentions(await listMentions(s.cwd), String(req.query.q ?? ''));
+    const q = String(req.query.q ?? '');
+    // パスの形（/ を含む）で打っているときは、レコードは出さない
+    const records = opts.refs && !/[\\/]/.test(q) ? opts.refs.mentions(s.cwd, q) : Promise.resolve([] as MentionItem[]);
+    // SSH のマシンのプロジェクトでは、いまはファイルの候補を出さない
+    const files = findAllowedFolder(config, s.cwd, s.agent)?.machine ? Promise.resolve([] as MentionItem[]) : listMentions(s.cwd).then((all) => filterMentions(all, q));
+    const [r, f] = await Promise.all([records, files]);
+    return [...r, ...f];
   });
 
   // ファイルビュワー（docs/architecture.md の 5.1、6.7）。プロジェクトのフォルダと、Google ドライブなど追加のフォルダの下のファイルだけ
@@ -502,6 +509,21 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
     return { ok: true };
   });
 
+  // aidb のレコードを入力欄の @ID で参照したセッション（Todo の詳細の「セッション」の欄）。消したセッションは出さない
+  app.get<{ Params: { db: string; id: string } }>('/api/aidb-refs/:db/:id', async (req, reply) => {
+    if (!opts.aidb || !opts.refs) return reply.code(503).send({ error: { code: 'aidb_disabled', message: 'aidb の Todo は使えません' } });
+    if (!opts.aidb.isLinked(req.params.db)) return reply.code(404).send({ error: { code: 'db_not_linked', message: `プロジェクトに結び付いた DB ではありません: ${req.params.db}` } });
+    const out: AidbRefSession[] = [];
+    for (const r of opts.refs.sessionsOf(req.params.db, req.params.id)) {
+      try {
+        out.push({ session: manager.get(r.sessionId), first: r.first, at: r.at });
+      } catch {
+        // 消えたセッション
+      }
+    }
+    return { sessions: out };
+  });
+
   // aidb の Todo の見た目の好み（列の並び・隠す列・まとめ方）。DB とコレクションごとに Hub に残し、全端末で共有する
   app.get<{ Params: { db: string; collection: string } }>('/api/aidb-prefs/:db/:collection', async (req, reply) => {
     if (!opts.aidb) return reply.code(503).send({ error: { code: 'aidb_disabled', message: 'aidb の Todo は使えません' } });
@@ -538,6 +560,8 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
     opts.aidb?.on('status', onAidbStatus);
     opts.aidb?.on('change', onAidbChange);
     opts.aidb?.on('reset', onAidbReset);
+    const onAidbRefs = (db: string, ids: string[]) => send({ type: 'aidb_refs', db, ids });
+    opts.refs?.on('refs', onAidbRefs);
     const onNotice = (notice: Notice) => send({ type: 'notice', notice });
     opts.notifier?.on('notice', onNotice);
     // この画面を見ているか（presence）。このPCのブラウザなら、デスクトップ通知を押したときに開くオリジンも覚える
@@ -556,6 +580,7 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
       opts.aidb?.off('change', onAidbChange);
       opts.aidb?.off('reset', onAidbReset);
       opts.aidb?.off('prefs', onAidbPrefs);
+      opts.refs?.off('refs', onAidbRefs);
       opts.notifier?.off('notice', onNotice);
       opts.presence?.delete(socket);
     });
