@@ -10,6 +10,7 @@ import type { HubConfig } from '../src/config.ts';
 import { Store } from '../src/db.ts';
 import { buildServer } from '../src/server.ts';
 import { SessionManager } from '../src/sessions.ts';
+import WebSocket from 'ws';
 
 /** 起動しても何も送らない Driver（ファイル配信の確認にはセッションがあればよい） */
 const silentDriver: AgentDriver = {
@@ -237,5 +238,52 @@ describe('ビュワーの HTML の保存（viewer-store）', () => {
     expect((await put(sid, { path: 'slides/index.html', key: 'k'.repeat(201), value: 'x' })).statusCode).toBe(400);
     expect((await put(sid, { path: 'slides/index.html', key: 'k', value: { a: 1 } })).statusCode).toBe(400);
     expect((await read(sid, 'README.md', 'k')).statusCode).toBe(400);
+  });
+});
+
+describe('ペインに URL・ファイルを開かせる（POST /api/sessions/:id/view）', () => {
+  const view = (id: string, payload: unknown) =>
+    app.inject({ method: 'POST', url: `/api/sessions/${id}/view`, headers: { ...H, 'content-type': 'application/json' }, payload: JSON.stringify(payload) });
+
+  it('つながっている画面に view で配る', async () => {
+    // 実際に待ち受けて、tailscale serve を通ったときと同じヘッダーでつなぐ
+    const base = await app.listen({ port: 0, host: '127.0.0.1' });
+    const ws = new WebSocket(`${base.replace(/^http/, 'ws')}/ws`, { headers: { ...H, origin: `https://${HOST}` } });
+    const got: unknown[] = [];
+    ws.on('message', (d: Buffer) => got.push(JSON.parse(d.toString())));
+    ws.on('error', () => {});
+    // hello が届くまで待つ（届いた時点で view の購読も済んでいる）
+    const until = async (ok: () => boolean) => {
+      for (let i = 0; i < 100 && !ok(); i++) await new Promise((resolve) => setTimeout(resolve, 10));
+    };
+    await until(() => got.length > 0);
+    const r = await view(sid, { url: 'https://example.ts.net:8443/propose.html#study=s1' });
+    expect(r.statusCode).toBe(200);
+    expect(r.json()).toEqual({ ok: true, screens: 1 });
+    const p = await view(sid, { path: 'slides/index.html' });
+    expect(p.statusCode).toBe(200);
+    await until(() => got.length >= 3);
+    ws.terminate();
+    expect(got.filter((m) => (m as { type: string }).type === 'view')).toEqual([
+      { type: 'view', sessionId: sid, url: 'https://example.ts.net:8443/propose.html#study=s1' },
+      { type: 'view', sessionId: sid, path: 'slides/index.html' },
+    ]);
+  });
+
+  it('画面が無ければ screens は 0', async () => {
+    expect((await view(sid, { url: 'http://100.64.0.1:8780/' })).json()).toEqual({ ok: true, screens: 0 });
+  });
+
+  it('http(s) 以外の URL・無いファイル・プロジェクトの外・両方の指定は断る', async () => {
+    expect((await view(sid, { url: 'javascript:alert(1)' })).statusCode).toBe(400);
+    expect((await view(sid, { url: 'file:///C:/a.html' })).statusCode).toBe(400);
+    expect((await view(sid, { url: 'https://u:p@example.com/' })).statusCode).toBe(400);
+    expect((await view(sid, { url: 'not a url' })).statusCode).toBe(400);
+    expect((await view(sid, { url: `https://example.com/${'a'.repeat(5000)}` })).statusCode).toBe(400);
+    expect((await view(sid, {})).statusCode).toBe(400);
+    expect((await view(sid, { url: 'https://example.com/', path: 'README.md' })).statusCode).toBe(400);
+    expect((await view(sid, { path: 'nothing.html' })).statusCode).toBe(404);
+    expect((await view(sid, { path: '../secret.txt' })).statusCode).toBeGreaterThanOrEqual(400);
+    expect((await view('nope', { url: 'https://example.com/' })).statusCode).toBe(404);
   });
 });

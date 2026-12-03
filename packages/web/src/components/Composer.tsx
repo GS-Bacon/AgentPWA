@@ -11,7 +11,7 @@ import { applyCompletion, filterTags, findTrigger, useMentions, type Trigger } f
 import { projectTags } from '../lib/projects.ts';
 import { formatBytes, MAX_ATTACHMENTS, MAX_TOTAL_BYTES, nameForPasted, toAttachment, viewerNotes, type PendingFile } from '../lib/attachments.ts';
 import { addFiles, removePending, takeSent, usePending } from '../lib/pendingFiles.ts';
-import { getDraftText, setDraftText, useDraftText } from '../lib/drafts.ts';
+import { getDraftText, onDraftInserted, setDraftCaret, setDraftText, useDraftText } from '../lib/drafts.ts';
 import { insertRefText, prefixesOf, openRef, refTargetFor, registerComposer, sessionDb, useComposerVersion, useDescribe, useModHeld, useRefInfo, useTodoHover } from '../lib/aidbRefs.ts';
 import { defaultCollection } from '../lib/aidb.ts';
 import { IconClose, IconFile, IconPaperclip, IconSend, IconStop } from './Icons.tsx';
@@ -158,6 +158,7 @@ export function Composer({ session, files }: { session: SessionSummary; files: F
         setDraftText(session.id, r.text);
         caretRef.current = r.caret;
         setCaret(r.caret);
+        setDraftCaret(session.id, r.caret);
       }
       setFlashRef(ids[ids.length - 1] ?? null);
       return r.added;
@@ -165,6 +166,18 @@ export function Composer({ session, files }: { session: SessionSummary; files: F
     touchRef.current = reg.touch;
     return reg.unregister;
   }, [session.id, archived]);
+  // ビュワーの HTML から文字（&番号など）が入ったら、カーソルをその後ろに合わせる（lib/drafts.ts の insertDraftText）
+  useEffect(
+    () =>
+      onDraftInserted(session.id, (c) => {
+        caretRef.current = c;
+        setCaret(c);
+        const el = ref.current;
+        // フォーカスは移さない（iPad で画面のキーボードが出ないように）。フォーカス中なら選択も合わせる
+        if (el && document.activeElement === el) requestAnimationFrame(() => el.setSelectionRange(c, c));
+      }),
+    [session.id],
+  );
   useEffect(() => {
     if (!flashRef) return;
     const t = setTimeout(() => setFlashRef(null), 900);
@@ -214,6 +227,7 @@ export function Composer({ session, files }: { session: SessionSummary; files: F
     const next = applyCompletion(cur, t, item.value, item.dir);
     setText(next.text);
     setCaret(next.caret);
+    setDraftCaret(session.id, next.caret);
     requestAnimationFrame(() => {
       el?.focus();
       el?.setSelectionRange(next.caret, next.caret);
@@ -333,10 +347,12 @@ export function Composer({ session, files }: { session: SessionSummary; files: F
             setText(e.target.value);
             setCaret(e.target.selectionStart ?? e.target.value.length);
             caretRef.current = e.target.selectionStart ?? e.target.value.length;
+            setDraftCaret(session.id, caretRef.current);
           }}
           onSelect={(e) => {
             setCaret(e.currentTarget.selectionStart ?? 0);
             caretRef.current = e.currentTarget.selectionStart ?? 0;
+            setDraftCaret(session.id, caretRef.current);
           }}
           onFocus={() => touchRef.current()}
           onPaste={(e) => {

@@ -236,6 +236,16 @@ export function openSession(id: string): void {
   for (const l of openListeners) l(id);
 }
 
+// ---- AI が開かせたページ・ファイル（POST /api/sessions/:id/view。docs/architecture.md の 5.1「URL を開く」） ----
+// target は http(s) の URL か、セッションのプロジェクトのファイルのパス。開き方は DesktopApp / PhoneApp が決める
+
+const viewListeners = new Set<(sessionId: string, target: string) => void>();
+
+export function onViewRequest(cb: (sessionId: string, target: string) => void): () => void {
+  viewListeners.add(cb);
+  return () => viewListeners.delete(cb);
+}
+
 let draftN = 0;
 
 /** セッションの入力欄に文を入れる（入力中の文は置き換える） */
@@ -344,6 +354,12 @@ function onMessage(m: ServerMessage): void {
     case 'notice':
       for (const l of noticeListeners) l(m.notice);
       break;
+    case 'view': {
+      const target = m.url ?? m.path;
+      const s = state.sessions[m.sessionId];
+      if (target && s && !s.archived) for (const l of viewListeners) l(m.sessionId, target);
+      break;
+    }
   }
 }
 

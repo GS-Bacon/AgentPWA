@@ -470,6 +470,21 @@ export interface ViewerStoreValue {
   value: string | null;
 }
 
+/**
+ * POST /api/sessions/:id/view の本文（docs/architecture.md の 5.1「URL を開く」）。url か path のどちらか1つ。
+ * url は http(s) の URL、path はセッションのプロジェクトのファイル（ビュワーで開けるもの）
+ */
+export interface ViewRequest {
+  url?: string;
+  path?: string;
+}
+
+/** POST /api/sessions/:id/view の応答。screens はそのとき Hub につながっていた画面の数（0 なら誰にも届いていない） */
+export interface ViewResponse {
+  ok: true;
+  screens: number;
+}
+
 /** GET /api/fs/dirs?path= の応答。path を省くとルートフォルダの一覧を返す */
 export interface DirListing {
   /** 見ているフォルダ（ルートの一覧のときは undefined） */
@@ -572,7 +587,9 @@ export type ServerMessage =
   /** aidb のレコードを参照したセッションが増えたとき（開いている詳細が「セッション」の欄を読み直す） */
   | { type: 'aidb_refs'; db: string; ids: string[] }
   /** 知らせる出来事（docs/architecture.md の 5.3。画面の中のトーストと、Web Push を使わないブラウザの通知に使う） */
-  | { type: 'notice'; notice: Notice };
+  | { type: 'notice'; notice: Notice }
+  /** AI がセッションのビュワーのペインに URL・ファイルを開かせた（POST /api/sessions/:id/view）。url か path のどちらか */
+  | { type: 'view'; sessionId: string; url?: string; path?: string };
 
 /**
  * WebSocket で Web から Hub へ送るメッセージ（ほかの操作は REST で受ける）。

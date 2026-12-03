@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../lib/api.ts';
 import type { SessionSummary } from '@agentpwa/hub/api';
-import { discardIfEmpty, getState, isUnreadOrWaiting, needsAnswer, onSessionCreatedByAgent, onSessionsClosed, run, sortedSessions, useStore } from '../lib/store.ts';
+import { discardIfEmpty, getState, isUnreadOrWaiting, needsAnswer, onSessionCreatedByAgent, onSessionsClosed, onViewRequest, run, sortedSessions, useStore } from '../lib/store.ts';
 import { isRunning, projectHeadStyle } from '../lib/format.ts';
 import { isFolder, useProjectColor, type ProjectRef } from '../lib/projects.ts';
 import type { ArchiveSectionProps } from '../App.tsx';
@@ -43,7 +43,7 @@ import { TodoRefPane } from '../components/todo/TodoRefPane.tsx';
 import { onOpenRef } from '../lib/aidbRefs.ts';
 import { onPushOpen, parseSessionUrl, parseTodoUrl } from '../lib/push.ts';
 import { requestTodoFocus } from '../lib/store.ts';
-import { onOpenFile } from '../lib/viewer.ts';
+import { isViewUrl, onOpenFile, viewUrlLabel } from '../lib/viewer.ts';
 import { expectLanding, paneRect, playLandings } from './paneMotion.ts';
 import { getPaneDrag, setPaneDrag, usePaneDrag } from './paneDrag.ts';
 import { setLater } from '../lib/sessionActions.ts';
@@ -93,7 +93,7 @@ function paneSession(p: Pane): string | null {
 /** ドラッグ中の説明に出す、ペインの番号と名前（番号は見出しの左の数字と同じ） */
 function paneTitle(p: Pane | undefined, sessions: Record<string, SessionSummary>, panes: Pane[]): string {
   if (!p) return '';
-  const name = p.todo ? `Todo（${p.todo.db}）` : p.todoRef ? p.todoRef.id : p.view ? p.view.path.split(/[\\/]/).pop() || p.view.path : (p.sessionId && sessions[p.sessionId]?.title) || '空のペイン';
+  const name = p.todo ? `Todo（${p.todo.db}）` : p.todoRef ? p.todoRef.id : p.view && isViewUrl(p.view.path) ? viewUrlLabel(p.view.path) : p.view ? p.view.path.split(/[\\/]/).pop() || p.view.path : (p.sessionId && sessions[p.sessionId]?.title) || '空のペイン';
   return `ペイン${panes.indexOf(p) + 1}「${name}」`;
 }
 
@@ -604,6 +604,17 @@ export function DesktopApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProp
       onOpenFile((sessionId, path) => {
         setMaximized(null);
         update((l) => openViewer(l, sessionId, path));
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
+
+  // AI が Hub の API（POST /api/sessions/:id/view）で開かせたページ・ファイルも、そのセッションのビュワーのペインで開く
+  useEffect(
+    () =>
+      onViewRequest((sessionId, target) => {
+        setMaximized(null);
+        update((l) => openViewer(l, sessionId, target));
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [],

@@ -3,12 +3,15 @@
 // HTML はサンドボックスの iframe（allow-same-origin なし）で動くので、Hub の API には触れない。
 // 代わりに postMessage で「この絵を入力欄に添付して」「この HTML のデータを残して」とだけ頼める。
 // 送信・許可の操作・ほかの API の呼び出しはできない（送信はユーザーが入力欄で押す）。
-//   HTML → 画面: agentpwa:hello / agentpwa:attach / agentpwa:detach / agentpwa:store-get / agentpwa:store-set
+//   HTML → 画面: agentpwa:hello / agentpwa:attach / agentpwa:detach / agentpwa:insert / agentpwa:store-get / agentpwa:store-set
 //   画面 → HTML: agentpwa:ready / agentpwa:store-ready / agentpwa:attached / agentpwa:rejected / agentpwa:sent / agentpwa:detached
-//               / agentpwa:store-value / agentpwa:store-saved
+//               / agentpwa:inserted / agentpwa:insert-rejected / agentpwa:store-value / agentpwa:store-saved
+// ビュワーで URL（AI が POST /api/sessions/:id/view で開かせたページ）を開いたときも同じ受け口を使う。
+// ただし HTML の保存（store）は使えない（ページは自分のオリジンの localStorage を使える）。
 import { getPending, dropViewerFile, postTo, putViewerFile } from './pendingFiles.ts';
 import { storeGet, storeSet } from './viewerStore.ts';
 import { getState, showInfo } from './store.ts';
+import { insertDraftText } from './drafts.ts';
 
 /** 添付のファイル名: フォルダの部分と使えない文字を外し、.png で終わるようにする */
 export function safeName(name: unknown, id: string): string {
@@ -29,6 +32,9 @@ export const MAX_MARKUP_BYTES = 10 * 1024 * 1024;
 export const MAX_CAPTION = 2000;
 /** meta の上限（JSON にしたときの文字数） */
 export const MAX_META_CHARS = 1024 * 1024;
+
+/** agentpwa:insert で入れられる文字数 */
+export const MAX_INSERT = 2000;
 
 const PNG_PREFIX = 'data:image/png;base64,';
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
@@ -74,11 +80,28 @@ export function parseAttach(m: Msg): { id: string; name: string; bytes: Uint8Arr
   return { id, name: safeName(m.name, id), bytes, caption, meta };
 }
 
+/** 入力欄に入れる文字として受け付けられるか。だめなら理由を返す（改行は1つの空白にする。前後の空白は外す） */
+export function parseInsert(m: Msg): { text: string } | { error: string } {
+  if (typeof m.text !== 'string') return { error: 'text は文字列にしてください' };
+  const text = m.text.replace(/\r\n|[\r\n\t]/g, ' ').trim();
+  if (!text) return { error: 'text が空です' };
+  if (text.length > MAX_INSERT) return { error: `text は ${MAX_INSERT} 文字までです` };
+  // eslint-disable-next-line no-control-regex
+  if (/[\x00-\x1f\x7f]/.test(text)) return { error: 'text に制御文字は入れられません' };
+  return { text };
+}
+
+/** 返事に付け返す req（HTML が決める任意の文字列。200 文字まで） */
+function reqOf(m: Msg): string | undefined {
+  return typeof m.req === 'string' ? m.req.slice(0, 200) : undefined;
+}
+
 /**
  * ビュワーの iframe から届いたメッセージを扱う。
- * source はその iframe の contentWindow（呼ぶ側で event.source と照らし合わせ済みのもの）。html はビュワーで開いているファイル。
+ * source はその iframe の contentWindow（呼ぶ側で event.source と照らし合わせ済みのもの）。html はビュワーで開いているファイル（URL のときは URL）。
+ * url はビュワーで URL を開いているとき（HTML の保存は使わない）。
  */
-export function handleViewerMessage(sessionId: string, html: string, data: unknown, source: MessageEventSource): void {
+export function handleViewerMessage(sessionId: string, html: string, data: unknown, source: MessageEventSource, opts: { url?: boolean } = {}): void {
   if (!data || typeof data !== 'object') return;
   const m = data as Msg;
   if (typeof m.type !== 'string' || !m.type.startsWith('agentpwa:')) return;
@@ -89,17 +112,30 @@ export function handleViewerMessage(sessionId: string, html: string, data: unkno
   switch (m.type) {
     case 'agentpwa:hello':
       if (!session) return;
-      // 保存（HTML のファイルごと）は、どの AI のセッションでも使える
-      postTo(source, { type: 'agentpwa:store-ready', v: 1 });
-      // 添付できない AI のときは ready を返さない。HTML は「未対応」と出す
-      if (canAttach) postTo(source, { type: 'agentpwa:ready', v: 1, session: session.title });
+      // 保存（HTML のファイルごと）は、どの AI のセッションでも使える。URL のページには返さない（自分の localStorage を使う）
+      if (!opts.url) postTo(source, { type: 'agentpwa:store-ready', v: 1 });
+      // 添付できない AI のときは ready を返さない。HTML は「未対応」と出す。insert（文字を入れる）は ready が来たら使える
+      if (canAttach) postTo(source, { type: 'agentpwa:ready', v: 1, session: session.title, insert: true });
       return;
     case 'agentpwa:store-get':
-      if (session) storeGet(sessionId, html, m, source);
+      if (session && !opts.url) storeGet(sessionId, html, m, source);
       return;
     case 'agentpwa:store-set':
-      if (session) storeSet(sessionId, html, m, source);
+      if (session && !opts.url) storeSet(sessionId, html, m, source);
       return;
+    case 'agentpwa:insert': {
+      // 入力欄のカーソルの位置に文字を入れる（添付ではない。送信はユーザーが入力欄で押す）
+      const req = reqOf(m);
+      const reject = (reason: string) => postTo(source, { type: 'agentpwa:insert-rejected', v: 1, req, reason });
+      if (!session) return;
+      const p = parseInsert(m);
+      if ('error' in p) return reject(p.error);
+      if (session.archived) return reject('アーカイブしたセッションには入れられません');
+      insertDraftText(sessionId, p.text);
+      postTo(source, { type: 'agentpwa:inserted', v: 1, req, text: p.text });
+      showInfo(`${p.text.length > 40 ? `${p.text.slice(0, 40)}…` : p.text} を「${session.title}」の入力欄に入れました（送信はまだです）`);
+      return;
+    }
     case 'agentpwa:attach': {
       const p = parseAttach(m);
       if ('error' in p) {

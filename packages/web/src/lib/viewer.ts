@@ -15,6 +15,24 @@ export function onOpenFile(cb: Listener): () => void {
   return () => listeners.delete(cb);
 }
 
+/**
+ * ビュワーで開くのが URL（AI が POST /api/sessions/:id/view で開かせたページ）か。
+ * ビュワーのペインの path には、ファイルのパスか http(s) の URL が入る。
+ */
+export function isViewUrl(p: string): boolean {
+  return /^https?:\/\//i.test(p);
+}
+
+/** URL の見出し: ホストと、パスの最後の名前（無ければ /） */
+export function viewUrlLabel(u: string): string {
+  try {
+    const x = new URL(u);
+    return `${x.host} ${x.pathname.split('/').filter(Boolean).pop() ?? '/'}`;
+  } catch {
+    return u;
+  }
+}
+
 /** Hub の /files/ の URL（相対パスを / ごとに区切ってエンコードする） */
 export function fileUrl(sessionId: string, rel: string): string {
   return `/files/${encodeURIComponent(sessionId)}/${rel.split('/').map(encodeURIComponent).join('/')}`;
