@@ -20,11 +20,10 @@ import {
   cellText,
 } from '../../lib/aidb.ts';
 import { buildDisplay, childSet, columnLayout, countBy, groupableFields, isQuestion, summaryField, treeField, type ChildSet } from '../../lib/aidbView.ts';
-import { clearTodoFocus, getState, onAidbChange, onAidbPrefs, openSession, setDraft, showInfo, showToast, showUndo, useStore } from '../../lib/store.ts';
-import { insertRefs, refTargetFor, sessionsForDb, setTodoHover, useModHeld, useRefTarget } from '../../lib/aidbRefs.ts';
+import { clearTodoFocus, getState, onAidbChange, onAidbPrefs, showInfo, showToast, showUndo, useStore } from '../../lib/store.ts';
+import { setTodoHover, useModHeld, useRefTarget } from '../../lib/aidbRefs.ts';
 import { ContextMenu, useDismiss, useLongPress, type MenuItem } from '../common.tsx';
-import { copyText } from '../PathMarkdown.tsx';
-import { startSessionIn } from '../NewSession.tsx';
+import { refInto as refIntoDb, refMenuItems } from './refMenu.ts';
 import { RefSessions } from './RefSessions.tsx';
 import { ChildList, ColumnMenu, QuestionBox } from './extras.tsx';
 import { HtmlView } from './HtmlView.tsx';
@@ -706,25 +705,7 @@ export function TodoPane({
     const i = v.indexOf(':');
     return i < 0 ? { id: v, coll: c.name } : { coll: v.slice(0, i), id: v.slice(i + 1) };
   };
-  const refInto = (ids: string[]) => {
-    const t = refTargetFor(db, getState().info, getState().sessions);
-    if (!t) {
-      showToast('この DB を使うプロジェクトのセッションの入力欄が開いていません（右クリック・長押しの「新しいセッションで扱う」で始められます）');
-      return;
-    }
-    if (insertRefs(t, ids).length === 0) showInfo('もう入っています');
-  };
-  /** 新しいセッションで扱う: このプロジェクトでまだ何も送っていないセッションを作って開き、入力欄に @ID を入れる（送らない） */
-  const startWith = async (ids: string[]) => {
-    if (!folder) {
-      showToast('このプロジェクトが見つかりません');
-      return;
-    }
-    const s = await startSessionIn(folder);
-    if (!s) return;
-    setDraft(s.id, `${ids.map((id) => `@${id}`).join(' ')} `);
-    openSession(s.id);
-  };
+  const refInto = (ids: string[]) => refIntoDb(db, ids);
   /** 下の行（ツリーの子孫と、混ぜて出したレコード。終わったものは除く） */
   const belowOf = (id: string): string[] => {
     if (!c) return [];
@@ -750,31 +731,10 @@ export function TodoPane({
     }
     return [...new Set(out)].slice(0, 50);
   };
-  const rowMenuItems = (m: { id: string; coll: string }): MenuItem[] => {
-    const items: MenuItem[] = [];
-    if (folder) items.push({ label: '新しいセッションで扱う', onClick: () => void startWith([m.id]) });
-    if (refTarget) items.push({ label: `入力欄に入れる（→ ${refTarget.title}）`, onClick: () => refInto([m.id]) });
-    else {
-      for (const s of sessionsForDb(db).slice(0, 3)) {
-        items.push({
-          label: `「${s.title}」の入力欄に入れる`,
-          onClick: () => {
-            insertRefs(s.id, [m.id]);
-            openSession(s.id);
-          },
-        });
-      }
-    }
-    const below = m.coll === c?.name ? belowOf(m.id) : [];
-    if (below.length > 0 && (refTarget || folder)) {
-      const all = [m.id, ...below];
-      items.push({ label: `下の行もまとめて入れる（${all.length} 件）`, onClick: () => (refTarget ? refInto(all) : void startWith(all)) });
-    }
-    items.push({
-      label: 'ID をコピー',
-      onClick: () => void copyText(m.id).then((ok) => (ok ? showInfo(`${m.id} をコピーしました`) : showToast('コピーできませんでした'))),
-    });
-    items.push({ label: '詳細を開く', onClick: () => (m.coll === c?.name ? onSelect(m.id, true) : onSelectChild(m.coll, m.id)) });
+  /** 行の右クリック・長押しのメニュー。detail が false なら「詳細を開く」を出さない（詳細の見出しのメニュー） */
+  const rowMenuItems = (m: { id: string; coll: string }, detail = true): MenuItem[] => {
+    const items = refMenuItems({ db, folder, id: m.id, refTarget, below: m.coll === c?.name ? belowOf(m.id) : [] });
+    if (detail) items.push({ label: '詳細を開く', onClick: () => (m.coll === c?.name ? onSelect(m.id, true) : onSelectChild(m.coll, m.id)) });
     return items;
   };
   const longPress = useLongPress((x, y) => {
@@ -1172,6 +1132,7 @@ export function TodoPane({
           onBack={selRecord ? () => setChildSel(null) : undefined}
           backLabel={parentTitle}
           onOpenRecord={(id) => setChildSel({ collection: cc.name, id })}
+          titleMenu={() => rowMenuItems({ id: childRec.id, coll: cc.name }, false)}
           onJump={(col, id) => (col === c.name ? onSelect(id, true) : navigate(col, id))}
           extra={<RefSessions db={db} id={childRec.id} />}
         />
@@ -1184,6 +1145,7 @@ export function TodoPane({
           onClose={() => setDetail(null)}
           onOpenRecord={(id) => onSelect(id, true)}
           onJump={(col, id) => navigate(col, id)}
+          titleMenu={() => rowMenuItems({ id: selRecord.id, coll: c.name }, false)}
           extra={[
             ...childDefs.map((ch) => (
             <ChildList

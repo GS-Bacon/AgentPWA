@@ -1,8 +1,10 @@
 // aidb の Todo の詳細（Notion のページの形）。人が書ける項目は押してその場で直し、AI だけが書く項目は「AI」の印で読むだけにする。
+// 見出しは人が書ける項目でも直さない（作るときだけ入れる）。見出しの右クリック・長押しで、一覧の行と同じメニューを出す。
 // 新しく作るときも同じ形で、人が書ける項目だけを出す。
-import { useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import type { AidbCollection, AidbRecord } from '@agentpwa/hub/api';
 import { fieldLabel, humanWritable, shortTime, titleField } from '../../lib/aidb.ts';
+import { ContextMenu, useLongPress, type MenuItem } from '../common.tsx';
 import { IconBack, IconClose } from '../Icons.tsx';
 import { FieldValue, LongInput, PropInput } from './fields.tsx';
 
@@ -25,6 +27,7 @@ export function TodoDetail({
   extra,
   onBack,
   backLabel,
+  titleMenu,
 }: {
   c: AidbCollection;
   record: AidbRecord;
@@ -41,7 +44,31 @@ export function TodoDetail({
   /** 親の詳細へ戻る（部品の詳細の中で Todo を開いたとき） */
   onBack?: () => void;
   backLabel?: string;
+  /** 見出しの右クリック・長押しのメニュー（新しいセッションで扱う など。一覧の行のメニューと同じ） */
+  titleMenu?: () => MenuItem[];
 }) {
+  const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
+  const closeMenu = useCallback(() => setMenu(null), []);
+  const openMenu = (x: number, y: number) => {
+    const items = titleMenu?.() ?? [];
+    if (items.length > 0) setMenu({ x, y, items });
+  };
+  const longPress = useLongPress(openMenu);
+  /** 見出し（見出しの項目が無ければ ID）に付ける、メニューの受け口 */
+  const menuProps = titleMenu
+    ? {
+        onContextMenu: (e: React.MouseEvent) => {
+          e.preventDefault();
+          openMenu(e.clientX, e.clientY);
+        },
+        onPointerDown: longPress.onPointerDown,
+        onPointerMove: longPress.onPointerMove,
+        onPointerUp: longPress.onPointerUp,
+        onPointerCancel: longPress.onPointerCancel,
+        onClickCapture: longPress.onClickCapture,
+        style: { WebkitTouchCallout: 'none' } as React.CSSProperties,
+      }
+    : {};
   /** relation の値を、相手の見出しのリンクにする（同じコレクションはその場で開き、ほかのコレクションへは移る） */
   const relLinks = (f: AidbCollection['fields'][string], v: unknown) =>
     (Array.isArray(v) ? v : [v]).map((id, i) => (
@@ -64,7 +91,6 @@ export function TodoDetail({
   const entries = Object.entries(c.fields);
   const props = entries.filter(([k, f]) => k !== tKey && f.type !== 'longtext');
   const longs = entries.filter(([k, f]) => k !== tKey && f.type === 'longtext');
-  const tf = tKey ? c.fields[tKey] : undefined;
   return (
     <>
       <div className="todo-detail-head">
@@ -75,7 +101,7 @@ export function TodoDetail({
           </button>
         )}
         <span className="mono muted" style={{ fontSize: 12, flex: '1 1 auto' }}>
-          {record.id}
+          <span {...(tKey ? {} : menuProps)}>{record.id}</span>
           <span style={{ color: 'var(--fg-faint)' }}> · 版 {record.rev}</span>
         </span>
         {onClose && (
@@ -85,11 +111,11 @@ export function TodoDetail({
         )}
       </div>
       <div className="todo-detail-body">
-        {tKey && tf && (humanWritable(tf) ? (
-          <PropTitle key={`${record.id}-${tKey}`} value={record[tKey]} onSave={(v) => onSave(record, tKey, v)} />
-        ) : (
-          <h2 style={{ fontSize: 18, fontWeight: 600, lineHeight: 1.4, overflowWrap: 'anywhere' }}>{String(record[tKey] ?? '')}</h2>
-        ))}
+        {tKey && (
+          <h2 {...menuProps} className="todo-detail-title">
+            {String(record[tKey] ?? '')}
+          </h2>
+        )}
         <dl className="todo-props">
           {props.map(([k, f]) => {
             const label = fieldLabel(c, k);
@@ -158,38 +184,8 @@ export function TodoDetail({
           )}
         </div>
       </div>
+      {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={closeMenu} />}
     </>
-  );
-}
-
-/** 見出しの入力（大きな文字。Enter か外に出たら保存） */
-function PropTitle({ value, onSave }: { value: unknown; onSave: (v: unknown) => void }) {
-  const [text, setText] = useState(String(value ?? ''));
-  const [focused, setFocused] = useState(false);
-  const shown = focused ? text : String(value ?? '');
-  return (
-    <input
-      className="todo-title-input"
-      aria-label="見出し"
-      value={shown}
-      onFocus={() => {
-        setText(String(value ?? ''));
-        setFocused(true);
-      }}
-      onChange={(e) => setText(e.target.value)}
-      onBlur={() => {
-        setFocused(false);
-        if (text.trim()) onSave(text.trim());
-      }}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter' && !e.nativeEvent.isComposing) (e.target as HTMLInputElement).blur();
-        if (e.key === 'Escape') {
-          setText(String(value ?? ''));
-          setFocused(false);
-          (e.target as HTMLInputElement).blur();
-        }
-      }}
-    />
   );
 }
 
