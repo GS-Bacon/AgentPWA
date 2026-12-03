@@ -1,0 +1,73 @@
+// Todo の行・詳細の見出しの、右クリック・長押しのメニュー（一覧のペインと、会話の番号から開く詳細のペインで共通）。
+// - 新しいセッションで扱う: そのプロジェクトでまだ何も送っていないセッションを作って開き、入力欄に @ID を入れる（送らない）
+// - 入力欄に入れる: この DB を使うプロジェクトのセッションのうち、最後に入力欄を触ったものへ @ID を入れる
+import type { FolderEntry, SessionSummary } from '@agentpwa/hub/api';
+import { insertRefs, refTargetFor, sessionsForDb } from '../../lib/aidbRefs.ts';
+import { getState, openSession, setDraft, showInfo, showToast } from '../../lib/store.ts';
+import type { MenuItem } from '../common.tsx';
+import { startSessionIn } from '../NewSession.tsx';
+import { copyText } from '../PathMarkdown.tsx';
+
+/** 新しいセッションを作って開き、入力欄に @ID を入れる */
+export async function startWithRefs(folder: FolderEntry | undefined, ids: string[]): Promise<void> {
+  if (!folder) {
+    showToast('このプロジェクトが見つかりません');
+    return;
+  }
+  const s = await startSessionIn(folder);
+  if (!s) return;
+  setDraft(s.id, `${ids.map((id) => `@${id}`).join(' ')} `);
+  openSession(s.id);
+}
+
+/** 最後に入力欄を触ったセッションへ @ID を入れる（無ければ知らせる） */
+export function refInto(db: string, ids: string[]): void {
+  const t = refTargetFor(db, getState().info, getState().sessions);
+  if (!t) {
+    showToast('この DB を使うプロジェクトのセッションの入力欄が開いていません（右クリック・長押しの「新しいセッションで扱う」で始められます）');
+    return;
+  }
+  if (insertRefs(t, ids).length === 0) showInfo('もう入っています');
+}
+
+/** メニューの項目（新しいセッション・入力欄・まとめて入れる・ID のコピー） */
+export function refMenuItems({
+  db,
+  folder,
+  id,
+  refTarget,
+  below = [],
+}: {
+  db: string;
+  /** 新しいセッションを始めるプロジェクト（無ければ「新しいセッションで扱う」を出さない） */
+  folder: FolderEntry | undefined;
+  id: string;
+  /** 「入力欄に入れる」の入る先（useRefTarget） */
+  refTarget: SessionSummary | null;
+  /** 一緒に入れられる下の行（ツリーの子孫など） */
+  below?: string[];
+}): MenuItem[] {
+  const items: MenuItem[] = [];
+  if (folder) items.push({ label: '新しいセッションで扱う', onClick: () => void startWithRefs(folder, [id]) });
+  if (refTarget) items.push({ label: `入力欄に入れる（→ ${refTarget.title}）`, onClick: () => refInto(db, [id]) });
+  else {
+    for (const s of sessionsForDb(db).slice(0, 3)) {
+      items.push({
+        label: `「${s.title}」の入力欄に入れる`,
+        onClick: () => {
+          insertRefs(s.id, [id]);
+          openSession(s.id);
+        },
+      });
+    }
+  }
+  if (below.length > 0 && (refTarget || folder)) {
+    const all = [id, ...below];
+    items.push({ label: `下の行もまとめて入れる（${all.length} 件）`, onClick: () => (refTarget ? refInto(db, all) : void startWithRefs(folder, all)) });
+  }
+  items.push({
+    label: 'ID をコピー',
+    onClick: () => void copyText(id).then((ok) => (ok ? showInfo(`${id} をコピーしました`) : showToast('コピーできませんでした'))),
+  });
+  return items;
+}

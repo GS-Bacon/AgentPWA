@@ -136,7 +136,7 @@ export function TodoTable({
   }, [items, editing]);
 
   const nextEditable = (key: string, back: boolean): string | undefined => {
-    const editable = columns.filter((k) => lineEditable(c.fields[k]));
+    const editable = columns.filter((k) => k !== tKey && lineEditable(c.fields[k]));
     const i = editable.indexOf(key);
     return editable[back ? i - 1 : i + 1];
   };
@@ -196,7 +196,8 @@ export function TodoTable({
             {columns.map((k) => {
               const f = c.fields[k];
               const v = r[k];
-              const rw = humanWritable(f);
+              // 見出しは人が書ける項目でも表では直さない（押すと詳細を開く）
+              const rw = humanWritable(f) && k !== tKey;
               const isEditing = editing?.id === r.id && editing.key === k;
               const label = `${fieldLabel(c, k)}（${r.id}）`;
               const cls = [k === 'id' ? 'id' : '', k === tKey ? 'title' : '', rw ? 'rw' : '', isEditing ? 'editing' : ''].filter(Boolean).join(' ');
@@ -281,14 +282,10 @@ export function TodoTable({
                   className={cls}
                   title={typeof v === 'string' && v.length > 20 ? v.slice(0, 500) : undefined}
                   onClick={() => {
-                    if (rw && k !== tKey) {
+                    if (rw) {
                       onSelect(r.id, false);
                       setEditing({ id: r.id, key: k });
                     } else onSelect(r.id, true);
-                  }}
-                  onDoubleClick={() => {
-                    // 見出しが人も書ける項目なら、ダブルクリックで直す（1回の押しは詳細を開く）
-                    if (rw && k === tKey) setEditing({ id: r.id, key: k });
                   }}
                   style={k === tKey && (item.depth > 0 || item.hasKids || anyKids) ? { paddingLeft: 4 + item.depth * 16 } : undefined}
                 >

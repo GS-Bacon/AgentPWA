@@ -6,12 +6,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AidbCollection, AidbDescribe, AidbRecord } from '@agentpwa/hub/api';
 import { AidbError, aidbApi, fieldLabel, sameValue, titleField } from '../../lib/aidb.ts';
-import { collectionOfId, refUrl, resolveRef, sessionDb } from '../../lib/aidbRefs.ts';
+import { collectionOfId, refUrl, resolveRef, sessionDb, useRefTarget } from '../../lib/aidbRefs.ts';
 import { openNoticeUrl } from '../../lib/push.ts';
 import { getState, onAidbChange, showToast, showUndo, useStore } from '../../lib/store.ts';
 import { folderByPath } from '../../lib/projects.ts';
 import { IconRefresh, IconTodo } from '../Icons.tsx';
 import { RefSessions } from './RefSessions.tsx';
+import { refMenuItems } from './refMenu.ts';
 import { TodoDetail } from './TodoDetail.tsx';
 
 interface Loaded {
@@ -167,14 +168,26 @@ export function TodoRefPane({
     setCur(prev);
   };
 
+  /** その DB のプロジェクト（このセッションのプロジェクトがその DB を使うならそれ、ほかは DB を結んだプロジェクト） */
+  const projectOf = (db: string): { cwd: string; agent: 'claude' | 'codex' } | null => {
+    const { info: inf } = getState();
+    if (session && sessionDb(inf, session) === db) return { cwd: session.cwd, agent: session.agent };
+    const link = inf?.aidb?.links.find((l) => l.db === db);
+    return link ? { cwd: link.path, agent: folderByPath(inf, link.path)?.agent ?? 'claude' } : null;
+  };
   /** Todo の一覧のペインで開く（その DB のプロジェクトで） */
   const openInList = () => {
     if (!data) return;
-    const { info: inf } = getState();
-    const own = session && sessionDb(inf, session) === data.db ? { cwd: session.cwd, agent: session.agent } : null;
-    const link = inf?.aidb?.links.find((l) => l.db === data.db);
-    const project = own ?? (link ? { cwd: link.path, agent: folderByPath(inf, link.path)?.agent ?? 'claude' } : null);
+    const project = projectOf(data.db);
     if (project) openNoticeUrl(refUrl(data.db, data.record.id, project));
+  };
+  /** 見出しの右クリック・長押しのメニュー（一覧の行と同じ。新しいセッションはその DB のプロジェクトで始める） */
+  const refTarget = useRefTarget(data?.db ?? '');
+  const titleMenu = () => {
+    if (!data) return [];
+    const project = projectOf(data.db);
+    const folder = project ? folderByPath(getState().info, project.cwd, project.agent) : undefined;
+    return refMenuItems({ db: data.db, folder, id: data.record.id, refTarget });
   };
 
   const c = data ? collectionOfId(data.describe, data.record.id) : undefined;
@@ -222,6 +235,7 @@ export function TodoRefPane({
             backLabel={prevTitle}
             onOpenRecord={go}
             onJump={(_col, next) => go(next)}
+            titleMenu={titleMenu}
             extra={<RefSessions db={data.db} id={data.record.id} />}
           />
         ) : data ? (
