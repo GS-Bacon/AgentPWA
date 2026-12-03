@@ -80,6 +80,27 @@ export function normalizeTags(value: unknown): ProjectTag[] | string {
   return out;
 }
 
+/** プロジェクトのビュワーの URL の長さの上限 */
+const MAX_VIEWER_URL = 4096;
+
+/**
+ * プロジェクトのビュワーの URL（folders の viewerUrl）を確かめて、そろえた形（URL の href）にする。
+ * http(s) でない・読めない・ユーザー名やパスワードを含むときは null
+ */
+export function normalizeViewerUrl(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const t = value.trim();
+  if (!t || t.length > MAX_VIEWER_URL) return null;
+  let u: URL;
+  try {
+    u = new URL(t);
+  } catch {
+    return null;
+  }
+  if ((u.protocol !== 'http:' && u.protocol !== 'https:') || u.username || u.password) return null;
+  return u.href;
+}
+
 export interface HubConfig {
   /** 待ち受けポート（127.0.0.1 固定） */
   port: number;
@@ -328,6 +349,11 @@ function validate(c: HubConfig, file: string): HubConfig {
       if (typeof tags === 'string') errors.push(`folders の ${tags}: ${label}`);
       else f.tags = tags;
     }
+    if (f.viewerUrl !== undefined) {
+      const u = normalizeViewerUrl(f.viewerUrl);
+      if (u === null) errors.push(`folders の viewerUrl は http(s) の URL にしてください: ${label}`);
+      else f.viewerUrl = u;
+    }
     if (f.aidb !== undefined && (typeof f.aidb !== 'object' || f.aidb === null || typeof f.aidb.db !== 'string' || !AIDB_DB_NAME.test(f.aidb.db))) {
       errors.push(`folders の aidb は { "db": "<aidb の DB 名>" } の形にしてください: ${label}`);
     }
@@ -353,6 +379,7 @@ function validate(c: HubConfig, file: string): HubConfig {
     defaultPermissionMode: f.defaultPermissionMode ?? DEFAULT_PERMISSION_MODE,
     ...(f.color ? { color: f.color } : {}),
     ...(f.tags?.length ? { tags: f.tags } : {}),
+    ...(f.viewerUrl ? { viewerUrl: f.viewerUrl } : {}),
     ...(f.machine && f.machine !== 'local' ? { machine: f.machine } : {}),
     ...(f.aidb ? { aidb: { db: f.aidb.db } } : {}),
   }));

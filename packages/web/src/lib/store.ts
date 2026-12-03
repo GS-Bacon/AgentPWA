@@ -506,6 +506,20 @@ export async function setProjectTags(project: { path: string; agent: AgentKind }
   }
 }
 
+/** プロジェクトのビュワーの URL を変える（null で外す）。全端末で共有する。成功したら true */
+export async function setProjectViewerUrl(project: { path: string; agent: AgentKind }, viewerUrl: string | null): Promise<boolean> {
+  const { path, agent } = project;
+  try {
+    const entry = await api.updateProject({ path, agent, viewerUrl });
+    const info = state.info;
+    if (info) set({ info: { ...info, folders: info.folders.map((f) => (f.path === path && f.agent === agent ? entry : f)) } });
+    return true;
+  } catch (e) {
+    showToast((e as Error).message);
+    return false;
+  }
+}
+
 /** AI ごとの既定のモデルとエフォートを変える（null で外して CLI の既定に戻す）。全端末で共有する */
 export async function setAgentDefaults(agent: AgentKind, patch: { model?: string | null; effort?: EffortLevel | null }): Promise<void> {
   try {

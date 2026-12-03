@@ -5,7 +5,7 @@ import { enableSystemNotify, NOTICE_KINDS, NOTICE_LABEL, setNotifyPrefs, showSys
 import { DEFAULT_PERMISSION_MODE, type AgentKind, type EffortLevel } from '@agentpwa/shared';
 import type { FolderEntry, MachineOsName, MachineStatus, NoticeKind, ProjectColor, ProjectTag } from '@agentpwa/hub/api';
 import { api } from '../lib/api.ts';
-import { askConfirm, changeAccess, moveProject, setAgentDefaults, setProjectColor, setProjectTags, showInfo, showToast, useStore } from '../lib/store.ts';
+import { askConfirm, changeAccess, moveProject, setAgentDefaults, setProjectColor, setProjectTags, setProjectViewerUrl, showInfo, showToast, useStore } from '../lib/store.ts';
 import { EFFORTS, EFFORT_LABEL, MODELS, knownDefault, modelLabel, resolvedModelLabel } from '../lib/models.ts';
 import { resetLayout } from '../lib/layout.ts';
 import { AGENT_COLOR, AGENT_LABEL, elapsed, MODE_LABEL, PROJECT_COLOR_HEX, PROJECT_COLOR_LABEL, PROJECT_COLORS } from '../lib/format.ts';
@@ -127,6 +127,67 @@ function TagsEditor({ folder }: { folder: FolderEntry }) {
         value={draft}
         disabled={busy}
         onChange={(e) => setDraft(e.target.value)}
+      />
+      <span style={{ display: 'flex', gap: 6, marginTop: 6 }}>
+        <button className="btn btn-primary btn-sm" disabled={busy} onClick={save}>
+          保存
+        </button>
+        <button className="btn btn-sm" disabled={busy} onClick={() => setDraft(null)}>
+          キャンセル
+        </button>
+      </span>
+    </span>
+  );
+}
+
+/**
+ * プロジェクトのビュワーの URL（設定ファイルの folders の viewerUrl）。
+ * 入れると、左の一覧のプロジェクトの行にビュワーのボタンが出て、押すとこのページをペインに開く
+ */
+function ViewerUrlEditor({ folder }: { folder: FolderEntry }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const id = `viewer-${folder.agent}-${folder.path}`;
+  if (draft === null) {
+    return (
+      <span style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', gap: 6, marginTop: 8, fontSize: 12 }}>
+        <span className="muted">ビュワー</span>
+        {folder.viewerUrl ? (
+          <span className="mono ellipsis" style={{ minWidth: 0, flex: '0 1 auto' }} title={folder.viewerUrl}>
+            {folder.viewerUrl}
+          </span>
+        ) : (
+          <span className="muted">なし</span>
+        )}
+        <button className="btn btn-sm" onClick={() => setDraft(folder.viewerUrl ?? '')}>
+          編集
+        </button>
+      </span>
+    );
+  }
+  const save = async () => {
+    setBusy(true);
+    const ok = await setProjectViewerUrl(folder, draft.trim() || null);
+    setBusy(false);
+    if (ok) setDraft(null);
+  };
+  return (
+    <span style={{ display: 'block', marginTop: 8 }}>
+      <label className="muted" style={{ display: 'block', fontSize: 12, marginBottom: 4 }} htmlFor={id}>
+        ビュワーの URL（一覧のプロジェクトの行のボタンでペインに開くページ。空にすると外します）
+      </label>
+      <input
+        id={id}
+        type="url"
+        className="input mono"
+        style={{ width: '100%', fontSize: 12 }}
+        placeholder="https://example.com/"
+        value={draft}
+        disabled={busy}
+        onChange={(e) => setDraft(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && !e.nativeEvent.isComposing) void save();
+        }}
       />
       <span style={{ display: 'flex', gap: 6, marginTop: 6 }}>
         <button className="btn btn-primary btn-sm" disabled={busy} onClick={save}>
@@ -644,6 +705,7 @@ export function Settings({ fullscreen }: { fullscreen?: boolean } = {}) {
             </span>
             <ColorPalette name={f.name} value={f.color} onChange={(c) => setProjectColor(f, c)} />
             <TagsEditor folder={f} />
+            <ViewerUrlEditor folder={f} />
           </Row>
         ))}
         <p className="muted" style={{ padding: '10px 16px', fontSize: 12 }}>
