@@ -4,7 +4,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { SessionSummary } from '@agentpwa/hub/api';
 import type { AgentKind } from '@agentpwa/shared';
-import { discardIfEmpty, onSessionCreatedByAgent, onSessionsClosed, sortedSessions, useStore, waitingCount } from '../lib/store.ts';
+import { discardIfEmpty, onSessionCreatedByAgent, onSessionsClosed, onViewRequest, sortedSessions, useStore, waitingCount } from '../lib/store.ts';
 import type { ArchiveSectionProps } from '../App.tsx';
 import { elapsed, projectHeadStyle, shortPath, timeLabel } from '../lib/format.ts';
 import { archivedSessions, buildProjects, findProject, useFolderColor, useProjectColor, type Project, type ProjectRef } from '../lib/projects.ts';
@@ -567,6 +567,17 @@ export function PhoneApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProps)
     if (todoTarget?.id) requestTodoFocus(todoTarget.db, todoTarget.coll, todoTarget.id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusKey]);
+  // AI が Hub の API で開かせたページ・ファイルは、そのセッションを見ているときだけ全画面のビュワーで開く
+  // （ほかの画面を見ているときに割り込まない。ビュワーを開いていれば置き換える）
+  useEffect(
+    () =>
+      onViewRequest((sid, target) => {
+        const r = routeRef.current;
+        if ((r.name !== 'session' && r.name !== 'file') || r.id !== sid) return;
+        goRef.current(`#/f/${sid}?path=${encodeURIComponent(target)}`, r.name === 'file');
+      }),
+    [],
+  );
   // AI が作ったセッションは、その会話の画面を開く（戻るで元の画面に戻る）
   useEffect(() => onSessionCreatedByAgent((id) => goRef.current(`#/s/${id}`)), []);
   // 表示していたセッションから離れたとき（一覧に戻った・別のセッションを開いた）、空なら消す

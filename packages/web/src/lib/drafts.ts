@@ -92,5 +92,54 @@ export function useDraftText(sessionId: string): string {
 
 // アーカイブ・削除したセッションの下書きは捨てる（添付と同じ。lib/pendingFiles.ts）
 onSessionsClosed((ids) => {
-  for (const id of ids) setDraftText(id, '');
+  for (const id of ids) {
+    setDraftText(id, '');
+    carets.delete(id);
+  }
 });
+
+// ---- カーソルの位置への差し込み（ビュワーの HTML の agentpwa:insert。lib/viewerBridge.ts） ----
+// 入力欄が出ていない（iPhone でビュワーを全画面で見ている）ときも入れられるように、カーソルの位置も画面の外に持つ。
+// 端末のメモリだけに持つ（読み直したら末尾に入れる）。
+
+const carets = new Map<string, number>();
+const insertListeners = new Map<string, Set<(caret: number) => void>>();
+
+/** 入力欄のカーソルの位置を覚える（Composer が入力・選択のたびに呼ぶ） */
+export function setDraftCaret(sessionId: string, caret: number): void {
+  carets.set(sessionId, caret);
+}
+
+/**
+ * text の pos に ins を入れる。前後が空白・改行・文の端でなければ、空白を1つ足す。
+ * 返す caret は、入れた文字（と後ろに足した空白）の直後。
+ */
+export function insertSpaced(text: string, pos: number, ins: string): { text: string; caret: number } {
+  const p = Math.max(0, Math.min(pos, text.length));
+  const before = text.slice(0, p);
+  const after = text.slice(p);
+  const head = before && !/\s$/.test(before) ? ' ' : '';
+  const tail = /^\s/.test(after) ? '' : ' ';
+  const head2 = before + head + ins + tail;
+  return { text: head2 + after, caret: head2.length };
+}
+
+/** セッションの入力欄のカーソルの位置（分からなければ末尾）に文字を入れる。入力欄が出ていれば、そのカーソルも動かす */
+export function insertDraftText(sessionId: string, ins: string): void {
+  const cur = getDraftText(sessionId);
+  const r = insertSpaced(cur, carets.get(sessionId) ?? cur.length, ins);
+  setDraftText(sessionId, r.text);
+  carets.set(sessionId, r.caret);
+  for (const l of insertListeners.get(sessionId) ?? []) l(r.caret);
+}
+
+/** insertDraftText で入ったとき（Composer がカーソルを合わせる） */
+export function onDraftInserted(sessionId: string, cb: (caret: number) => void): () => void {
+  let set = insertListeners.get(sessionId);
+  if (!set) insertListeners.set(sessionId, (set = new Set()));
+  set.add(cb);
+  return () => {
+    set.delete(cb);
+    if (set.size === 0) insertListeners.delete(sessionId);
+  };
+}

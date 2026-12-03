@@ -1,11 +1,12 @@
 // HTTP / WebSocket サーバー（Fastify）。
+import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
 import fastifyWebsocket from '@fastify/websocket';
 import fastifyStatic from '@fastify/static';
 import { EFFORT_LEVELS, PERMISSION_MODES, PROTOCOL_VERSION, type AgentKind, type Attachment, type EffortLevel, type PermissionMode, type SessionEvent, type SlashCommand, type UserAction } from '@agentpwa/shared';
-import type { AidbChange, AidbDbStatus, AidbRefSession, AidbViewPrefs, ClientMessage, CreateProjectRequest, ReorderProjectsRequest, CreateSessionRequest, FileInfo, HubInfo, Notice, ViewerStoreValue, MentionItem, ServerMessage, SessionSummary, UpdateSessionRequest, UsageInfo } from './api.ts';
+import type { AidbChange, AidbDbStatus, AidbRefSession, AidbViewPrefs, ClientMessage, CreateProjectRequest, ReorderProjectsRequest, CreateSessionRequest, FileInfo, HubInfo, Notice, ViewerStoreValue, ViewResponse, MentionItem, ServerMessage, SessionSummary, UpdateSessionRequest, UsageInfo } from './api.ts';
 import { AccessRequests, accessInfo, allowUser, deniedPage, dismissUser, revokeUser, type AccessDeps } from './access.ts';
 import { checkOrigin, checkRequest } from './auth.ts';
 import { findAllowedFolder, findMachine, normalizeNoticeKinds, NOTICE_KINDS, type HubConfig } from './config.ts';
@@ -101,6 +102,24 @@ function parseAttachments(v: unknown): Attachment[] | undefined {
 function callerSession(headers: Record<string, string | string[] | undefined>): string | undefined {
   const h = headers['x-agentpwa-session'];
   return (Array.isArray(h) ? h[0] : h)?.trim() || undefined;
+}
+
+/** ビュワーで開かせる URL の上限（文字数） */
+const MAX_VIEW_URL = 4096;
+
+/** POST /api/sessions/:id/view の url: http(s) だけ。ユーザー名・パスワード付きは受け付けない */
+export function parseViewUrl(raw: string): string {
+  const t = raw.trim();
+  if (!t || t.length > MAX_VIEW_URL) throw new HttpError(400, `url は ${MAX_VIEW_URL} 文字までの http(s) の URL にしてください`);
+  let u: URL;
+  try {
+    u = new URL(t);
+  } catch {
+    throw new HttpError(400, 'url を読めません');
+  }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new HttpError(400, 'url は http か https にしてください');
+  if (u.username || u.password) throw new HttpError(400, 'url にユーザー名・パスワードは入れられません');
+  return u.href;
 }
 
 function parseAction(body: unknown): UserAction {
@@ -236,6 +255,10 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
     if (!opts.machines?.ready(id)) throw new HttpError(503, `マシン「${m.name}」の Runner にまだつながっていません`);
     return mfs;
   }
+
+  /** AI が開かせたページ・ファイル（POST /api/sessions/:id/view）を、つながっている画面へ配る */
+  const views = new EventEmitter();
+  views.setMaxListeners(0);
 
   /** セッションのプロジェクトのファイルを探す（SSH のマシンなら、そのマシンで。Google ドライブなどこのPCのフォルダは使わない） */
   function sessionFile(s: SessionSummary, p: string) {
@@ -396,6 +419,25 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
   app.get<{ Params: { id: string }; Querystring: { path?: string } }>('/api/sessions/:id/file-info', async (req): Promise<FileInfo> => {
     const s = manager.get(req.params.id);
     return toInfo(await sessionFile(s, req.query.path ?? ''));
+  });
+
+  // AI がセッションのビュワーのペインに URL・ファイルを開かせる（docs/architecture.md の 5.1「URL を開く」）。
+  // つながっている画面へ WebSocket の view で配る（iPad / Web はペインで開き、iPhone はそのセッションを見ているときだけ開く）
+  app.post<{ Params: { id: string } }>('/api/sessions/:id/view', async (req): Promise<ViewResponse> => {
+    const s = manager.get(req.params.id);
+    if (s.archived) throw new HttpError(409, 'アーカイブしたセッションには開けません');
+    const b = (req.body ?? {}) as { url?: unknown; path?: unknown };
+    let m: ServerMessage;
+    if (typeof b.url === 'string' && b.path === undefined) {
+      m = { type: 'view', sessionId: s.id, url: parseViewUrl(b.url) };
+    } else if (typeof b.path === 'string' && b.url === undefined) {
+      // ビュワーで開けるファイルか、ここで確かめる（無い・プロジェクトの外なら 404 / 403）
+      m = { type: 'view', sessionId: s.id, path: toInfo(await sessionFile(s, b.path)).path };
+    } else {
+      throw new HttpError(400, 'url（http(s) の URL）か path（プロジェクトのファイル）のどちらか1つを指定してください');
+    }
+    views.emit('view', m);
+    return { ok: true, screens: views.listenerCount('view') };
   });
 
   // ビュワーで開いた HTML が残すデータ（docs/architecture.md の 5.1「HTML の保存」）。HTML のファイルごとに、セッションをまたいで残す
@@ -564,6 +606,7 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
     opts.refs?.on('refs', onAidbRefs);
     const onNotice = (notice: Notice) => send({ type: 'notice', notice });
     opts.notifier?.on('notice', onNotice);
+    views.on('view', send);
     // この画面を見ているか（presence）。このPCのブラウザなら、デスクトップ通知を押したときに開くオリジンも覚える
     const local = isLocalClient(header(req.headers['x-forwarded-for']), req.socket.remoteAddress);
     const wsOrigin = header(req.headers.origin);
@@ -582,6 +625,7 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
       opts.aidb?.off('prefs', onAidbPrefs);
       opts.refs?.off('refs', onAidbRefs);
       opts.notifier?.off('notice', onNotice);
+      views.off('view', send);
       opts.presence?.delete(socket);
     });
     // Web からの送信は REST で受ける。WebSocket で受けるのは presence だけ

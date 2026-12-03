@@ -192,10 +192,12 @@ iPhone / iPad / Web から、Claude と Codex の複数セッションを同時�
 | HTML → 画面 | `agentpwa:hello` | 読み込んだとき。`agentpwa:store-ready` を返し（下の「HTML の保存」）、添付できるセッションなら続けて `agentpwa:ready` を返す（添付に対応していない AI では返さない） |
 | HTML → 画面 | `agentpwa:attach` | `id`（200 文字まで）、`name`、`mime`（`image/png` だけ）、`dataUrl`（`data:image/png;base64,`。PNG の 10MB まで）、`caption`（2000 文字まで）、`meta`（JSON で 1MB まで）。同じ HTML から同じ `id` が来たら差し替える |
 | HTML → 画面 | `agentpwa:detach` | `id` の添付を外す |
-| 画面 → HTML | `agentpwa:ready` | `hello` への返事（`session` にセッション名） |
+| HTML → 画面 | `agentpwa:insert` | `text`（2000 文字まで）を入力欄のカーソルの位置に**文字として**入れる（添付ではない）。`req`（返事に付け返す任意の文字列。200 文字まで）は省略できる |
+| 画面 → HTML | `agentpwa:ready` | `hello` への返事（`session` にセッション名、`insert: true`） |
 | 画面 → HTML | `agentpwa:attached` / `agentpwa:rejected` | 添付した（`replaced`、`count`）/ 受け付けなかった（`reason`） |
 | 画面 → HTML | `agentpwa:sent` | その添付を含むメッセージを送信した（`ids`） |
 | 画面 → HTML | `agentpwa:detached` | 入力欄の × で外した（`id`） |
+| 画面 → HTML | `agentpwa:inserted` / `agentpwa:insert-rejected` | 文字を入れた（`req`、`text` は実際に入れた文字）/ 入れなかった（`req`、`reason`） |
 
 - 添付の数は入力欄の上限（10 件）に含めます。書き込みの絵があるときは、送信時に下の `.json` が1つ増えるので、その分も数えます。
 - 入力欄の添付は、セッションごとに画面のメモリに持ちます（`lib/pendingFiles.ts`）。iPhone でビュワーから会話に戻っても消えず、同じセッションを2枚のペインで開けば同じ一覧を見ます。ページを読み直すと消えます。
@@ -205,6 +207,12 @@ iPhone / iPad / Web から、Claude と Codex の複数セッションを同時�
   - `caption` は、本文の末尾に「[ビュワーで書き込んだ絵]」の段落を足し、1行ずつ「画像 N 枚目（<名前>。<HTML のパス> で書き込み）: <caption>」と書きます。
   - `meta` は、1回の送信ぶんを `viewer-markup-<時刻>.json`（`{"kind":"agentpwa-viewer-markup","v":1,"items":[{"image","imageIndex","id","html","caption","meta"}]}`）にまとめて添付します。`meta` が1つも無ければ付けません。Claude には、画像以外のほかの添付と同じく、保存したパスを本文に書き足して渡します。
 - iPhone では、会話に戻るとビュワーが閉じるので、`agentpwa:sent` と `agentpwa:detached` は HTML に届きません。
+- **文字の差し込み**（`agentpwa:insert`）: 部品・面・寸法などを `&番号`（例 `&XX000-0100-5001:f12`）の文字で入力欄に入れるためのものです。
+  - 入れる先は、そのビュワーを開いたセッションの入力欄です。入力欄が最後にあったカーソルの位置（端末のメモリに持つ。知らなければ末尾）に入れ、前後が空白・改行・文の端でなければ空白を1つ足します。続けて入れると、前に入れたものの後ろに並びます。
+  - 改行とタブは空白にし、前後の空白を外します。空・2000 文字を超える・制御文字を含む・アーカイブしたセッションのときは `agentpwa:insert-rejected` を返します。
+  - 入力欄にはフォーカスを移しません（iPad で画面のキーボードが出ないように）。入れたときは、画面の下に「<文字> を「<セッション名>」の入力欄に入れました（送信はまだです）」と出します。
+  - iPhone でビュワーを全画面で見ているとき（入力欄が出ていない）も入り、会話に戻ると入力欄にあります。
+  - 添付とちがい、AI がファイルの添付に対応していなくても使えます（いまは Claude と Codex のどちらも添付に対応しているので、`ready` が来れば使えます）。
 
 **HTML の保存（書き込みを残す）**
 
@@ -222,6 +230,19 @@ iPhone / iPad / Web から、Claude と Codex の複数セッションを同時�
 - 同じキーへの保存は1つずつ Hub に送り、送っている間に来たものは最後の1つだけを次に送ります（線を引くたびに保存しても詰まらないように）。途中で飛ばしたものには `store-saved` を返しません。まだ送り終わっていない値は、`store-get` にそのまま返します。
 - Hub では `hub.db` の `viewer_store` 表に置き、API は `GET /api/sessions/:id/viewer-store?path=&key=` と `PUT /api/sessions/:id/viewer-store`（本文は `{ path, key, value }`）です。`path` はそのセッションのビュワーで開けるファイル（HTML だけ）に限ります。
 - 同じ HTML を2つの端末で同時に書き換えると、後から保存した方が残ります。
+
+**URL を開く（AI が開かせるページ）**
+
+AI は、ユーザーに見てほしい Web のページ（AICAD の案のビューなど）の URL や、プロジェクトのファイルを、セッションのビュワーのペインに開かせられます（6.8）。
+
+- `POST /api/sessions/:id/view` に `{ "url": "https://…" }`（http / https。ユーザー名・パスワード付きは不可。4096 文字まで）か `{ "path": "…" }`（ビュワーで開けるプロジェクトのファイル。無ければ 404）のどちらか1つを送ります。応答は `{ "ok": true, "screens": <そのとき Hub につながっていた画面の数> }` です。
+- Hub は、つながっている画面へ WebSocket の `{ type: "view", sessionId, url | path }` を配ります。Hub には残さないので、つながっていなかった画面には後から出ません。
+- iPad / Web: そのセッションのビュワーのペインに開きます（無ければ、そのセッションのペインの右に足す。会話のパスを押したときと同じ）。ペインの並びには URL のまま残ります。
+- iPhone: そのセッションの会話かビュワーを見ているときだけ、全画面のビュワーで開きます（ほかの画面を見ているときには割り込まない）。
+- URL のページは iframe で開き、`sandbox="allow-scripts allow-same-origin allow-popups allow-forms allow-downloads allow-modals"` を付けます。ページは PWA と別のオリジンなので、`allow-same-origin` を付けても PWA の画面や Hub の API には触れず、ページは自分のオリジンの `localStorage` や API を使えます。PWA と同じオリジンの URL のときだけは、ファイルの HTML と同じく `allow-same-origin` を付けません。
+- PWA を https（tailscale serve）で開いているとき、http のページはブラウザが止めます（混在コンテンツ。`localhost` などこの端末の中のものを除く）。その場合はペインに理由と「新しいタブで開く」を出します。ペインの中で見せたいページは、`tailscale serve --https=<ポート>` などで https にします。
+- ヘッダーには URL、「再読み込み」、「全画面」、「新しいタブで開く」（iPad でも出す）を置きます。「ダウンロード」はありません。
+- ページからの `postMessage` は、ファイルの HTML と同じ受け口（「HTML からの添付」と「文字の差し込み」）で受けます。ただし「HTML の保存」は使えません（`store-ready` を返さず、`store-get` / `store-set` は無視する）。添付の `meta` の `html` などには URL が入ります。
 
 ### 5.2 aidb の Todo
 
@@ -503,6 +524,7 @@ SSH 先の CLI から見ると、`127.0.0.1` は自分のマシンです。そ�
   - Hub は送り元を確かめ（存在しない・自分宛て・`send` 以外・添付ありは 400）、本文の先頭に「[AgentPWA] セッション「題名」（Claude、ID: …）からのメッセージです。…」の段落を付けて、宛先の Driver にふつうの `send` として渡します（`formatPeerMessage`）。宛先が作業中なら作業中の追加の指示として、止まっていれば起動して届きます。
   - 返事は自動では戻りません。受け取った AI が、送り元の ID 宛てに同じ方法で送り返します。お礼や了解だけの返事はしないよう、説明に書いています。
   - Web は先頭の段落を外し（`parsePeerMessage`）、発言の上に「セッション「題名」から」と出します。押すと送り元のセッションを開きます。
+- **ペインにページやファイルを開く**: AI は `POST /api/sessions/<ID>/view` に `{ "url": … }` か `{ "path": … }` を送って、セッションのビュワーのペインに開かせられます（5.1「URL を開く」）。説明（`hubGuide`）にも書いています。
 - Codex の Driver も `StartOptions.hubGuide` を開発者向けの指示（`developerInstructions`）に足すので、Codex のセッションも新しいセッションの作成と、ほかのセッションへのメッセージができます（docs/protocol.md の Codex の対応表）。
 
 ## 7. セキュリティ
@@ -522,9 +544,10 @@ SSH 先の CLI から見ると、`127.0.0.1` は自分のマシンです。そ�
 - 削除はエージェント側の履歴も消し、元に戻せません。Hub の削除 API は1件ずつ受け付け、一括削除は作りません。
 - **ファイルビュワーの HTML**（5.1、6.7）: エージェントが作った HTML のスクリプトを、Hub と同じホスト名で動かすことになります。Hub の利用者確認は Tailscale のヘッダー（端末ごとに付く）なので、何もしないと、HTML の中のスクリプトから Hub の API を呼べてしまいます（指示の送信、許可の操作、`/ws` への接続など）。次の3つで防ぎます。
   - iframe は `sandbox="allow-scripts allow-popups"` だけにし、`allow-same-origin` は付けません。中身は別のオリジン扱いになり、PWA の画面や保存データには触れません。`/files/` の応答にも `Content-Security-Policy: sandbox allow-scripts allow-popups` を付け、URL を直接開いたとき（「新しいタブで開く」）も同じ制限にします（PDF だけは除く。5.1 の表）。PWA の Service Worker は `/files/` に index.html を返さないようにします。
+  - AI が開かせた URL のページ（5.1「URL を開く」）は PWA と別のオリジンなので、`allow-same-origin` を付けても PWA の画面には触れません（PWA と同じオリジンの URL には付けない）。トップの画面を動かす `allow-top-navigation` はどちらにも付けません。
   - Hub は、`/api/` の GET 以外のリクエストと `/ws` への接続で `Origin` ヘッダーを確かめ、PWA 自身のオリジン（serve のホスト名）以外は 403 にします。`Origin` が `null`（サンドボックスの iframe から）のものも拒否します。本文のある `/api/` のリクエストは `application/json` だけを受け付けます。
   - `/api/` の GET の応答には CORS のヘッダーを付けません（別のオリジンからは読めない）。
-  - HTML から PWA の画面へは、`postMessage` で「入力欄に絵を添付して」「この HTML のデータを残して」と頼むことだけができます（5.1「HTML からの添付」「HTML の保存」）。画面は、そのビュワーの iframe から届いた `image/png` だけを、大きさと数の上限付きで入力欄に足し、ユーザーが押すまで送信しません。データを残すときは、そのビュワーで開いている HTML 自身の分だけを読み書きし、ほかのファイルのデータには触れさせません。iframe の中で別のページへ移ったものも同じ iframe からとして扱いますが、できるのは送信前の添付を足すことだけです。
+  - HTML から PWA の画面へは、`postMessage` で「入力欄に絵を添付して」「入力欄に文字を入れて」「この HTML のデータを残して」と頼むことだけができます（5.1「HTML からの添付」「HTML の保存」）。画面は、そのビュワーの iframe から届いた `image/png` だけを、大きさと数の上限付きで入力欄に足し、ユーザーが押すまで送信しません。データを残すときは、そのビュワーで開いている HTML 自身の分だけを読み書きし、ほかのファイルのデータには触れさせません。iframe の中で別のページへ移ったものも同じ iframe からとして扱いますが、できるのは送信前の添付を足すことだけです。
 - **Web Push**（5.3）: 通知の宛先は Push サービスの https の URL だけを受け付け（Hub から任意の宛先へ送らせないため）、登録と解除は PWA 自身のページからだけ（Origin の確認）です。VAPID の秘密鍵は `dataDir/vapid.json` に置きます。Push サービスに渡る本文は端末の鍵で暗号化され、Push サービスからは読めません。Hub のPCの Windows の通知は、Hub の設定ファイルで有効にしたときだけ出し、押したときに開くのは PWA の URL だけです。
 - **aidb の Todo**（5.2）: aidb のトークンは Hub だけが持ち、ブラウザには出しません。Hub は結び付いた DB の決まった操作だけを中継し、送り先はこのPCの aidb サーバーに限ります。人が書ける項目かどうかは aidb の API が判定します。
 - オリジンを完全に分けたい場合は、ファイルの配信だけを別のポートで待ち受け、`tailscale serve` で別に公開する方法もあります。設定が1つ増えるので、MVP では上の3つで足りるものとし、必要になったら移します。

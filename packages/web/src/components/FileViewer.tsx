@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FileInfo } from '@agentpwa/hub/api';
 import { api } from '../lib/api.ts';
 import { loadEvents, useStore } from '../lib/store.ts';
-import { displayPath, fileUrl, samePath } from '../lib/viewer.ts';
+import { displayPath, fileUrl, isViewUrl, samePath } from '../lib/viewer.ts';
 import { handleViewerMessage } from '../lib/viewerBridge.ts';
 import { IconClose } from './Icons.tsx';
 import { PathMarkdown } from './PathMarkdown.tsx';
@@ -161,6 +161,61 @@ function Body({ sessionId, info, nonce }: { sessionId: string; info: FileInfo; n
   }
 }
 
+/** http でもこの画面（https）の中に出せるホスト（ブラウザが信頼できるとみなす、この端末の中のもの） */
+function isLoopback(host: string): boolean {
+  return host === 'localhost' || host === '127.0.0.1' || host === '[::1]';
+}
+
+/**
+ * URL のページ（AI が POST /api/sessions/:id/view で開かせたもの。docs/architecture.md の 5.1「URL を開く」）。
+ * 別のオリジンのページなので allow-same-origin を付けても、この画面や Hub の API には触れない（ページは自分のオリジンの保存を使える）。
+ * この画面と同じオリジンの URL だけは、ファイルの HTML と同じく allow-same-origin を付けない。
+ */
+function UrlBody({ sessionId, url, nonce }: { sessionId: string; url: string; nonce: number }) {
+  const frame = useRef<HTMLIFrameElement>(null);
+  const target = useMemo(() => {
+    try {
+      return new URL(url);
+    } catch {
+      return null;
+    }
+  }, [url]);
+  // ファイルの HTML と同じ受け口（添付・文字の差し込み）。HTML の保存は使わない
+  useEffect(() => {
+    const onMessage = (e: MessageEvent) => {
+      const win = frame.current?.contentWindow;
+      if (!win || e.source !== win) return;
+      handleViewerMessage(sessionId, url, e.data, win, { url: true });
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, [sessionId, url]);
+  if (!target) return <div className="empty">URL を開けません: {url}</div>;
+  // https の画面の中の http のページは、ブラウザが止める（混在コンテンツ）。黙って白くならないように知らせる
+  if (location.protocol === 'https:' && target.protocol === 'http:' && !isLoopback(target.hostname)) {
+    return (
+      <div className="empty">
+        <span>この画面（https）の中には http のページを出せません（ブラウザが止めます）。ページを https で公開する（tailscale serve など）か、新しいタブで開いてください。</span>
+        <a className="btn" href={url} target="_blank" rel="noopener noreferrer">新しいタブで開く</a>
+      </div>
+    );
+  }
+  const same = target.origin === location.origin;
+  return (
+    <iframe
+      key={nonce}
+      ref={frame}
+      className="viewer-frame viewer-frame-html"
+      src={url}
+      title={url}
+      sandbox={same ? 'allow-scripts allow-popups allow-forms' : 'allow-scripts allow-same-origin allow-popups allow-forms allow-downloads allow-modals'}
+      allow="fullscreen; clipboard-write"
+      allowFullScreen
+      onLoad={() => frame.current?.focus()}
+    />
+  );
+}
+
 type FsElement = HTMLElement & { webkitRequestFullscreen?: () => void };
 
 export function FileViewer({ sessionId, path, lead, trail, onHeadDragStart }: { sessionId: string; path: string; lead?: React.ReactNode; trail?: React.ReactNode; /** ヘッダーをドラッグしてペインを動かす（iPad / Web） */ onHeadDragStart?: (e: React.DragEvent) => void }) {
@@ -175,6 +230,8 @@ export function FileViewer({ sessionId, path, lead, trail, onHeadDragStart }: { 
   const [immersive, setImmersive] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const isTouch = useMemo(() => window.matchMedia('(pointer: coarse)').matches, []);
+  // path が URL なら、ファイルではなくそのページを開く
+  const isUrl = isViewUrl(path);
 
   useEffect(() => {
     void loadEvents(sessionId);
@@ -183,6 +240,10 @@ export function FileViewer({ sessionId, path, lead, trail, onHeadDragStart }: { 
   useEffect(() => {
     let alive = true;
     setError(null);
+    if (isUrl) {
+      setInfo(null);
+      return;
+    }
     api.fileInfo(sessionId, path).then(
       (i) => {
         if (!alive) return;
@@ -213,8 +274,8 @@ export function FileViewer({ sessionId, path, lead, trail, onHeadDragStart }: { 
     else setImmersive(true);
   };
 
-  const shown = info?.path ?? displayPath(path, cwd);
-  const url = info ? fileUrl(sessionId, info.path) : undefined;
+  const shown = isUrl ? path : (info?.path ?? displayPath(path, cwd));
+  const url = info && !isUrl ? fileUrl(sessionId, info.path) : undefined;
 
   return (
     <div className="viewer" style={{ flex: '1 1 auto', minHeight: 0, display: 'flex', flexDirection: 'column' }}>
@@ -225,7 +286,7 @@ export function FileViewer({ sessionId, path, lead, trail, onHeadDragStart }: { 
           {session && (
             <span className="ellipsis muted" style={{ fontSize: 11 }}>
               {session.folderName}
-              {info ? ` · ${sizeLabel(info.size)}` : ''}
+              {info ? ` · ${sizeLabel(info.size)}` : isUrl ? ' · ページ' : ''}
             </span>
           )}
         </div>
@@ -235,7 +296,7 @@ export function FileViewer({ sessionId, path, lead, trail, onHeadDragStart }: { 
           </svg>
           {changed && <span className="viewer-dot" aria-hidden="true" />}
         </button>
-        {info && (info.kind === 'html' || info.kind === 'pdf' || info.kind === 'image' || info.kind === 'media') && (
+        {(isUrl || (info && (info.kind === 'html' || info.kind === 'pdf' || info.kind === 'image' || info.kind === 'media'))) && (
           <button className="btn btn-ghost btn-icon-sm" aria-label="全画面" title="全画面" onClick={fullscreen}>
             {/* ペインの「最大化」と見分けるため、斜めの矢印にする */}
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
@@ -251,8 +312,9 @@ export function FileViewer({ sessionId, path, lead, trail, onHeadDragStart }: { 
             </svg>
           </a>
         )}
-        {url && !isTouch && (
-          <a className="btn btn-ghost btn-icon-sm" href={url} target="_blank" rel="noopener noreferrer" aria-label="新しいタブで開く" title="新しいタブで開く">
+        {/* URL のページは、iPad でも新しいタブで開けるようにする（http のページは、この画面の中に出せないことがある） */}
+        {(isUrl || (url && !isTouch)) && (
+          <a className="btn btn-ghost btn-icon-sm" href={isUrl ? path : url} target="_blank" rel="noopener noreferrer" aria-label="新しいタブで開く" title="新しいタブで開く">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
               <path d="M14 4h6v6M20 4l-9 9M18 14v6H4V6h6" />
             </svg>
@@ -261,7 +323,7 @@ export function FileViewer({ sessionId, path, lead, trail, onHeadDragStart }: { 
         {trail}
       </header>
       <div ref={box} className={immersive ? 'viewer-body viewer-immersive' : 'viewer-body'}>
-        {error ? <div className="empty">ファイルを開けません: {error}</div> : info ? <Body sessionId={sessionId} info={info} nonce={nonce} /> : <div className="empty">読み込み中…</div>}
+        {isUrl ? <UrlBody sessionId={sessionId} url={path} nonce={nonce} /> : error ? <div className="empty">ファイルを開けません: {error}</div> : info ? <Body sessionId={sessionId} info={info} nonce={nonce} /> : <div className="empty">読み込み中…</div>}
         {immersive && (
           <button className="btn btn-icon viewer-exit" aria-label="全画面を終了" onClick={() => setImmersive(false)}>
             <IconClose size={18} />
