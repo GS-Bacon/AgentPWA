@@ -33,7 +33,7 @@ export const DEFAULT_IDLE_TIMEOUT_MS = 20 * 60_000;
 
 /** claude CLI に返す許可の決定（can_use_tool への応答）。 */
 export type PermissionResult =
-  | { behavior: 'allow'; updatedInput: Record<string, unknown> }
+  | { behavior: 'allow'; updatedInput: Record<string, unknown>; updatedPermissions?: Record<string, unknown>[] }
   | { behavior: 'deny'; message: string };
 
 interface Pending {
@@ -112,6 +112,8 @@ export class ClaudeSession implements DriverSession {
   /** いまの権限モード（次に起動するときの --permission-mode にも使う） */
   private mode: PermissionMode;
   private lastEmittedMode: PermissionMode | undefined;
+  /** プランモードに入る前の権限モード（プランを承認したあとに戻す。プランモードで起動したときは undefined） */
+  private modeBeforePlan: PermissionMode | undefined;
   /** いまのモデルとエフォート（undefined は CLI の既定。次に起動するときの --model / --effort にも使う） */
   private model: string | undefined;
   private effort: EffortLevel | undefined;
@@ -174,7 +176,7 @@ export class ClaudeSession implements DriverSession {
           this.respond(p, { behavior: 'deny', message: action.note?.trim() || 'ユーザーが拒否しました。' });
         } else {
           if (action.decision === 'allow_session') this.allowKeys.add(p.allowKey);
-          this.respond(p, { behavior: 'allow', updatedInput: p.input });
+          this.respond(p, { behavior: 'allow', updatedInput: p.input, ...this.afterPlanPermissions(p) });
         }
         this.emit({ type: 'approval_resolved', requestId: action.requestId, decision: action.decision });
         this.afterResolve();
@@ -258,6 +260,7 @@ export class ClaudeSession implements DriverSession {
   }
 
   private emitMode(mode: PermissionMode): void {
+    if (mode === 'plan' && this.mode !== 'plan') this.modeBeforePlan = this.mode;
     this.mode = mode;
     if (this.lastEmittedMode === mode) return;
     this.lastEmittedMode = mode;
@@ -444,6 +447,18 @@ export class ClaudeSession implements DriverSession {
   }
 
   // ---- 権限モード ----
+
+  /**
+   * プランを承認したときに CLI へ渡す権限の更新。そのままでは CLI が「毎回確認」（default）に戻るので、
+   * プランモードに入る前のモード（分からなければプロジェクトの既定）に戻す。
+   */
+  private afterPlanPermissions(p: Pending): { updatedPermissions?: Record<string, unknown>[] } {
+    if (p.toolName !== 'ExitPlanMode') return {};
+    const target = this.modeBeforePlan ?? this.opts.defaultPermissionMode;
+    this.modeBeforePlan = undefined;
+    if (!target || target === 'plan' || target === 'ask') return {};
+    return { updatedPermissions: [{ type: 'setMode', mode: toClaudePermissionMode(target), destination: 'session' }] };
+  }
 
   private async setPermissionMode(mode: PermissionMode): Promise<void> {
     if (!this.proc) {

@@ -152,6 +152,41 @@ describe('ClaudeSession（stdio の制御メッセージ）', () => {
     expect(specs[0].args[specs[0].args.indexOf('--permission-mode') + 1]).toBe('plan');
   });
 
+  /** プランを出させて承認し、CLI に返した応答を返す */
+  async function approvePlan(session: ClaudeSession, cli: FakeCli, id: string): Promise<any> {
+    cli.out({ type: 'control_request', request_id: `cli-${id}`, request: { subtype: 'can_use_tool', tool_name: 'ExitPlanMode', input: { plan: '# P' }, tool_use_id: id } });
+    await tick();
+    await session.send({ type: 'approve', requestId: id, decision: 'allow' });
+    await tick();
+    return cli.written.at(-1).response.response;
+  }
+
+  it('プランモードで起動したセッションは、プランを承認したらプロジェクトの既定のモードに戻す', async () => {
+    const { session, clis } = setup('plan', { defaultPermissionMode: 'auto' });
+    await session.init();
+    await session.send({ type: 'send', text: 'x' });
+    expect(await approvePlan(session, clis[0], 'toolu_p1')).toEqual({
+      behavior: 'allow',
+      updatedInput: { plan: '# P' },
+      updatedPermissions: [{ type: 'setMode', mode: 'auto', destination: 'session' }],
+    });
+  });
+
+  it('途中でプランモードに切り替えたセッションは、プランを承認したら切り替える前のモードに戻す', async () => {
+    const { session, clis } = setup('auto_edit', { defaultPermissionMode: 'auto' });
+    await session.init();
+    await session.send({ type: 'set_permission_mode', mode: 'plan' });
+    await session.send({ type: 'send', text: 'x' });
+    expect((await approvePlan(session, clis[0], 'toolu_p2')).updatedPermissions).toEqual([{ type: 'setMode', mode: 'acceptEdits', destination: 'session' }]);
+  });
+
+  it('戻すモードが「毎回確認」なら、権限の更新を付けない（CLI がそのまま default に戻す）', async () => {
+    const { session, clis } = setup('plan', { defaultPermissionMode: 'ask' });
+    await session.init();
+    await session.send({ type: 'send', text: 'x' });
+    expect(await approvePlan(session, clis[0], 'toolu_p3')).toEqual({ behavior: 'allow', updatedInput: { plan: '# P' } });
+  });
+
   it('起動時のモデルとエフォートを知らせ、--model / --effort で起動する', async () => {
     const { session, events, specs } = setup('ask', { model: 'opus', effort: 'high' });
     await session.init();

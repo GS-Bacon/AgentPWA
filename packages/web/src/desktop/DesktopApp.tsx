@@ -9,7 +9,7 @@ import { discardIfEmpty, getState, isUnreadOrWaiting, needsAnswer, onSessionCrea
 import { isRunning, projectHeadStyle } from '../lib/format.ts';
 import { isFolder, useProjectColor, type ProjectRef } from '../lib/projects.ts';
 import type { ArchiveSectionProps } from '../App.tsx';
-import { DRAG_TYPE, isWaiting, Rail, Sidebar } from './Sidebar.tsx';
+import { DRAG_TYPE, Rail, Sidebar } from './Sidebar.tsx';
 import {
   addPane,
   closePane,
@@ -18,7 +18,6 @@ import {
   equalizeRows,
   isEmptyPane,
   movePane,
-  openSession,
   openSessionInNewPane,
   openTodo,
   openTodoRef,
@@ -566,14 +565,14 @@ export function DesktopApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProp
     [],
   );
 
-  // 通知を押したとき: そのセッション・Todo をペインで開く（画面が無かったときは、通知の URL で開いたので起動時に読む）
+  // 通知を押したとき: そのセッション・Todo をペインで開く（セッションは新しいペインで開き、開いているペインを上書きしない）（画面が無かったときは、通知の URL で開いたので起動時に読む）
   useEffect(() => {
     const open = (url: string) => {
       const sid = parseSessionUrl(url);
       if (sid) {
         if (!getState().sessions[sid]) return;
         setMaximized(null);
-        update((l) => openSession(l, sid, isWaiting));
+        update((l) => openSessionInNewPane(l, sid));
         return;
       }
       const t = parseTodoUrl(url);
@@ -621,7 +620,7 @@ export function DesktopApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProp
     [],
   );
 
-  // 条件に合うセッションへ順に移動する
+  // 条件に合うセッションへ順に移動する。開いていなければ新しいペインで開く（開いているペインを上書きしない）
   const goNext = useCallback(
     (pick: (s: SessionSummary) => boolean) => {
       update((l) => {
@@ -630,7 +629,7 @@ export function DesktopApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProp
         const cur = l.panes.find((p) => p.id === l.focused)?.sessionId;
         const idx = list.findIndex((s) => s.id === cur);
         const next = list[(idx + 1) % list.length];
-        return openSession(l, next.id, isWaiting);
+        return openSessionInNewPane(l, next.id);
       });
     },
     [update],

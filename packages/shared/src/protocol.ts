@@ -8,7 +8,7 @@
  *   Hub と Web はエージェントの違いを知らなくても動くことを目標にする。
  */
 
-export const PROTOCOL_VERSION = 14;
+export const PROTOCOL_VERSION = 15;
 
 /** エージェントの種類。UI ではタブ（Claude / Codex）の切り分けに使う。 */
 export type AgentKind = 'claude' | 'codex';
@@ -65,6 +65,11 @@ export interface StartOptions {
   /** 省略はエージェントの既定 */
   effort?: EffortLevel;
   permissionMode: PermissionMode;
+  /**
+   * v15: プロジェクトの既定の権限モード。プランを承認したあと、プランモードに入る前のモードが分からないとき
+   * （プランモードで起動・再開したとき）に戻すモード。省略はエージェントの既定。
+   */
+  defaultPermissionMode?: PermissionMode;
   initialPrompt?: string;
   /** 再開用。Driver が以前 `resume_token` イベントで返した値。 */
   resumeToken?: string;

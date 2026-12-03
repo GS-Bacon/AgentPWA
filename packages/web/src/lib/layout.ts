@@ -148,23 +148,7 @@ export function setPaneSession(s: LayoutState, paneId: string, sessionId: string
 }
 
 /**
- * セッションを開く: 既にどこかのペインにあればそこへ移る。
- * なければフォーカス中のペインに表示する（フォーカス中のペインが返答待ちを表示中なら、新しいペインを足す）。
- */
-export function openSession(s: LayoutState, sessionId: string, isWaiting: (sessionId: string) => boolean): LayoutState {
-  const existing = s.panes.find((p) => p.sessionId === sessionId);
-  if (existing) return { ...s, focused: existing.id };
-  const target = s.panes.find((p) => p.id === s.focused) ?? s.panes[0];
-  if (target.sessionId && isWaiting(target.sessionId)) {
-    const empty = s.panes.find(isEmptyPane);
-    if (empty) return setPaneSession(s, empty.id, sessionId);
-    return addPane(s, sessionId);
-  }
-  return setPaneSession(s, target.id, sessionId);
-}
-
-/**
- * 一覧からセッションを開く: 既にどこかのペインにあればそこへ移る。
+ * セッションを開く（一覧・次の未読へ・通知）: 既にどこかのペインにあればそこへ移る。
  * なければ新しいペインで開く（フォーカス中のペインの右に足す）。フォーカス中のペインが空なら、そこに表示する。
  */
 export function openSessionInNewPane(s: LayoutState, sessionId: string): LayoutState {
