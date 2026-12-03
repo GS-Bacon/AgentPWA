@@ -139,7 +139,7 @@ Hub ができる前でも、各 Driver を単独で開発・確認できるよ�
 | 許可要求 | `--permission-prompt-tool stdio` で、CLI から標準出力に `{"type":"control_request","request_id":…,"request":{"subtype":"can_use_tool","tool_name","input","tool_use_id",…}}` が届く。これを `approval_request`（`requestId` = tool_use_id）に変換する。決定は標準入力に `{"type":"control_response","response":{"subtype":"success","request_id":…,"response":{"behavior":"allow","updatedInput":…}}}`（拒否は `{"behavior":"deny","message":…}`）で返す。CLI が `control_cancel_request` で取り下げたら、`approval_resolved`（deny）にする。MCP ツールは使わない（SSH 先の CLI から届かないため。docs/architecture.md の 6.4） |
 | allow_session | CLI には渡さず Driver が覚える。シェル（Bash / PowerShell）はコマンドの先頭の語ごと、それ以外はツール名ごとに、以後の問い合わせを自動で許可する |
 | 質問 | `AskUserQuestion` の許可要求を `question` に変換する。`input.questions` を問いごとに `questions` に入れる（`options` は問いが1つのときだけ）。回答は `updatedInput.answers = {質問文: 回答}` で、`answer.answers[i]` を i 番目の問いの答えにする（`answers` が無ければ `text` を全問の答えにする） |
-| プランの承認 | `ExitPlanMode` の許可要求を `approval_request`（`kind: 'other'`、`command` にプラン本文、choices は allow / deny）にする |
+| プランの承認 | `ExitPlanMode` の許可要求を `approval_request`（`kind: 'other'`、`command` にプラン本文、choices は allow / deny）にする。承認したら、応答に `"updatedPermissions":[{"type":"setMode","mode":…,"destination":"session"}]` を付けて、プランモードに入る前のモード（プランモードで起動・再開したときは `StartOptions.defaultPermissionMode`）に戻す。付けないと CLI は `default`（`ask`）に戻る。戻すモードが `ask` なら付けない |
 | 再開 | `--resume <session_id>`（`resume_token` = system/init の session_id）。Hub 再起動後や CLI が落ちた後は、次の送信で起動し直す |
 | 中断 | 標準入力に `{"type":"control_request","request_id":"…","request":{"subtype":"interrupt"}}` を書く。5 秒以内に result が来なければプロセスを終了し、次の送信で `--resume` する。どちらも `status: idle`（reason: 中断しました）にする |
 | 権限モード（起動時） | `--permission-mode`: `ask`→`default`、`auto_edit`→`acceptEdits`、`auto`→`auto`、`full_auto`→`bypassPermissions`、`plan`→`plan`。`full_auto` へ後から切り替えられるよう、常に `--allow-dangerously-skip-permissions` を付ける |
@@ -296,3 +296,4 @@ SSH 先のマシンは、そのマシンで常駐する Runner（`packages/runne
 | 2026-11-24 | 12 | `DriverEvent` に `context`（コンテキストの使用量。`usedTokens` と、上限の `windowTokens`（省略可））を追加。UI はペインのモデルとエフォートのボタンの横に使用率を出す。足しただけで、Codex 側の対応は任意 | Claude |
 | 2026-11-26 | 13 | `StartOptions.hubGuide`（Hub が AI に伝える Hub の API の説明。セッション ID を含む）と、セッション間のメッセージ（`PeerMessageFrom` / `formatPeerMessage` / `parsePeerMessage`）を追加（3.8）。足しただけで、Codex 側は `hubGuide` を指示に足す対応をお願いしたい（Codex への依頼） | Claude |
 | 2026-12-02 | 14 | aidb のレコードの参照（3.9）。`findAidbRefIds` / `aidbRefRanges` / `formatAidbRefs` / `splitAidbRefs` を追加。Hub が `@ID` の読み方の段落を本文に足すだけで、Driver の型は変えない。Codex 側の対応は不要 | Claude |
+| 2026-12-03 | 15 | `StartOptions.defaultPermissionMode`（プロジェクトの既定の権限モード。省略可）を追加。プランを承認したあと、プランモードに入る前のモードが分からないときに戻すモードとして使う。足しただけで、Codex 側の対応は任意 | Claude |

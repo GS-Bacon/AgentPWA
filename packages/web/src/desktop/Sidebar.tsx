@@ -29,8 +29,6 @@ function dropProject(from: string, target: string, after: boolean): void {
   if (i < to) to--;
   void moveProject(folders[i], to);
 }
-/** 確認待ち（許可・質問のカードが出ている）か */
-export const isWaiting = (id: string) => needsAnswer(getState().sessions[id]);
 
 type Update = (fn: (s: LayoutState) => LayoutState) => void;
 /** 行の右クリック・長押しでメニューを開く */

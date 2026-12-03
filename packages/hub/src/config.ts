@@ -415,6 +415,12 @@ export function findAllowedFolder(config: HubConfig, cwd: string, agent?: AgentK
   });
 }
 
+/** プロジェクト（フォルダと AI の組）の既定の権限モード。full_auto が許可されていなければ使わない */
+export function projectDefaultMode(config: HubConfig, cwd: string, agent: AgentKind): PermissionMode | undefined {
+  const mode = findAllowedFolder(config, cwd, agent)?.defaultPermissionMode ?? DEFAULT_PERMISSION_MODE;
+  return isModeAllowed(config, cwd, agent, mode) ? mode : undefined;
+}
+
 /**
  * このプロジェクト（フォルダと AI の組）のセッションで、その権限モードを使ってよいか。
  * full_auto は、許可リストで allowFullAuto: true にしたプロジェクトだけ。それ以外のモードは制限しない。
