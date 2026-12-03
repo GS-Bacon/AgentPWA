@@ -7,7 +7,7 @@ import { api } from '../lib/api.ts';
 import type { SessionSummary } from '@agentpwa/hub/api';
 import { discardIfEmpty, getState, isUnreadOrWaiting, needsAnswer, onSessionCreatedByAgent, onSessionsClosed, onViewRequest, run, sortedSessions, useStore } from '../lib/store.ts';
 import { isRunning, projectHeadStyle } from '../lib/format.ts';
-import { isFolder, useProjectColor, type ProjectRef } from '../lib/projects.ts';
+import { isFolder, projectKey, useProjectColor, type ProjectRef } from '../lib/projects.ts';
 import type { ArchiveSectionProps } from '../App.tsx';
 import { DRAG_TYPE, Rail, Sidebar } from './Sidebar.tsx';
 import {
@@ -740,6 +740,38 @@ export function DesktopApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProp
     }
   };
 
+  // プロジェクト横のビュワーのボタン: プロジェクトのビュワー（Web ページ）を、そのプロジェクトのセッションのビュワーのペインに開く。
+  // ビュワーのページは開いたセッションの入力欄に添付できる（agentpwa:attach）ので、セッションに結び付けて開く。
+  // フォーカス中のペインがそのプロジェクトのセッションならそれ、なければペインに出ているそのプロジェクトのセッション（並びの先頭から）、
+  // どれも無ければ＋と同じく新しいセッションを始めて、その右に開く
+  const openProjectViewer = async (project: ProjectRef, url: string) => {
+    const key = projectKey(project.path, project.agent);
+    const ofProject = (id: string | null | undefined): id is string => {
+      const s = id ? getState().sessions[id] : undefined;
+      return !!s && !s.archived && projectKey(s.cwd, s.agent) === key;
+    };
+    const l = layoutRef.current;
+    const focused = l.panes.find((p) => p.id === l.focused);
+    const fid = focused ? paneSession(focused) : null;
+    let sid = ofProject(fid) ? fid : l.panes.map(paneSession).find(ofProject);
+    if (!sid) {
+      const folder = getState().info?.folders.find((f) => isFolder(f, project.path, project.agent));
+      if (!folder || starting.current) return;
+      starting.current = true;
+      try {
+        const s = await startSessionIn(folder);
+        if (!s) return;
+        showCreated(s.id);
+        sid = s.id;
+      } finally {
+        starting.current = false;
+      }
+    }
+    const target = sid;
+    setMaximized(null);
+    update((x) => openViewer(x, target, url));
+  };
+
   const renderPane = (p: Pane, i: number) => <PaneView key={p.id} pane={p} index={i} layout={layout} update={update} maximized={maximized === p.id} setMaximized={setMaximized} />;
 
   const hint = `${layout.panes.length} ペイン · 見出しをドラッグして移動・分割 · 境界のダブルクリックで均等`;
@@ -778,7 +810,7 @@ export function DesktopApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProp
               const sid = layout.panes.find((p) => p.id === layout.focused)?.sessionId;
               const s = sid ? sessions[sid] : undefined;
               setNewSession({ project: project ?? (s ? { path: s.cwd, agent: s.agent } : undefined) });
-            }} onStartIn={(project) => void startIn(project)} archivedOpen={archivedOpen} setArchivedOpen={setArchivedOpen} onSettings={() => setSettings(true)} />
+            }} onStartIn={(project) => void startIn(project)} onViewer={(project, url) => void openProjectViewer(project, url)} archivedOpen={archivedOpen} setArchivedOpen={setArchivedOpen} onSettings={() => setSettings(true)} />
         ) : (
           <Rail layout={layout} update={update} onSettings={() => setSettings(true)} />
         )}

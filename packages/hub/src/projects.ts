@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DEFAULT_PERMISSION_MODE, PERMISSION_MODES, type AgentKind } from '@agentpwa/shared';
 import type { AgentDefaults, CreateProjectRequest, DesktopNotifySettings, DirListing, FolderEntry, ProjectTag, UpdateNotifyRequest } from './api.ts';
-import { findAllowedFolder, normalizeAgentDefaults, normalizeNoticeKinds, normalizeTags, NOTICE_KINDS, PROJECT_COLORS, type HubConfig } from './config.ts';
+import { findAllowedFolder, normalizeAgentDefaults, normalizeNoticeKinds, normalizeTags, normalizeViewerUrl, NOTICE_KINDS, PROJECT_COLORS, type HubConfig } from './config.ts';
 import { localFs, type MachineFs } from './machine-fs.ts';
 import { HttpError } from './sessions.ts';
 
@@ -302,7 +302,7 @@ async function doReorder(deps: ProjectDeps, projects: unknown): Promise<FolderEn
 }
 
 /**
- * プロジェクトの設定（色と # の候補）を変える。設定ファイルの folders の該当項目に color / tags を書く
+ * プロジェクトの設定（色・# の候補・ビュワーの URL）を変える。設定ファイルの folders の該当項目に color / tags / viewerUrl を書く
  * （null や空の配列なら消す。本文で省いた項目は変えない）。ほかの項目は書かれたまま残す。
  */
 export function updateProject(deps: ProjectDeps, body: unknown): Promise<FolderEntry> {
@@ -313,10 +313,12 @@ export function updateProject(deps: ProjectDeps, body: unknown): Promise<FolderE
 
 async function doUpdate(deps: ProjectDeps, body: unknown): Promise<FolderEntry> {
   const { config } = deps;
-  const b = (body ?? {}) as { path?: unknown; agent?: unknown; color?: unknown; tags?: unknown };
+  const b = (body ?? {}) as { path?: unknown; agent?: unknown; color?: unknown; tags?: unknown; viewerUrl?: unknown };
   if (typeof b.path !== 'string' || !path.isAbsolute(b.path)) throw new HttpError(400, 'プロジェクトのフォルダを絶対パスで指定してください');
   if (b.agent !== undefined && !AGENTS.includes(b.agent as AgentKind)) throw new HttpError(400, 'agent が正しくありません');
-  if (b.color === undefined && b.tags === undefined) throw new HttpError(400, '変える項目（color か tags）を指定してください');
+  if (b.color === undefined && b.tags === undefined && b.viewerUrl === undefined) {
+    throw new HttpError(400, '変える項目（color・tags・viewerUrl のどれか）を指定してください');
+  }
   if (b.color !== undefined && b.color !== null && !PROJECT_COLORS.includes(b.color as never)) {
     throw new HttpError(400, `色は ${PROJECT_COLORS.join(' / ')} のどれか（外すときは null）にしてください`);
   }
@@ -326,6 +328,16 @@ async function doUpdate(deps: ProjectDeps, body: unknown): Promise<FolderEntry> 
     const t = b.tags === null ? [] : normalizeTags(b.tags);
     if (typeof t === 'string') throw new HttpError(400, t);
     tags = t;
+  }
+  // ビュワーの URL。null か空文字で外す（'' にする）
+  let viewerUrl: string | undefined;
+  if (b.viewerUrl !== undefined) {
+    if (b.viewerUrl === null || (typeof b.viewerUrl === 'string' && !b.viewerUrl.trim())) viewerUrl = '';
+    else {
+      const u = normalizeViewerUrl(b.viewerUrl);
+      if (u === null) throw new HttpError(400, 'viewerUrl は http(s) の URL（外すときは null）にしてください');
+      viewerUrl = u;
+    }
   }
   // agent を省いたときは、そのフォルダの最初のプロジェクト
   const folder = findAllowedFolder(config, b.path, b.agent as AgentKind | undefined);
@@ -337,9 +349,10 @@ async function doUpdate(deps: ProjectDeps, body: unknown): Promise<FolderEntry> 
   const items: unknown[] = Array.isArray(raw.folders) ? raw.folders : [];
   const item = items.find((it) => rawKey(it) === key) as Record<string, unknown> | undefined;
   if (!item) throw new HttpError(409, 'プロジェクトの一覧が変わっています。画面を読み直してから、もう一度変えてください');
-  const { color: oldColor, tags: oldTags, ...rest } = config.folders[index];
+  const { color: oldColor, tags: oldTags, viewerUrl: oldViewerUrl, ...rest } = config.folders[index];
   const nextColor = color === undefined ? oldColor : (color ?? undefined);
   const nextTags = tags === undefined ? oldTags : tags;
+  const nextViewerUrl = viewerUrl === undefined ? oldViewerUrl : viewerUrl;
   if (color !== undefined) {
     if (color) item.color = color;
     else delete item.color;
@@ -348,9 +361,18 @@ async function doUpdate(deps: ProjectDeps, body: unknown): Promise<FolderEntry> 
     if (tags.length > 0) item.tags = tags;
     else delete item.tags;
   }
+  if (viewerUrl !== undefined) {
+    if (viewerUrl) item.viewerUrl = viewerUrl;
+    else delete item.viewerUrl;
+  }
   await writeConfig(deps.configPath, raw);
   // 監視による読み直しを待たずに反映する
-  const entry: FolderEntry = { ...rest, ...(nextColor ? { color: nextColor } : {}), ...(nextTags?.length ? { tags: nextTags } : {}) };
+  const entry: FolderEntry = {
+    ...rest,
+    ...(nextColor ? { color: nextColor } : {}),
+    ...(nextTags?.length ? { tags: nextTags } : {}),
+    ...(nextViewerUrl ? { viewerUrl: nextViewerUrl } : {}),
+  };
   config.folders = config.folders.map((f, i) => (i === index ? entry : f));
   deps.onChanged();
   return entry;

@@ -80,6 +80,11 @@ export interface FolderEntry {
   color?: ProjectColor;
   /** 入力欄で # を打ったときに出す候補（例: 案件の記号 J01）。省略時は候補なし */
   tags?: ProjectTag[];
+  /**
+   * プロジェクトのビュワー（Web ページ。http(s) の URL）。左の一覧のプロジェクトの行のボタンで、ペインに開く。
+   * 省略時はボタンを出さない
+   */
+  viewerUrl?: string;
   /** フォルダがあるマシン（設定ファイルの machines の id）。省略時は Hub と同じPC（docs/architecture.md の 6.2） */
   machine?: string;
   /**
@@ -173,7 +178,7 @@ export interface UpdateAgentDefaultsRequest {
   effort?: EffortLevel | null;
 }
 
-/** PATCH /api/projects の本文。path のプロジェクトの設定（色と # の候補）を変える。省いた項目は変えない */
+/** PATCH /api/projects の本文。path のプロジェクトの設定（色・# の候補・ビュワーの URL）を変える。省いた項目は変えない */
 export interface UpdateProjectRequest {
   path: string;
   /** どの AI のプロジェクトか（同じフォルダを両方の AI で登録しているとき用。省くとそのフォルダの最初のプロジェクト） */
@@ -182,6 +187,8 @@ export interface UpdateProjectRequest {
   color?: ProjectColor | null;
   /** # の候補（空の配列か null で外す）。この順のまま保存する */
   tags?: ProjectTag[] | null;
+  /** ビュワーの URL（http(s)。null か空文字で外す） */
+  viewerUrl?: string | null;
 }
 
 /** GET /api/sessions/:id/mentions?q= の応答の1件（入力欄の @ の候補） */

@@ -12,7 +12,7 @@ import { TodoCounts } from '../components/todo/TodoPane.tsx';
 import { archivedSessions, buildProjects, projectKey, type Project, type ProjectRef } from '../lib/projects.ts';
 import { useNow } from '../components/Requests.tsx';
 import { AutoWarn, ConnState, ContextMenu, PinMark, sessionMenuItems, ShowMoreButton, StatusLabel, UsageCompact, useLongPress, useShowMore } from '../components/common.tsx';
-import { AgentIcon, IconGear, IconPlus, IconTodo, ProjectSwatch } from '../components/Icons.tsx';
+import { AgentIcon, IconGear, IconGlobe, IconPlus, IconTodo, ProjectSwatch } from '../components/Icons.tsx';
 
 export const DRAG_TYPE = 'application/x-agentpwa-session';
 /** プロジェクトの並べ替え用（ペインへのドロップとは別の種類にする） */
@@ -109,6 +109,7 @@ function ProjectGroup({
   collapsed,
   toggle,
   onNew,
+  onViewer,
   layout,
   update,
   now,
@@ -118,6 +119,7 @@ function ProjectGroup({
   collapsed: boolean;
   toggle: () => void;
   onNew: (project: ProjectRef) => void;
+  onViewer: (project: ProjectRef, url: string) => void;
   layout: LayoutState;
   update: Update;
   now: number;
@@ -185,6 +187,16 @@ function ProjectGroup({
           <span className="muted" style={{ fontSize: 11, flex: 'none' }}>{p.sessions.length}</span>
         </button>
         {p.waiting > 0 && <span className="count">{p.waiting}</span>}
+        {p.registered && p.viewerUrl && (
+          <button
+            className="btn btn-ghost btn-icon-sm"
+            aria-label={`${p.name} のビュワーを開く`}
+            title={`ビュワーを開く（${p.viewerUrl}）`}
+            onClick={() => onViewer(p, p.viewerUrl!)}
+          >
+            <IconGlobe size={14} />
+          </button>
+        )}
         {p.registered && (
           <button className="btn btn-ghost btn-icon-sm" aria-label={`${p.name} で新しいセッション`} title="このプロジェクトで新しいセッション" onClick={() => onNew(p)}>
             <IconPlus size={14} />
@@ -222,6 +234,7 @@ export function Sidebar({
   update,
   onNew,
   onStartIn,
+  onViewer,
   archivedOpen,
   setArchivedOpen,
   onSettings,
@@ -232,6 +245,8 @@ export function Sidebar({
   onNew: (project?: ProjectRef) => void;
   /** プロジェクト横の＋: 画面を挟まずにそのプロジェクトでセッションを始める */
   onStartIn: (project: ProjectRef) => void;
+  /** プロジェクト横のビュワーのボタン: プロジェクトのビュワー（Web ページ）をペインに開く */
+  onViewer: (project: ProjectRef, url: string) => void;
   archivedOpen: boolean;
   setArchivedOpen: (v: boolean) => void;
   onSettings: () => void;
@@ -293,6 +308,7 @@ export function Sidebar({
             collapsed={!query && collapsed.has(p.key)}
             toggle={() => update((l) => ({ ...l, collapsed: l.collapsed.includes(p.key) ? l.collapsed.filter((k) => k !== p.key) : [...l.collapsed, p.key] }))}
             onNew={onStartIn}
+            onViewer={onViewer}
             layout={layout}
             update={update}
             now={now}

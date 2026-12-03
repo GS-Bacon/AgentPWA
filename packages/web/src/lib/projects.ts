@@ -16,6 +16,8 @@ export interface Project {
   agent: AgentKind;
   /** プロジェクトの色（設定ファイルの folders の color） */
   color?: ProjectColor;
+  /** プロジェクトのビュワーの URL（設定ファイルの folders の viewerUrl）。あれば一覧の行にビュワーのボタンを出す */
+  viewerUrl?: string;
   /** 設定ファイルの folders に入っているか（入っていなければ新しいセッションは始められない） */
   registered: boolean;
   /** 優先順位で並べ替え済み */
@@ -46,7 +48,7 @@ export function buildProjects(info: HubInfo | null, sessions: Record<string, Ses
   const map = new Map<string, Project>();
   for (const f of info?.folders ?? []) {
     const key = projectKey(f.path, f.agent);
-    map.set(key, { key, name: f.name, path: f.path, agent: f.agent, color: f.color, registered: true, sessions: [], waiting: 0 });
+    map.set(key, { key, name: f.name, path: f.path, agent: f.agent, color: f.color, viewerUrl: f.viewerUrl, registered: true, sessions: [], waiting: 0 });
   }
   const extra: Project[] = [];
   for (const s of sortedSessions(sessions)) {

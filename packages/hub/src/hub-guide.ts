@@ -105,5 +105,6 @@ export function buildHubGuide(hubUrl: string | undefined, sessionId: string, age
     }),
     '',
     '- name は空白と # を含まない 64 文字までで、500 件まで登録できます。候補はこの順のまま出ます。',
+    '- 同じ PATCH の "viewerUrl"（http(s) の URL。null で外す）で、左の一覧のプロジェクトの行に出すビュワーのボタンが開くページを変えられます（頼まれたときだけ）。',
   ].join('\n');
 }

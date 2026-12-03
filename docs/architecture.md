@@ -238,6 +238,7 @@ AI は、ユーザーに見てほしい Web のページ（AICAD の案のビュ
 - `POST /api/sessions/:id/view` に `{ "url": "https://…" }`（http / https。ユーザー名・パスワード付きは不可。4096 文字まで）か `{ "path": "…" }`（ビュワーで開けるプロジェクトのファイル。無ければ 404）のどちらか1つを送ります。応答は `{ "ok": true, "screens": <そのとき Hub につながっていた画面の数> }` です。
 - Hub は、つながっている画面へ WebSocket の `{ type: "view", sessionId, url | path }` を配ります。Hub には残さないので、つながっていなかった画面には後から出ません。
 - iPad / Web: そのセッションのビュワーのペインに開きます（無ければ、そのセッションのペインの右に足す。会話のパスを押したときと同じ）。ペインの並びには URL のまま残ります。
+- **プロジェクトのビュワー**: プロジェクトに Web ページ（例: AICAD の 3D モデルのビュワー）を結び付けられます（設定ファイルの `folders` の `viewerUrl`。http / https）。iPad / Web の左の一覧のプロジェクトの行の＋の左にボタンが出て、押すとそのページをセッションのビュワーのペインに開きます。開く先のセッションは、フォーカス中のペインがそのプロジェクトのセッションならそれ、無ければペインに出ているそのプロジェクトのセッション（並びの先頭から）、それも無ければ＋と同じく新しいセッションを始めてその右に開きます。設定タブの「プロジェクト」か `PATCH /api/projects`（本文は `{ path, agent, viewerUrl }`。`null` で外す）で変えます。iPhone には出しません。
 - iPhone: そのセッションの会話かビュワーを見ているときだけ、全画面のビュワーで開きます（ほかの画面を見ているときには割り込まない）。
 - URL のページは iframe で開き、`sandbox="allow-scripts allow-same-origin allow-popups allow-forms allow-downloads allow-modals"` を付けます。ページは PWA と別のオリジンなので、`allow-same-origin` を付けても PWA の画面や Hub の API には触れず、ページは自分のオリジンの `localStorage` や API を使えます。PWA と同じオリジンの URL のときだけは、ファイルの HTML と同じく `allow-same-origin` を付けません。
 - PWA を https（tailscale serve）で開いているとき、http のページはブラウザが止めます（混在コンテンツ。`localhost` などこの端末の中のものを除く）。その場合はペインに理由と「新しいタブで開く」を出します。ペインの中で見せたいページは、`tailscale serve --https=<ポート>` などで https にします。
@@ -378,7 +379,7 @@ Hub が知らせる出来事（`Notice`）を見つけ、いくつかの経路�
 - 画面から作れます（作り方は「既存のフォルダを選ぶ」「新しいフォルダを作る」（`git init` も選べる）「`git clone`」）。ルートフォルダは、このPCは設定ファイルの `projectRoots`、SSH のマシンは `machines` の `roots` に書き、作ったプロジェクトは Hub が `folders` に書き足します（API は `GET /api/fs/dirs?machine=<id>&path=<…>` と `POST /api/projects`（`machine`、`mode: 'clone'` と `url`）、型は packages/hub/src/api.ts）。SSH のマシンのフォルダは、Runner に頼んでそのマシンで見て・作ります（packages/hub/src/machine-fs.ts）。
   - `git clone` の URL は `https://`・`ssh://`・`git://` か `user@host:path` だけ受け付け、`-` で始まるものは断ります。認証を聞かれて止まらないよう、対話を切って実行します（`GIT_TERMINAL_PROMPT=0`、ssh は `BatchMode=yes`）。非公開のリポジトリは、そのマシンの git に鍵などを設定しておきます。
 - 一覧の並び順は `folders` の順で、全端末で共有します。設定タブの「プロジェクト」の ↑↓ と、iPad / Web の左の一覧でプロジェクト名をドラッグして変えられます。Hub は設定ファイルの `folders` の順だけを入れ替えます（`PUT /api/projects/order`。登録済みのプロジェクトをすべて `{ path, agent }` で新しい順に渡し、過不足があれば 409）。登録外のプロジェクトは並べ替えず、名前順で最後に出します。
-- プロジェクトには色を付けられます（`folders` の `color`。`red` / `orange` / `yellow` / `green` / `teal` / `blue` / `purple` / `pink` / `gray` のパレットから選ぶ。省略時は色なし）。設定タブの「プロジェクト」で選ぶと、Hub が設定ファイルのその項目の `color` だけを書き換え（`PATCH /api/projects`、本文は `{ path, agent, color }`。`null` で外す。入力欄の `#` の候補の `tags` も同じ API で変える）、全端末で共有します。色を付けたプロジェクトは、セッションのペインの見出し（iPhone では会話画面の見出し）を左端の帯とその色の薄い塗りで示し、一覧のプロジェクト名の横に色見本を出します。
+- プロジェクトには色を付けられます（`folders` の `color`。`red` / `orange` / `yellow` / `green` / `teal` / `blue` / `purple` / `pink` / `gray` のパレットから選ぶ。省略時は色なし）。設定タブの「プロジェクト」で選ぶと、Hub が設定ファイルのその項目の `color` だけを書き換え（`PATCH /api/projects`、本文は `{ path, agent, color }`。`null` で外す。入力欄の `#` の候補の `tags` と、プロジェクトのビュワーの `viewerUrl`（5.1「URL を開く」）も同じ API で変える）、全端末で共有します。色を付けたプロジェクトは、セッションのペインの見出し（iPhone では会話画面の見出し）を左端の帯とその色の薄い塗りで示し、一覧のプロジェクト名の横に色見本を出します。
 - 作る場所: 設定タブの「プロジェクト」と、新規セッションの開始画面。
 - 作る手順:
   1. マシンを選ぶ（接続状態を ● で示す。つながらないマシンは選べない）

@@ -240,7 +240,7 @@ describe('プロジェクトの色', () => {
   it('知らない色や未登録のプロジェクトは断る', async () => {
     const a = path.join(root, 'alpha');
     await expect(updateProject(deps(), { path: a, color: '#ff0000' })).rejects.toThrow('色は');
-    await expect(updateProject(deps(), { path: a })).rejects.toThrow('color か tags');
+    await expect(updateProject(deps(), { path: a })).rejects.toThrow('color・tags・viewerUrl');
     await expect(updateProject(deps(), { path: path.join(root, 'beta'), color: 'red' })).rejects.toThrow('登録されていない');
     await expect(updateProject(deps(), { path: 'rel', color: 'red' })).rejects.toThrow('絶対パス');
   });
@@ -290,6 +290,42 @@ describe('プロジェクトの # の候補', () => {
   it('設定ファイルの tags が不正なら読み込みで断る', () => {
     fs.writeFileSync(configPath, JSON.stringify({ folders: [{ path: path.join(root, 'alpha'), tags: [{ name: 'a b' }] }] }));
     expect(() => loadConfig(configPath)).toThrow('tags');
+  });
+});
+
+describe('プロジェクトのビュワーの URL', () => {
+  it('設定ファイルに viewerUrl を書き、ほかの項目は残す。null で消す', async () => {
+    const a = path.join(root, 'alpha');
+    await updateProject(deps(), { path: a, tags: ['J01'] });
+    const e = await updateProject(deps(), { path: a, agent: 'claude', viewerUrl: ' https://example.test:8443 ' });
+    expect(e.viewerUrl).toBe('https://example.test:8443/');
+    expect(e.tags).toEqual([{ name: 'J01' }]);
+    expect(config.folders[0].viewerUrl).toBe('https://example.test:8443/');
+    let raw = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+    expect(raw.folders).toEqual([{ path: a, tags: [{ name: 'J01' }], viewerUrl: 'https://example.test:8443/' }]);
+    expect(loadConfig(configPath).config.folders[0].viewerUrl).toBe('https://example.test:8443/');
+
+    // 色だけ変えても viewerUrl は残る
+    const e2 = await updateProject(deps(), { path: a, color: 'red' });
+    expect(e2.viewerUrl).toBe('https://example.test:8443/');
+
+    await updateProject(deps(), { path: a, viewerUrl: null });
+    expect(config.folders[0].viewerUrl).toBeUndefined();
+    raw = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+    expect(raw.folders).toEqual([{ path: a, color: 'red', tags: [{ name: 'J01' }] }]);
+  });
+
+  it('http(s) でない URL は断る', async () => {
+    const a = path.join(root, 'alpha');
+    await expect(updateProject(deps(), { path: a, viewerUrl: 'file:///C:/x.html' })).rejects.toThrow('viewerUrl');
+    await expect(updateProject(deps(), { path: a, viewerUrl: 'https://u:p@example.test/' })).rejects.toThrow('viewerUrl');
+    await expect(updateProject(deps(), { path: a, viewerUrl: 'not a url' })).rejects.toThrow('viewerUrl');
+    await expect(updateProject(deps(), { path: a, viewerUrl: 1 })).rejects.toThrow('viewerUrl');
+  });
+
+  it('設定ファイルの viewerUrl が不正なら読み込みで断る', () => {
+    fs.writeFileSync(configPath, JSON.stringify({ folders: [{ path: path.join(root, 'alpha'), viewerUrl: 'javascript:alert(1)' }] }));
+    expect(() => loadConfig(configPath)).toThrow('viewerUrl');
   });
 });
 
