@@ -132,6 +132,12 @@ class DbWatcher {
   private retry: number;
   private describe: AidbDescribe | undefined;
   private countTimer: NodeJS.Timeout | null = null;
+  /** 変更の通知を受けている（ready が届いてから切れるまで） */
+  private live = false;
+  /** 前の数え直しが失敗した（つなぎ直したときに数え直す） */
+  private countFailed = false;
+  /** 数え直しが失敗したときに試し直すまでの間（ミリ秒） */
+  private countRetry: number;
   private wake: (() => void) | null = null;
   /** 前に数えたときの、人に聞くもの（undefined なら、まだ知らない＝最初は知らせない） */
   private questionIds: Set<string> | undefined;
@@ -146,6 +152,7 @@ class DbWatcher {
   ) {
     this.status = { db, state: 'connecting' };
     this.retry = hub.retryMs[0];
+    this.countRetry = hub.retryMs[0];
     void this.run();
   }
 
@@ -196,6 +203,7 @@ class DbWatcher {
         await readSse(res.body, (e) => this.onSse(e));
         if (!this.stopped) throw new Error('aidb サーバーとの接続が切れました');
       } catch (e) {
+        this.live = false;
         if (this.stopped) break;
         const msg = (e as Error).name === 'AbortError' ? '' : (e as Error).message;
         if (msg) this.setStatus({ state: 'error', error: friendly(msg) });
@@ -222,9 +230,10 @@ class DbWatcher {
     }
     if (e.event === 'ready') {
       this.retry = this.hub.retryMs[0];
+      this.live = true;
       this.setStatus({ state: 'ok' });
-      // つながった時点の件数（切れていたあいだの変更は change か reset で届く）
-      if (this.status.remaining === undefined) this.scheduleCount(0);
+      // つながった時点の件数（切れていたあいだの変更は change か reset で届く）。前の数え直しが失敗していれば数え直す
+      if (this.status.remaining === undefined || this.countFailed) this.scheduleCount(0);
     } else if (e.event === 'change') {
       const change: AidbChange = {
         type: data.type as AidbChange['type'],
@@ -248,12 +257,30 @@ class DbWatcher {
     }
   }
 
-  /** 変更が続けて届いても、数え直しは少し待って1回にまとめる */
+  /**
+   * 変更が続けて届いても、数え直しは少し待って1回にまとめる。
+   * 失敗したら（PC のスタンバイからの復帰で問い合わせがタイムアウトしたときなど）、次の変更を待たずに間を空けて試し直す。
+   * 成功したら、変更の通知を受けている限りエラーの表示を消す
+   */
   scheduleCount(ms = 300): void {
     if (this.countTimer) clearTimeout(this.countTimer);
     this.countTimer = setTimeout(() => {
       this.countTimer = null;
-      void this.count().catch((e: Error) => this.setStatus({ state: 'error', error: friendly(e.message) }));
+      void this.count().then(
+        () => {
+          this.countFailed = false;
+          this.countRetry = this.hub.retryMs[0];
+        },
+        (e: Error) => {
+          if (this.stopped) return;
+          this.countFailed = true;
+          this.setStatus({ state: 'error', error: friendly(e.message) });
+          // 通知が切れているあいだは、つなぎ直したとき（ready）に数え直す
+          if (!this.live) return;
+          this.scheduleCount(this.countRetry);
+          this.countRetry = Math.min(this.countRetry * 2, this.hub.retryMs[1]);
+        },
+      );
     }, ms);
   }
 
@@ -266,7 +293,7 @@ class DbWatcher {
     }
     const c = defaultCollection(this.describe);
     if (!c) {
-      this.setStatus({ collection: undefined, label: undefined, remaining: 0, questions: undefined });
+      this.setStatus({ ...(this.live ? { state: 'ok' as const } : {}), collection: undefined, label: undefined, remaining: 0, questions: undefined });
       return;
     }
     const total = async (filter: Record<string, unknown> | undefined): Promise<number> => {
@@ -322,7 +349,7 @@ class DbWatcher {
     }
     for (const n of notices.slice(0, MAX_NOTICES)) this.hub.emit('notify', n);
     if (notices.length > MAX_NOTICES) console.log(`[hub] aidb の通知が多いので ${notices.length - MAX_NOTICES} 件を省きました（${this.db}）`);
-    this.setStatus({ collection: c.name, label: c.label || c.name, remaining, questions });
+    this.setStatus({ ...(this.live ? { state: 'ok' as const } : {}), collection: c.name, label: c.label || c.name, remaining, questions });
   }
 }
 
