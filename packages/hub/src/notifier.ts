@@ -170,6 +170,8 @@ export class Notifier extends EventEmitter<NotifierEvents> {
 
   constructor(private readonly opts: NotifierOptions) {
     super();
+    // WebSocket の接続ごとにリスナーを足す（server.ts の /ws）。画面と端末が増えると 10 本を超えるので上限を外す
+    this.setMaxListeners(0);
     this.delayMs = opts.delayMs ?? 1500;
     // 起動した時点の状態は覚えるだけで、知らせない
     for (const s of opts.source.list()) this.prev.set(s.id, snap(s));

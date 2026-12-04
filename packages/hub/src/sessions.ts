@@ -67,6 +67,8 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
     private readonly now: () => string = () => new Date().toISOString(),
   ) {
     super();
+    // WebSocket の接続ごとにリスナーを足す（server.ts の /ws）。画面と端末が増えると 10 本を超えるので上限を外す
+    this.setMaxListeners(0);
   }
 
   /** 保存済みのセッションを読み込み、前回の Hub で作業中だったものを stopped にする。 */

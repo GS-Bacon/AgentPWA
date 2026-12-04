@@ -415,6 +415,8 @@ export class AidbHub extends EventEmitter {
     opts: AidbHubOptions = {},
   ) {
     super();
+    // WebSocket の接続ごとにリスナーを足す（server.ts の /ws）。画面と端末が増えると 10 本を超えるので上限を外す
+    this.setMaxListeners(0);
     this.fetchImpl = opts.fetch ?? fetch;
     this.retryMs = opts.retryMs ?? [1000, 30_000];
     this.registryPath = opts.registryPath ?? defaultRegistryPath();
