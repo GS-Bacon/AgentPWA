@@ -243,6 +243,11 @@ export interface HubInfo {
   machines: MachineStatus[];
   /** Hub が起動したときのリポジトリのコミット（分からなければ undefined）。夜の反映（scripts/nightly/deploy-hub.mjs）が、動いている版を知るのに使う */
   hubCommit?: string;
+  /**
+   * Hub が今配っている Web のビルドの印（index.html が読む assets の JS のファイル名。Web が未ビルドなら undefined）。
+   * 画面は自分の印と比べ、違えば「新しい版があります」を出す
+   */
+  webBuild?: string;
   /** aidb の Todo（docs/architecture.md の 5.2）。設定ファイルに aidb のトークンが無ければ undefined */
   aidb?: AidbInfo;
   /** 通知（docs/architecture.md の 5.3）。Hub のPCに直接出すデスクトップ通知の設定 */
@@ -493,10 +498,14 @@ export interface ViewRequest {
   path?: string;
 }
 
-/** POST /api/sessions/:id/view の応答。screens はそのとき Hub につながっていた画面の数（0 なら誰にも届いていない） */
+/**
+ * POST /api/sessions/:id/view の応答。screens はそのとき Hub につながっていた画面の数（0 なら誰にも届いていない）。
+ * outdated はそのうち古い版の Web の画面の数（view を知らない版もあり、開かないことがある。ページを読み直すと新しい版になる）
+ */
 export interface ViewResponse {
   ok: true;
   screens: number;
+  outdated: number;
 }
 
 /** GET /api/fs/dirs?path= の応答。path を省くとルートフォルダの一覧を返す */

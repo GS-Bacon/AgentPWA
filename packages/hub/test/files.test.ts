@@ -259,7 +259,7 @@ describe('ペインに URL・ファイルを開かせる（POST /api/sessions/:i
     await until(() => got.length > 0);
     const r = await view(sid, { url: 'https://example.ts.net:8443/propose.html#study=s1' });
     expect(r.statusCode).toBe(200);
-    expect(r.json()).toEqual({ ok: true, screens: 1 });
+    expect(r.json()).toEqual({ ok: true, screens: 1, outdated: 0 });
     const p = await view(sid, { path: 'slides/index.html' });
     expect(p.statusCode).toBe(200);
     await until(() => got.length >= 3);
@@ -271,7 +271,42 @@ describe('ペインに URL・ファイルを開かせる（POST /api/sessions/:i
   });
 
   it('画面が無ければ screens は 0', async () => {
-    expect((await view(sid, { url: 'http://100.64.0.1:8780/' })).json()).toEqual({ ok: true, screens: 0 });
+    expect((await view(sid, { url: 'http://100.64.0.1:8780/' })).json()).toEqual({ ok: true, screens: 0, outdated: 0 });
+  });
+
+  it('Web の版の印を /api/info で返し、view の outdated に古い版の画面を数える。index.html は毎回確かめさせる', async () => {
+    const dist = path.join(dir, 'dist');
+    fs.mkdirSync(path.join(dist, 'assets'), { recursive: true });
+    fs.writeFileSync(path.join(dist, 'index.html'), '<html><head><script type="module" crossorigin src="/assets/index-NEW1.js"></script></head></html>');
+    fs.writeFileSync(path.join(dist, 'assets', 'index-NEW1.js'), '');
+    await app.close();
+    const config = { allowedUsers: ['me@example.com'], allowLocalhost: false, folders: [{ name: 'proj', path: proj, agent: 'claude' }], projectRoots: [], codex: 'fake', dataDir: dir, port: 0, machineName: 'laptop' } as unknown as HubConfig;
+    const manager = new SessionManager(store, new Map([['claude', silentDriver]]), config);
+    manager.init();
+    const sid2 = (await manager.create({ agent: 'claude', cwd: proj, permissionMode: 'ask' })).id;
+    app = await buildServer({ manager, config, configPath: path.join(dir, 'config.json'), fakeAgents: ['claude'], webDist: dist });
+
+    expect((await get('/api/info')).json()).toMatchObject({ webBuild: 'index-NEW1.js' });
+    for (const url of ['/', '/index.html', '/s/abc']) {
+      const r = await get(url);
+      expect(r.statusCode).toBe(200);
+      expect(r.headers['cache-control']).toBe('no-cache');
+    }
+
+    const base = await app.listen({ port: 0, host: '127.0.0.1' });
+    const open = (q: string) => {
+      const ws = new WebSocket(`${base.replace(/^http/, 'ws')}/ws${q}`, { headers: { ...H, origin: `https://${HOST}` } });
+      const got: unknown[] = [];
+      ws.on('message', (d: Buffer) => got.push(d));
+      ws.on('error', () => {});
+      return { ws, got };
+    };
+    const a = open('?build=index-NEW1.js');
+    const b = open('?build=index-OLD0.js');
+    const c = open('');
+    for (let i = 0; i < 100 && [a, b, c].some((x) => x.got.length === 0); i++) await new Promise((r) => setTimeout(r, 10));
+    expect((await view(sid2, { path: 'README.md' })).json()).toEqual({ ok: true, screens: 3, outdated: 2 });
+    for (const x of [a, b, c]) x.ws.terminate();
   });
 
   it('http(s) 以外の URL・無いファイル・プロジェクトの外・両方の指定は断る', async () => {

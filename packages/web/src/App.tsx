@@ -5,6 +5,8 @@ import { PhoneApp } from './phone/PhoneApp.tsx';
 import { DesktopApp } from './desktop/DesktopApp.tsx';
 import { ConfirmHost, Toast } from './components/common.tsx';
 import { NoticeToasts } from './components/NoticeToasts.tsx';
+import { webBuild } from './lib/clientLog.ts';
+import { isOutdated, reloadToLatest } from './lib/webUpdate.ts';
 
 const PHONE_MAX = 700;
 /** 一覧の末尾の「アーカイブ済み」を開いているか（端末ごとに覚える） */
@@ -79,6 +81,38 @@ function Connecting() {
   );
 }
 
+/** この画面を開いた時点の版の印（読み込み直すまで変わらない） */
+const OWN_BUILD = webBuild();
+
+/**
+ * Hub が新しい版の Web を配っているときの知らせ（lib/webUpdate.ts）。
+ * 「後で」で閉じると、さらに新しい版が出るまで出さない
+ */
+function UpdateNotice() {
+  const served = useStore((s) => s.info?.webBuild);
+  const [dismissed, setDismissed] = useState<string | null>(null);
+  const [reloading, setReloading] = useState(false);
+  if (!isOutdated(OWN_BUILD, served) || dismissed === served) return null;
+  return (
+    <div role="status" className="update-notice">
+      <span style={{ minWidth: 0 }}>新しい版があります</span>
+      <button
+        className="btn-link"
+        disabled={reloading}
+        onClick={() => {
+          setReloading(true);
+          void reloadToLatest();
+        }}
+      >
+        {reloading ? '読み込み直しています…' : '読み込み直す'}
+      </button>
+      <button className="btn-link" onClick={() => setDismissed(served ?? null)}>
+        後で
+      </button>
+    </div>
+  );
+}
+
 export interface ArchiveSectionProps {
   archivedOpen: boolean;
   setArchivedOpen: (v: boolean) => void;
@@ -106,6 +140,7 @@ export function App() {
   return (
     <>
       {phone ? <PhoneApp archivedOpen={archivedOpen} setArchivedOpen={setArchivedOpen} /> : <DesktopApp archivedOpen={archivedOpen} setArchivedOpen={setArchivedOpen} />}
+      <UpdateNotice />
       <Toast />
       <NoticeToasts />
       <ConfirmHost />

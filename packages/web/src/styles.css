@@ -432,6 +432,12 @@ kbd {
   width: max-content; max-width: calc(100% - 32px); font-size: 13px; display: flex; align-items: center; gap: 12px;
 }
 .toast-error { border-color: var(--danger); padding-right: 14px; }
+/* 新しい版の知らせ（App.tsx の UpdateNotice）。画面の上の真ん中に、押すまで出しておく */
+.update-notice {
+  position: fixed; left: 50%; top: calc(8px + var(--safe-top)); transform: translateX(-50%); z-index: 62;
+  background: var(--bg-muted); border: 1px solid var(--link); color: var(--fg); padding: 6px 8px 6px 14px;
+  width: max-content; max-width: calc(100% - 32px); font-size: 13px; display: flex; align-items: center; gap: 12px;
+}
 
 /* ---- 通知のトースト（docs/architecture.md の 5.3。画面を見ているときの、ほかのセッションの出来事） ---- */
 .notice-stack {
