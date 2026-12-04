@@ -61,6 +61,8 @@ class FakeAidb {
   /** 次のチケットの検証を失敗させる回数（aidb の再起動の真似） */
   rejectTickets = 0;
   tickets = 0;
+  /** 次の一覧の問い合わせを失敗させる回数（問い合わせのタイムアウトの真似） */
+  failLists = 0;
 
   constructor() {
     this.server = http.createServer((req, res) => {
@@ -113,6 +115,10 @@ class FakeAidb {
     if (p.endsWith('/describe')) return this.send(res, 200, DESCRIBE);
     const m = /\/c\/(\w+)$/.exec(p);
     if (m && req.method === 'GET') {
+      if (this.failLists > 0) {
+        this.failLists--;
+        return this.send(res, 502, { error: { code: 'aidb_unreachable', message: 'The operation was aborted due to timeout' } });
+      }
       const f = url.searchParams.get('filter');
       let items = this.records;
       if (f) {
@@ -278,6 +284,20 @@ describe('変更の通知と件数', () => {
     expect(changes[0][1]).toMatchObject({ type: 'updated', collection: 'todo', id: 'T-1', rev: 2 });
     await until(() => hub.statuses().find((s) => s.db === 'alpha')?.remaining === 1);
     expect(statuses.length).toBeGreaterThan(0);
+  });
+
+  it('数え直しが一度失敗しても、次の変更を待たずに試し直し、エラーの表示を消す', async () => {
+    hub.sync();
+    await until(() => hub.statuses().find((s) => s.db === 'alpha' && s.state === 'ok' && s.remaining === 2));
+    fake.failLists = 2;
+    fake.records[0].status = 'done';
+    fake.emit('change', { type: 'updated', db: 'alpha', collection: 'todo', id: 'T-1', rev: 2, actor: 'ai:x', ts: 't' }, 'b-1');
+    const failed = await until(() => hub.statuses().find((s) => s.db === 'alpha' && s.state === 'error'));
+    expect(failed.error).toMatch(/timeout/);
+    // 変更はもう届かないが、試し直して数え、ok に戻る
+    const back = await until(() => hub.statuses().find((s) => s.db === 'alpha' && s.state === 'ok'));
+    expect(back).toMatchObject({ remaining: 1 });
+    expect(back.error).toBeUndefined();
   });
 
   it('チケットが使えなくなったら取り直し、続きから受ける', async () => {
