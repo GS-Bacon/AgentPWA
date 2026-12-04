@@ -141,7 +141,8 @@ function EditBox({ initial, busy, onSubmit, onCancel }: { initial: string; busy:
           if (e.key === 'Escape') {
             e.preventDefault();
             onCancel();
-          } else if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && !isTouch) {
+          } else if (e.key === 'Enter' && !e.nativeEvent.isComposing && (e.metaKey || e.ctrlKey || (!e.shiftKey && !isTouch))) {
+            // デスクトップは Enter、どの端末でも ⌘+Enter / Ctrl+Enter で送信
             e.preventDefault();
             if (canSend) onSubmit(text.trim());
           }

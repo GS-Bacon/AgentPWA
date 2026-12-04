@@ -365,6 +365,12 @@ export function Composer({ session, files }: { session: SessionSummary; files: F
           }}
           onKeyDown={(e) => {
             const composing = e.nativeEvent.isComposing;
+            // ⌘+Enter / Ctrl+Enter はどの端末でも送信（iPad のハードウェアキーボード向け。候補の一覧が出ていても補完せずに送る）
+            if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !composing) {
+              e.preventDefault();
+              void send();
+              return;
+            }
             if (menuOpen && trigger && items.length > 0 && !composing) {
               if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
                 e.preventDefault();
@@ -392,7 +398,7 @@ export function Composer({ session, files }: { session: SessionSummary; files: F
               sw.cycle();
               return;
             }
-            // デスクトップは Enter で送信（Shift+Enter で改行）。iPhone / iPad のソフトキーボードでは改行
+            // デスクトップは Enter で送信（Shift+Enter で改行）。iPhone / iPad では Enter は改行（送信は ⌘+Enter）
             if (e.key === 'Enter' && !e.shiftKey && !composing && !isTouch) {
               e.preventDefault();
               void send();
