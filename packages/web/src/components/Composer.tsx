@@ -1,6 +1,6 @@
 // 入力欄: 指示の送信、ファイルの添付（選ぶ・貼り付け・ドロップ）、補完（/ でコマンド、@ でファイル、# でプロジェクトの候補）。
 // 振る舞いは Claude のデスクトップアプリに合わせる（/ と @ で補完が出る、画像は貼り付けで添付できる）。
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { SessionSummary } from '@agentpwa/hub/api';
 import { findAidbRefIds } from '@agentpwa/shared';
 import { api } from '../lib/api.ts';
@@ -12,6 +12,7 @@ import { projectTags } from '../lib/projects.ts';
 import { formatBytes, MAX_ATTACHMENTS, MAX_TOTAL_BYTES, nameForPasted, toAttachment, viewerNotes, type PendingFile } from '../lib/attachments.ts';
 import { addFiles, removePending, takeSent, usePending } from '../lib/pendingFiles.ts';
 import { getDraftText, onDraftInserted, setDraftCaret, setDraftText, useDraftText } from '../lib/drafts.ts';
+import { historyOf, wantsHistory } from '../lib/inputHistory.ts';
 import { insertRefText, prefixesOf, openRef, refTargetFor, registerComposer, sessionDb, useComposerVersion, useDescribe, useModHeld, useRefInfo, useTodoHover } from '../lib/aidbRefs.ts';
 import { defaultCollection } from '../lib/aidb.ts';
 import { IconClose, IconFile, IconPaperclip, IconSend, IconStop } from './Icons.tsx';
@@ -241,6 +242,37 @@ export function Composer({ session, files }: { session: SessionSummary; files: F
     el.style.height = `${Math.min(el.scrollHeight + 2, 160)}px`;
   }, [text]);
 
+  // ---- 履歴（↑ / ↓ で、このセッションで前に送った発言を呼び出す。lib/inputHistory.ts） ----
+  const events = useStore((s) => s.events[session.id]);
+  const history = useMemo(() => historyOf(events), [events]);
+  // 見ている履歴の位置と、呼び出す前に書いていた文（↓ で最後まで戻ると元に戻す）。文字を打つと履歴を見るのをやめる
+  const browse = useRef<{ index: number; saved: string } | null>(null);
+  useEffect(() => {
+    browse.current = null;
+  }, [session.id]);
+  const recall = (dir: 'up' | 'down'): boolean => {
+    const cur = browse.current;
+    const index = (cur?.index ?? history.length) + (dir === 'up' ? -1 : 1);
+    if (index < 0 || (!cur && dir === 'down')) return false;
+    let next: string;
+    if (index >= history.length) {
+      next = cur?.saved ?? '';
+      browse.current = null;
+    } else {
+      next = history[index];
+      browse.current = { index, saved: cur ? cur.saved : text };
+    }
+    setText(next);
+    // 呼び出した文が / や @ で始まっていても、補完の候補は出さない（出すと ↑ / ↓ が候補の移動になる）
+    setDismissed(next);
+    setCaret(next.length);
+    caretRef.current = next.length;
+    setDraftCaret(session.id, next.length);
+    const el = ref.current;
+    requestAnimationFrame(() => el?.setSelectionRange(next.length, next.length));
+    return true;
+  };
+
   const canSend = (!!text.trim() || files.files.length > 0) && !busy && !archived;
 
   const send = async () => {
@@ -261,6 +293,7 @@ export function Composer({ session, files }: { session: SessionSummary; files: F
     });
     setBusy(false);
     if (ok) {
+      browse.current = null;
       // 送信中に書き足した分は残す（送った文が先頭にそのまま残っていれば、それだけ外す）
       const now = getDraftText(session.id);
       setText(now === text ? '' : now.startsWith(text) ? now.slice(text.length).trimStart() : now);
@@ -344,6 +377,7 @@ export function Composer({ session, files }: { session: SessionSummary; files: F
           aria-autocomplete="list"
           aria-expanded={menuOpen}
           onChange={(e) => {
+            browse.current = null;
             setText(e.target.value);
             setCaret(e.target.selectionStart ?? e.target.value.length);
             caretRef.current = e.target.selectionStart ?? e.target.value.length;
@@ -391,6 +425,15 @@ export function Composer({ session, files }: { session: SessionSummary; files: F
               e.preventDefault();
               setDismissed(text);
               return;
+            }
+            // ↑ / ↓ で前に送った発言を呼び出す（ターミナルの履歴のように。入力欄が空か、カーソルが先頭のときに ↑ で始まる）
+            if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && !composing && !menuOpen) {
+              const el = e.currentTarget;
+              const dir = e.key === 'ArrowUp' ? 'up' : 'down';
+              if (wantsHistory(dir, el.value, el.selectionStart, el.selectionEnd, browse.current !== null) && recall(dir)) {
+                e.preventDefault();
+                return;
+              }
             }
             // Shift+Tab で権限モードを順に切り替える（「すべて自動」は確認が要るので巡回に入れない）
             if (e.key === 'Tab' && e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && !composing) {
