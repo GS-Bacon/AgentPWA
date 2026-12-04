@@ -59,6 +59,8 @@ export interface ServerOptions {
   presence?: Presence;
   /** Hub のPCに直接出すデスクトップ通知。省略時は出せない */
   desktop?: DesktopNotifier;
+  /** WebSocket の ping の間隔（ミリ秒）。次の ping までに pong が無い接続は切る。省略時は 25 秒（テスト用） */
+  wsPingMs?: number;
   logger?: boolean;
 }
 
@@ -611,7 +613,18 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
     const local = isLocalClient(header(req.headers['x-forwarded-for']), req.socket.remoteAddress);
     const wsOrigin = header(req.headers.origin);
     if (local && opts.presence && wsOrigin?.startsWith('http')) opts.presence.localOrigin = wsOrigin;
-    const ping = setInterval(() => socket.ping(), 25_000);
+    // 応答の無い接続（スタンバイ・回線の切り替えで相手が消えたもの）は close が来ないまま残り、リスナーが溜まる。
+    // ping を送り、次の ping までに pong が無ければ切る（terminate で close が走り、下でリスナーを外す）
+    let alive = true;
+    socket.on('pong', () => (alive = true));
+    const ping = setInterval(() => {
+      if (!alive) {
+        socket.terminate();
+        return;
+      }
+      alive = false;
+      socket.ping();
+    }, opts.wsPingMs ?? 25_000);
     socket.on('close', () => {
       clearInterval(ping);
       manager.off('session', onSession);

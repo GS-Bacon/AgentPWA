@@ -69,6 +69,8 @@ export class AidbRefs extends EventEmitter<{ refs: [db: string, ids: string[]] }
     private readonly store: Store,
   ) {
     super();
+    // WebSocket の接続ごとにリスナーを足す（server.ts の /ws）。画面と端末が増えると 10 本を超えるので上限を外す
+    this.setMaxListeners(0);
     aidb.on('change', (db: string, change: { type: string }) => {
       this.records.delete(db);
       if (change.type === 'schema' || change.type === 'external') this.describes.delete(db);
