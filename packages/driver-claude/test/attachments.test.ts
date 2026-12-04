@@ -126,6 +126,29 @@ describe('添付ファイル', () => {
     expect(events.find((e) => e.type === 'message')).toMatchObject({ role: 'user', text: '', attachments: [{ name: 'shot.png', mimeType: 'image/png', size: 8 }] });
     fs.rmSync(root, { recursive: true, force: true });
   });
+
+  it('Claude in Chrome を聞く関数があれば、起動のたびに --chrome / --no-chrome を付ける', async () => {
+    let on = true;
+    const { launcher, specs } = launcherWith();
+    const session = new ClaudeSession({ sessionId: 's1', cwd: '/w', permissionMode: 'auto' }, () => {}, {
+      launcher,
+      claudePath: 'claude',
+      env: {},
+      chrome: () => on,
+    });
+    await session.init();
+    await session.send({ type: 'send', text: 'a' });
+    await new Promise((r) => setTimeout(r, 10));
+    expect(specs[0].args).toContain('--chrome');
+    expect(specs[0].args).not.toContain('--no-chrome');
+    on = false;
+    const plain = launcherWith();
+    const s2 = new ClaudeSession({ sessionId: 's2', cwd: '/w', permissionMode: 'auto' }, () => {}, { launcher: plain.launcher, claudePath: 'claude', env: {} });
+    await s2.init();
+    await s2.send({ type: 'send', text: 'a' });
+    await new Promise((r) => setTimeout(r, 10));
+    expect(plain.specs[0].args.some((a: string) => a.includes('chrome'))).toBe(false);
+  });
 });
 
 describe('スラッシュコマンド', () => {

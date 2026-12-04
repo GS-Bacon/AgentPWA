@@ -520,8 +520,8 @@ export async function setProjectViewerUrl(project: { path: string; agent: AgentK
   }
 }
 
-/** AI ごとの既定のモデルとエフォートを変える（null で外して CLI の既定に戻す）。全端末で共有する */
-export async function setAgentDefaults(agent: AgentKind, patch: { model?: string | null; effort?: EffortLevel | null }): Promise<void> {
+/** AI ごとの既定のモデルとエフォート・Claude in Chrome を変える（null で外して CLI の既定に戻す）。全端末で共有する */
+export async function setAgentDefaults(agent: AgentKind, patch: { model?: string | null; effort?: EffortLevel | null; chrome?: boolean }): Promise<void> {
   try {
     const agentDefaults = await api.updateAgentDefaults({ agent, ...patch });
     if (state.info) set({ info: { ...state.info, agentDefaults } });

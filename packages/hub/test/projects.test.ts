@@ -22,6 +22,18 @@ describe('AI ごとの既定のモデルとエフォート', () => {
     expect(changed).toBe(3);
   });
 
+  it('Claude in Chrome（chrome）は claude だけに書き、false で外す', async () => {
+    let all = await updateAgentDefaults(deps(), { agent: 'claude', chrome: true });
+    expect(all.claude).toEqual({ chrome: true });
+    expect(JSON.parse(fs.readFileSync(configPath, 'utf8')).agentDefaults).toEqual({ claude: { chrome: true } });
+    expect(loadConfig(configPath).config.agentDefaults?.claude).toEqual({ chrome: true });
+    await expect(updateAgentDefaults(deps(), { agent: 'codex', chrome: true })).rejects.toThrow('claude だけ');
+    await expect(updateAgentDefaults(deps(), { agent: 'claude', chrome: 'yes' })).rejects.toThrow('chrome');
+    all = await updateAgentDefaults(deps(), { agent: 'claude', chrome: false });
+    expect(all.claude).toEqual({});
+    expect(JSON.parse(fs.readFileSync(configPath, 'utf8')).agentDefaults).toBeUndefined();
+  });
+
   it('正しくない値は断る', async () => {
     await expect(updateAgentDefaults(deps(), { agent: 'gemini', model: 'x' })).rejects.toThrow('agent');
     await expect(updateAgentDefaults(deps(), { agent: 'claude', model: 'opus --x' })).rejects.toThrow('モデル名');

@@ -169,6 +169,11 @@ export interface AgentDefaults {
   /** エイリアス（opus など）か正式名 */
   model?: string;
   effort?: EffortLevel;
+  /**
+   * Claude in Chrome（Chrome の拡張）をつなぐか（Claude だけ。このPCで起動するセッションに --chrome を付ける）。
+   * 省略は false。変えたら、次に起動する claude プロセスから効く
+   */
+  chrome?: boolean;
 }
 
 /** PATCH /api/agent-defaults の本文。agent の既定を変える（null で外して CLI の既定に戻す。省いた項目は変えない） */
@@ -176,6 +181,8 @@ export interface UpdateAgentDefaultsRequest {
   agent: AgentKind;
   model?: string | null;
   effort?: EffortLevel | null;
+  /** Claude in Chrome（Claude だけ。false か null で外す） */
+  chrome?: boolean | null;
 }
 
 /** PATCH /api/projects の本文。path のプロジェクトの設定（色・# の候補・ビュワーの URL）を変える。省いた項目は変えない */

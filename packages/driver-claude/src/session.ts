@@ -71,6 +71,11 @@ export interface ClaudeSessionDeps {
    * バックグラウンド作業が動いている間は終わらせない。0 で終わらせない。省略時は DEFAULT_IDLE_TIMEOUT_MS
    */
   idleTimeoutMs?: number;
+  /**
+   * Claude in Chrome（Chrome の拡張。mcp__claude-in-chrome__* の道具）をつなぐか。プロセスを起動するたびに聞き、
+   * true なら --chrome、false なら --no-chrome を付ける。省略時はどちらも付けない（CLI に任せる。-p ではつながらない）
+   */
+  chrome?: () => boolean;
 }
 
 /** 既定やエイリアスを解決した、実際に使われるモデルとエフォート */
@@ -304,6 +309,8 @@ export class ClaudeSession implements DriverSession {
     args.push(...resumeArgs(parseResumeToken(this.resumeToken)));
     // 添付ファイルの置き場所を、確認なしで読めるフォルダに加える
     if (this.deps.attachments) args.push('--add-dir', this.deps.attachments.dir(this.opts.sessionId));
+    // Claude in Chrome。-p は CLI の /chrome の設定ではつながらないので、--chrome を明示する
+    if (this.deps.chrome) args.push(this.deps.chrome() ? '--chrome' : '--no-chrome');
     // Hub の API の使い方（セッションの作成・セッション間のメッセージなど）を伝える（StartOptions.hubGuide、v13）
     if (this.opts.hubGuide) args.push('--append-system-prompt', this.opts.hubGuide);
 
