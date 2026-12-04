@@ -24,6 +24,7 @@ import type { AidbRefs } from './aidb-refs.ts';
 import { checkSubscription, type PushService } from './push.ts';
 import type { DesktopNotifier } from './desktop-notify.ts';
 import { isLocalClient, type Notifier, type Presence } from './notifier.ts';
+import { createWebBuildReader } from './web-build.ts';
 
 declare module 'fastify' {
   interface FastifyRequest {
@@ -69,6 +70,9 @@ function header(v: string | string[] | undefined): string | undefined {
 }
 
 const AGENTS: AgentKind[] = ['claude', 'codex'];
+
+/** Web の配信で毎回確かめさせるファイル（版が変わっても名前が変わらないもの） */
+const NO_CACHE_FILES = new Set(['index.html', 'sw.js', 'registerSW.js', 'push-sw.js', 'manifest.webmanifest']);
 
 function isMode(v: unknown): v is PermissionMode {
   return typeof v === 'string' && (PERMISSION_MODES as readonly string[]).includes(v);
@@ -243,6 +247,7 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
       agentDefaults: config.agentDefaults ?? { claude: {}, codex: {} },
       machines: opts.machines?.status() ?? [],
       ...(opts.hubCommit ? { hubCommit: opts.hubCommit } : {}),
+      ...(webBuild() ? { webBuild: webBuild() } : {}),
       ...(opts.aidb?.info() ? { aidb: opts.aidb.info() } : {}),
       notify: { desktopAvailable: !!opts.desktop?.available, desktop: config.desktopNotify ?? { enabled: false, events: [...NOTICE_KINDS] } },
     };
@@ -260,6 +265,9 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
 
   /** AI が開かせたページ・ファイル（POST /api/sessions/:id/view）を、つながっている画面へ配る */
   const views = new EventEmitter();
+  /** view を受け取る画面ごとの Web のビルドの印（WebSocket の接続の ?build=。古い版は送ってこないので undefined） */
+  const viewBuilds = new Map<(m: ServerMessage) => void, string | undefined>();
+  const webBuild = createWebBuildReader(opts.webDist);
   views.setMaxListeners(0);
 
   /** セッションのプロジェクトのファイルを探す（SSH のマシンなら、そのマシンで。Google ドライブなどこのPCのフォルダは使わない） */
@@ -439,7 +447,9 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
       throw new HttpError(400, 'url（http(s) の URL）か path（プロジェクトのファイル）のどちらか1つを指定してください');
     }
     views.emit('view', m);
-    return { ok: true, screens: views.listenerCount('view') };
+    const current = webBuild();
+    const outdated = current ? [...viewBuilds.values()].filter((b) => b !== current).length : 0;
+    return { ok: true, screens: views.listenerCount('view'), outdated };
   });
 
   // ビュワーで開いた HTML が残すデータ（docs/architecture.md の 5.1「HTML の保存」）。HTML のファイルごとに、セッションをまたいで残す
@@ -609,6 +619,8 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
     const onNotice = (notice: Notice) => send({ type: 'notice', notice });
     opts.notifier?.on('notice', onNotice);
     views.on('view', send);
+    const q = (req.query ?? {}) as { build?: unknown };
+    viewBuilds.set(send, typeof q.build === 'string' ? q.build.slice(0, 200) : undefined);
     // この画面を見ているか（presence）。このPCのブラウザなら、デスクトップ通知を押したときに開くオリジンも覚える
     const local = isLocalClient(header(req.headers['x-forwarded-for']), req.socket.remoteAddress);
     const wsOrigin = header(req.headers.origin);
@@ -639,6 +651,7 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
       opts.refs?.off('refs', onAidbRefs);
       opts.notifier?.off('notice', onNotice);
       views.off('view', send);
+      viewBuilds.delete(send);
       opts.presence?.delete(socket);
     });
     // Web からの送信は REST で受ける。WebSocket で受けるのは presence だけ
@@ -661,6 +674,15 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
     // Hub を動かしたまま Web をビルドし直すと新しい assets/*.js が index.html で返されて画面が真っ白になる。
     // 見つからないファイルは下の NotFound ハンドラーに回る。
     await app.register(fastifyStatic, { root: opts.webDist, wildcard: true, index: ['index.html'] });
+    // index.html と Service Worker は毎回確かめさせる（古い版の画面を読み込み直しても古い版のままにならないように）。
+    // assets/ はファイル名に中身の印が入るので、@fastify/static の既定のままでよい
+    app.addHook('onSend', async (req, reply, payload) => {
+      const p = req.url.split('?')[0];
+      if (/^\/(api|ws|files|aidb-files)(\/|$)/.test(p)) return payload;
+      const html = String(reply.getHeader('content-type') ?? '').startsWith('text/html');
+      if (html || NO_CACHE_FILES.has(path.posix.basename(p))) reply.header('cache-control', 'no-cache');
+      return payload;
+    });
     app.setNotFoundHandler((req, reply) => {
       if (req.method === 'GET' && !req.url.startsWith('/api/') && !req.url.startsWith('/ws') && !req.url.startsWith('/files/')) {
         reply.type('text/html').sendFile('index.html');

@@ -4,7 +4,7 @@ import { useSyncExternalStore } from 'react';
 import type { AgentKind, EffortLevel, SessionEvent } from '@agentpwa/shared';
 import type { AidbChange, AidbDbStatus, AidbViewPrefs, ClientMessage, HubInfo, Notice, ProjectColor, ProjectTag, ServerMessage, SessionSummary, UsageInfo } from '@agentpwa/hub/api';
 import { api } from './api.ts';
-import { logClientError, logClientPerf } from './clientLog.ts';
+import { logClientError, logClientPerf, webBuild } from './clientLog.ts';
 
 export interface State {
   connected: boolean;
@@ -409,7 +409,9 @@ function onMessage(m: ServerMessage): void {
 export function connect(): void {
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
   connectStart = performance.now();
-  const sock = new WebSocket(`${proto}//${location.host}/ws`);
+  // 自分の版の印を添える（Hub は POST /view の応答で、古い版の画面の数を返す）
+  const build = webBuild();
+  const sock = new WebSocket(`${proto}//${location.host}/ws${build ? `?build=${encodeURIComponent(build)}` : ''}`);
   ws = sock;
   sock.onopen = () => {
     retry = 0;

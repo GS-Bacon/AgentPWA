@@ -7,7 +7,9 @@ const MAX_PER_LOAD = 30;
 let sent = 0;
 const seen = new Set<string>();
 
-function build(): string | undefined {
+/** この画面の Web のビルドの印（読み込んだ assets の JS のファイル名）。Hub の /api/info の webBuild と同じ取り方 */
+export function webBuild(): string | undefined {
+  if (typeof document === 'undefined') return undefined;
   const src = document.querySelector<HTMLScriptElement>('script[src*="/assets/"]')?.src;
   return src ? src.slice(src.lastIndexOf('/') + 1) : undefined;
 }
@@ -24,7 +26,7 @@ function post(body: Record<string, unknown>): void {
     void fetch('/api/client-log', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ ...body, build: build() }),
+      body: JSON.stringify({ ...body, build: webBuild() }),
       keepalive: true,
     }).catch(() => {});
   } catch {

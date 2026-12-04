@@ -90,6 +90,7 @@ export function buildHubGuide(hubUrl: string | undefined, sessionId: string, age
     '',
     '- url は http か https です。プロジェクトのファイルを開くときは "url" の代わりに "path"（作業フォルダからの相対パスか絶対パス）を入れます。',
     '- 応答の screens は、そのとき Hub につながっていた画面の数です（0 ならどの画面にも出ていません）。',
+    '- 応答の outdated は、そのうち古い版の Web の画面の数です（開かないことがあります。1 以上なら、ユーザーに「画面を読み込み直してください」と伝えてください）。',
     '- AgentPWA の画面は https（tailscale serve）で開かれることが多く、その中には http のページを出せません（ペインには「新しいタブで開く」が出ます）。ペインの中で見せたいページは https で公開します。',
     '',
     '## 入力欄の # の候補',
