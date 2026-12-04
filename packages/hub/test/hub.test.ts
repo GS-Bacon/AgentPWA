@@ -835,6 +835,35 @@ describe('認証の確かめのキャッシュ', () => {
     store.close();
   });
 
+  it('SSH 先のマシンのプロジェクトの作成は、そのマシンの Driver で認証を確かめる（このPCの結果を使わない）', async () => {
+    const local = new TestDriver();
+    const remote = new TestDriver();
+    remote.auth = { ok: false, auth: 'none', detail: 'SSH 先は未ログイン' };
+    const { manager, store } = setup(local);
+    const remoteCwd = config.folders[0].path;
+    manager.setRemoteResolver((_agent, cwd) => (cwd === remoteCwd ? { machine: 'm1', name: 'サーバー', driver: remote } : null));
+    const localSpy = vi.spyOn(local, 'checkAuth');
+    const remoteSpy = vi.spyOn(remote, 'checkAuth');
+    // このPCはログイン済み（キャッシュにも ok がある）
+    expect(await manager.checkAuth('claude')).toMatchObject({ ok: true });
+    localSpy.mockClear();
+
+    await expect(manager.create({ cwd: remoteCwd, permissionMode: 'ask' })).rejects.toThrow('SSH 先は未ログイン');
+    expect(remoteSpy).toHaveBeenCalledTimes(1);
+    expect(localSpy).not.toHaveBeenCalled();
+
+    // ログインした後は通り、キャッシュは agent@machine で持つ（このPCのキャッシュとは別）
+    remote.auth = { ok: true, auth: 'subscription' };
+    await manager.create({ cwd: remoteCwd, permissionMode: 'ask' });
+    expect(remoteSpy).toHaveBeenCalledTimes(2);
+    await manager.create({ cwd: remoteCwd, permissionMode: 'ask' });
+    await new Promise((r) => setTimeout(r, 0));
+    // 2 回目はキャッシュの ok で通り、裏の取り直しも SSH 先の Driver
+    expect(remoteSpy).toHaveBeenCalledTimes(3);
+    expect(localSpy).not.toHaveBeenCalled();
+    store.close();
+  });
+
   it('セッションの作成は、直前の結果が ok でない・API キー方式なら使わず、取り直しを待って断る', async () => {
     const driver = new SlowAuthDriver();
     const { manager, store } = setup(driver);
