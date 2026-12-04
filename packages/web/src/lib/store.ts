@@ -103,18 +103,55 @@ function mergeEvents(id: string, incoming: SessionEvent[]): void {
   });
 }
 
+/**
+ * 通信の失敗（fetch 自体の失敗。iOS の「Load failed」・Chrome の「Failed to fetch」）で読み込めなかったセッション。
+ * 次の hello（つなぎ直し）で読み直す。初めての読み込みが失敗すると state.events に載らず、hello の読み直しから漏れるため
+ */
+const failedLoads = new Set<string>();
+/** 通信の失敗のとき、つながったままなら少し待って 1 回だけ読み直す（スタンバイ明けで WebSocket の切れにまだ気づいていないとき） */
+const LOAD_RETRY_MS = 2000;
+/** ページを閉じる・読み込み直す最中（このときの通信の失敗は知らせない） */
+let unloading = false;
+if (typeof window !== 'undefined') {
+  window.addEventListener('pagehide', () => (unloading = true));
+  window.addEventListener('beforeunload', () => (unloading = true));
+  window.addEventListener('pageshow', () => (unloading = false));
+}
+
+/** fetch 自体の失敗か（HTTP のエラーは api.ts が Error で投げるので含まない） */
+function isNetworkError(e: unknown): boolean {
+  return e instanceof TypeError;
+}
+
 /** セッションのイベントを読み込む（読み込み済みなら差分だけ）。 */
 export function loadEvents(id: string): Promise<void> {
+  return loadEventsTry(id, 0);
+}
+
+function loadEventsTry(id: string, attempt: number): Promise<void> {
   const running = loading.get(id);
   if (running) return running;
   const p = (async () => {
     try {
       const evs = await api.events(id, lastSeqOf(id));
+      failedLoads.delete(id);
       if (!state.events[id]) set((s) => ({ events: { ...s.events, [id]: [] } }));
       mergeEvents(id, evs);
     } catch (e) {
       // 削除されたセッションは黙って捨てる
-      if (state.sessions[id]) showToast(`履歴を読み込めませんでした: ${(e as Error).message}`);
+      if (!state.sessions[id]) return;
+      if (isNetworkError(e)) {
+        failedLoads.add(id);
+        // 切れている・ページを閉じる最中なら知らせない（つなぎ直しの hello で読み直す）
+        if (unloading || !state.connected) return;
+        if (attempt === 0) {
+          setTimeout(() => {
+            if (failedLoads.has(id)) void loadEventsTry(id, 1);
+          }, LOAD_RETRY_MS);
+          return;
+        }
+      }
+      showToast(`履歴を読み込めませんでした: ${(e as Error).message}`);
     } finally {
       loading.delete(id);
     }
@@ -268,6 +305,11 @@ export function discardIfEmpty(ids: Iterable<string>): void {
   }
 }
 
+/** Hub からのメッセージを受け取る（テストからも呼ぶ） */
+export function handleServerMessage(m: ServerMessage): void {
+  onMessage(m);
+}
+
 function onMessage(m: ServerMessage): void {
   switch (m.type) {
     case 'hello': {
@@ -291,8 +333,9 @@ function onMessage(m: ServerMessage): void {
       notifyClosed(closed);
       // 切れているあいだの aidb の変更は分からないので、開いている Todo は読み直す
       if (reconnected) for (const db of Object.keys(state.aidb)) notifyAidb(db, null);
-      // 再接続時: 読み込み済みのセッションは差分を取り直す
-      for (const id of Object.keys(state.events)) void loadEvents(id);
+      // 再接続時: 読み込み済みのセッションは差分を取り直し、通信の失敗で読み込めなかったセッションは読み直す
+      for (const id of failedLoads) if (!sessions[id]) failedLoads.delete(id);
+      for (const id of new Set([...Object.keys(state.events), ...failedLoads])) void loadEvents(id);
       for (const l of connectedListeners) l();
       break;
     }
