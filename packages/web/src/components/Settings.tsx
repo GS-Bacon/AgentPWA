@@ -305,6 +305,17 @@ function AgentDefaultsEditor({ agent }: { agent: AgentKind }) {
           ))}
         </select>
       </label>
+      {agent === 'claude' && (
+        <span style={{ gridColumn: '1 / -1', display: 'flex', flexDirection: 'column', gap: 2 }}>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13 }}>
+            <input type="checkbox" checked={cur.chrome === true} onChange={(e) => void setAgentDefaults(agent, { chrome: e.target.checked })} />
+            Claude in Chrome を使う
+          </label>
+          <span className="muted" style={{ fontSize: 12 }}>
+            このPCの Chrome の拡張「Claude in Chrome」につなぎます（CLI の --chrome）。変えたあとに起動するセッションから効きます。動いているセッションは、20 分使わずに止まるか、Hub を再起動したあとの次の送信から。
+          </span>
+        </span>
+      )}
     </span>
   );
 }

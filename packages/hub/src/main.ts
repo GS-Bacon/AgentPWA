@@ -94,7 +94,15 @@ async function main(): Promise<void> {
       })
     : null;
   const drivers = new Map<AgentKind, AgentDriver>([
-    ['claude', createClaudeDriver({ claudePath: config.claudePath, ...(localRunner ? { launcher: localRunner.launcher } : {}) })],
+    [
+      'claude',
+      createClaudeDriver({
+        claudePath: config.claudePath,
+        ...(localRunner ? { launcher: localRunner.launcher } : {}),
+        // Claude in Chrome（設定の agentDefaults.claude.chrome）。起動のたびに読むので、変えたら次に起動するプロセスから効く
+        chrome: () => config.agentDefaults?.claude?.chrome === true,
+      }),
+    ],
     ['codex', codex.driver],
   ]);
   const manager = new SessionManager(store, drivers, config);

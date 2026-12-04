@@ -27,7 +27,7 @@ export function normalizeAgentDefaults(value: unknown): Record<AgentKind, AgentD
     if (!AGENTS.includes(agent as AgentKind)) return `agentDefaults の AI は 'claude' か 'codex' にしてください: ${agent}`;
     if (v === undefined || v === null) continue;
     if (typeof v !== 'object' || Array.isArray(v)) return `agentDefaults.${agent} は { "model": …, "effort": … } の形にしてください`;
-    const d = v as { model?: unknown; effort?: unknown };
+    const d = v as { model?: unknown; effort?: unknown; chrome?: unknown };
     const e: AgentDefaults = {};
     if (d.model !== undefined && d.model !== null && d.model !== '') {
       if (typeof d.model !== 'string' || !isModelName(d.model.trim())) return `agentDefaults.${agent}.model: ${MODEL_INVALID}`;
@@ -38,6 +38,11 @@ export function normalizeAgentDefaults(value: unknown): Record<AgentKind, AgentD
         return `agentDefaults.${agent}.effort は ${EFFORT_LEVELS.map((x) => `'${x}'`).join(' / ')} のどれかにしてください`;
       }
       e.effort = d.effort as AgentDefaults['effort'];
+    }
+    if (d.chrome !== undefined && d.chrome !== null && d.chrome !== false) {
+      if (d.chrome !== true) return `agentDefaults.${agent}.chrome は true か false にしてください`;
+      if (agent !== 'claude') return 'Claude in Chrome（agentDefaults.*.chrome）は claude だけで使えます';
+      e.chrome = true;
     }
     out[agent as AgentKind] = e;
   }

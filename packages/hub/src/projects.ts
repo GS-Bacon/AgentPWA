@@ -383,21 +383,22 @@ async function doUpdate(deps: ProjectDeps, body: unknown): Promise<FolderEntry> 
  * null や空文字なら外して CLI の既定に戻す。本文で省いた項目は変えない。応答は両方の AI の既定
  */
 export async function updateAgentDefaults(deps: ProjectDeps, body: unknown): Promise<Record<AgentKind, AgentDefaults>> {
-  const b = (body ?? {}) as { agent?: unknown; model?: unknown; effort?: unknown };
+  const b = (body ?? {}) as { agent?: unknown; model?: unknown; effort?: unknown; chrome?: unknown };
   if (!AGENTS.includes(b.agent as AgentKind)) throw new HttpError(400, "agent は 'claude' か 'codex' にしてください");
   const agent = b.agent as AgentKind;
-  if (b.model === undefined && b.effort === undefined) throw new HttpError(400, '変える項目（model か effort）を指定してください');
+  if (b.model === undefined && b.effort === undefined && b.chrome === undefined) throw new HttpError(400, '変える項目（model・effort・chrome）を指定してください');
   const cur = deps.config.agentDefaults?.[agent] ?? {};
   const next = { ...cur } as Record<string, unknown>;
   if (b.model !== undefined) next.model = b.model;
   if (b.effort !== undefined) next.effort = b.effort;
+  if (b.chrome !== undefined) next.chrome = b.chrome;
   // 確かめるついでに、空の値を省いた形にそろえる
   const checked = normalizeAgentDefaults({ [agent]: next });
   if (typeof checked === 'string') throw new HttpError(400, checked);
   const value = checked[agent];
   await editConfig(deps.configPath, (raw) => {
     const all = raw.agentDefaults && typeof raw.agentDefaults === 'object' && !Array.isArray(raw.agentDefaults) ? { ...(raw.agentDefaults as Record<string, unknown>) } : {};
-    if (value.model || value.effort) all[agent] = value;
+    if (Object.keys(value).length > 0) all[agent] = value;
     else delete all[agent];
     if (Object.keys(all).length > 0) raw.agentDefaults = all;
     else delete raw.agentDefaults;

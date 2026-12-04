@@ -29,6 +29,11 @@ export interface ClaudeDriverOptions {
   attachments?: AttachmentStore;
   /** 返答待ちのまま使われなかったプロセスを終わらせるまでの時間（ミリ秒、0 で終わらせない）。省略時は 20 分 */
   idleTimeoutMs?: number;
+  /**
+   * Claude in Chrome をつなぐか（プロセスを起動するたびに聞く。true で --chrome）。Chrome の拡張は CLI と同じPCで
+   * 動くので、このPCで起動するとき（local）だけ使う。省略時は CLI に任せる（-p ではつながらない）
+   */
+  chrome?: () => boolean;
   /** 旧版（MCP の許可サーバー）の名残。使わない */
   nodePath?: string;
 }
@@ -90,7 +95,7 @@ export function createClaudeDriver(options: ClaudeDriverOptions = {}): AgentDriv
       // Hub はセッションの作成で直前の確かめの結果を使い回すことがあるので、ここで毎回確かめる（CLI は起動しない）
       const keyVar = detectApiKeyEnv(env);
       if (keyVar) throw new Error(`${keyVar} が設定されています。従量課金を避けるため起動しません`);
-      const session = new ClaudeSession(opts, emit, { launcher, claudePath, env, resolveDefaults: options.resolveDefaults ?? true, attachments, configDir, rewind: canRewind, idleTimeoutMs: options.idleTimeoutMs });
+      const session = new ClaudeSession(opts, emit, { launcher, claudePath, env, resolveDefaults: options.resolveDefaults ?? true, attachments, configDir, rewind: canRewind, idleTimeoutMs: options.idleTimeoutMs, ...(local && options.chrome ? { chrome: options.chrome } : {}) });
       await session.init();
       return session;
     },
