@@ -229,7 +229,10 @@ export function NewSessionForm({
           style={{ fontSize: 16, fontWeight: 400, color: 'var(--fg)' }}
           onChange={(e) => setPrompt(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void submit();
+            if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing) {
+              e.preventDefault();
+              void submit();
+            }
           }}
         />
       </label>
