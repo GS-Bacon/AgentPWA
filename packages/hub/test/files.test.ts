@@ -280,7 +280,7 @@ describe('ペインに URL・ファイルを開かせる（POST /api/sessions/:i
     fs.writeFileSync(path.join(dist, 'index.html'), '<html><head><script type="module" crossorigin src="/assets/index-NEW1.js"></script></head></html>');
     fs.writeFileSync(path.join(dist, 'assets', 'index-NEW1.js'), '');
     await app.close();
-    const config = { allowedUsers: ['me@example.com'], allowLocalhost: false, folders: [{ name: 'proj', path: proj, agent: 'claude' }], projectRoots: [], codex: 'fake', dataDir: dir, port: 0, machineName: 'laptop' } as unknown as HubConfig;
+    const config = { allowedUsers: ['me@example.com'], allowLocalhost: false, folders: [{ name: 'proj', path: proj, agent: 'claude' }], projectRoots: [], codex: 'fake', dataDir: dir, port: 0, machineName: 'testhost' } as unknown as HubConfig;
     const manager = new SessionManager(store, new Map([['claude', silentDriver]]), config);
     manager.init();
     const sid2 = (await manager.create({ agent: 'claude', cwd: proj, permissionMode: 'ask' })).id;
