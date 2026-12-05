@@ -18,7 +18,7 @@ let listCalls: number;
 let claudeSid: string;
 let codexSid: string;
 
-const H = { 'tailscale-user-login': 'me@example.com', host: 'laptop.example.ts.net', 'content-type': 'application/json' };
+const H = { 'tailscale-user-login': 'me@example.com', host: 'testhost.example.ts.net', 'content-type': 'application/json' };
 
 function driver(kind: 'claude' | 'codex', extra: Partial<AgentDriver>): AgentDriver {
   return {
@@ -42,7 +42,7 @@ beforeEach(async () => {
   fs.mkdirSync(path.join(dir, 'b'));
   const config = {
     port: 0,
-    machineName: 'laptop',
+    machineName: 'testhost',
     allowedUsers: ['me@example.com'],
     allowLocalhost: false,
     folders: [

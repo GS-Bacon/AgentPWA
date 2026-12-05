@@ -1,6 +1,6 @@
 {
   "port": 8787,
-  "machineName": "laptop",
+  "machineName": "my-pc",
   "allowedUsers": ["you@example.com"],
   "allowLocalhost": true,
   "projectRoots": ["C:\\Users\\you\\work", "C:\\Users\\you\\Documents"],

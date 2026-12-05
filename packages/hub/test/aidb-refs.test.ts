@@ -98,7 +98,7 @@ async function setup() {
   const other = path.join(dir, 'q');
   const config = {
     port: 0,
-    machineName: 'laptop',
+    machineName: 'testhost',
     allowedUsers: [],
     allowLocalhost: true,
     folders: [

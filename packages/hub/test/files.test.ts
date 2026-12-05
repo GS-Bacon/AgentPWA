@@ -25,7 +25,7 @@ let store: Store;
 let app: FastifyInstance;
 let sid: string;
 
-const HOST = 'laptop.example.ts.net';
+const HOST = 'testhost.example.ts.net';
 const H = { 'tailscale-user-login': 'me@example.com', host: HOST };
 
 beforeEach(async () => {
@@ -48,7 +48,7 @@ beforeEach(async () => {
   const config: HubConfig = {
     viewerRoots: [drive],
     port: 0,
-    machineName: 'laptop',
+    machineName: 'testhost',
     allowedUsers: ['me@example.com'],
     allowLocalhost: false,
     folders: [{ name: 'proj', path: proj, agent: 'claude' }],
