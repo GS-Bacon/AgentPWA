@@ -47,7 +47,7 @@ afterEach(() => {
 async function setup() {
   const config = {
     port: 0,
-    machineName: 'laptop',
+    machineName: 'testhost',
     allowedUsers: ['me@example.com'],
     allowLocalhost: false,
     folders: [
@@ -89,7 +89,7 @@ describe('セッション間のメッセージ', () => {
   it('HTTP: X-AgentPWA-Session 付きの action で届き、brief=1 で宛先を探せる', async () => {
     const { manager, config, claude, a, b } = await setup();
     const app = await buildServer({ manager, config, configPath: path.join(dir, 'config.json'), fakeAgents: [] });
-    const H = { 'tailscale-user-login': 'me@example.com', host: 'laptop.example.ts.net' };
+    const H = { 'tailscale-user-login': 'me@example.com', host: 'testhost.example.ts.net' };
     try {
       const list = await app.inject({ method: 'GET', url: '/api/sessions?brief=1', headers: H });
       expect(list.json()).toEqual(

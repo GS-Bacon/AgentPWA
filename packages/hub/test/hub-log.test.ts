@@ -15,7 +15,7 @@ let dir: string;
 let logDir: string;
 let log: HubLog;
 
-const H = { 'tailscale-user-login': 'me@example.com', host: 'laptop.example.ts.net', 'content-type': 'application/json', 'user-agent': 'test-agent' };
+const H = { 'tailscale-user-login': 'me@example.com', host: 'testhost.example.ts.net', 'content-type': 'application/json', 'user-agent': 'test-agent' };
 
 function today(): string {
   const d = new Date();
@@ -97,7 +97,7 @@ describe('サーバーへの組み込み', () => {
     fs.mkdirSync(path.join(dir, 'a'));
     const config = {
       port: 0,
-      machineName: 'laptop',
+      machineName: 'testhost',
       allowedUsers: ['me@example.com'],
       allowLocalhost: false,
       folders: [{ name: 'a', path: path.join(dir, 'a'), agent: 'claude' }],

@@ -75,7 +75,7 @@ beforeEach(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agentpwa-test-'));
   config = {
     port: 0,
-    machineName: 'laptop',
+    machineName: 'testhost',
     allowedUsers: ['me@example.com'],
     allowLocalhost: true,
     folders: [
