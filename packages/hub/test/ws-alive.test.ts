@@ -17,7 +17,7 @@ const silentDriver: AgentDriver = {
   start: async (): Promise<DriverSession> => ({ send: async () => {}, stop: async () => {} }),
 };
 
-const HOST = 'laptop.example.ts.net';
+const HOST = 'testhost.example.ts.net';
 const H = { 'tailscale-user-login': 'me@example.com', host: HOST, origin: `https://${HOST}` };
 
 let dir: string;
@@ -29,7 +29,7 @@ beforeEach(async () => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agentpwa-ws-'));
   const config = {
     port: 0,
-    machineName: 'laptop',
+    machineName: 'testhost',
     allowedUsers: ['me@example.com'],
     allowLocalhost: false,
     folders: [],
