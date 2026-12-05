@@ -4,7 +4,7 @@ import type { ServerMessage } from '@agentpwa/hub/api';
 
 const events = vi.fn();
 vi.mock('../src/lib/api.ts', () => ({ api: { events: (...a: unknown[]) => events(...a) } }));
-vi.mock('../src/lib/clientLog.ts', () => ({ logClientError: () => {}, logClientPerf: () => {} }));
+vi.mock('../src/lib/clientLog.ts', () => ({ logClientError: () => {}, logClientPerf: () => {}, webBuild: () => undefined }));
 
 type Store = typeof import('../src/lib/store.ts');
 let store: Store;
