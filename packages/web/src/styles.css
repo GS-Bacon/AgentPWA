@@ -621,6 +621,8 @@ body.dragging iframe, body.dragging embed, body.dragging object { pointer-events
 /* 1つにまとめたボタンのメニューは、見出しの右端に揃える */
 .menu-wrap-static { position: static; }
 .menu-controls { right: 4px; width: 290px; max-width: calc(100vw - 8px); }
+/* 切り替えを入れたペインの「⋯」メニュー。長くなるので画面の高さに収めて中をスクロールする */
+.menu-wide { width: 290px; max-width: calc(100vw - 8px); max-height: calc(100vh - 80px); overflow-y: auto; }
 /* メニューの中の横並びの選択（権限モード・エフォート） */
 .menu-seg { display: flex; margin: 2px 12px 6px; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
 .menu .menu-seg button { flex: 1 1 0; min-width: 0; padding: 5px 0; text-align: center; font-size: 12px; color: var(--fg-muted); border-left: 1px solid var(--border); white-space: nowrap; }

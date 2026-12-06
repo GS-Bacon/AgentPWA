@@ -30,21 +30,6 @@ export function StatusDot({ s, now }: { s: SessionSummary; now?: number }) {
   );
 }
 
-/** 要素の幅が px 以上か（ResizeObserver で追う） */
-export function useWidthAtLeast(ref: React.RefObject<HTMLElement | null>, px: number): boolean {
-  const [ok, setOk] = useState(false);
-  useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const check = () => setOk(el.clientWidth >= px);
-    check();
-    const ro = new ResizeObserver(check);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [ref, px]);
-  return ok;
-}
-
 /** 「すべて自動」のセッションの印（一覧の行とペインのヘッダー） */
 export function AutoWarn({ s }: { s: Pick<SessionSummary, 'permissionMode'> }) {
   if (s.permissionMode !== 'full_auto') return null;
@@ -131,7 +116,20 @@ export function useDismiss(open: boolean, ref: React.RefObject<HTMLElement | nul
   }, [open, ref, close]);
 }
 
-export function SessionMenu({ s, extra, size = 36, head }: { s: SessionSummary; extra?: MenuItem[]; size?: number; head?: React.ReactNode }) {
+export function SessionMenu({
+  s,
+  extra,
+  size = 36,
+  head,
+  top,
+}: {
+  s: SessionSummary;
+  extra?: MenuItem[];
+  size?: number;
+  head?: React.ReactNode;
+  /** 項目の上に置く切り替え（ペインでは権限モード・モデル・エフォート）。close で閉じる */
+  top?: (close: () => void) => React.ReactNode;
+}) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const close = useCallback(() => setOpen(false), []);
@@ -142,8 +140,9 @@ export function SessionMenu({ s, extra, size = 36, head }: { s: SessionSummary; 
         <IconMore size={size < 32 ? 16 : undefined} />
       </button>
       {open && (
-        <div className="menu" role="menu">
+        <div className={top ? 'menu menu-wide' : 'menu'} role="menu">
           {head && <div className="menu-info">{head}</div>}
+          {top?.(close)}
           <MenuButtons items={[...(extra ?? []), ...sessionMenuItems(s)]} close={close} />
         </div>
       )}
