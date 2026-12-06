@@ -113,7 +113,8 @@ export function TodoRefPane({
       onAidbChange((d, ch) => {
         const cd = dataRef.current;
         if (!cd || d !== cd.db) return;
-        if (ch && ch.id && ch.id !== cd.record.id && ch.type !== 'schema' && ch.type !== 'external') return;
+        // ほかのレコードの変更は読まない（external も ID が分かれば同じ）
+        if (ch && ch.id && ch.id !== cd.record.id && ch.type !== 'schema') return;
         if (ch?.type === 'deleted' && ch.id === cd.record.id) {
           setMissing(true);
           setData(null);

@@ -131,6 +131,9 @@ async function main(): Promise<void> {
   // aidb の Todo（docs/architecture.md の 5.2）。設定ファイルに aidb のトークンがあるときだけ、結び付いた DB の変更の通知を受ける
   const aidb = new AidbHub(config);
   aidb.on('links', () => manager.emit('config'));
+  // 変更の通知の種類を数える（画面の読み直しの引き金になるので、多すぎないかを夜の集計で見る）
+  aidb.on('change', (_db: string, change: { type: string }) => hubLog.count(`aidb change ${change.type}`));
+  aidb.on('reset', () => hubLog.count('aidb reset'));
   // 入力欄の @ID（aidb のレコードの参照）: 送る文に読み方の段落を足し、参照したセッションを覚える
   const refs = new AidbRefs(aidb, store);
   manager.setAidbRefs(refs);
