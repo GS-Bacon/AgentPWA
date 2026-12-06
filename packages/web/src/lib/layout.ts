@@ -303,6 +303,23 @@ export function dropSession(s: LayoutState, sessionId: string, targetId: string,
   return { ...s, panes: [...s.panes, p], custom: insertAt(s.custom, p.id, targetId, zone), focused: p.id };
 }
 
+/** フォーカスを番号順で前（-1）・後（+1）のペインへ移す。端からは反対の端へ回る */
+export function focusPaneStep(s: LayoutState, dir: -1 | 1): LayoutState {
+  const n = s.panes.length;
+  if (n === 0) return s;
+  const i = s.panes.findIndex((p) => p.id === s.focused);
+  const next = s.panes[i < 0 ? 0 : (i + dir + n) % n];
+  return { ...s, focused: next.id };
+}
+
+/** フォーカス中のペインを、番号順で前（-1）・後（+1）のペインと入れ替える（端では動かさない） */
+export function movePaneStep(s: LayoutState, dir: -1 | 1): LayoutState {
+  const i = s.panes.findIndex((p) => p.id === s.focused);
+  const target = i < 0 ? undefined : s.panes[i + dir];
+  if (!target) return s;
+  return movePane(s, s.panes[i].id, target.id, 'center');
+}
+
 /** 列の幅をそろえる（列の境界のダブルクリック） */
 export function equalizeCols(s: LayoutState): LayoutState {
   return { ...s, custom: s.custom.map((c) => ({ ...c, weight: 1 })) };

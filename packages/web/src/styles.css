@@ -801,3 +801,6 @@ select.todo-prop-input option { background: var(--bg-muted); color: var(--fg); }
 .todo-entry.on { background: #4493f81a; color: var(--fg); }
 .todo-entry .q { color: var(--question); font-weight: 600; }
 .todo-entry .err { color: var(--danger); }
+
+/* ペインそのものへフォーカスを移したとき（入力欄の無いペイン・確認待ちのペイン）は枠を出さない。フォーカス中のペインは番号の枠で示す */
+section[data-pane]:focus-visible { outline: none; }
