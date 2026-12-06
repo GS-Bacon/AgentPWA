@@ -31,8 +31,8 @@ import {
   type Pane,
 } from '../lib/layout.ts';
 import { decide, useNow } from '../components/Requests.tsx';
-import { ConnState, SessionMenu, StatusDot, StatusLabel, useWidthAtLeast } from '../components/common.tsx';
-import { SessionControls } from '../components/SessionControls.tsx';
+import { AutoWarn, ConnState, SessionMenu, StatusDot, StatusLabel } from '../components/common.tsx';
+import { MenuControls } from '../components/SessionControls.tsx';
 import { ContextLine } from '../components/ContextMeter.tsx';
 import { SessionView } from '../components/SessionView.tsx';
 import { NewSessionForm, startSessionIn } from '../components/NewSession.tsx';
@@ -97,9 +97,6 @@ function paneTitle(p: Pane | undefined, sessions: Record<string, SessionSummary>
   return `ペイン${panes.indexOf(p) + 1}「${name}」`;
 }
 
-/** ペインの見出しがこの幅以上なら、権限モードと「モデル · エフォート」を別々のボタンにする */
-const WIDE_HEAD_PX = 640;
-
 function PaneView({
   pane,
   index,
@@ -119,9 +116,6 @@ function PaneView({
   const sessions = useStore((st) => st.sessions);
   const color = useProjectColor(s);
   const now = useNow();
-  // 見出しの幅が足りれば、権限モードと「モデル · エフォート」を別々のボタンで出す（狭ければ1つにまとめる）
-  const headRef = useRef<HTMLElement>(null);
-  const wide = useWidthAtLeast(headRef, WIDE_HEAD_PX);
   const [zone, setZone] = useState<DropZone | null>(null);
   const [dragKind, setDragKind] = useState<'pane' | 'session'>('pane');
   // ドラッグを取りやめたときや、ほかの場所に落としたときに、重ね表示を消す
@@ -368,12 +362,16 @@ function PaneView({
       style={{ position: 'relative', minWidth: 0, minHeight: 0, background: 'var(--bg)', display: 'flex', flexDirection: 'column', height: '100%' }}
     >
       <header
-        ref={headRef}
         className="session-head pane-head"
         draggable
         onDragStart={onHeadDragStart}
         onDragEnd={onHeadDragEnd}
-        title="ドラッグしてペインを移動・分割"
+        // マウスを載せると、セッションの名前とプロジェクト（狭いペインで省略された分も）が出る
+        title={s ? `${s.title}
+プロジェクト: ${s.folderName}（${s.machine}）
+${s.cwd}
+
+ドラッグしてペインを移動・分割` : 'ドラッグしてペインを移動・分割'}
         style={{
           cursor: 'grab', borderTop: `2px solid ${waiting ? 'var(--attention)' : 'transparent'}`,
           // プロジェクトの色（設定画面で選ぶ）で左端の帯と背景を塗り、どのプロジェクトのペインかを見分けやすくする
@@ -389,11 +387,13 @@ function PaneView({
             <span className="ellipsis muted" style={{ flex: '1 1 auto', fontSize: 11 }}>
               {s.folderName} · {s.machine}
             </span>
-            <SessionControls session={s} wide={wide} />
+            {/* 権限モード・モデル・エフォートの切り替えは「⋯」メニューに入れる。すべて自動のときだけ印を出す */}
+            <AutoWarn s={s} />
             <StatusDot s={s} now={now} />
             <SessionMenu
               s={s}
               size={24}
+              top={(close) => <MenuControls session={s} onPick={close} />}
               extra={[{ label: 'ペインから外す', onClick: () => update((l) => setPaneSession(l, pane.id, null)) }]}
             />
             {!s.archived && (

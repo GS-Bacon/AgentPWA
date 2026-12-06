@@ -1,29 +1,18 @@
-// セッションの見出しに置く、権限モード・モデル・エフォートの切り替え。
-// 広いペイン（iPad / Web）は「権限モード」と「モデル · エフォート」の2つのボタン、
-// スマホと狭いペインは1つのボタン（例:「編集自動 · 高」）にまとめ、押すと全部を1つのメニューで切り替える。
+// 権限モード・モデル・エフォートの切り替え。
+// スマホはセッションの見出しの1つのボタン（例:「編集自動 · 高」）で、押すと全部を1つのメニューで切り替える。
+// iPad / Web のペインは見出しに置かず、「⋯」メニューの先頭に入れる（MenuControls）。
 import { useCallback, useRef, useState } from 'react';
 import type { SessionSummary } from '@agentpwa/hub/api';
 import { MODE_LABEL } from '../lib/format.ts';
 import { EFFORTS, modelSummary } from '../lib/models.ts';
 import { useDismiss } from './common.tsx';
 import { ContextDetail } from './ContextMeter.tsx';
-import { EffortSegment, ModelButton, ModelItems, effortShort, useModelSwitch } from './ModelSettings.tsx';
-import { MODE_SHORT, PermissionButton, PermissionSegment, usePermissionSwitch, type PermissionSwitch } from './PermissionMode.tsx';
+import { EffortSegment, ModelItems, effortShort, useModelSwitch, type ModelSwitch } from './ModelSettings.tsx';
+import { MODE_SHORT, PermissionSegment, usePermissionSwitch, type PermissionSwitch } from './PermissionMode.tsx';
 
-const isTouch = () => typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches;
-
-export function SessionControls({ session, wide = false }: { session: SessionSummary; wide?: boolean }) {
+export function SessionControls({ session }: { session: SessionSummary }) {
   const sw = usePermissionSwitch(session);
-  const disabled = session.archived;
-  if (wide) {
-    return (
-      <>
-        <PermissionButton sw={sw} disabled={disabled} showShortcut={!isTouch()} />
-        <ModelButton session={session} disabled={disabled} />
-      </>
-    );
-  }
-  return <CombinedButton session={session} perm={sw} disabled={disabled} />;
+  return <CombinedButton session={session} perm={sw} disabled={session.archived} />;
 }
 
 function CombinedButton({ session: s, perm, disabled }: { session: SessionSummary; perm: PermissionSwitch; disabled?: boolean }) {
@@ -55,20 +44,43 @@ function CombinedButton({ session: s, perm, disabled }: { session: SessionSummar
       </button>
       {open && (
         <div className="menu menu-controls" role="menu" aria-label="権限モード・モデル・エフォート">
-          <div className="menu-head">権限モード</div>
-          <PermissionSegment sw={perm} onPick={close} />
-          <div className="menu-head menu-sep">モデル</div>
-          <ModelItems s={s} sw={model} onPick={close} />
-          {hasEffort && (
-            <>
-              <div className="menu-head menu-sep">エフォート</div>
-              <EffortSegment s={s} sw={model} onPick={close} />
-            </>
-          )}
-          <ContextDetail session={s} />
+          <ControlsSection session={s} perm={perm} model={model} onPick={close} />
           <div className="menu-foot">実行中でも切り替えられます</div>
         </div>
       )}
     </div>
+  );
+}
+
+/** ペインの「⋯」メニューの先頭に置く、権限モード・モデル・エフォートの切り替え（切り替えの状態はここで持つ） */
+export function MenuControls({ session, onPick }: { session: SessionSummary; onPick: () => void }) {
+  const perm = usePermissionSwitch(session);
+  const model = useModelSwitch(session);
+  if (session.archived) return null;
+  return (
+    <>
+      <ControlsSection session={session} perm={perm} model={model} onPick={onPick} />
+      <div className="menu-sep" />
+    </>
+  );
+}
+
+/** メニューの中に置く、権限モード・モデル・エフォートの切り替えとコンテキストの使用量 */
+function ControlsSection({ session: s, perm, model, onPick }: { session: SessionSummary; perm: PermissionSwitch; model: ModelSwitch; onPick: () => void }) {
+  const hasEffort = EFFORTS[s.agent].length > 0;
+  return (
+    <>
+      <div className="menu-head">権限モード</div>
+      <PermissionSegment sw={perm} onPick={onPick} />
+      <div className="menu-head menu-sep">モデル</div>
+      <ModelItems s={s} sw={model} onPick={onPick} />
+      {hasEffort && (
+        <>
+          <div className="menu-head menu-sep">エフォート</div>
+          <EffortSegment s={s} sw={model} onPick={onPick} />
+        </>
+      )}
+      <ContextDetail session={s} />
+    </>
   );
 }

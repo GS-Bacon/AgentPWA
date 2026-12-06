@@ -61,61 +61,6 @@ export function usePermissionSwitch(s: SessionSummary): PermissionSwitch {
   return { shown: pending ?? s.permissionMode, pending: pending !== null, fullAutoAllowed: allowed, pick, cycle };
 }
 
-export function PermissionButton({ sw, disabled, showShortcut }: { sw: PermissionSwitch; disabled?: boolean; showShortcut?: boolean }) {
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-  const close = useCallback(() => setOpen(false), []);
-  useDismiss(open, ref, close);
-  const full = sw.shown === 'full_auto';
-  return (
-    <div className="menu-wrap" ref={ref} style={{ flex: 'none' }}>
-      <button
-        className="btn head-btn"
-        aria-haspopup="menu"
-        aria-expanded={open}
-        aria-label={`権限モード: ${MODE_LABEL[sw.shown]}${sw.pending ? '（切り替え中）' : ''}`}
-        title={sw.pending ? '切り替え中…' : showShortcut ? '権限モード（Shift+Tab で切り替え）' : '権限モード'}
-        disabled={disabled}
-        onClick={() => setOpen(!open)}
-        style={{ opacity: sw.pending ? 0.6 : undefined }}
-        data-full-auto={full || undefined}
-      >
-        {MODE_LABEL[sw.shown]}
-        <span className="head-caret" aria-hidden="true">▼</span>
-      </button>
-      {open && (
-        <div className="menu" role="menu" aria-label="権限モード" style={{ minWidth: 250 }}>
-          {PERMISSION_MODES.map((m) => {
-            const blocked = m === 'full_auto' && !sw.fullAutoAllowed;
-            const note = blocked ? 'このプロジェクトでは許可されていません' : m === 'auto' ? MODE_NOTE.auto : undefined;
-            const on = m === sw.shown;
-            return (
-              <button
-                key={m}
-                role="menuitemradio"
-                aria-checked={on}
-                disabled={blocked}
-                className="menu-mode"
-                onClick={() => {
-                  setOpen(false);
-                  void sw.pick(m);
-                }}
-              >
-                <span className="menu-check" aria-hidden="true">{on ? '✓' : ''}</span>
-                <span style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
-                  <span style={m === 'full_auto' && !blocked ? { color: 'var(--attention)' } : undefined}>{MODE_LABEL[m]}</span>
-                  {note && <span className="menu-note">{note}</span>}
-                </span>
-              </button>
-            );
-          })}
-          {showShortcut && <div className="menu-foot">Shift+Tab で順に切り替え（「すべて自動」を除く）</div>}
-        </div>
-      )}
-    </div>
-  );
-}
-
 /** 見出しのボタンに出す短い名前（スマホと狭いペイン） */
 export const MODE_SHORT: Record<PermissionMode, string> = {
   ask: '確認',
