@@ -33,6 +33,7 @@ import {
 import { decide, useNow } from '../components/Requests.tsx';
 import { AutoWarn, ConnState, SessionMenu, StatusDot, StatusLabel } from '../components/common.tsx';
 import { MenuControls } from '../components/SessionControls.tsx';
+import { PaneHeadInfo } from './PaneHeadInfo.tsx';
 import { ContextLine } from '../components/ContextMeter.tsx';
 import { SessionView } from '../components/SessionView.tsx';
 import { NewSessionForm, startSessionIn } from '../components/NewSession.tsx';
@@ -366,12 +367,8 @@ function PaneView({
         draggable
         onDragStart={onHeadDragStart}
         onDragEnd={onHeadDragEnd}
-        // マウスを載せると、セッションの名前とプロジェクト（狭いペインで省略された分も）が出る
-        title={s ? `${s.title}
-プロジェクト: ${s.folderName}（${s.machine}）
-${s.cwd}
-
-ドラッグしてペインを移動・分割` : 'ドラッグしてペインを移動・分割'}
+        // セッションのペインは、題名とプロジェクトにマウスを載せると枠で詳しく出す（PaneHeadInfo）
+        title={s ? undefined : 'ドラッグしてペインを移動・分割'}
         style={{
           cursor: 'grab', borderTop: `2px solid ${waiting ? 'var(--attention)' : 'transparent'}`,
           // プロジェクトの色（設定画面で選ぶ）で左端の帯と背景を塗り、どのプロジェクトのペインかを見分けやすくする
@@ -382,11 +379,7 @@ ${s.cwd}
         <span className="pane-tag" style={focused ? { borderColor: 'var(--link)', color: 'var(--fg)' } : undefined}>{index + 1}</span>
         {s ? (
           <>
-            <AgentIcon agent={s.agent} size={12} />
-            <h2 className="ellipsis" style={{ flex: '0 1 auto', fontSize: 13, fontWeight: 600 }}>{s.title}</h2>
-            <span className="ellipsis muted" style={{ flex: '1 1 auto', fontSize: 11 }}>
-              {s.folderName} · {s.machine}
-            </span>
+            <PaneHeadInfo s={s} />
             {/* 権限モード・モデル・エフォートの切り替えは「⋯」メニューに入れる。すべて自動のときだけ印を出す */}
             <AutoWarn s={s} />
             <StatusDot s={s} now={now} />

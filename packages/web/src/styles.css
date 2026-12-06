@@ -614,6 +614,16 @@ body.dragging iframe, body.dragging embed, body.dragging object { pointer-events
 .head-btn[data-full-auto] { color: var(--attention); border-color: var(--attention-border); background: var(--attention-bg); }
 .head-caret { font-size: 8px; color: var(--fg-muted); flex: none; }
 .pane-head .pane-tag { height: 18px; min-width: 18px; }
+/* 見出しの「AI のアイコン・題名・プロジェクト」。マウスを載せると .hover-card を出す */
+.pane-head-info { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 6px; align-self: stretch; }
+/* マウスを載せたときに出す小さな枠（iPad の Safari は title を出さないため自前で出す）。影は付けない */
+.hover-card {
+  position: fixed; z-index: 60; max-width: min(420px, calc(100vw - 16px)); pointer-events: none;
+  background: var(--bg-muted); border: 1px solid var(--border); padding: 8px 10px;
+  display: flex; flex-direction: column; gap: 3px; font-size: 12px; white-space: normal; word-break: break-word;
+}
+.hover-card-title { font-size: 13px; font-weight: 600; }
+.hover-card-foot { margin-top: 3px; padding-top: 5px; border-top: 1px solid var(--border); font-size: 11px; color: var(--fg-muted); }
 .pane-head .btn-icon-sm { width: 24px; height: 24px; }
 /* 状態（色の点と経過時間） */
 .st-dot { display: inline-flex; align-items: center; gap: 3px; flex: none; font-size: 10px; }
