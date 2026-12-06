@@ -29,7 +29,8 @@
   --radius: 6px;
   --font: Inter, 'Noto Sans JP', system-ui, -apple-system, 'Segoe UI', 'Hiragino Sans', 'Yu Gothic UI', 'Meiryo', sans-serif;
   --mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, 'Cascadia Mono', Consolas, 'BIZ UDGothic', monospace;
-  --safe-top: env(safe-area-inset-top, 0px);
+  /* --top-floor は iOS のホーム画面のアプリで env が 0 になる不具合への下限（lib/safeArea.ts が決める） */
+  --safe-top: max(env(safe-area-inset-top, 0px), var(--top-floor, 0px));
   --safe-bottom: env(safe-area-inset-bottom, 0px);
 }
 
@@ -47,6 +48,14 @@ body {
 a { color: var(--link); }
 button, input, select, textarea { font: inherit; color: inherit; }
 h1, h2, h3, p { margin: 0; }
+/* iOS のホーム画面のアプリだけで置く上端の帯（lib/safeArea.ts）。WebKit がこの背景色でステータスバーの下を塗り、
+   ぼかさなくなる。background-clip: text で何も描かず、触っても下に通す */
+.ios-status-band { display: none; }
+.ios-standalone .ios-status-band {
+  display: block; position: fixed; top: 0; left: 0; right: 0; height: 12px; z-index: 2147483647;
+  background-color: var(--bg-muted); background-clip: text; -webkit-background-clip: text; color: transparent;
+  pointer-events: none;
+}
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .mono { font-family: var(--mono); }
 .muted { color: var(--fg-muted); }
