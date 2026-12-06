@@ -16,8 +16,10 @@ import {
   dropSession,
   equalizeCols,
   equalizeRows,
+  focusPaneStep,
   isEmptyPane,
   movePane,
+  movePaneStep,
   openSessionInNewPane,
   openTodo,
   openTodoRef,
@@ -47,7 +49,8 @@ import { requestTodoFocus } from '../lib/store.ts';
 import { isViewUrl, onOpenFile, viewUrlLabel } from '../lib/viewer.ts';
 import { expectLanding, paneRect, playLandings } from './paneMotion.ts';
 import { getPaneDrag, setPaneDrag, usePaneDrag } from './paneDrag.ts';
-import { setLater } from '../lib/sessionActions.ts';
+import { setLater, setUnread } from '../lib/sessionActions.ts';
+import { actionOf, comboLabel, useShortcuts, type ShortcutAction } from '../lib/shortcuts.ts';
 import { AgentIcon, IconClock, IconClose, IconMaximize, IconPlus, IconSidebar } from '../components/Icons.tsx';
 
 /** ペインを動かすドラッグのデータの種類 */
@@ -84,6 +87,42 @@ if (typeof document !== 'undefined') {
   document.addEventListener('mousemove', off);
 }
 
+// ---- 入力欄へのフォーカス ----
+
+/**
+ * 最後の操作の種類。マウスとキーボードで選んだときだけ入力欄へ移す
+ * （タッチで移すと、iPad で画面のキーボードが出てしまうため）
+ */
+let lastInput: 'mouse' | 'key' | 'touch' | '' = '';
+if (typeof window !== 'undefined') {
+  window.addEventListener('pointerdown', (e) => (lastInput = e.pointerType === 'mouse' ? 'mouse' : 'touch'), true);
+  window.addEventListener('keydown', () => (lastInput = 'key'), true);
+}
+const canAutoFocus = () => lastInput === 'mouse' || lastInput === 'key';
+
+/**
+ * ペインの入力欄へカーソルを移す。許可・質問のカードが出ているセッション（force でないとき）と、入力欄の無いペインは、
+ * ペインそのものへ移す（Enter の許可が効くように。また、前のペインの入力欄に打ち続けてしまわないように）
+ */
+function focusPaneInput(paneId: string, force = false, tries = 10): void {
+  const sec = document.querySelector<HTMLElement>(`section[data-pane="${paneId}"]`);
+  if (!sec) {
+    if (tries > 0) requestAnimationFrame(() => focusPaneInput(paneId, force, tries - 1));
+    return;
+  }
+  const input = sec.querySelector<HTMLTextAreaElement>('textarea[id^="c-"]');
+  const sid = input?.id.slice(2);
+  const asking = !force && needsAnswer(sid ? getState().sessions[sid] : undefined);
+  if (input && !input.disabled && !asking) {
+    if (document.activeElement !== input) input.focus({ preventScroll: true });
+    return;
+  }
+  if (!sec.contains(document.activeElement)) sec.focus({ preventScroll: true });
+}
+
+/** ペインの中をクリックしたとき、入力欄へ移さない場所（ボタン・リンク・入力・メニューなど） */
+const NO_AUTOFOCUS = 'button, a, input, textarea, select, label, summary, iframe, [contenteditable="true"], [role="menu"], [role="dialog"], [role="separator"]';
+
 // ---- ペイン ----
 
 /** ペインが表示しているセッション（ビュワー・Todo の詳細のペインは、開いた元のセッション） */
@@ -105,6 +144,8 @@ function PaneView({
   update,
   maximized,
   setMaximized,
+  pickUpdate,
+  closeKeepUnread,
 }: {
   pane: Pane;
   index: number;
@@ -112,6 +153,10 @@ function PaneView({
   update: (fn: (s: LayoutState) => LayoutState) => void;
   maximized: boolean;
   setMaximized: (id: string | null) => void;
+  /** ユーザーが選んだ操作（選んだ後に入力欄へ移す） */
+  pickUpdate: (fn: (s: LayoutState) => LayoutState) => void;
+  /** このペインを閉じ、セッションを未読にする */
+  closeKeepUnread: (paneId: string) => void;
 }) {
   const s = useStore((st) => (pane.sessionId ? st.sessions[pane.sessionId] : undefined));
   const sessions = useStore((st) => st.sessions);
@@ -139,6 +184,13 @@ function PaneView({
     if (!focused || passive) update((l) => ({ ...l, focused: pane.id }));
   };
   const waiting = needsAnswer(s);
+  // ペインの中（ボタンや入力の外）をマウスでクリックしたら、入力欄へ移す。文字を選んだとき・ダブルクリックでは移さない
+  const onPaneClick = (e: React.MouseEvent) => {
+    if (lastInput !== 'mouse' || e.detail > 1) return;
+    if ((e.target as HTMLElement).closest?.(NO_AUTOFOCUS)) return;
+    if (window.getSelection()?.toString()) return;
+    focusPaneInput(pane.id);
+  };
 
   // 見出しをドラッグしてペインを動かす
   const onHeadDragStart = (e: React.DragEvent) => {
@@ -359,6 +411,7 @@ function PaneView({
       tabIndex={-1}
       onMouseDownCapture={focusPane}
       onFocusCapture={focusPane}
+      onClick={onPaneClick}
       {...dropTarget}
       style={{ position: 'relative', minWidth: 0, minHeight: 0, background: 'var(--bg)', display: 'flex', flexDirection: 'column', height: '100%' }}
     >
@@ -387,7 +440,10 @@ function PaneView({
               s={s}
               size={24}
               top={(close) => <MenuControls session={s} onPick={close} />}
-              extra={[{ label: 'ペインから外す', onClick: () => update((l) => setPaneSession(l, pane.id, null)) }]}
+              extra={[
+                { label: 'ペインから外す', onClick: () => update((l) => setPaneSession(l, pane.id, null)) },
+                ...(s.archived ? [] : [{ label: '未読のまま閉じる', onClick: () => closeKeepUnread(pane.id) }]),
+              ]}
             />
             {!s.archived && (
               // 「あとで返信」の印を付けて（既読にもなる）ペインを閉じる。印はこのセッションに送信・回答すると外れる
@@ -420,7 +476,7 @@ function PaneView({
           <span>左の一覧からセッションをドラッグするか、選んで表示します</span>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6, width: 'min(320px, 100%)' }}>
             {quick.map((x) => (
-              <button key={x.id} className="btn" style={{ justifyContent: 'space-between' }} onClick={() => update((l) => setPaneSession(l, pane.id, x.id))}>
+              <button key={x.id} className="btn" style={{ justifyContent: 'space-between' }} onClick={() => pickUpdate((l) => setPaneSession(l, pane.id, x.id))}>
                 <span className="ellipsis">{x.title}</span>
                 <StatusLabel s={x} />
               </button>
@@ -638,8 +694,100 @@ export function DesktopApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProp
     },
     [update],
   );
-  const nextUnread = useCallback(() => goNext(isUnreadOrWaiting), [goNext]);
-  const nextAsking = useCallback(() => goNext(needsAnswer), [goNext]);
+  // ---- 入力欄へのフォーカス ----
+  // ユーザーが選んだ操作で並びを変えたら、描き終えた後に、フォーカス中のペインの入力欄へ移す。
+  // 'changed' はフォーカスするペイン（か、その中身）が変わったときだけ（一覧の折りたたみなどでは移さない）。
+  // AI が開いたペイン・通知から開いたペイン・閉じて自動で移ったペインでは移さない（打っている途中の文を横取りしないため）
+  const inputReq = useRef<'always' | 'changed' | null>(null);
+  // フォーカス中のペインと、そこに出ているもの（空のペインにセッションを出したときも「変わった」とみなす）
+  const focusedPane = layout.panes.find((p) => p.id === layout.focused);
+  const focusKey = `${layout.focused}:${focusedPane ? paneSession(focusedPane) : ''}`;
+  const prevFocused = useRef(focusKey);
+  useEffect(() => {
+    const req = inputReq.current;
+    inputReq.current = null;
+    const changed = prevFocused.current !== focusKey;
+    prevFocused.current = focusKey;
+    if (!req || !layout.focused || (req === 'changed' && !changed) || layout.passiveFocus === layout.focused) return;
+    focusPaneInput(layout.focused);
+  }, [layout]);
+  /** キーボードの操作で並びを変え、入力欄へ移す */
+  const keyUpdate = useCallback(
+    (fn: (s: LayoutState) => LayoutState) => {
+      inputReq.current = 'always';
+      update(fn);
+    },
+    [update],
+  );
+  /** ペインの中のボタンで選んだとき（マウスなら入力欄へ移す） */
+  const pickUpdate = (fn: (s: LayoutState) => LayoutState) => {
+    if (canAutoFocus()) inputReq.current = 'always';
+    update(fn);
+  };
+  /** 左の一覧で選んだとき（マウスなら、フォーカスするペインが変わったときに入力欄へ移す） */
+  const sideUpdate = (fn: (s: LayoutState) => LayoutState) => {
+    if (canAutoFocus()) inputReq.current = 'changed';
+    update(fn);
+  };
+
+  const nextUnread = useCallback(() => {
+    if (canAutoFocus()) inputReq.current = 'always';
+    goNext(isUnreadOrWaiting);
+  }, [goNext]);
+  const nextAsking = useCallback(() => {
+    if (canAutoFocus()) inputReq.current = 'always';
+    goNext(needsAnswer);
+  }, [goNext]);
+
+  /** ペインを閉じる。keepUnread なら、そのセッションを未読にする（見たけれど、あとで読み直すとき） */
+  const closePaneBy = useCallback(
+    (paneId: string, keepUnread: boolean) => {
+      const p = layoutRef.current.panes.find((x) => x.id === paneId);
+      if (!p) return;
+      const s = p.sessionId ? getState().sessions[p.sessionId] : undefined;
+      setMaximized((m) => (m === paneId ? null : m));
+      update((l) => closePane(l, paneId));
+      if (keepUnread && s && !s.archived) void setUnread(s.id, true);
+    },
+    [update],
+  );
+
+  /** ショートカットの操作（lib/shortcuts.ts。割り当ては設定画面で変えられる） */
+  const runShortcut = useCallback(
+    (action: ShortcutAction) => {
+      const l = layoutRef.current;
+      const cur = l.panes.find((p) => p.id === l.focused);
+      switch (action) {
+        case 'nextUnread':
+          return nextUnread();
+        case 'nextAsking':
+          return nextAsking();
+        case 'prevPane':
+        case 'nextPane':
+          setMaximized(null);
+          return keyUpdate((x) => focusPaneStep(x, action === 'prevPane' ? -1 : 1));
+        case 'movePanePrev':
+        case 'movePaneNext': {
+          const i = cur ? l.panes.indexOf(cur) : -1;
+          const target = cur && l.panes[i + (action === 'movePanePrev' ? -1 : 1)];
+          if (!cur || !target) return;
+          // 入れ替わった2枚が、それぞれ相手の位置へ動くのを見せる（ドラッグで入れ替えたときと同じ）
+          setMaximized(null);
+          expectLanding(() => cur.id, paneRect(cur.id));
+          expectLanding(() => target.id, paneRect(target.id));
+          return keyUpdate((x) => movePaneStep(x, action === 'movePanePrev' ? -1 : 1));
+        }
+        case 'closeKeepUnread':
+        case 'closePane':
+          if (cur) closePaneBy(cur.id, action === 'closeKeepUnread');
+          return;
+        case 'focusInput':
+          if (l.focused) focusPaneInput(l.focused, true);
+          return;
+      }
+    },
+    [nextUnread, nextAsking, keyUpdate, closePaneBy],
+  );
 
   // フォーカスが移ったペインを画面内に入れる
   useEffect(() => {
@@ -647,7 +795,7 @@ export function DesktopApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProp
     el?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
   }, [layout.focused]);
 
-  // キーボード: Alt+J で次の未読へ、Alt+K で確認待ちへ、Alt+1〜9 でペインへ、Enter でフォーカス中ペインの許可、Esc でフォーカス中ペインの中断
+  // キーボード: 割り当てたショートカット（lib/shortcuts.ts）、Alt+1〜9 でペインへ、Enter でフォーカス中ペインの許可、Esc でフォーカス中ペインの中断
   useEffect(() => {
     // メニューやダイアログが開いているときの Esc は、それを閉じるだけにする。
     // 閉じる処理が先に走って DOM から消えることがあるので、押した時点（捕捉フェーズ）で調べておく
@@ -667,22 +815,23 @@ export function DesktopApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProp
         }
         return;
       }
-      if (e.altKey && !e.ctrlKey && !e.metaKey && e.code === 'KeyJ') {
-        e.preventDefault();
-        nextUnread();
-        return;
-      }
-      if (e.altKey && !e.ctrlKey && !e.metaKey && e.code === 'KeyK') {
-        e.preventDefault();
-        nextAsking();
-        return;
-      }
-      if (e.altKey && /^Digit[1-9]$/.test(e.code)) {
+      if (e.isComposing) return;
+      // 設定・新しいセッションの画面などが開いている間は、後ろのペインを動かさない
+      const dialogOpen = !!document.querySelector('.overlay, [role="dialog"]');
+      if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && /^Digit[1-9]$/.test(e.code)) {
         const p = layout.panes[Number(e.code.slice(5)) - 1];
-        if (p) {
+        if (p && !dialogOpen) {
           e.preventDefault();
-          update((l) => ({ ...l, focused: p.id }));
+          setMaximized((m) => (m && m !== p.id ? null : m));
+          keyUpdate((l) => ({ ...l, focused: p.id }));
         }
+        return;
+      }
+      const action = actionOf(e);
+      if (action) {
+        if (dialogOpen) return;
+        e.preventDefault();
+        runShortcut(action);
         return;
       }
       if (e.key === 'Enter' && !e.altKey && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
@@ -704,11 +853,12 @@ export function DesktopApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProp
       window.removeEventListener('keydown', onKeyCapture, true);
       window.removeEventListener('keydown', onKey);
     };
-  }, [layout, nextUnread, nextAsking, update]);
+  }, [layout, runShortcut, keyUpdate]);
 
   // 新しいセッションを、フォーカス中の空のペインか新しいペインで開く
   const showCreated = (id: string) => {
     setMaximized(null);
+    if (canAutoFocus()) inputReq.current = 'always';
     update((l) => {
       const target = l.panes.find((p) => p.id === l.focused);
       return target && isEmptyPane(target) ? setPaneSession(l, target.id, id) : addPane(l, id);
@@ -765,7 +915,11 @@ export function DesktopApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProp
     update((x) => openViewer(x, target, url));
   };
 
-  const renderPane = (p: Pane, i: number) => <PaneView key={p.id} pane={p} index={i} layout={layout} update={update} maximized={maximized === p.id} setMaximized={setMaximized} />;
+  const closeKeepUnread = useCallback((paneId: string) => closePaneBy(paneId, true), [closePaneBy]);
+  const renderPane = (p: Pane, i: number) => (
+    <PaneView key={p.id} pane={p} index={i} layout={layout} update={update} maximized={maximized === p.id} setMaximized={setMaximized} pickUpdate={pickUpdate} closeKeepUnread={closeKeepUnread} />
+  );
+  const keys = useShortcuts();
 
   const hint = `${layout.panes.length} ペイン · 見出しをドラッグして移動・分割 · 境界のダブルクリックで均等`;
 
@@ -782,14 +936,14 @@ export function DesktopApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProp
         <h1 style={{ fontSize: 13, fontWeight: 600 }} title={hint}>AgentPWA</h1>
         <span style={{ flex: '1 1 auto' }} />
         <ConnState />
-        <button className="btn btn-sm" onClick={nextUnread} disabled={unread.length === 0} title="未読のセッション（確認待ちを含む）へ順に移動（Alt+J）">
+        <button className="btn btn-sm" onClick={nextUnread} disabled={unread.length === 0} title={`未読のセッション（確認待ちを含む）へ順に移動${keys.nextUnread ? `（${comboLabel(keys.nextUnread)}）` : ''}`}>
           次の未読へ
-          {isFinePointer && <kbd>Alt+J</kbd>}
+          {isFinePointer && keys.nextUnread && <kbd>{comboLabel(keys.nextUnread)}</kbd>}
           {unread.length > 0 && <span className="count">{unread.length}</span>}
         </button>
-        <button className={`btn btn-sm${asking.length ? ' btn-attention' : ''}`} onClick={nextAsking} disabled={asking.length === 0} title="許可・質問が出ているセッションへ順に移動（Alt+K）">
+        <button className={`btn btn-sm${asking.length ? ' btn-attention' : ''}`} onClick={nextAsking} disabled={asking.length === 0} title={`許可・質問が出ているセッションへ順に移動${keys.nextAsking ? `（${comboLabel(keys.nextAsking)}）` : ''}`}>
           確認待ちへ
-          {isFinePointer && <kbd>Alt+K</kbd>}
+          {isFinePointer && keys.nextAsking && <kbd>{comboLabel(keys.nextAsking)}</kbd>}
           {asking.length > 0 && <span className="count">{asking.length}</span>}
         </button>
         <button className="btn btn-sm" style={{ width: 28, padding: 0 }} aria-label="ペインを追加" title="ペインを追加" onClick={() => update((l) => addPane(l))}>
@@ -798,14 +952,14 @@ export function DesktopApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProp
       </header>
       <div style={{ flex: '1 1 auto', minHeight: 0, display: 'flex', gap: 1 }}>
         {sidebarShown ? (
-          <Sidebar layout={layout} update={update} onNew={(project) => {
+          <Sidebar layout={layout} update={sideUpdate} onNew={(project) => {
               // プロジェクトの指定がなければ、フォーカス中のペインのセッションのプロジェクトにする
               const sid = layout.panes.find((p) => p.id === layout.focused)?.sessionId;
               const s = sid ? sessions[sid] : undefined;
               setNewSession({ project: project ?? (s ? { path: s.cwd, agent: s.agent } : undefined) });
             }} onStartIn={(project) => void startIn(project)} onViewer={(project, url) => void openProjectViewer(project, url)} archivedOpen={archivedOpen} setArchivedOpen={setArchivedOpen} onSettings={() => setSettings(true)} />
         ) : (
-          <Rail layout={layout} update={update} onSettings={() => setSettings(true)} />
+          <Rail layout={layout} update={sideUpdate} onSettings={() => setSettings(true)} />
         )}
         <main style={{ flex: '1 1 auto', minWidth: 0, minHeight: 0, display: 'flex' }}>
           {maxPane ? (
