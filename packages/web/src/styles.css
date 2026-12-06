@@ -355,6 +355,9 @@ kbd {
 .slash-desc { color: var(--fg-muted); font-size: 12px; flex: 1 1 auto; }
 .slash-empty { padding: 6px 12px; font-size: 12px; color: var(--fg-muted); }
 .composer-row .textarea { flex: 1 1 auto; min-height: 36px; max-height: 160px; padding: 5px 10px; }
+/* 空のとき、長いプレースホルダーが折り返して入力欄が2行にならないようにする
+   （Chrome / Safari は空の textarea の scrollHeight にプレースホルダーの高さを含めるため） */
+.composer-row .textarea:placeholder-shown { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* @ID（aidb のレコードの参照）。docs/architecture.md の 5.2「セッションからの参照」 */
 .composer.ref-target { outline: 2px solid var(--link); outline-offset: -2px; }
 .ref-chip { max-width: 320px; padding-left: 0; }
