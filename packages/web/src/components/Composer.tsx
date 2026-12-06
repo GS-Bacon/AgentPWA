@@ -13,6 +13,7 @@ import { formatBytes, MAX_ATTACHMENTS, MAX_TOTAL_BYTES, nameForPasted, toAttachm
 import { addFiles, removePending, takeSent, usePending } from '../lib/pendingFiles.ts';
 import { getDraftText, onDraftInserted, setDraftCaret, setDraftText, useDraftText } from '../lib/drafts.ts';
 import { historyOf, wantsHistory } from '../lib/inputHistory.ts';
+import { isSendEnter } from '../lib/keyboard.ts';
 import { insertRefText, prefixesOf, openRef, refTargetFor, registerComposer, sessionDb, useComposerVersion, useDescribe, useModHeld, useRefInfo, useTodoHover } from '../lib/aidbRefs.ts';
 import { defaultCollection } from '../lib/aidb.ts';
 import { IconClose, IconFile, IconPaperclip, IconSend, IconStop } from './Icons.tsx';
@@ -441,8 +442,8 @@ export function Composer({ session, files }: { session: SessionSummary; files: F
               sw.cycle();
               return;
             }
-            // デスクトップは Enter で送信（Shift+Enter で改行）。iPhone / iPad では Enter は改行（送信は ⌘+Enter）
-            if (e.key === 'Enter' && !e.shiftKey && !composing && !isTouch) {
+            // Enter で送信（Shift+Enter で改行）。iPhone / iPad のソフトキーボードが出ているときは Enter は改行（送信は送信ボタン）
+            if (isSendEnter(e)) {
               e.preventDefault();
               void send();
             }

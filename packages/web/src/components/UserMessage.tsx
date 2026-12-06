@@ -12,6 +12,7 @@ import { openSession, run, setDraft, showInfo, showToast, useStore } from '../li
 import { elapsed } from '../lib/format.ts';
 import { isActive } from '../lib/sessionActions.ts';
 import { formatBytes } from '../lib/attachments.ts';
+import { isSendEnter } from '../lib/keyboard.ts';
 import { openRef, refIdRanges, sessionDb, useRefInfo, useRefPrefixes } from '../lib/aidbRefs.ts';
 import { copyText } from './PathMarkdown.tsx';
 import { AgentIcon, IconCheck, IconCopy, IconFile, IconFork, IconPencil, IconRewind } from './Icons.tsx';
@@ -141,8 +142,8 @@ function EditBox({ initial, busy, onSubmit, onCancel }: { initial: string; busy:
           if (e.key === 'Escape') {
             e.preventDefault();
             onCancel();
-          } else if (e.key === 'Enter' && !e.nativeEvent.isComposing && (e.metaKey || e.ctrlKey || (!e.shiftKey && !isTouch))) {
-            // デスクトップは Enter、どの端末でも ⌘+Enter / Ctrl+Enter で送信
+          } else if ((e.key === 'Enter' && !e.nativeEvent.isComposing && (e.metaKey || e.ctrlKey)) || isSendEnter(e)) {
+            // Enter で送信（ソフトキーボードが出ているときは改行）。どの端末でも ⌘+Enter / Ctrl+Enter で送信
             e.preventDefault();
             if (canSend) onSubmit(text.trim());
           }
