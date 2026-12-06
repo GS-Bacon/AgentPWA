@@ -562,7 +562,7 @@ Hub は不具合と性能の手がかりを `dataDir/logs`（既定 `~/.agentpwa
 | ファイル | 中身 |
 |---|---|
 | `hub-YYYY-MM-DD.log` | console の出力（警告・5xx の例外・落ちる直前の例外を含む）に時刻を付けた写し |
-| `stats-YYYY-MM-DD.jsonl` | 1 時間ごとの API の応答時間（ルートのパターンごと。ID は残さない）、メモリ、イベントループの遅れ、DB の大きさ、状態ごとのセッションの数 |
+| `stats-YYYY-MM-DD.jsonl` | 1 時間ごとの API の応答時間（ルートのパターンごと。ID は残さない）、メモリ、イベントループの遅れ、DB の大きさ、状態ごとのセッションの数。`counts` に、aidb の中継の要求の形と状態コードごとの数（`aidb GET r/:id 404` など。ID・フィルターの値は残さない）と、aidb の変更の通知の種類ごとの数（`aidb change external` など） |
 | `client-YYYY-MM-DD.jsonl` | ブラウザのエラー・失敗の知らせ（トースト）・読み込みと接続にかかった時間（`POST /api/client-log`、`packages/web/src/lib/clientLog.ts`）。会話の中身は送らない |
 
 夜の自動作業（`scripts/nightly/`）が、これと `hub.db` のイベント・Runner と再起動のログを `collect-metrics.mjs` で集計し、非公開の `~/.agentpwa/nightly/<日付>/metrics.md` に書きます。中身にはセッションの題やパスが入りうるので、公開リポジトリのコミット・コードには写しません（非公開の Todo には書いてよい）。

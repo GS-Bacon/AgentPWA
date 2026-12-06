@@ -7,7 +7,7 @@ import type { FastifyInstance } from 'fastify';
 import type { AgentDriver, DriverSession } from '@agentpwa/shared';
 import type { HubConfig } from '../src/config.ts';
 import { Store } from '../src/db.ts';
-import { HubLog, parseClientLog } from '../src/hub-log.ts';
+import { aidbPathShape, HubLog, parseClientLog } from '../src/hub-log.ts';
 import { buildServer } from '../src/server.ts';
 import { SessionManager } from '../src/sessions.ts';
 
@@ -139,5 +139,32 @@ describe('サーバーへの組み込み', () => {
     const [line] = lines('client');
     expect(line).toMatchObject({ kind: 'error', message: 'TypeError: x is undefined', stack: 'at f', ua: 'test-agent' });
     expect(lines('client')).toHaveLength(1);
+  });
+});
+
+describe('出どころを調べる数（count）', () => {
+  it('stats の counts に書き、書いたら数え直す。種類が多すぎれば「(その他)」にまとめる', () => {
+    log = new HubLog(logDir);
+    log.count('aidb change external');
+    log.count('aidb change external');
+    log.count('aidb GET describe 200');
+    log.flush();
+    log.flush();
+    const [first, second] = lines('stats');
+    expect(first!.counts).toEqual({ 'aidb change external': 2, 'aidb GET describe 200': 1 });
+    expect(second!.counts).toBeUndefined();
+    for (let i = 0; i < 105; i++) log.count(`k${i}`);
+    log.flush();
+    const counts = lines('stats')[2]!.counts as Record<string, number>;
+    expect(Object.keys(counts)).toHaveLength(101);
+    expect(counts['(その他)']).toBe(5);
+  });
+
+  it('aidb の中継のパスを形にする（ID・クエリは残さない）', () => {
+    expect(aidbPathShape('describe')).toBe('describe');
+    expect(aidbPathShape('c/todo')).toBe('c/todo');
+    expect(aidbPathShape('r/AP-1A2B')).toBe('r/:id');
+    expect(aidbPathShape('r/AP-1A2B/history?x=1')).toBe('r/:id/history');
+    expect(aidbPathShape('')).toBe('/');
   });
 });

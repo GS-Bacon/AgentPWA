@@ -209,11 +209,11 @@ function forgetDescribe(db: string): void {
   describeSignal.bump();
 }
 
-// aidb の変更の通知で、覚えている見出しを消す（id の無い変更・送り直せなかったときは、その DB の全部）
+// aidb の変更の通知で、覚えている見出しを消す（スキーマの変更・id の無い変更・送り直せなかったときは、その DB の全部）。
+// external（同期フォルダの取り込みなど）も id があればそのレコードだけ（表示中の @ID を全部読み直し続けないため）
 onAidbChange((db, change) => {
-  const whole = !change || change.type === 'schema' || change.type === 'external';
-  if (whole) forgetDescribe(db);
-  forgetRefInfo(db, whole ? undefined : change.id);
+  if (!change || change.type === 'schema' || (change.type === 'external' && !change.id)) forgetDescribe(db);
+  forgetRefInfo(db, change?.type === 'schema' ? undefined : change?.id);
 });
 
 // 画面が見えるようになったら描き直す（隠れている間に読まなかったものを読む）

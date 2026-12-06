@@ -14,6 +14,8 @@ export const SLOW_MS = 1000;
 /** ブラウザからのログを受け付ける上限（1 時間あたり。おかしなループで溢れないように） */
 const CLIENT_LOG_PER_HOUR = 300;
 const MAX_TEXT = 2000;
+/** count() の種類の上限（1 時間あたり。超えた分は「(その他)」にまとめる） */
+const MAX_COUNT_KEYS = 100;
 
 function localDate(d = new Date()): string {
   const p = (n: number) => String(n).padStart(2, '0');
@@ -50,6 +52,7 @@ export interface ClientLogEntry {
 
 export class HubLog {
   private routes = new Map<string, RouteStat>();
+  private counts = new Map<string, number>();
   private loop = monitorEventLoopDelay({ resolution: 20 });
   private flushTimer: NodeJS.Timeout | undefined;
   private periodStart = Date.now();
@@ -116,6 +119,15 @@ export class HubLog {
     }
   }
 
+  /**
+   * 出どころを調べるための数を 1 つ足す（1 時間ごとに stats の counts に書いて数え直す）。
+   * key には ID・フィルターの値・本文を入れない（形だけ。例: `aidb GET c/<collection> 404`）
+   */
+  count(key: string, n = 1): void {
+    if (!this.counts.has(key) && this.counts.size >= MAX_COUNT_KEYS) key = '(その他)';
+    this.counts.set(key, (this.counts.get(key) ?? 0) + n);
+  }
+
   /** ブラウザからの 1 件を書く。形がおかしいものと、上限を超えた分は捨てて false */
   client(raw: unknown, ua?: string): boolean {
     const now = Date.now();
@@ -149,10 +161,12 @@ export class HubLog {
       heapUsedMb: Math.round(mem.heapUsed / 1048576),
       eventLoop: { meanMs: ns(this.loop.mean || 0), p99Ms: ns(this.loop.percentile(99) || 0), maxMs: ns(this.loop.max || 0) },
       routes: [...this.routes.values()].map((s) => ({ ...s, totalMs: Math.round(s.totalMs), maxMs: Math.round(s.maxMs) })),
+      ...(this.counts.size ? { counts: Object.fromEntries(this.counts) } : {}),
       ...extra,
     };
     this.write('stats', JSON.stringify(line) + '\n');
     this.routes.clear();
+    this.counts.clear();
     this.loop.reset();
     this.periodStart = now;
   }
@@ -183,6 +197,16 @@ export class HubLog {
       if (m && m[2]! < limit) fs.rmSync(path.join(this.dir, n), { force: true });
     }
   }
+}
+
+/**
+ * aidb の中継のサブパスを、数えるための形にする（例: `r/AP-1A2B/history` → `r/:id/history`）。
+ * 小文字・数字・_ だけの短い部分（describe・c・コレクションの名前など）は残し、ほかは :id にする
+ */
+export function aidbPathShape(sub: string): string {
+  const parts = sub.split('?')[0]!.split('/').filter(Boolean).slice(0, 4);
+  if (parts.length === 0) return '/';
+  return parts.map((p) => (/^[a-z][a-z0-9_]{0,39}$/.test(p) ? p : ':id')).join('/');
 }
 
 function text(v: unknown, max = MAX_TEXT): string | undefined {

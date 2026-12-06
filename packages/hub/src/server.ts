@@ -18,7 +18,7 @@ import { deleteMachine, saveMachine, type MachineConfigDeps } from './machine-co
 import type { MachineFs } from './machine-fs.ts';
 import type { MachineManager } from './machines.ts';
 import { HttpError, type SessionManager } from './sessions.ts';
-import type { HubLog } from './hub-log.ts';
+import { aidbPathShape, type HubLog } from './hub-log.ts';
 import type { AidbHub } from './aidb.ts';
 import type { AidbRefs } from './aidb-refs.ts';
 import { checkSubscription, type PushService } from './push.ts';
@@ -514,7 +514,10 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
       url: '/api/aidb/:db/*',
       handler: async (req, reply) => {
         if (!opts.aidb) return reply.code(503).send({ error: { code: 'aidb_disabled', message: 'aidb の Todo は使えません' } });
-        const r = await opts.aidb.relay(req.params.db, method, req.params['*'] ?? '', req.query ?? {}, req.body);
+        const sub = req.params['*'] ?? '';
+        const r = await opts.aidb.relay(req.params.db, method, sub, req.query ?? {}, req.body);
+        // どの形の要求が多いか・どれが 4xx になるかを数える（ID・フィルターの値は入れない）
+        hubLog?.count(`aidb ${method} ${aidbPathShape(sub)} ${r.status}`);
         return reply.code(r.status).header('cache-control', 'no-store').send(r.body);
       },
     });

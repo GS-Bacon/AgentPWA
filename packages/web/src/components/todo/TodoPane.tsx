@@ -27,6 +27,7 @@ import { refInto as refIntoDb, refMenuItems } from './refMenu.ts';
 import { RefSessions } from './RefSessions.tsx';
 import { ChildList, ColumnMenu, QuestionBox } from './extras.tsx';
 import { HtmlView } from './HtmlView.tsx';
+import { createReloadScheduler } from '../../lib/reloadScheduler.ts';
 import { IconMore, IconPlus, IconRefresh, IconSearch, IconTodo } from '../Icons.tsx';
 import { folderByPath } from '../../lib/projects.ts';
 import { projectHeadStyle } from '../../lib/format.ts';
@@ -270,14 +271,26 @@ export function TodoPane({
     prevState.current = status?.state;
   }, [status?.state, reload]);
 
-  // 変更の通知: 変わったレコードだけ読み直して光らせる。スキーマの変更・送り直せなかったときは全部読み直す
+  // 全部の読み直しは、通知が続けて届いてもまとめて 1 回にし、画面が隠れているあいだは見えたときに読む
+  const reloadRef = useRef(reload);
+  reloadRef.current = reload;
+  const scheduler = useMemo(() => createReloadScheduler(() => void reloadRef.current()), []);
+  useEffect(() => () => scheduler.dispose(), [scheduler]);
+
+  // 変更の通知: 変わったレコードだけ読み直して光らせる。スキーマの変更・送り直せなかったとき・どのレコードか分からないときは全部読み直す。
+  // external（同期フォルダの取り込みなど、aidb の外での変更）も、ID が分かればそのレコードだけ読む（消えていれば外す）
   useEffect(
     () =>
       onAidbChange((d, ch: AidbChange | null) => {
         if (d !== db) return;
         const col = cRef.current;
-        if (!ch || ch.type === 'schema' || ch.type === 'external' || !col) {
-          void reload();
+        if (!ch || ch.type === 'schema' || !col || (ch.type === 'external' && (!ch.id || !ch.collection))) {
+          scheduler.request();
+          return;
+        }
+        if (ch.type === 'external' && ch.collection !== col.name && !childRef.current[ch.collection]) {
+          // 出していないコレクション。relation の先の見出しだけ読み直す（下と同じ）
+          if (describe && Object.values(col.fields).some((f) => f.target === ch.collection)) scheduler.request();
           return;
         }
         if (ch.collection !== col.name && childRef.current[ch.collection] && ch.id) {
@@ -293,10 +306,13 @@ export function TodoPane({
           aidbApi
             .get(db, id)
             .then((r) => {
+              if (local && r.rev === local.rev) return; // 中身が変わっていない（同期の取り込みなど）
               setChildRecords((m) => ({ ...m, [coll]: (m[coll] ?? []).some((x) => x.id === id) ? (m[coll] ?? []).map((x) => (x.id === id ? r : x)) : [...(m[coll] ?? []), r] }));
               if (!pending.current.has(id)) flashRow(id);
             })
-            .catch(() => {});
+            .catch((e) => {
+              if (e instanceof AidbError && e.status === 404) setChildRecords((m) => ({ ...m, [coll]: (m[coll] ?? []).filter((r) => r.id !== id) }));
+            });
           return;
         }
         if (ch.collection !== col.name) {
@@ -315,12 +331,15 @@ export function TodoPane({
         aidbApi
           .get(db, id)
           .then((r) => {
+            if (local && r.rev === local.rev) return; // 中身が変わっていない（同期の取り込みなど）
             upsert(r);
             if (!pending.current.has(id)) flashRow(id);
           })
-          .catch(() => {});
+          .catch((e) => {
+            if (e instanceof AidbError && e.status === 404) remove(id);
+          });
       }),
-    [db, describe, reload, loadTitles, upsert, remove, flashRow],
+    [db, describe, scheduler, loadTitles, upsert, remove, flashRow],
   );
 
   // ほかの端末で見た目の好みを変えたら、こちらも合わせる
