@@ -132,6 +132,10 @@ class DbWatcher {
   private retry: number;
   private describe: AidbDescribe | undefined;
   private countTimer: NodeJS.Timeout | null = null;
+  /** schema の通知を受けて、describe を読み直して比べるまでの待ち */
+  private schemaTimer: NodeJS.Timeout | null = null;
+  /** まだ比べていない schema の通知（続けて届いたら最後のもの） */
+  private schemaPending: AidbChange | undefined;
   /** 変更の通知を受けている（ready が届いてから切れるまで） */
   private live = false;
   /** 前の数え直しが失敗した（つなぎ直したときに数え直す） */
@@ -161,6 +165,7 @@ class DbWatcher {
     this.abort?.abort();
     this.wake?.();
     if (this.countTimer) clearTimeout(this.countTimer);
+    if (this.schemaTimer) clearTimeout(this.schemaTimer);
   }
 
   /** 間を空けずにつなぎ直す（設定のトークンが変わったときなど） */
@@ -243,7 +248,14 @@ class DbWatcher {
         ...(typeof data.actor === 'string' ? { actor: data.actor } : {}),
         ts: String(data.ts ?? new Date().toISOString()),
       };
-      if (change.type === 'schema' || change.type === 'external') this.describe = undefined;
+      if (change.type === 'schema') {
+        // aidb は登録の読み直し（約 15 秒ごと）のたびに、中身が変わっていなくても schema を送ってくる。
+        // describe を読み直して前のものと比べ、変わったときだけ画面へ流す（続けて届いたものはまとめて 1 回読む）
+        this.schemaPending = change;
+        this.scheduleSchemaCheck();
+        return;
+      }
+      if (change.type === 'external') this.describe = undefined;
       if (change.id && change.actor) {
         this.actors.set(change.id, change.actor);
         if (this.actors.size > 500) this.actors.delete(this.actors.keys().next().value as string);
@@ -255,6 +267,38 @@ class DbWatcher {
       this.hub.emit('reset', this.db);
       this.scheduleCount(0);
     }
+  }
+
+  private scheduleSchemaCheck(ms = 300): void {
+    if (this.schemaTimer) clearTimeout(this.schemaTimer);
+    this.schemaTimer = setTimeout(() => {
+      this.schemaTimer = null;
+      void this.checkSchema();
+    }, ms);
+  }
+
+  /** describe を読み直し、前と同じなら捨てる。違う・比べられないときは今までどおり change を流して数え直す */
+  private async checkSchema(): Promise<void> {
+    const change = this.schemaPending;
+    this.schemaPending = undefined;
+    if (!change || this.stopped) return;
+    const before = this.describe;
+    let same = false;
+    const r = await this.hub.call(this.db, 'GET', 'describe');
+    if (this.stopped) return;
+    if (r.status === 200) {
+      const next = r.body as AidbDescribe;
+      same = before !== undefined && sameSchema(before, next);
+      this.describe = next;
+    } else {
+      this.describe = undefined;
+    }
+    if (same) {
+      this.hub.emit('schema-same', this.db);
+      return;
+    }
+    this.hub.emit('change', this.db, change);
+    this.scheduleCount();
   }
 
   /**
@@ -351,6 +395,12 @@ class DbWatcher {
     if (notices.length > MAX_NOTICES) console.log(`[hub] aidb の通知が多いので ${notices.length - MAX_NOTICES} 件を省きました（${this.db}）`);
     this.setStatus({ ...(this.live ? { state: 'ok' as const } : {}), collection: c.name, label: c.label || c.name, remaining, questions });
   }
+}
+
+/** スキーマが同じか（コレクションごとのレコードの数 count は、レコードの増減で変わるので比べない） */
+export function sameSchema(a: AidbDescribe, b: AidbDescribe): boolean {
+  const strip = (d: AidbDescribe) => JSON.stringify({ ...d, collections: d.collections.map(({ count: _count, ...c }) => c) });
+  return strip(a) === strip(b);
 }
 
 /** 見出しの項目（ui.title、無ければ最初の required の text、それも無ければ最初の text） */
