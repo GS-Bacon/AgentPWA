@@ -6,7 +6,7 @@ import { api } from '../lib/api.ts';
 import { run } from '../lib/store.ts';
 import { elapsed, relPath } from '../lib/format.ts';
 import { diffLines } from '../lib/transcript.ts';
-import { openFile } from '../lib/viewer.ts';
+import { FileLink } from './FileLink.tsx';
 
 export function useNow(intervalMs = 30_000): number {
   const [now, setNow] = useState(Date.now());
@@ -48,17 +48,17 @@ function Files({ changes, open = false, cwd, sessionId }: { changes: FileChange[
             <span style={{ flex: 'none', display: 'inline-flex', gap: 8, alignItems: 'baseline' }}>
               {/* いまのファイルをビュワーで開く（新しく作るファイルは、まだ無いので出さない） */}
               {c.kind !== 'add' && (
-                <button
-                  className="path-link"
-                  title="いまのファイルをビュワーで開く"
+                <FileLink
+                  sessionId={sessionId}
+                  path={c.path}
+                  title="いまのファイルをビュワーで開く（右クリック・長押しでほかの開き方）"
                   onClick={(e) => {
                     e.preventDefault();
                     e.stopPropagation();
-                    openFile(sessionId, c.path);
                   }}
                 >
                   開く
-                </button>
+                </FileLink>
               )}
               {c.additions !== undefined && <span className="add">+{c.additions}</span>}{' '}
               {c.deletions !== undefined && <span className="del">−{c.deletions}</span>}

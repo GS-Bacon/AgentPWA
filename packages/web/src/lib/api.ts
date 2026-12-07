@@ -98,8 +98,10 @@ export const api = {
   revokeUser: (login: string) => req<AccessInfo>('POST', '/api/access/revoke', { login }),
   /** 許可待ちの一覧から消す */
   dismissUser: (login: string) => req<AccessInfo>('POST', '/api/access/dismiss', { login }),
-  /** ファイルビュワー: プロジェクトのフォルダの下のファイルの情報（path は相対パスか絶対パス） */
+  /** ファイルビュワー: ファイルの情報（path は相対パスか絶対パス。プロジェクトの外は画像・HTML・Markdown など一般的な種類だけ） */
   fileInfo: (id: string, path: string) => req<FileInfo>('GET', `/api/sessions/${id}/file-info?path=${encodeURIComponent(path)}`),
+  /** Hub の PC のエクスプローラー（Finder）で、そのファイルを選んだ状態のフォルダを開く（path は相対パスか絶対パス） */
+  reveal: (id: string, path: string) => req<{ ok: true }>('POST', `/api/sessions/${id}/reveal`, { path }),
   /** ビュワーの HTML が残すデータ（HTML のファイルごと。docs/architecture.md の 5.1「HTML の保存」） */
   viewerStoreGet: (id: string, path: string, key: string) =>
     req<ViewerStoreValue>('GET', `/api/sessions/${id}/viewer-store?path=${encodeURIComponent(path)}&key=${encodeURIComponent(key)}`),

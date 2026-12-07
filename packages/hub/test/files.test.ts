@@ -24,6 +24,8 @@ let proj: string;
 let store: Store;
 let app: FastifyInstance;
 let sid: string;
+/** POST /api/sessions/:id/reveal で開いたもの（実際にはエクスプローラーを開かない） */
+let revealed: { real: string; dir: boolean }[];
 
 const HOST = 'testhost.example.ts.net';
 const H = { 'tailscale-user-login': 'me@example.com', host: HOST };
@@ -41,6 +43,14 @@ beforeEach(async () => {
   fs.writeFileSync(path.join(proj, 'noext'), 'plain text');
   fs.writeFileSync(path.join(proj, 'blob.bin'), Buffer.from([1, 0, 2]));
   fs.writeFileSync(path.join(dir, 'secret.txt'), 'secret');
+  // プロジェクトの外の一般的なファイル（画像・Markdown・HTML）と、外では開かない種類
+  fs.mkdirSync(path.join(dir, 'outside', 'img'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'outside', 'note.md'), '# 外のメモ');
+  fs.writeFileSync(path.join(dir, 'outside', 'page.html'), '<html><img src="img/b.png"></html>');
+  fs.writeFileSync(path.join(dir, 'outside', 'img', 'b.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+  fs.writeFileSync(path.join(dir, 'outside', 'data.json'), '{"token":"x"}');
+  fs.writeFileSync(path.join(dir, 'outside', '.hidden.md'), 'hidden');
+  fs.writeFileSync(path.join(dir, 'outside', 'id_rsa'), 'key');
   const drive = path.join(dir, 'drive');
   fs.mkdirSync(path.join(drive, 'マイドライブ', 'cup', 'img'), { recursive: true });
   fs.writeFileSync(path.join(drive, 'マイドライブ', 'cup', 'concept.html'), '<html><img src="img/a.png"></html>');
@@ -60,7 +70,8 @@ beforeEach(async () => {
   const manager = new SessionManager(store, new Map([['claude', silentDriver]]), config);
   manager.init();
   sid = (await manager.create({ agent: 'claude', cwd: proj, permissionMode: 'ask' })).id;
-  app = await buildServer({ manager, config, configPath: path.join(dir, 'config.json'), fakeAgents: ['claude'] });
+  revealed = [];
+  app = await buildServer({ manager, config, configPath: path.join(dir, 'config.json'), fakeAgents: ['claude'], reveal: (real, d) => revealed.push({ real, dir: d }) });
 });
 
 afterEach(async () => {
@@ -105,6 +116,33 @@ describe('ファイルの配信', () => {
     // viewerRoots の外は今までどおり開けない
     expect((await get(`/api/sessions/${sid}/file-info?path=${encodeURIComponent(path.join(dir, 'secret.txt'))}`)).statusCode).toBe(403);
     expect((await get(url(info.path.replace(/drive\/マイドライブ\/cup\/concept\.html$/, 'secret.txt')))).statusCode).toBe(403);
+  });
+
+  it('プロジェクトの外でも、画像・Markdown・HTML など一般的なファイルは絶対パスで開ける', async () => {
+    const url = (rel: string) => `/files/${sid}/${rel.split('/').map(encodeURIComponent).join('/')}`;
+    const md = (await get(`/api/sessions/${sid}/file-info?path=${encodeURIComponent(path.join(dir, 'outside', 'note.md'))}`)).json();
+    expect(md.kind).toBe('markdown');
+    expect(md.path).toBe(fs.realpathSync(path.join(dir, 'outside', 'note.md')).split(path.sep).join('/'));
+    expect((await get(url(md.path))).body).toBe('# 外のメモ');
+    // HTML から相対パスの画像も読め、HTML にはサンドボックスの CSP が付く
+    const html = (await get(`/api/sessions/${sid}/file-info?path=${encodeURIComponent(path.join(dir, 'outside', 'page.html'))}`)).json();
+    const page = await get(url(html.path));
+    expect(page.headers['content-security-policy']).toContain('sandbox');
+    expect((await get(url(html.path.replace(/page\.html$/,'img/b.png')))).statusCode).toBe(200);
+    // ../ で外に出る相対パスでも、種類が合えば開ける
+    expect((await get(`/api/sessions/${sid}/file-info?path=${encodeURIComponent('../outside/note.md')}`)).statusCode).toBe(200);
+  });
+
+  it('プロジェクトの外の .json・.txt・隠しファイル・拡張子の無いファイル・UNC パスは開けない', async () => {
+    const info = (p: string) => get(`/api/sessions/${sid}/file-info?path=${encodeURIComponent(p)}`);
+    for (const name of ['data.json', '.hidden.md', 'id_rsa']) {
+      const r = await info(path.join(dir, 'outside', name));
+      expect(r.statusCode, name).toBe(403);
+      expect(r.body).toContain('画像・HTML・Markdown');
+    }
+    expect((await info(path.join(dir, 'secret.txt'))).statusCode).toBe(403);
+    expect((await info('\\\\evil.example.com\\share\\a.png')).statusCode).toBe(403);
+    expect((await info('//evil.example.com/share/a.png')).statusCode).toBe(403);
   });
 
   it('シンボリックリンクでプロジェクトの外を指すファイルは開けない', async (ctx) => {
@@ -320,5 +358,40 @@ describe('ペインに URL・ファイルを開かせる（POST /api/sessions/:i
     expect((await view(sid, { path: 'nothing.html' })).statusCode).toBe(404);
     expect((await view(sid, { path: '../secret.txt' })).statusCode).toBeGreaterThanOrEqual(400);
     expect((await view('nope', { url: 'https://example.com/' })).statusCode).toBe(404);
+  });
+});
+
+describe('エクスプローラーで表示（POST /api/sessions/:id/reveal）', () => {
+  const reveal = (id: string, payload: unknown) =>
+    app.inject({ method: 'POST', url: `/api/sessions/${id}/reveal`, headers: { ...H, 'content-type': 'application/json' }, payload: JSON.stringify(payload) });
+
+  it('相対パス・絶対パスのファイルとフォルダを、実パスで開く（プロジェクトの外も）', async () => {
+    expect((await reveal(sid, { path: 'slides/index.html' })).statusCode).toBe(200);
+    expect((await reveal(sid, { path: path.join(dir, 'secret.txt') })).statusCode).toBe(200);
+    expect((await reveal(sid, { path: 'slides' })).statusCode).toBe(200);
+    expect(revealed).toEqual([
+      { real: fs.realpathSync(path.join(proj, 'slides', 'index.html')), dir: false },
+      { real: fs.realpathSync(path.join(dir, 'secret.txt')), dir: false },
+      { real: fs.realpathSync(path.join(proj, 'slides')), dir: true },
+    ]);
+  });
+
+  it('無いファイル・UNC パス・引用符を含むパスは断る', async () => {
+    expect((await reveal(sid, { path: 'nothing.txt' })).statusCode).toBe(404);
+    expect((await reveal(sid, { path: '\\\\evil.example.com\\share\\a.png' })).statusCode).toBe(403);
+    expect((await reveal(sid, { path: 'a".txt' })).statusCode).toBe(400);
+    expect((await reveal(sid, {})).statusCode).toBe(400);
+    expect(revealed).toEqual([]);
+  });
+
+  it('別のオリジンからは呼べない', async () => {
+    const r = await app.inject({
+      method: 'POST',
+      url: `/api/sessions/${sid}/reveal`,
+      headers: { ...H, 'content-type': 'application/json', origin: 'https://evil.example.com' },
+      payload: JSON.stringify({ path: 'README.md' }),
+    });
+    expect(r.statusCode).toBe(403);
+    expect(revealed).toEqual([]);
   });
 });
