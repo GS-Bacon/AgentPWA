@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import { DEFAULT_PERMISSION_MODE, PERMISSION_MODES, type AgentKind, type PermissionMode } from '@agentpwa/shared';
 import type { DirListing, FolderEntry, MachineStatus } from '@agentpwa/hub/api';
 import { api } from '../lib/api.ts';
-import { showToast, useStore } from '../lib/store.ts';
+import { showInfo, showToast, useStore } from '../lib/store.ts';
 import { AGENT_COLOR, AGENT_LABEL, MODE_LABEL } from '../lib/format.ts';
 import { confirmFullAuto } from '../lib/sessionActions.ts';
 import { AgentIcon, IconClose } from './Icons.tsx';
@@ -132,7 +132,7 @@ export function NewProjectForm({
         allowFullAuto,
         defaultPermissionMode: defaultMode,
       });
-      showToast(`プロジェクト「${f.name}」を作りました`);
+      showInfo(`プロジェクト「${f.name}」を作りました`);
       onCreated(f);
     } catch (e) {
       showToast((e as Error).message);
