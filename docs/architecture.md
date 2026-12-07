@@ -290,7 +290,7 @@ AI は、ユーザーに見てほしい Web のページ（AICAD の案のビュ
 - 質問の箱: 「? n」を押すと、表の代わりに人に聞くもののカードを並べます。カードには見出し・結び付いたもの（部品など）・質問の文（`ui` の `x-agentpwa.question`、無ければ AI が書く最初の longtext）・答えの欄（`x-agentpwa.answer`、無ければ人が書ける `answer`、それも無ければ人が書ける最初の longtext。外に出たら保存）を出します。
 - ほかのコレクションを混ぜる（`ui.children`）: 例えば部品ツリー（`part`）の各行の下に、`todo.part` でその部品を指す Todo を並べます（「Todo も出す」で切り替え。完了したものは「完了 n」で出すまで隠す。検索では、混ぜた Todo が合う部品も出す）。混ぜた行を押すと、詳細でその Todo を開いて直せます（見出しの「← 部品名」で部品の詳細に戻る）。部品の詳細には、結び付いた Todo の一覧と「＋ Todo を足す」（その部品を入れた形で作る。Todo が人の作成を許すときだけ）を出します。
 
-**リアルタイム**: Hub が結び付いた DB ごとに aidb の変更の通知（SSE）を1本ずつ受けます（チケットの取り直し、`last_event_id` での続き、`reset` を Hub が扱う）。変更は `/ws` の `aidb_change`、送り直せなかったときは `aidb_reset` で画面に流し、開いているペインは変わったレコードだけを読み直して行を光らせます（スキーマの変更・`reset`・WebSocket のつなぎ直しでは全部読み直す）。Hub は通知のたびに件数を数え直し、`aidb_status` で配ります（一覧の「Todo n · ? m」）。人に聞くものは、スキーマの `ui.questions`（aidb の filter の JSON）に「done 以外」を足した条件で数えます。
+**リアルタイム**: Hub が結び付いた DB ごとに aidb の変更の通知（SSE）を1本ずつ受けます（チケットの取り直し、`last_event_id` での続き、`reset` を Hub が扱う）。変更は `/ws` の `aidb_change`、送り直せなかったときは `aidb_reset` で画面に流し、開いているペインは変わったレコードだけを読み直して行を光らせます（スキーマの変更・`reset`・WebSocket のつなぎ直しでは全部読み直す）。aidb は登録を読み直すたび（約 15 秒ごと）に中身が変わらなくても `schema` を送るので、Hub は `schema` を受けたら describe を読み直して前と比べ（レコードの数は見ない）、変わったときだけ画面へ流します。Hub は通知のたびに件数を数え直し、`aidb_status` で配ります（一覧の「Todo n · ? m」）。人に聞くものは、スキーマの `ui.questions`（aidb の filter の JSON）に「done 以外」を足した条件で数えます。
 
 **中継と安全**: ブラウザは Hub の `/api/aidb/<DB>/…` だけを呼びます。Hub は、結び付いた DB で、決まった操作（`describe`、`c/<コレクション>` の GET と POST、`c/<コレクション>/ready`、`r/<id>` の GET と PATCH、`history`）と決まったクエリだけを、トークンを付けて aidb サーバー（`127.0.0.1` だけ）へ送ります。削除・スキーマの変更・claim・batch は通しません。トークンはブラウザに出しません（`/api/info` にも載せない）。書けるかどうかは aidb の API が判定します（画面の表示は便利のためだけ）。書き込みの `Origin` の確認は、ほかの API と同じです（7）。aidb の履歴に残す名前（`X-Aidb-Actor`）は `agentpwa` です（メールアドレスなどは git に入るので書かない）。
 
@@ -568,7 +568,7 @@ Hub は不具合と性能の手がかりを `dataDir/logs`（既定 `~/.agentpwa
 | ファイル | 中身 |
 |---|---|
 | `hub-YYYY-MM-DD.log` | console の出力（警告・5xx の例外・落ちる直前の例外を含む）に時刻を付けた写し |
-| `stats-YYYY-MM-DD.jsonl` | 1 時間ごとの API の応答時間（ルートのパターンごと。ID は残さない）、メモリ、イベントループの遅れ、DB の大きさ、状態ごとのセッションの数。`counts` に、aidb の中継の要求の形と状態コードごとの数（`aidb GET r/:id 404` など。ID・フィルターの値は残さない）と、aidb の変更の通知の種類ごとの数（`aidb change external` など） |
+| `stats-YYYY-MM-DD.jsonl` | 1 時間ごとの API の応答時間（ルートのパターンごと。ID は残さない）、メモリ、イベントループの遅れ、DB の大きさ、状態ごとのセッションの数。`counts` に、aidb の中継の要求の形と状態コードごとの数（`aidb GET r/:id 404` など。ID・フィルターの値は残さない）と、aidb の変更の通知の種類ごとの数（`aidb change external` など。中身が変わらず捨てた schema の通知は `aidb change schema (same)`） |
 | `client-YYYY-MM-DD.jsonl` | ブラウザのエラー・失敗の知らせ（トースト）・読み込みと接続にかかった時間（`POST /api/client-log`、`packages/web/src/lib/clientLog.ts`）。会話の中身は送らない |
 
 夜の自動作業（`scripts/nightly/`）が、これと `hub.db` のイベント・Runner と再起動のログを `collect-metrics.mjs` で集計し、非公開の `~/.agentpwa/nightly/<日付>/metrics.md` に書きます。中身にはセッションの題やパスが入りうるので、公開リポジトリのコミット・コードには写しません（非公開の Todo には書いてよい）。

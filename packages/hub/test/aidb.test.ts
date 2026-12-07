@@ -8,7 +8,7 @@ import type { AddressInfo } from 'node:net';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import type { AgentDriver } from '@agentpwa/shared';
-import { AidbHub, defaultCollection, isPersonName, readSse, type AidbNotice } from '../src/aidb.ts';
+import { AidbHub, defaultCollection, isPersonName, readSse, sameSchema, type AidbNotice } from '../src/aidb.ts';
 import type { AidbChange, AidbDbStatus, AidbDescribe } from '../src/api.ts';
 import { loadConfig, type HubConfig } from '../src/config.ts';
 import { Store } from '../src/db.ts';
@@ -63,6 +63,8 @@ class FakeAidb {
   tickets = 0;
   /** 次の一覧の問い合わせを失敗させる回数（問い合わせのタイムアウトの真似） */
   failLists = 0;
+  /** describe の応答（スキーマの変更の真似で差し替える） */
+  describe: AidbDescribe = DESCRIBE;
 
   constructor() {
     this.server = http.createServer((req, res) => {
@@ -112,7 +114,7 @@ class FakeAidb {
       this.tickets++;
       return this.send(res, 200, { ticket: `tk_${this.tickets}` });
     }
-    if (p.endsWith('/describe')) return this.send(res, 200, DESCRIBE);
+    if (p.endsWith('/describe')) return this.send(res, 200, this.describe);
     const m = /\/c\/(\w+)$/.exec(p);
     if (m && req.method === 'GET') {
       if (this.failLists > 0) {
@@ -309,6 +311,39 @@ describe('変更の通知と件数', () => {
     await until(() => fake.tickets > before && fake.streams.length >= 2);
     const again = fake.requests.filter((q) => q.url.includes('/events?')).at(-1)!;
     expect(again.url).toContain('last_event_id=b-0');
+  });
+
+  it('中身の変わらない schema の通知は画面へ流さず、続けて届いたものは describe を 1 回だけ読む。変わったときは流す', async () => {
+    const changes: [string, AidbChange][] = [];
+    const same: string[] = [];
+    hub.on('change', (db: string, c: AidbChange) => changes.push([db, c]));
+    hub.on('schema-same', (db: string) => same.push(db));
+    hub.sync();
+    await until(() => hub.statuses().every((s) => s.remaining !== undefined) && hub.statuses().length === 2);
+    const describes = () => fake.requests.filter((q) => q.url.endsWith('/describe')).length;
+    const before = describes();
+    // 同じ describe（レコードの数だけ違う）の schema が続けて 3 回届く（2 つの DB に届く）
+    fake.describe = { ...DESCRIBE, collections: DESCRIBE.collections.map((c) => ({ ...c, count: c.count + 5 })) };
+    for (let i = 1; i <= 3; i++) fake.emit('change', { type: 'schema', db: 'alpha', collection: '*', ts: 't' }, `b-s${i}`);
+    await until(() => same.length >= 2);
+    await new Promise((r) => setTimeout(r, 400));
+    expect(changes).toEqual([]);
+    expect(same.length).toBe(2);
+    expect(describes() - before).toBe(2);
+
+    // 中身が変わったときは流す
+    fake.describe = { ...DESCRIBE, collections: [...DESCRIBE.collections, { ...DESCRIBE.collections[0], name: 'memo', prefix: 'M' }] };
+    fake.emit('change', { type: 'schema', db: 'alpha', collection: '*', ts: 't' }, 'b-s4');
+    await until(() => changes.length >= 2);
+    expect(changes.map(([, c]) => c.type)).toEqual(['schema', 'schema']);
+    expect(same.length).toBe(2);
+  });
+
+  it('スキーマの比べ方（レコードの数は見ない）', () => {
+    const more = { ...DESCRIBE, collections: DESCRIBE.collections.map((c) => ({ ...c, count: 99 })) };
+    expect(sameSchema(DESCRIBE, more)).toBe(true);
+    const relabeled = { ...DESCRIBE, collections: DESCRIBE.collections.map((c) => ({ ...c, label: 'x' })) };
+    expect(sameSchema(DESCRIBE, relabeled)).toBe(false);
   });
 
   it('reset が届いたら知らせる', async () => {
