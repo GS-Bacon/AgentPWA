@@ -361,7 +361,7 @@ function MachinesSection() {
         claudePath: draft.claudePath.trim() || undefined,
         codexPath: draft.codexPath.trim() || undefined,
       });
-      showToast(`マシン「${m.name}」を${draft.editing ? '変えました' : '足しました'}`);
+      showInfo(`マシン「${m.name}」を${draft.editing ? '変えました' : '足しました'}`);
       setDraft(null);
     } catch (e) {
       showToast((e as Error).message);
@@ -379,7 +379,7 @@ function MachinesSection() {
     if (!ok) return;
     try {
       await api.deleteMachine(m.id);
-      showToast(`マシン「${m.name}」を外しました`);
+      showInfo(`マシン「${m.name}」を外しました`);
     } catch (e) {
       showToast((e as Error).message);
     }
