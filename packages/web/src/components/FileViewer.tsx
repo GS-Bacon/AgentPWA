@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FileInfo } from '@agentpwa/hub/api';
 import { api } from '../lib/api.ts';
 import { loadEvents, useStore } from '../lib/store.ts';
-import { displayPath, fileUrl, isViewUrl, samePath } from '../lib/viewer.ts';
+import { displayPath, fileUrl, isViewUrl, samePath, standaloneViewerUrl } from '../lib/viewer.ts';
 import { handleViewerMessage } from '../lib/viewerBridge.ts';
 import { IconClose } from './Icons.tsx';
 import { PathMarkdown } from './PathMarkdown.tsx';
@@ -218,7 +218,23 @@ function UrlBody({ sessionId, url, nonce }: { sessionId: string; url: string; no
 
 type FsElement = HTMLElement & { webkitRequestFullscreen?: () => void };
 
-export function FileViewer({ sessionId, path, lead, trail, onHeadDragStart }: { sessionId: string; path: string; lead?: React.ReactNode; trail?: React.ReactNode; /** ヘッダーをドラッグしてペインを動かす（iPad / Web） */ onHeadDragStart?: (e: React.DragEvent) => void }) {
+export function FileViewer({
+  sessionId,
+  path,
+  lead,
+  trail,
+  onHeadDragStart,
+  standalone = false,
+}: {
+  sessionId: string;
+  path: string;
+  lead?: React.ReactNode;
+  trail?: React.ReactNode;
+  /** ヘッダーをドラッグしてペインを動かす（iPad / Web） */
+  onHeadDragStart?: (e: React.DragEvent) => void;
+  /** 別のウィンドウのビュワー（App.tsx の StandaloneViewer）。「新しいタブで開く」は出さない */
+  standalone?: boolean;
+}) {
   const session = useStore((s) => s.sessions[sessionId]);
   const events = useStore((s) => s.events[sessionId]);
   const cwd = session?.cwd ?? '';
@@ -276,6 +292,8 @@ export function FileViewer({ sessionId, path, lead, trail, onHeadDragStart }: { 
 
   const shown = isUrl ? path : (info?.path ?? displayPath(path, cwd));
   const url = info && !isUrl ? fileUrl(sessionId, info.path) : undefined;
+  // 新しいタブで開く先。Markdown と文字のファイルは、ブラウザがそのまま出すと整形されないので、ビュワーの画面で開く
+  const tabUrl = isUrl ? path : info && url ? (info.kind === 'markdown' || info.kind === 'text' ? standaloneViewerUrl(sessionId, info.path) : url) : undefined;
 
   return (
     <div className="viewer" style={{ flex: '1 1 auto', minHeight: 0, display: 'flex', flexDirection: 'column' }}>
@@ -313,8 +331,8 @@ export function FileViewer({ sessionId, path, lead, trail, onHeadDragStart }: { 
           </a>
         )}
         {/* URL のページは、iPad でも新しいタブで開けるようにする（http のページは、この画面の中に出せないことがある） */}
-        {(isUrl || (url && !isTouch)) && (
-          <a className="btn btn-ghost btn-icon-sm" href={isUrl ? path : url} target="_blank" rel="noopener noreferrer" aria-label="新しいタブで開く" title="新しいタブで開く">
+        {!standalone && tabUrl && (isUrl || !isTouch) && (
+          <a className="btn btn-ghost btn-icon-sm" href={tabUrl} target="_blank" rel="noopener noreferrer" aria-label="新しいタブで開く" title="新しいタブで開く">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
               <path d="M14 4h6v6M20 4l-9 9M18 14v6H4V6h6" />
             </svg>

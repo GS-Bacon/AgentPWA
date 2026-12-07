@@ -11,7 +11,7 @@ import { SubagentLine, SubCtx, SubPane, subLabel, subOfRequest, useSubCtx, type 
 import { ApprovalCard, QuestionCard } from './Requests.tsx';
 import { IconChevron } from './Icons.tsx';
 import { Composer, useFiles } from './Composer.tsx';
-import { openFile } from '../lib/viewer.ts';
+import { FileLink } from './FileLink.tsx';
 import { PathMarkdown } from './PathMarkdown.tsx';
 import { UserMessage } from './UserMessage.tsx';
 
@@ -35,9 +35,9 @@ function ToolLine({ t, cwd, sessionId }: { t: ToolItem; cwd: string; sessionId: 
         </button>
         {/* 対象ファイルのあるツールは、要約のパスをタップするとビュワーで開く */}
         {file && (
-          <button className="path-link ellipsis" title="ビュワーで開く" onClick={() => openFile(sessionId, file)}>
+          <FileLink sessionId={sessionId} path={file} className="path-link ellipsis">
             {relPath(t.summary, cwd)}
-          </button>
+          </FileLink>
         )}
       </div>
       {open && t.output && <div className="codebox tool-out">{t.output}</div>}

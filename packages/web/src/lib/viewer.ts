@@ -38,6 +38,27 @@ export function fileUrl(sessionId: string, rel: string): string {
   return `/files/${encodeURIComponent(sessionId)}/${rel.split('/').map(encodeURIComponent).join('/')}`;
 }
 
+/**
+ * 別のウィンドウ（タブ）で開くビュワーの画面の URL（App.tsx の StandaloneViewer）。
+ * Markdown はプレビューで、文字のファイルは行番号付きで出す。HTML・PDF・画像・動画は、その画面が /files/ の URL へ移る。
+ */
+export function standaloneViewerUrl(sessionId: string, path: string): string {
+  return `/?viewer=${encodeURIComponent(sessionId)}&path=${encodeURIComponent(path)}`;
+}
+
+/** この画面が別のウィンドウのビュワーなら、その sessionId と path */
+export function standaloneViewerParams(): { sessionId: string; path: string } | null {
+  const q = new URLSearchParams(location.search);
+  const sessionId = q.get('viewer');
+  const path = q.get('path');
+  return sessionId && path ? { sessionId, path } : null;
+}
+
+/** ファイルを別のウィンドウ（タブ）で開く */
+export function openFileInWindow(sessionId: string, path: string): void {
+  window.open(standaloneViewerUrl(sessionId, path), '_blank', 'noopener');
+}
+
 /** 表示用: プロジェクトのフォルダからの相対パス（区切りは /） */
 export function displayPath(p: string, cwd: string): string {
   return relPath(p, cwd).split('\\').join('/');
@@ -92,4 +113,17 @@ export function linkToFilePath(href: string | undefined): string | null {
   }
   t = stripLineNo(t);
   return t || null;
+}
+
+/** 絶対パスか（C:\… C:/… /… \\…） */
+function isAbsolute(p: string): boolean {
+  return /^([a-z]:[\\/]|[\\/])/i.test(p);
+}
+
+/** コピー用の絶対パス（相対パスはプロジェクトのフォルダにつなぐ。区切りはフォルダのものに合わせる） */
+export function absolutePath(p: string, cwd: string | undefined): string {
+  if (!cwd || isAbsolute(p)) return p;
+  const sep = cwd.includes('\\') ? '\\' : '/';
+  const rel = p.replace(/^\.[\\/]/, '').split(/[\\/]/).join(sep);
+  return cwd.replace(/[\\/]+$/, '') + sep + rel;
 }

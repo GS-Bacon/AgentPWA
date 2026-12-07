@@ -25,6 +25,7 @@ import { checkSubscription, type PushService } from './push.ts';
 import type { DesktopNotifier } from './desktop-notify.ts';
 import { isLocalClient, type Notifier, type Presence } from './notifier.ts';
 import { createWebBuildReader } from './web-build.ts';
+import { resolveRevealPath, revealKind, revealWithFileManager, type RevealFn } from './reveal.ts';
 
 declare module 'fastify' {
   interface FastifyRequest {
@@ -60,6 +61,8 @@ export interface ServerOptions {
   presence?: Presence;
   /** Hub のPCに直接出すデスクトップ通知。省略時は出せない */
   desktop?: DesktopNotifier;
+  /** ファイルマネージャーを開く（POST /api/sessions/:id/reveal）。省略時はこのPCのエクスプローラー・Finder（テスト用） */
+  reveal?: RevealFn;
   /** WebSocket の ping の間隔（ミリ秒）。次の ping までに pong が無い接続は切る。省略時は 25 秒（テスト用） */
   wsPingMs?: number;
   logger?: boolean;
@@ -249,6 +252,7 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
       ...(opts.hubCommit ? { hubCommit: opts.hubCommit } : {}),
       ...(webBuild() ? { webBuild: webBuild() } : {}),
       ...(opts.aidb?.info() ? { aidb: opts.aidb.info() } : {}),
+      ...(revealKind() ? { reveal: revealKind() } : {}),
       notify: { desktopAvailable: !!opts.desktop?.available, desktop: config.desktopNotify ?? { enabled: false, events: [...NOTICE_KINDS] } },
     };
   }
@@ -270,11 +274,14 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
   const webBuild = createWebBuildReader(opts.webDist);
   views.setMaxListeners(0);
 
-  /** セッションのプロジェクトのファイルを探す（SSH のマシンなら、そのマシンで。Google ドライブなどこのPCのフォルダは使わない） */
+  /**
+   * セッションのプロジェクトのファイルを探す（SSH のマシンなら、そのマシンで。Google ドライブなどこのPCのフォルダは使わない）。
+   * プロジェクトの外でも、画像・HTML・Markdown など一般的な種類のファイルは開ける（files.ts の outsideAllowed）
+   */
   function sessionFile(s: SessionSummary, p: string) {
     const machine = findAllowedFolder(config, s.cwd, s.agent)?.machine;
-    if (machine) return resolveProjectFile(s.cwd, p, [], machineFs(machine));
-    return resolveProjectFile(s.cwd, p, extraViewerRoots(config));
+    if (machine) return resolveProjectFile(s.cwd, p, [], machineFs(machine), { outside: true });
+    return resolveProjectFile(s.cwd, p, extraViewerRoots(config), undefined, { outside: true });
   }
 
   const projectDeps: ProjectDeps = {
@@ -429,6 +436,18 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
   app.get<{ Params: { id: string }; Querystring: { path?: string } }>('/api/sessions/:id/file-info', async (req): Promise<FileInfo> => {
     const s = manager.get(req.params.id);
     return toInfo(await sessionFile(s, req.query.path ?? ''));
+  });
+
+  // ファイルのリンクの「エクスプローラーで表示」（docs/architecture.md の 5.1）。Hub の PC のファイルマネージャーで、そのファイルを選んで開く。
+  // SSH 先のマシンのプロジェクトは扱わない。プロジェクトの外のファイル・フォルダも開ける（中身は返さない）
+  app.post<{ Params: { id: string } }>('/api/sessions/:id/reveal', async (req) => {
+    const s = manager.get(req.params.id);
+    if (findAllowedFolder(config, s.cwd, s.agent)?.machine) throw new HttpError(400, 'SSH 先のマシンのファイルは、エクスプローラーで開けません');
+    if (!opts.reveal && !revealKind()) throw new HttpError(501, 'この PC ではファイルマネージャーを開けません');
+    const b = (req.body ?? {}) as { path?: unknown };
+    const r = await resolveRevealPath(s.cwd, typeof b.path === 'string' ? b.path : '');
+    (opts.reveal ?? revealWithFileManager)(r.real, r.dir);
+    return { ok: true };
   });
 
   // AI がセッションのビュワーのペインに URL・ファイルを開かせる（docs/architecture.md の 5.1「URL を開く」）。

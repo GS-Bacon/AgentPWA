@@ -252,6 +252,11 @@ export interface HubInfo {
   aidb?: AidbInfo;
   /** 通知（docs/architecture.md の 5.3）。Hub のPCに直接出すデスクトップ通知の設定 */
   notify: NotifyInfo;
+  /**
+   * ファイルのリンクの「エクスプローラーで表示」（POST /api/sessions/:id/reveal）で開くもの。
+   * Hub が Windows ならエクスプローラー、macOS なら Finder。開けない PC では undefined
+   */
+  reveal?: 'explorer' | 'finder';
 }
 
 // ---- 通知（docs/architecture.md の 5.3） ----

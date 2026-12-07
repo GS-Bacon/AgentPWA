@@ -8,7 +8,8 @@ import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import ReactMarkdown, { defaultUrlTransform } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { IconCheck, IconCopy } from './Icons.tsx';
-import { linkToFilePath, looksLikePath, openFile, stripLineNo } from '../lib/viewer.ts';
+import { linkToFilePath, looksLikePath, stripLineNo } from '../lib/viewer.ts';
+import { FileLink } from './FileLink.tsx';
 import { isRefId, openRef, refIdRanges, useRefPrefixes } from '../lib/aidbRefs.ts';
 
 /** Todo の番号のリンクの URL（Markdown の木の中だけで使う。画面には出さない） */
@@ -77,9 +78,9 @@ export const PathMarkdown = memo(function PathMarkdown({ text, sessionId, classN
         const file = linkToFilePath(href);
         if (file !== null) {
           return (
-            <button type="button" className="path-link" title={`ビュワーで開く: ${file}`} onClick={() => openFile(sessionId, file)}>
+            <FileLink sessionId={sessionId} path={file} title={`ビュワーで開く: ${file}（右クリック・長押しでほかの開き方）`}>
               {children}
-            </button>
+            </FileLink>
           );
         }
         // ページ内の見出し（#...）はそのまま。外のページは別のタブで開く（アプリの画面を置き換えない）
@@ -109,9 +110,9 @@ export const PathMarkdown = memo(function PathMarkdown({ text, sessionId, classN
         if (!looksLikePath(raw)) return <code className={cls} {...props}>{children}</code>;
         return (
           <code {...props}>
-            <button className="path-link" title="ビュワーで開く" onClick={() => openFile(sessionId, stripLineNo(raw))}>
+            <FileLink sessionId={sessionId} path={stripLineNo(raw)}>
               {raw}
-            </button>
+            </FileLink>
           </code>
         );
       },
