@@ -63,6 +63,8 @@
       "PowerShell(*deploy-hub*)",
       "Bash(*integrate.mjs*)",
       "PowerShell(*integrate.mjs*)",
+      "Bash(*ship.mjs*)",
+      "PowerShell(*ship.mjs*)",
       "Edit(packages/driver-codex/**)",
       "Write(packages/driver-codex/**)",
       "Edit(packages/web/src/agents/codex/**)",

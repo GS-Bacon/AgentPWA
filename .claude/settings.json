@@ -1,5 +1,13 @@
 {
   "permissions": {
+    "allow": [
+      "Bash(node scripts/nightly/ship.mjs)",
+      "Bash(node scripts/nightly/ship.mjs --dry-run)",
+      "PowerShell(node scripts/nightly/ship.mjs)",
+      "PowerShell(node scripts/nightly/ship.mjs --dry-run)",
+      "PowerShell(node scripts\\nightly\\ship.mjs)",
+      "PowerShell(node scripts\\nightly\\ship.mjs --dry-run)"
+    ],
     "deny": [
       "Bash(gh issue create:*)",
       "PowerShell(gh issue create*)"
