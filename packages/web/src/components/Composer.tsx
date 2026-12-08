@@ -13,7 +13,7 @@ import { formatBytes, MAX_ATTACHMENTS, MAX_TOTAL_BYTES, nameForPasted, toAttachm
 import { addFiles, removePending, takeSent, usePending } from '../lib/pendingFiles.ts';
 import { getDraftText, onDraftInserted, setDraftCaret, setDraftText, useDraftText } from '../lib/drafts.ts';
 import { historyOf, wantsHistory } from '../lib/inputHistory.ts';
-import { isSendEnter } from '../lib/keyboard.ts';
+import { isSendEnter, isTouchDevice } from '../lib/keyboard.ts';
 import { insertRefText, prefixesOf, openRef, refTargetFor, registerComposer, sessionDb, useComposerVersion, useDescribe, useModHeld, useRefInfo, useTodoHover } from '../lib/aidbRefs.ts';
 import { defaultCollection } from '../lib/aidb.ts';
 import { IconClose, IconFile, IconPaperclip, IconSend, IconStop } from './Icons.tsx';
@@ -118,7 +118,7 @@ export function Composer({ session, files }: { session: SessionSummary; files: F
   const fileInput = useRef<HTMLInputElement>(null);
   const running = isRunning(session);
   const stopped = !session.live && (session.status === 'stopped' || session.status === 'error' || session.status === 'idle');
-  const isTouch = typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches;
+  const isTouch = isTouchDevice();
   const sw = usePermissionSwitch(session);
   const archived = session.archived;
   const features = useStore((s) => s.info?.agents[session.agent]);
@@ -289,7 +289,7 @@ export function Composer({ session, files }: { session: SessionSummary; files: F
       if (attachments.length > MAX_ATTACHMENTS) throw new Error(`添付できるファイルは ${MAX_ATTACHMENTS} 件までです`);
       const total = attachments.reduce((n, a) => n + Math.floor((a.data.length * 3) / 4), 0);
       if (total > MAX_TOTAL_BYTES) throw new Error(`添付ファイルは合計 ${MAX_TOTAL_BYTES / 1024 / 1024}MB までです（いま ${formatBytes(total)}）`);
-      const body = notes.text ? (text.trim() ? `${text.trimEnd()}\n\n${notes.text}` : notes.text) : text;
+      const body = notes.text ? (text.trim() ? `${text.trimEnd()}\n\n${notes.text}` : notes.text) : text.trimEnd();
       return api.action(session.id, attachments.length > 0 ? { type: 'send', text: body, attachments } : { type: 'send', text: text.trim() });
     });
     setBusy(false);
@@ -312,7 +312,7 @@ export function Composer({ session, files }: { session: SessionSummary; files: F
       : running
         ? '実行中も追加の指示を送れます…'
         : isTouch
-          ? '指示を入力…'
+          ? '指示を入力（改行2回で送信）…'
           : `指示を入力（${[features?.commands ? '/ でコマンド' : '', db && refLabel ? `@ でファイル・${refLabel}など` : '@ でファイル', tags.length > 0 ? '# で候補' : ''].filter(Boolean).join('、')}）…`;
 
   return (
@@ -442,7 +442,8 @@ export function Composer({ session, files }: { session: SessionSummary; files: F
               sw.cycle();
               return;
             }
-            // Enter で送信（Shift+Enter で改行）。iPhone / iPad のソフトキーボードが出ているときは Enter は改行（送信は送信ボタン）
+            // Enter で送信（Shift+Enter で改行）。スマホと、iPad のソフトキーボードが出ているときは Enter で改行し、
+            // 末尾でもう一度 Enter（改行2回）か送信ボタンで送る（末尾の改行は send で取り除く。lib/keyboard.ts）
             if (isSendEnter(e)) {
               e.preventDefault();
               void send();
