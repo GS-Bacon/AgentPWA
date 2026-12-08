@@ -104,3 +104,4 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\nightly\install-task
 - ログと報告: `~/.agentpwa/nightly/<日付>/`（`run.log`・`metrics.md`・`digest.md`・`reflect.log`・`claude.log`・`codex.log`・`report.md`）。反映の記録は `~/.agentpwa/nightly/deploy.log`
 - Runner（`packages/runner`）の変更は自動では再起動しない（CLI が全部止まるため）。報告に「手で再起動」と出る
 - `package-lock.json` が変わったときは、Hub を止めているあいだに `npm ci` する
+- 昼のセッションの反映は `scripts/nightly/ship.mjs`（確かめて `git push origin HEAD:main` し、`deploy-hub.mjs --detach` で予約する）。夜の AI には `night-settings.json` の deny で使わせない
