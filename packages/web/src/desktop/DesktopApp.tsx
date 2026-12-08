@@ -47,6 +47,7 @@ import { onOpenRef } from '../lib/aidbRefs.ts';
 import { onPushOpen, parseSessionUrl, parseTodoUrl } from '../lib/push.ts';
 import { requestTodoFocus } from '../lib/store.ts';
 import { isViewUrl, onOpenFile, viewUrlLabel } from '../lib/viewer.ts';
+import { keepTypingFocus } from '../lib/focus.ts';
 import { expectLanding, paneRect, playLandings } from './paneMotion.ts';
 import { getPaneDrag, setPaneDrag, usePaneDrag } from './paneDrag.ts';
 import { setLater, setUnread } from '../lib/sessionActions.ts';
@@ -603,12 +604,24 @@ export function DesktopApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProp
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  /**
+   * AI が（ユーザーの操作でなく）ペインを開くとき。入力中なら、フォーカス中のペインを入力中のペインのままにし、
+   * 最大化の解除などでペインが作り直されて入力欄が外れたら、同じ入力欄へ戻す（打っている途中の文を横取りしないため）
+   */
+  const autoUpdate = (fn: (s: LayoutState) => LayoutState) => {
+    const typingPane = keepTypingFocus();
+    update((l) => {
+      const next = fn(l);
+      return typingPane && next.panes.some((p) => p.id === typingPane) ? { ...next, focused: typingPane } : next;
+    });
+  };
+
   // AI が作ったセッションは、新しいペインで開く
   useEffect(
     () =>
       onSessionCreatedByAgent((id) => {
         setMaximized(null);
-        update((l) => openSessionInNewPane(l, id));
+        autoUpdate((l) => openSessionInNewPane(l, id));
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
@@ -663,7 +676,7 @@ export function DesktopApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProp
     () =>
       onViewRequest((sessionId, target) => {
         setMaximized(null);
-        update((l) => openViewer(l, sessionId, target));
+        autoUpdate((l) => openViewer(l, sessionId, target));
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [],

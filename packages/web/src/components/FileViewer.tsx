@@ -6,6 +6,7 @@ import { api } from '../lib/api.ts';
 import { loadEvents, useStore } from '../lib/store.ts';
 import { displayPath, fileUrl, isViewUrl, samePath, standaloneViewerUrl } from '../lib/viewer.ts';
 import { handleViewerMessage } from '../lib/viewerBridge.ts';
+import { typingElement } from '../lib/focus.ts';
 import { IconClose } from './Icons.tsx';
 import { PathMarkdown } from './PathMarkdown.tsx';
 
@@ -26,6 +27,14 @@ function downloadUrl(url: string): string {
 /** パスの最後の名前（ダウンロードの既定のファイル名） */
 function baseName(p: string): string {
   return p.split('/').pop() || p;
+}
+
+/**
+ * 読み込んだ iframe にフォーカスを移す（開いたらすぐ矢印キーでページ送りできるように）。
+ * ほかの欄で文字を打っている途中なら移さない（AI が開いたビュワーが、入力中のフォーカスを奪わないように）
+ */
+function focusFrame(frame: HTMLIFrameElement | null): void {
+  if (frame && !typingElement()) frame.focus();
 }
 
 /** 先頭から limit バイトまでを文字として読む */
@@ -126,8 +135,8 @@ function Body({ sessionId, info, nonce }: { sessionId: string; info: FileInfo; n
           sandbox="allow-scripts allow-popups"
           allow="fullscreen"
           allowFullScreen
-          // 開いたらすぐ矢印キーでページ送りできるように、iframe にフォーカスを移す
-          onLoad={() => frame.current?.focus()}
+          // 開いたらすぐ矢印キーでページ送りできるように、iframe にフォーカスを移す（入力中なら移さない）
+          onLoad={() => focusFrame(frame.current)}
         />
       );
     case 'pdf':
@@ -211,7 +220,7 @@ function UrlBody({ sessionId, url, nonce }: { sessionId: string; url: string; no
       sandbox={same ? 'allow-scripts allow-popups allow-forms' : 'allow-scripts allow-same-origin allow-popups allow-forms allow-downloads allow-modals'}
       allow="fullscreen; clipboard-write"
       allowFullScreen
-      onLoad={() => frame.current?.focus()}
+      onLoad={() => focusFrame(frame.current)}
     />
   );
 }
