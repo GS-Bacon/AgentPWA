@@ -51,7 +51,7 @@ function Files({ changes, open = false, cwd, sessionId }: { changes: FileChange[
                 <FileLink
                   sessionId={sessionId}
                   path={c.path}
-                  title="いまのファイルをビュワーで開く（右クリック・長押しでほかの開き方）"
+                  data-hover="いまのファイルをビュワーで開く（右クリック・長押しでほかの開き方）"
                   onClick={(e) => {
                     e.preventDefault();
                     e.stopPropagation();
@@ -161,7 +161,7 @@ export function ApprovalCard({ session, req, focused }: { session: SessionSummar
               </button>
               <button className="btn btn-lg btn-primary" disabled={busy} onClick={() => act('allow')} data-approve={req.requestId}>
                 {allowLabel}
-                {focused && <kbd style={{ borderColor: 'rgba(255,255,255,.4)' }}>Enter</kbd>}
+                {focused && <kbd style={{ borderColor: 'color-mix(in srgb, var(--primary-fg) 40%, transparent)' }}>Enter</kbd>}
               </button>
             </div>
             {req.choices.includes('allow_session') && (

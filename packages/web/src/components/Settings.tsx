@@ -9,7 +9,7 @@ import { askConfirm, changeAccess, moveProject, setAgentDefaults, setProjectColo
 import { EFFORTS, EFFORT_LABEL, MODELS, knownDefault, modelLabel, resolvedModelLabel } from '../lib/models.ts';
 import { resetLayout } from '../lib/layout.ts';
 import { comboLabel, comboOf, FIXED_SHORTCUTS, rejectReason, resetShortcuts, setShortcut, SHORTCUTS, useShortcuts, type ShortcutAction } from '../lib/shortcuts.ts';
-import { AGENT_COLOR, AGENT_LABEL, elapsed, MODE_LABEL, PROJECT_COLOR_HEX, PROJECT_COLOR_LABEL, PROJECT_COLORS } from '../lib/format.ts';
+import { AGENT_COLOR, AGENT_LABEL, elapsed, MODE_LABEL, PROJECT_COLOR_VAR, PROJECT_COLOR_LABEL, PROJECT_COLORS } from '../lib/format.ts';
 import { UsageBars } from './common.tsx';
 import { AgentIcon, IconPlus } from './Icons.tsx';
 import { machineState, NewProjectForm } from './NewProject.tsx';
@@ -42,7 +42,7 @@ function ColorPalette({ name, value, onChange }: { name: string; value?: Project
         role="radio"
         aria-checked={!value}
         className="color-swatch"
-        title="なし"
+        data-hover="なし"
         aria-label="なし"
         onClick={() => onChange(null)}
         style={{ background: 'transparent', color: 'var(--fg-muted)' }}
@@ -56,10 +56,10 @@ function ColorPalette({ name, value, onChange }: { name: string; value?: Project
           role="radio"
           aria-checked={value === c}
           className="color-swatch"
-          title={PROJECT_COLOR_LABEL[c]}
+          data-hover={PROJECT_COLOR_LABEL[c]}
           aria-label={PROJECT_COLOR_LABEL[c]}
           onClick={() => onChange(c)}
-          style={{ background: PROJECT_COLOR_HEX[c] }}
+          style={{ background: PROJECT_COLOR_VAR[c] }}
         />
       ))}
     </span>
@@ -97,7 +97,7 @@ function TagsEditor({ folder }: { folder: FolderEntry }) {
         {tags.length === 0 ? (
           <span className="muted">なし</span>
         ) : (
-          <span className="mono ellipsis" style={{ minWidth: 0, flex: '0 1 auto' }} title={tags.map((t) => `#${t.name}`).join(' ')}>
+          <span className="mono ellipsis" style={{ minWidth: 0, flex: '0 1 auto' }} data-hover={tags.map((t) => `#${t.name}`).join(' ')}>
             {tags.slice(0, 8).map((t) => `#${t.name}`).join(' ')}
             {tags.length > 8 ? ` ほか ${tags.length - 8} 件` : ''}
           </span>
@@ -154,7 +154,7 @@ function ViewerUrlEditor({ folder }: { folder: FolderEntry }) {
       <span style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', gap: 6, marginTop: 8, fontSize: 12 }}>
         <span className="muted">ビュワー</span>
         {folder.viewerUrl ? (
-          <span className="mono ellipsis" style={{ minWidth: 0, flex: '0 1 auto' }} title={folder.viewerUrl}>
+          <span className="mono ellipsis" style={{ minWidth: 0, flex: '0 1 auto' }} data-hover={folder.viewerUrl}>
             {folder.viewerUrl}
           </span>
         ) : (
@@ -710,7 +710,7 @@ function ShortcutsSection() {
               <button className="btn btn-sm" disabled={!keys[d.id]} onClick={() => setShortcut(d.id, null)}>
                 外す
               </button>
-              <button className="btn btn-sm" disabled={keys[d.id] === d.default} title={d.default ? `既定: ${comboLabel(d.default)}` : '既定: なし'} onClick={() => {
+              <button className="btn btn-sm" disabled={keys[d.id] === d.default} data-hover={d.default ? `既定: ${comboLabel(d.default)}` : '既定: なし'} onClick={() => {
                 const moved = setShortcut(d.id, d.default);
                 if (moved.length && d.default) showInfo(`${comboLabel(d.default)} を「${moved.join('」「')}」から外しました`);
               }}>
@@ -792,10 +792,10 @@ export function Settings({ fullscreen }: { fullscreen?: boolean } = {}) {
               <AgentIcon agent={f.agent} /> {AGENT_LABEL[f.agent]}
               {/* 並び順（一覧の順。全端末で共有する） */}
               <span style={{ marginLeft: 'auto', display: 'flex', gap: 4 }}>
-                <button className="btn btn-icon-sm" aria-label={`${f.name} を上へ`} title="上へ" disabled={i === 0} onClick={() => moveProject(f, i - 1)}>
+                <button className="btn btn-icon-sm" aria-label={`${f.name} を上へ`} data-hover="上へ" disabled={i === 0} onClick={() => moveProject(f, i - 1)}>
                   ↑
                 </button>
-                <button className="btn btn-icon-sm" aria-label={`${f.name} を下へ`} title="下へ" disabled={i === all.length - 1} onClick={() => moveProject(f, i + 1)}>
+                <button className="btn btn-icon-sm" aria-label={`${f.name} を下へ`} data-hover="下へ" disabled={i === all.length - 1} onClick={() => moveProject(f, i + 1)}>
                   ↓
                 </button>
               </span>
@@ -833,10 +833,15 @@ export function Settings({ fullscreen }: { fullscreen?: boolean } = {}) {
           <button
             className="btn"
             onClick={() => {
-              if (window.confirm('この端末のペインの並びを初期状態に戻しますか？')) {
+              void askConfirm({
+                title: 'ペインの並びを初期化しますか？',
+                body: ['この端末のペインの並びを初期状態に戻し、画面を読み直します。'],
+                confirmLabel: '初期化',
+              }).then((ok) => {
+                if (!ok) return;
                 resetLayout();
                 location.reload();
-              }
+              });
             }}
           >
             ペインの並びを初期化

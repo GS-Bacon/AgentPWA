@@ -34,6 +34,20 @@ export default defineConfig({
       },
     }),
   ],
+  build: {
+    rollupOptions: {
+      output: {
+        // 版を上げても変わらないライブラリは別のファイルにして、ブラウザと PWA のキャッシュを使い回す
+        manualChunks(id) {
+          // workbox-window（Service Worker の登録）は小さいので、Vite の既定の分け方に任せる
+          if (!id.includes('node_modules') || id.includes('workbox-window')) return undefined;
+          if (/[\\/]node_modules[\\/](react|react-dom|scheduler)[\\/]/.test(id)) return 'react';
+          // 残りは Markdown の表示（react-markdown・remark-gfm とその依存）。会話を出すときに読み込む
+          return 'markdown';
+        },
+      },
+    },
+  },
   server: {
     host: '127.0.0.1',
     port: 5173,

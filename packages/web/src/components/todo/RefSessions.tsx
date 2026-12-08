@@ -49,7 +49,7 @@ export function RefSessions({ db, id }: { db: string; id: string }) {
               key={r.session.id}
               className={`todo-childitem${r.session.archived ? ' done' : ''}`}
               onClick={() => openSession(r.session.id)}
-              title={`${r.session.title}\n${r.first ? 'この ID から始めたセッション' : 'この ID を参照したセッション'}`}
+              data-hover={`${r.session.title}\n${r.first ? 'この ID から始めたセッション' : 'この ID を参照したセッション'}`}
             >
               <span className="todo-child-dot" style={{ background: st.color }} />
               <AgentIcon agent={r.session.agent} size={12} />

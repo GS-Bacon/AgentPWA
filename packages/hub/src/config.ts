@@ -466,11 +466,18 @@ export function isModeAllowed(config: HubConfig, cwd: string, agent: AgentKind, 
  * 設定ファイルの変更を見張り、再起動なしで反映できる項目（folders / projectRoots / allowedUsers / allowLocalhost / machineName / agentDefaults / aidb / desktopNotify / viewerRoots）を
  * config に書き戻す。port・claudePath・codex・codexPath・dataDir・localRunner の変更は Hub の再起動が必要。
  */
-export function watchConfig(file: string, config: HubConfig, onChange: () => void): () => void {
+export function watchConfig(file: string, config: HubConfig, onChange: (changed: boolean) => void): () => void {
   let timer: NodeJS.Timeout | null = null;
+  // 中身が前に読んだときと同じなら読み直さない（保存し直しただけ・監視の通知が重なったとき）
+  let lastText = readText(file);
   const reload = () => {
     try {
+      const text = readText(file);
+      if (text === lastText) return;
       const next = loadConfig(file).config;
+      lastText = text;
+      // Hub 自身が書き込んで、すでに反映してあるときは、各端末へもう一度知らせない（onChange の changed が false）
+      const changed = reloadableKey(next) !== reloadableKey(config);
       config.folders = next.folders;
       config.projectRoots = next.projectRoots;
       config.allowedUsers = next.allowedUsers;
@@ -481,8 +488,8 @@ export function watchConfig(file: string, config: HubConfig, onChange: () => voi
       config.aidb = next.aidb;
       config.desktopNotify = next.desktopNotify;
       config.viewerRoots = next.viewerRoots;
-      console.log(`[hub] 設定を読み直しました（フォルダ ${config.folders.length} 件）`);
-      onChange();
+      if (changed) console.log(`[hub] 設定を読み直しました（フォルダ ${config.folders.length} 件）`);
+      onChange(changed);
     } catch (e) {
       console.warn(`[hub] 設定を読み直せませんでした: ${(e as Error).message}`);
     }
@@ -494,4 +501,23 @@ export function watchConfig(file: string, config: HubConfig, onChange: () => voi
     timer = setTimeout(reload, 300);
   });
   return () => watcher.close();
+}
+
+function readText(file: string): string | null {
+  try {
+    return fs.readFileSync(file, 'utf8');
+  } catch {
+    return null;
+  }
+}
+
+/** 再起動なしで反映する項目を、キーの順によらない文字列にする（読み直しで中身が変わったかを比べる） */
+function reloadableKey(c: HubConfig): string {
+  return stableJson([c.folders, c.projectRoots, c.allowedUsers, c.allowLocalhost, c.machineName, c.agentDefaults, c.machines, c.aidb, c.desktopNotify, c.viewerRoots]);
+}
+
+function stableJson(v: unknown): string {
+  return JSON.stringify(v, (_k, x: unknown) =>
+    x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x as Record<string, unknown>).filter(([, y]) => y !== undefined).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) : x,
+  );
 }

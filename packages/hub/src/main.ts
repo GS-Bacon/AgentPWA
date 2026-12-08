@@ -21,6 +21,7 @@ import { setupLocalRunner } from './local-runner.ts';
 import { MachineManager } from './machines.ts';
 import { buildServer } from './server.ts';
 import { SessionManager } from './sessions.ts';
+import { loadSessionSecret, SessionTokens } from './session-token.ts';
 
 const HOST = '127.0.0.1';
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -106,10 +107,13 @@ async function main(): Promise<void> {
     ['codex', codex.driver],
   ]);
   const manager = new SessionManager(store, drivers, config);
+  // セッションの合言葉（X-AgentPWA-Token）。秘密の値は dataDir に残し、Hub を再起動しても同じ合言葉にする
+  manager.setSessionTokens(new SessionTokens(loadSessionSecret(config.dataDir)));
   // SSH のマシン（設定ファイルの machines）。マシンのプロジェクトのセッションは、そのマシンの Runner で動かす
   const machines = new MachineManager(config, {
     hubUrl: `http://${HOST}:${config.port}`,
     machineOfSession: (id) => manager.machineOfSession(id),
+    sessionToken: (id) => manager.sessionToken(id),
     onChange: () => manager.emit('config'),
   });
   manager.setRemoteResolver((agent, cwd) => {
@@ -164,10 +168,12 @@ async function main(): Promise<void> {
   console.log(`[hub] http://${HOST}:${config.port} で待ち受けています（設定: ${configPath}）`);
   if (!fs.existsSync(path.join(webDist, 'index.html'))) console.log('[hub] Web は未ビルドです。開発中は npm run dev の Vite（http://127.0.0.1:5173）を開いてください');
 
-  const unwatch = watchConfig(configPath, config, () => {
+  // Hub 自身が書き込んで反映済みのとき（changed が false）は、各端末へ info を送り直さない。
+  // マシンの接続と aidb の見張りは、どちらも変わったところだけ作り直すので、念のため毎回合わせる
+  const unwatch = watchConfig(configPath, config, (changed) => {
     machines.sync();
     aidb.sync();
-    manager.notifyConfigChanged();
+    if (changed) manager.notifyConfigChanged();
   });
 
   let closing = false;

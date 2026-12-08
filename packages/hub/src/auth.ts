@@ -54,13 +54,79 @@ export function checkOrigin(method: string, url: string, headers: Headers): { ok
   if (!isWs && !isWrite) return { ok: true };
   const origin = header(headers, 'origin');
   if (origin === undefined) return { ok: true };
-  const deny = { ok: false as const, reason: `このページからは操作できません（Origin: ${origin}）` };
+  return originMatchesHost(headers) ? { ok: true } : { ok: false, reason: `このページからは操作できません（Origin: ${origin}）` };
+}
+
+/** Origin が付いていて、それが Host と同じオリジン（PWA 自身のページ）か */
+function originMatchesHost(headers: Headers): boolean {
+  const origin = header(headers, 'origin');
+  if (origin === undefined) return false;
   let host: string;
   try {
     host = new URL(origin).host.toLowerCase();
   } catch {
-    return deny; // 'null'（サンドボックスの iframe など）もここで拒否する
+    return false; // 'null'（サンドボックスの iframe など）
   }
   // tailscale serve と開発時の Vite の中継は Host をそのまま渡すので、ページのオリジンと Host は一致する
-  return host === (header(headers, 'host') ?? '').toLowerCase() ? { ok: true } : deny;
+  return host === (header(headers, 'host') ?? '').toLowerCase();
+}
+
+/**
+ * 呼び出し元の種類（docs/architecture.md の 6.8・7「呼び出し元の区別」）。checkRequest と checkOrigin を通ったリクエストについて決める。
+ * - user: Tailscale のユーザー（tailscale serve 経由）か、このPCのブラウザ（Origin が PWA 自身）。すべての操作ができる
+ * - session: セッションの中の AI（X-AgentPWA-Session と、そのセッションの合言葉 X-AgentPWA-Token。SSH 先は Runner の中継が付ける）
+ * - local: 名乗らないこのPCのプログラム（Tailscale のヘッダーも X-AgentPWA-Session も Origin も無い。curl や夜の自動作業のスクリプト）。
+ *   セッションの中の AI がヘッダーを外して呼んだときもこれになるので、session と同じ範囲に絞る
+ */
+export type Caller = { kind: 'user' } | { kind: 'session'; sessionId: string } | { kind: 'local' };
+
+export function classifyCaller(
+  headers: Headers,
+  verifyToken: (sessionId: string, token: string | undefined) => boolean,
+): { ok: true; caller: Caller } | { ok: false; reason: string } {
+  const sessionId = header(headers, 'x-agentpwa-session')?.trim();
+  if (sessionId) {
+    if (!verifyToken(sessionId, header(headers, 'x-agentpwa-token'))) {
+      return {
+        ok: false,
+        reason:
+          'X-AgentPWA-Token が無いか、このセッションの合言葉と合いません。X-AgentPWA-Session には、このセッションの説明（システムプロンプトの「# AgentPWA」）にある ID と合言葉の組を付けてください（古い説明のまま動いているセッションは、止めて再開すると新しい説明が届きます）',
+      };
+    }
+    return { ok: true, caller: { kind: 'session', sessionId } };
+  }
+  if (header(headers, 'tailscale-user-login')) return { ok: true, caller: { kind: 'user' } };
+  return { ok: true, caller: originMatchesHost(headers) ? { kind: 'user' } : { kind: 'local' } };
+}
+
+/**
+ * session・local の呼び出し元が使える書き込み系の API（method と Fastify のルートの形）。Hub の説明（hub-guide.ts）にあるものだけ。
+ * GET・HEAD はすべて使える。ここに無いもの（許可の承認・権限モードの変更・プロジェクトや Hub の設定・アクセス・マシンなど）は 403
+ */
+const RESTRICTED_WRITES = new Set([
+  'POST /api/sessions', // セッションの作成（「すべて自動」は作成元が「すべて自動」のときだけ。sessions.ts）
+  'POST /api/sessions/:id/action', // send だけ（添付なし。送り元の段落を付ける）
+  'POST /api/sessions/:id/view', // ビュワーのペインにページ・ファイルを開く
+  'PATCH /api/projects', // # の候補（tags）とビュワーの URL（viewerUrl）だけ。server.ts で本文を確かめる
+]);
+
+/** session・local の呼び出し元に、そのリクエストを許すか（route は Fastify のルートの形。見つからないルートは undefined） */
+export function restrictedMayCall(method: string, route: string | undefined): boolean {
+  if (method === 'GET' || method === 'HEAD') return route !== '/ws';
+  if (route === undefined) return true; // 404 になる
+  return RESTRICTED_WRITES.has(`${method} ${route}`);
+}
+
+/** session・local の呼び出し元が PATCH /api/projects で変えられる項目（path と agent はプロジェクトを選ぶもの） */
+export const RESTRICTED_PROJECT_KEYS: ReadonlySet<string> = new Set(['path', 'agent', 'tags', 'viewerUrl']);
+
+/**
+ * HTML の応答に付ける、ほかのサイトの iframe に入れさせない指定（クリックジャッキング対策。docs/architecture.md の 7）。
+ * すでに Content-Security-Policy があれば frame-ancestors を足す（frame-ancestors があればそのまま）
+ */
+export function withFrameAncestors(csp: string | undefined): string {
+  const fa = "frame-ancestors 'self'";
+  if (!csp?.trim()) return fa;
+  if (/(^|;)\s*frame-ancestors\b/i.test(csp)) return csp;
+  return `${csp.trim().replace(/;\s*$/, '')}; ${fa}`;
 }

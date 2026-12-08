@@ -86,7 +86,7 @@ export function PermissionSegment({ sw, onPick }: { sw: PermissionSwitch; onPick
             aria-label={MODE_LABEL[m]}
             disabled={blocked}
             className={[on ? 'on' : '', m === 'full_auto' && !blocked ? 'seg-attention' : ''].filter(Boolean).join(' ') || undefined}
-            title={note ? `${MODE_LABEL[m]}（${note}）` : MODE_LABEL[m]}
+            data-hover={note ? `${MODE_LABEL[m]}（${note}）` : MODE_LABEL[m]}
             onClick={() => {
               onPick();
               void sw.pick(m);

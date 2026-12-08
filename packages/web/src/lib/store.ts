@@ -83,9 +83,52 @@ export function useStore<T>(selector: (s: State) => T): T {
   );
 }
 
+const throttledSubscribes = new Map<number, (cb: () => void) => () => void>();
+
+/** ms ごとに 1 回までしか知らせない購読（React が購読し直さないよう、ms ごとに同じ関数を使う） */
+function throttledSubscribe(ms: number): (cb: () => void) => () => void {
+  let sub = throttledSubscribes.get(ms);
+  if (!sub) {
+    sub = (cb) => {
+      let last = 0;
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      const fire = () => {
+        timer = null;
+        last = Date.now();
+        cb();
+      };
+      const l = () => {
+        if (timer) return;
+        const wait = last + ms - Date.now();
+        if (wait <= 0) fire();
+        else timer = setTimeout(fire, wait);
+      };
+      listeners.add(l);
+      return () => {
+        listeners.delete(l);
+        if (timer) clearTimeout(timer);
+      };
+    };
+    throttledSubscribes.set(ms, sub);
+  }
+  return sub;
+}
+
+/**
+ * useStore と同じだが、描き直しを ms ごとに 1 回までにする（流れてくる返答の断片で、会話全体を何度も描き直さないため）。
+ * 最後の変更も、ms 以内に必ず描く。
+ */
+export function useThrottledStore<T>(selector: (s: State) => T, ms: number): T {
+  return useSyncExternalStore(throttledSubscribe(ms), () => selector(state));
+}
+
 // ---- イベントの読み込み ----
 
 const loading = new Map<string, Promise<void>>();
+/** Hub が 1 回に返すイベントの上限（packages/hub/src/db.ts の EVENTS_PAGE） */
+const EVENTS_PAGE = 5000;
+/** 読み込み中に抜けに気づいたセッション（読み込みが終わったら、もう一度差分を取る） */
+const reloadAfter = new Set<string>();
 
 function lastSeqOf(id: string): number {
   const evs = state.events[id];
@@ -131,12 +174,21 @@ export function loadEvents(id: string): Promise<void> {
 function loadEventsTry(id: string, attempt: number): Promise<void> {
   const running = loading.get(id);
   if (running) return running;
+  reloadAfter.delete(id);
+  // 取りに行く前に、このセッションの断片を送ってもらう（取ったあとの断片を取りこぼさないため）
+  syncStream(id);
   const p = (async () => {
     try {
-      const evs = await api.events(id, lastSeqOf(id));
-      failedLoads.delete(id);
-      if (!state.events[id]) set((s) => ({ events: { ...s.events, [id]: [] } }));
-      mergeEvents(id, evs);
+      // Hub は 1 回に EVENTS_PAGE 件までしか返さないので、満杯なら続きを取る
+      let after = lastSeqOf(id);
+      for (;;) {
+        const evs = await api.events(id, after, EVENTS_PAGE);
+        failedLoads.delete(id);
+        if (!state.events[id]) set((s) => ({ events: { ...s.events, [id]: [] } }));
+        mergeEvents(id, evs);
+        if (evs.length < EVENTS_PAGE) break;
+        after = evs[evs.length - 1].seq;
+      }
     } catch (e) {
       // 削除されたセッションは黙って捨てる
       if (!state.sessions[id]) return;
@@ -154,10 +206,72 @@ function loadEventsTry(id: string, attempt: number): Promise<void> {
       showToast(`履歴を読み込めませんでした: ${(e as Error).message}`);
     } finally {
       loading.delete(id);
+      syncStream();
+      if (reloadAfter.delete(id) && state.events[id]) void loadEventsTry(id, 0);
     }
   })();
   loading.set(id, p);
   return p;
+}
+
+// ---- 使っていないセッションの履歴を手放す ----
+// 画面（SessionView・FileViewer）が retainEvents で使っている間は持ち、誰も使わなくなって EVENTS_IDLE_MS 経ったら
+// state.events から外す（メモリと、届く断片を減らす）。また開いたら loadEvents で読み直す。
+
+const EVENTS_IDLE_MS = 5 * 60_000;
+const retains = new Map<string, number>();
+const dropTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+/** セッションの履歴を使い始める。返した関数で使い終わる */
+export function retainEvents(id: string): () => void {
+  retains.set(id, (retains.get(id) ?? 0) + 1);
+  const t = dropTimers.get(id);
+  if (t) {
+    clearTimeout(t);
+    dropTimers.delete(id);
+  }
+  let done = false;
+  return () => {
+    if (done) return;
+    done = true;
+    const n = (retains.get(id) ?? 1) - 1;
+    if (n > 0) {
+      retains.set(id, n);
+      return;
+    }
+    retains.delete(id);
+    dropTimers.set(
+      id,
+      setTimeout(() => {
+        dropTimers.delete(id);
+        if (retains.has(id) || loading.has(id)) return;
+        failedLoads.delete(id);
+        if (state.events[id]) {
+          set((s) => {
+            const events = { ...s.events };
+            delete events[id];
+            return { events };
+          });
+        }
+        syncStream();
+      }, EVENTS_IDLE_MS),
+    );
+  };
+}
+
+// ---- 断片（message_delta）を受け取るセッション ----
+// 履歴を持っている・読み込み中のセッションだけを Hub に伝え、ほかのセッションの断片は送ってもらわない
+// （読み込んでいないセッションのイベントはどのみち捨てる）。断片以外のイベントは全部届く。
+
+let streamSent: string | null = null;
+
+function syncStream(extra?: string): void {
+  if (!ws || ws.readyState !== 1 /* WebSocket.OPEN */) return;
+  const ids = [...new Set([...Object.keys(state.events), ...loading.keys(), ...(extra ? [extra] : [])])].sort();
+  const key = ids.join(',');
+  if (key === streamSent) return;
+  streamSent = key;
+  sendToHub({ type: 'stream', sessions: ids });
 }
 
 // ---- WebSocket ----
@@ -336,6 +450,9 @@ function onMessage(m: ServerMessage): void {
       // 再接続時: 読み込み済みのセッションは差分を取り直し、通信の失敗で読み込めなかったセッションは読み直す
       for (const id of failedLoads) if (!sessions[id]) failedLoads.delete(id);
       for (const id of new Set([...Object.keys(state.events), ...failedLoads])) void loadEvents(id);
+      // つなぎ直した接続には、断片を受け取るセッションを伝え直す
+      streamSent = null;
+      syncStream();
       for (const l of connectedListeners) l();
       break;
     }
@@ -356,16 +473,27 @@ function onMessage(m: ServerMessage): void {
         delete events[id];
         return { sessions, events };
       });
+      syncStream();
       notifyClosed([id]);
       break;
     }
     case 'event': {
       const id = m.event.sessionId;
       const cur = state.events[id];
-      if (!cur) break; // 読み込んでいないセッションのイベントは捨てる（開いたときに取得する）
+      if (!cur) {
+        // 読み込んでいないセッションのイベントは捨てる（開いたときに取得する）。初めての読み込みの最中なら、終わってから差分を取る
+        if (loading.has(id)) reloadAfter.add(id);
+        break;
+      }
       const last = cur.length ? cur[cur.length - 1].seq : 0;
-      if (m.event.seq === last + 1) mergeEvents(id, [m.event]);
-      else if (m.event.seq > last + 1) void loadEvents(id); // 抜けがあれば取り直す
+      // まとめた断片は fromSeq〜seq の分（Hub の ws-broadcast.ts）
+      const from = m.fromSeq ?? m.event.seq;
+      if (from === last + 1) mergeEvents(id, [m.event]);
+      // 抜けがあれば（まとめた断片の一部だけ持っていれば）取り直す。読み込み中なら、終わってからもう一度取る
+      else if (m.event.seq > last) {
+        if (loading.has(id)) reloadAfter.add(id);
+        else void loadEvents(id);
+      }
       break;
     }
     case 'usage':

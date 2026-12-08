@@ -1,10 +1,10 @@
 // 入力欄: 指示の送信、ファイルの添付（選ぶ・貼り付け・ドロップ）、補完（/ でコマンド、@ でファイル、# でプロジェクトの候補）。
 // 振る舞いは Claude のデスクトップアプリに合わせる（/ と @ で補完が出る、画像は貼り付けで添付できる）。
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { SessionSummary } from '@agentpwa/hub/api';
 import { findAidbRefIds } from '@agentpwa/shared';
 import { api } from '../lib/api.ts';
-import { clearDraft, run, useStore } from '../lib/store.ts';
+import { clearDraft, getState, run, useStore } from '../lib/store.ts';
 import { isRunning } from '../lib/format.ts';
 import { filterCommands, useCommands } from '../lib/commands.ts';
 import { applyCompletion, filterTags, findTrigger, useMentions, type Trigger } from '../lib/completion.ts';
@@ -61,8 +61,8 @@ function RefChips({ db, ids, session, onRemove, disabled, flash }: { db: string;
 function RefChip({ db, id, session, onRemove, disabled, flash }: { db: string; id: string; session: SessionSummary; onRemove: () => void; disabled?: boolean; flash: boolean }) {
   const r = useRefInfo(db, id);
   return (
-    <div className={`attach-chip ref-chip${flash ? ' flash' : ''}`} title={r ? `${id} ${r.title}` : r === null ? `${id} は見つかりません` : id}>
-      <button type="button" className="ref-chip-open" onClick={() => openRef(session.id, id, db)} title={`${id} を Todo のペインで開く`}>
+    <div className={`attach-chip ref-chip${flash ? ' flash' : ''}`} data-hover={r ? `${id} ${r.title}` : r === null ? `${id} は見つかりません` : id}>
+      <button type="button" className="ref-chip-open" onClick={() => openRef(session.id, id, db)} data-hover={`${id} を Todo のペインで開く`}>
         <span className="ref-chip-id">{id}</span>
         {r?.label && <span className="muted">{r.label}</span>}
         <span className="ellipsis">{r === null ? '見つかりません' : (r?.title ?? '')}</span>
@@ -79,7 +79,7 @@ function FileChips({ files, onRemove, disabled }: { files: PendingFile[]; onRemo
   return (
     <div className="attach-list">
       {files.map((f) => (
-        <div key={f.id} className="attach-chip" title={f.viewer?.caption ? `${f.file.name}\n${f.viewer.caption}` : f.file.name}>
+        <div key={f.id} className="attach-chip" data-hover={f.viewer?.caption ? `${f.file.name}\n${f.viewer.caption}` : f.file.name}>
           {f.preview ? <img src={f.preview} alt="" /> : <span className="attach-icon"><IconFile size={14} /></span>}
           <span className="ellipsis">{f.file.name}</span>
           <span className="muted">{formatBytes(f.file.size)}</span>
@@ -244,14 +244,14 @@ export function Composer({ session, files }: { session: SessionSummary; files: F
   }, [text]);
 
   // ---- 履歴（↑ / ↓ で、このセッションで前に送った発言を呼び出す。lib/inputHistory.ts） ----
-  const events = useStore((s) => s.events[session.id]);
-  const history = useMemo(() => historyOf(events), [events]);
+  // イベントが届くたびに入力欄を描き直さないよう、履歴は呼び出すときに組み立てる
   // 見ている履歴の位置と、呼び出す前に書いていた文（↓ で最後まで戻ると元に戻す）。文字を打つと履歴を見るのをやめる
   const browse = useRef<{ index: number; saved: string } | null>(null);
   useEffect(() => {
     browse.current = null;
   }, [session.id]);
   const recall = (dir: 'up' | 'down'): boolean => {
+    const history = historyOf(getState().events[session.id]);
     const cur = browse.current;
     const index = (cur?.index ?? history.length) + (dir === 'up' ? -1 : 1);
     if (index < 0 || (!cur && dir === 'down')) return false;
@@ -350,7 +350,7 @@ export function Composer({ session, files }: { session: SessionSummary; files: F
       <div className="composer-row">
         {canAttach && (
           <>
-            <button className="btn btn-ghost btn-icon" style={{ height: 36, width: 28 }} aria-label="ファイルを添付" title="ファイルを添付（貼り付け・ドロップでも添付できます）" disabled={archived || busy} onClick={() => fileInput.current?.click()}>
+            <button className="btn btn-ghost btn-icon" style={{ height: 36, width: 28 }} aria-label="ファイルを添付" data-hover="ファイルを添付（貼り付け・ドロップでも添付できます）" disabled={archived || busy} onClick={() => fileInput.current?.click()}>
               <IconPaperclip size={16} />
             </button>
             <input
@@ -450,7 +450,7 @@ export function Composer({ session, files }: { session: SessionSummary; files: F
           }}
         />
         {running && !text.trim() && files.files.length === 0 && !archived ? (
-          <button className="btn btn-icon" style={{ height: 36, width: 36 }} aria-label="中断" title="中断" onClick={interrupt}>
+          <button className="btn btn-icon" style={{ height: 36, width: 36 }} aria-label="中断" data-hover="中断" onClick={interrupt}>
             <IconStop size={14} />
           </button>
         ) : (

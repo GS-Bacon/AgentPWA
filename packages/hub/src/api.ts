@@ -600,7 +600,11 @@ export type ServerMessage =
   | { type: 'session'; session: SessionSummary }
   /** セッションを削除したとき（各端末はペインを閉じ、件数を数え直す） */
   | { type: 'session_removed'; sessionId: string }
-  | { type: 'event'; event: SessionEvent }
+  /**
+   * セッションのイベント。発話の断片（message_delta）は、続いたものを1件にまとめて送ることがある。
+   * そのときの seq は最後の断片のもので、fromSeq に最初の断片の seq を入れる（Web は fromSeq で抜けを確かめる）
+   */
+  | { type: 'event'; event: SessionEvent; fromSeq?: number }
   | { type: 'usage'; agent: AgentKind; usage: UsageInfo[] }
   /** 設定ファイルが読み直されたとき */
   | { type: 'info'; info: HubInfo }
@@ -624,4 +628,10 @@ export type ServerMessage =
  * presence: この画面を見ているか（表示中でフォーカスがある）と、表示しているセッション。
  * Hub は、見ているセッションの出来事を知らせず、見ている端末（endpoint）には Web Push を送らない（画面の中のトーストで知らせる）
  */
-export type ClientMessage = { type: 'presence'; active: boolean; sessions: string[]; endpoint?: string };
+export type ClientMessage =
+  | { type: 'presence'; active: boolean; sessions: string[]; endpoint?: string }
+  /**
+   * stream: 発話の断片（message_delta）を受け取るセッション（イベントを読み込んでいるもの）。送るたびに置き換える。
+   * 一度も送らない接続には、すべてのセッションの断片を送る。断片以外のイベントは、これに関係なく全部送る
+   */
+  | { type: 'stream'; sessions: string[] };

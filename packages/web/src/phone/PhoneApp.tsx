@@ -8,23 +8,21 @@ import { discardIfEmpty, onSessionCreatedByAgent, onSessionsClosed, onViewReques
 import type { ArchiveSectionProps } from '../App.tsx';
 import { elapsed, projectHeadStyle, shortPath, timeLabel } from '../lib/format.ts';
 import { archivedSessions, buildProjects, findProject, useFolderColor, useProjectColor, type Project, type ProjectRef } from '../lib/projects.ts';
-import { archiveSession, deleteSession, setLater, setPinned, setUnread, unarchiveSession } from '../lib/sessionActions.ts';
+import { setLater } from '../lib/sessionActions.ts';
 import { ApprovalInline, useNow } from '../components/Requests.tsx';
-import { AutoWarn, ConnState, PinMark, SessionMenu, ShowMoreButton, StatusDot, StatusLabel, useShowMore } from '../components/common.tsx';
+import { activateOnKey, ArchiveToggle, AutoWarn, BackButton, ConnState, EmptyState, PinMark, SessionMenu, sessionSwipeItems, ShowMoreButton, StatusDot, StatusLabel, useShowMore } from '../components/common.tsx';
 import { SessionControls } from '../components/SessionControls.tsx';
 import { ContextLine } from '../components/ContextMeter.tsx';
 import { SessionView } from '../components/SessionView.tsx';
 import { NewSessionForm } from '../components/NewSession.tsx';
-import { Settings } from '../components/Settings.tsx';
-import { FileViewer } from '../components/FileViewer.tsx';
-import { TodoCounts, TodoPane } from '../components/todo/TodoPane.tsx';
+import { FileViewer, Settings, TodoPane, TodoRefPane } from '../components/lazy.tsx';
+import { TodoCounts } from '../components/todo/TodoCounts.tsx';
 import { aidbDbFor } from '../lib/aidb.ts';
 import { onPushOpen, parseSessionUrl, parseTodoUrl } from '../lib/push.ts';
 import { requestTodoFocus } from '../lib/store.ts';
 import { onOpenFile } from '../lib/viewer.ts';
 import { onOpenRef } from '../lib/aidbRefs.ts';
-import { TodoRefPane } from '../components/todo/TodoRefPane.tsx';
-import { AgentIcon, IconBack, IconGear, IconPlus, IconTodo, ProjectSwatch } from '../components/Icons.tsx';
+import { AgentIcon, IconGear, IconPlus, IconTodo, ProjectSwatch } from '../components/Icons.tsx';
 
 type Route =
   | { name: 'list'; project: string | null }
@@ -90,7 +88,7 @@ function PhoneRow({ s, now, onOpen, showProject }: { s: SessionSummary; now: num
     const approval = s.pendingApprovals[0];
     const question = s.pendingQuestions[0];
     return (
-      <article className={`row${s.rank === 1 ? ' row-attention' : ''}`} onClick={onOpen} role="link" tabIndex={0} onKeyDown={(e) => e.key === 'Enter' && onOpen()}>
+      <article className={`row${s.rank === 1 ? ' row-attention' : ''}`} onClick={onOpen} role="button" tabIndex={0} onKeyDown={activateOnKey(onOpen)}>
         <div className="row-top">
           <StatusLabel s={s} />
           <span style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
@@ -112,7 +110,7 @@ function PhoneRow({ s, now, onOpen, showProject }: { s: SessionSummary; now: num
   // あとで返信は、印を付けた後に返答が届いていれば未読の色にする
   const dotColor = s.rank === 4 ? 'var(--running)' : s.rank === 5 ? (s.unread ? 'var(--unread)' : 'var(--fg-muted)') : s.status === 'error' ? 'var(--danger)' : 'var(--fg-faint)';
   return (
-    <div className="row row-compact" onClick={onOpen} role="link" tabIndex={0} onKeyDown={(e) => e.key === 'Enter' && onOpen()}>
+    <div className="row row-compact" onClick={onOpen} role="button" tabIndex={0} onKeyDown={activateOnKey(onOpen)}>
       <span className="dot" style={{ color: dotColor }} aria-hidden="true">●</span>
       <div style={{ flex: '1 1 auto', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
         <span className="row-title ellipsis">{s.title}</span>
@@ -232,7 +230,7 @@ function ProjectTabs({ projects, current, total, go }: { projects: Project[]; cu
   useLayoutEffect(() => {
     ref.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ inline: 'nearest', block: 'nearest' });
   }, [current]);
-  const tab = (key: string | null, label: React.ReactNode, count: number, title?: string) => {
+  const tab = (key: string | null, label: React.ReactNode, count: number) => {
     const on = current === key;
     return (
       <a
@@ -243,10 +241,9 @@ function ProjectTabs({ projects, current, total, go }: { projects: Project[]; cu
           go(key ? `#/p/${encodeURIComponent(key)}` : '#/', true);
         }}
         aria-current={on ? 'page' : undefined}
-        title={title}
         style={{
           flex: 'none', height: 44, padding: '0 10px', display: 'flex', alignItems: 'center', gap: 6, textDecoration: 'none',
-          borderBottom: `2px solid ${on ? 'var(--fg)' : 'transparent'}`, color: on ? 'var(--fg)' : 'var(--fg-muted)', fontWeight: on ? 600 : 500, fontSize: 13, whiteSpace: 'nowrap',
+          borderBottom: `2px solid ${on ? 'var(--tab-active)' : 'transparent'}`, color: on ? 'var(--fg)' : 'var(--fg-muted)', fontWeight: on ? 600 : 500, fontSize: 13, whiteSpace: 'nowrap',
         }}
       >
         {label}
@@ -266,7 +263,6 @@ function ProjectTabs({ projects, current, total, go }: { projects: Project[]; cu
             <ProjectSwatch color={p.color} />
           </>,
           p.waiting,
-          p.path,
         ),
       )}
     </nav>
@@ -289,20 +285,7 @@ function ListScreen({ projectKey, archivedOpen, setArchivedOpen, go }: ArchiveSe
       id={s.id}
       openId={openId}
       setOpenId={setOpenId}
-      actions={
-        s.archived
-          ? [
-              { label: 'アーカイブを解除', onClick: () => void unarchiveSession(s.id) },
-              { label: '削除', onClick: () => void deleteSession(s.id), danger: true },
-            ]
-          : [
-              s.pinned ? { label: 'ピン止めを外す', onClick: () => void setPinned(s.id, false) } : { label: 'ピン止め', onClick: () => void setPinned(s.id, true) },
-              s.unread ? { label: '既読にする', onClick: () => void setUnread(s.id, false) } : { label: '未読にする', onClick: () => void setUnread(s.id, true) },
-              s.laterSince ? { label: 'あとでを外す', onClick: () => void setLater(s.id, false) } : { label: 'あとで', onClick: () => void setLater(s.id, true) },
-              { label: 'アーカイブ', onClick: () => void archiveSession(s.id) },
-              { label: '削除', onClick: () => void deleteSession(s.id), danger: true },
-            ]
-      }
+      actions={sessionSwipeItems(s)}
     >
       <PhoneRow s={s} now={now} showProject={!project} onOpen={() => go(`#/s/${s.id}`)} />
     </SwipeRow>
@@ -368,16 +351,13 @@ function ListScreen({ projectKey, archivedOpen, setArchivedOpen, go }: ArchiveSe
             <TodoCounts db={todoDb} />
           </button>
         )}
-        {ready && projectKey && !project && <div className="empty">プロジェクトが見つかりません</div>}
+        {ready && projectKey && !project && <EmptyState text="プロジェクトが見つかりません" />}
         {ready && list.length === 0 && (project || !projectKey) && (
-          <div className="empty">
-            <span>{projects.length === 0 ? '作業フォルダが登録されていません。Hub の設定ファイルの folders に追加してください。' : 'セッションはまだありません'}</span>
-            {canCreate && projects.length > 0 && (
-              <button className="btn btn-primary btn-lg" onClick={() => go(newHash)}>
-                新しいセッションを始める
-              </button>
-            )}
-          </div>
+          <EmptyState
+            large
+            text={projects.length === 0 ? 'プロジェクトがまだありません' : 'セッションはまだありません'}
+            action={canCreate ? { label: '新しいセッションを始める', onClick: () => go(newHash) } : undefined}
+          />
         )}
         {pinned.length > 0 && <h2 className="list-heading">ピン止め · {pinned.length}</h2>}
         {pinned.map(row)}
@@ -392,12 +372,7 @@ function ListScreen({ projectKey, archivedOpen, setArchivedOpen, go }: ArchiveSe
         <ShowMoreButton rest={idlePage.rest} onClick={idlePage.more} className="show-more show-more-lg" />
         {archived.length > 0 && (
           <>
-            <button className="list-heading archive-toggle" aria-expanded={archivedOpen} onClick={() => setArchivedOpen(!archivedOpen)}>
-              <span aria-hidden="true" style={{ width: 12, display: 'inline-block', transform: archivedOpen ? 'rotate(90deg)' : 'none', transition: 'transform .1s' }}>
-                ▸
-              </span>
-              アーカイブ済み（{archived.length}）
-            </button>
+            <ArchiveToggle large open={archivedOpen} count={archived.length} onToggle={() => setArchivedOpen(!archivedOpen)} />
             {archivedOpen && (
               <>
                 {archivedPage.shown.map(row)}
@@ -427,9 +402,7 @@ function TodoScreen({ db, path, agent, back }: { db: string; path: string; agent
         path={path}
         agent={agent}
         lead={
-          <button className="btn btn-ghost" aria-label="閉じる" onClick={back} style={{ width: 30, height: 30, padding: 0, color: 'var(--fg)', flex: 'none', marginLeft: -4 }}>
-            <IconBack size={18} />
-          </button>
+          <BackButton tap onClick={back} />
         }
       />
       <div style={{ flex: 'none', height: 'var(--safe-bottom)', background: 'var(--bg)' }} />
@@ -454,16 +427,15 @@ function DetailScreen({ id, back }: { id: string; back: () => void }) {
       {/* 見出しは1行（戻る・題名・権限モードとエフォート・状態・メニュー）。下端の線がコンテキストの使用量 */}
       <header className="session-head" style={{ paddingTop: 'var(--safe-top)', ...projectHeadStyle(color) }}>
         <div className="session-head-row" style={{ height: 30, padding: '0 2px 0 0', gap: 4 }}>
-          <button className="btn btn-ghost" aria-label="戻る" onClick={back} style={{ width: 30, height: 30, padding: 0, color: 'var(--fg)', flex: 'none' }}>
-            <IconBack size={18} />
-          </button>
+          <BackButton tap onClick={back} />
           <AgentIcon agent={s.agent} size={12} />
-          <h1 className="ellipsis" style={{ flex: '1 1 auto', fontSize: 13, fontWeight: 600 }} title={s.title}>{s.title}</h1>
+          <h1 className="ellipsis" style={{ flex: '1 1 auto', fontSize: 13, fontWeight: 600 }}>{s.title}</h1>
           <SessionControls session={s} />
           <StatusDot s={s} now={now} />
           <SessionMenu
             s={s}
             size={28}
+            tap
             head={
               <>
                 <b>{s.title}</b>
@@ -597,9 +569,7 @@ export function PhoneApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProps)
           sessionId={route.id}
           path={route.path}
           lead={
-            <button className="btn btn-ghost" aria-label="閉じる" onClick={back} style={{ width: 44, height: 44, padding: 0, color: 'var(--fg)', flex: 'none' }}>
-              <IconBack size={20} />
-            </button>
+            <BackButton large onClick={back} />
           }
         />
       </div>
@@ -613,9 +583,7 @@ export function PhoneApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProps)
           id={route.ref}
           db={route.db}
           lead={
-            <button className="btn btn-ghost" aria-label="閉じる" onClick={back} style={{ width: 44, height: 44, padding: 0, color: 'var(--fg)', flex: 'none' }}>
-              <IconBack size={20} />
-            </button>
+            <BackButton large onClick={back} />
           }
         />
       </div>

@@ -71,7 +71,7 @@ export function SubagentLine({ toolId }: { toolId: string }) {
         <button
           onClick={() => (inline ? setOpen(!expanded) : ctx.select(toolId))}
           aria-expanded={inline ? expanded : undefined}
-          title={inline ? (expanded ? '折りたたむ' : '中身を表示') : 'サブペインで開く'}
+          data-hover={inline ? (expanded ? '折りたたむ' : '中身を表示') : 'サブペインで開く'}
         >
           <StateMark state={sub.state} />
           <span className="sub-icon">◆</span>
@@ -119,7 +119,7 @@ function SubPrompt({ text }: { text: string }) {
   const [open, setOpen] = useState(false);
   return (
     <div className="sub-prompt">
-      <button onClick={() => setOpen(!open)} aria-expanded={open} title={open ? '折りたたむ' : '全文を表示'}>
+      <button onClick={() => setOpen(!open)} aria-expanded={open} data-hover={open ? '折りたたむ' : '全文を表示'}>
         <span className={open ? 'chev open' : 'chev'}>
           <IconChevron size={12} />
         </span>
@@ -271,7 +271,7 @@ export function SubPane({
       )}
       <div className="subpane-tabs" ref={barRef}>
         {full && (
-          <button className="subpane-tool subpane-back" aria-label="本流に戻る" title="本流に戻る" onClick={() => setUi((u) => ({ ...u, visible: false }))}>
+          <button className="subpane-tool subpane-back" aria-label="本流に戻る" data-hover="本流に戻る" onClick={() => setUi((u) => ({ ...u, visible: false }))}>
             <IconBack size={16} />
           </button>
         )}
@@ -282,7 +282,7 @@ export function SubPane({
                 role="tab"
                 aria-selected={!!activeDone}
                 className="subpane-group-main"
-                title={groupSub ? `${subLabel(groupSub)}: ${groupSub.description}（${STATE_LABEL[groupSub.state]}）` : '終わったサブエージェントの一覧'}
+                data-hover={groupSub ? `${subLabel(groupSub)}: ${groupSub.description}（${STATE_LABEL[groupSub.state]}）` : '終わったサブエージェントの一覧'}
                 onClick={() => (groupSub ? openTab(groupSub.toolId) : setMenu(!menu))}
               >
                 {groupSub ? (
@@ -306,7 +306,7 @@ export function SubPane({
                 aria-haspopup="menu"
                 aria-expanded={menu}
                 aria-label="終わったサブエージェントの一覧"
-                title="終わったサブエージェントの一覧"
+                data-hover="終わったサブエージェントの一覧"
                 onClick={() => setMenu(!menu)}
               >
                 ▾
@@ -321,7 +321,7 @@ export function SubPane({
                 role="tab"
                 aria-selected={selected}
                 className={selected && shown ? 'subpane-tab active' : 'subpane-tab'}
-                title={`${subLabel(s)}: ${s.description}（${STATE_LABEL[s.state]}）`}
+                data-hover={`${subLabel(s)}: ${s.description}（${STATE_LABEL[s.state]}）`}
                 onClick={() => openTab(s.toolId)}
               >
                 <StateMark state={s.state} />
@@ -341,7 +341,7 @@ export function SubPane({
                 key={s.toolId}
                 role="menuitemradio"
                 aria-checked={s.toolId === groupSub?.toolId}
-                title={`${subLabel(s)}: ${s.description}（${STATE_LABEL[s.state]}）`}
+                data-hover={`${subLabel(s)}: ${s.description}（${STATE_LABEL[s.state]}）`}
                 onClick={() => pick(s.toolId)}
               >
                 <StateMark state={s.state} />
@@ -357,14 +357,14 @@ export function SubPane({
             <button
               className="subpane-tool"
               aria-label={ui.body ? 'サブペインを畳む' : 'サブペインを開く'}
-              title={ui.body ? '畳む' : '開く'}
+              data-hover={ui.body ? '畳む' : '開く'}
               onClick={() => setUi((u) => ({ ...u, body: !u.body }))}
             >
               <span className={ui.body ? 'chev down' : 'chev up'}>
                 <IconChevron size={14} />
               </span>
             </button>
-            <button className="subpane-tool" aria-label="サブペインを閉じる" title="閉じる" onClick={() => setUi((u) => ({ ...u, visible: false }))}>
+            <button className="subpane-tool" aria-label="サブペインを閉じる" data-hover="閉じる" onClick={() => setUi((u) => ({ ...u, visible: false }))}>
               <IconClose size={14} />
             </button>
           </>

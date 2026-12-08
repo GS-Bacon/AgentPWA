@@ -240,6 +240,40 @@ export function buildItems(events: SessionEvent[], opts: { inner?: boolean; suba
 }
 
 /**
+ * 組み立て直した項目のうち、前と中身が同じもの（key が同じで値も同じ）は前のオブジェクトを使う。
+ * 返答の断片が届くたびに buildItems で全部を作り直しても、変わっていない行は React.memo で描き直さずに済む。
+ */
+export function reuseItems(prev: readonly Item[] | undefined, next: Item[]): Item[] {
+  if (!prev || prev.length === 0) return next;
+  const byKey = new Map<string, Item>();
+  for (const it of prev) byKey.set(it.key, it);
+  let changed = prev.length !== next.length;
+  const out = next.map((it, i) => {
+    const p = byKey.get(it.key);
+    const keep = p !== undefined && sameValue(p, it, 6);
+    if (!keep || prev[i] !== p) changed = true;
+    return keep ? p : it;
+  });
+  // 何も変わっていなければ、配列も前のものを返す
+  return changed ? out : (prev as Item[]);
+}
+
+/** 値として同じか（depth 段までのオブジェクト・配列をたどる） */
+function sameValue(a: unknown, b: unknown, depth: number): boolean {
+  if (a === b) return true;
+  if (depth === 0 || typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) if (!sameValue(a[i], b[i], depth - 1)) return false;
+    return true;
+  }
+  const ka = Object.keys(a);
+  if (ka.length !== Object.keys(b).length) return false;
+  for (const k of ka) if (!sameValue((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k], depth - 1)) return false;
+  return true;
+}
+
+/**
  * 巻き戻し（rewound）を反映したイベント列（v11）。巻き戻した発言から rewound の直前までを除き、rewound は
  * その発言のあった位置に残す（「ここまで巻き戻しました」の表示に使う）。サブエージェントの一覧なども、これを使って数える。
  */

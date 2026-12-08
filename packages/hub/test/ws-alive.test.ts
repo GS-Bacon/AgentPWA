@@ -56,7 +56,8 @@ const until = async (ok: () => boolean, ms = 2000) => {
 describe('WebSocket の生存確認', () => {
   it('pong を返さない接続は切り、リスナーを外す。pong を返す接続は残す', async () => {
     const base = (await app.listen({ port: 0, host: '127.0.0.1' })).replace(/^http/, 'ws');
-    const before = manager.listenerCount('event');
+    // 接続ごとに付くのは config のリスナー（イベントは WsBroadcaster がまとめて配る）
+    const before = manager.listenerCount('config');
     const open = (autoPong: boolean) => {
       const ws = new WebSocket(`${base}/ws`, { headers: H, autoPong });
       const s = { ws, hello: false, closed: false };
@@ -68,18 +69,18 @@ describe('WebSocket の生存確認', () => {
     const dead = open(false);
     const live = open(true);
     await until(() => dead.hello && live.hello);
-    expect(manager.listenerCount('event')).toBe(before + 2);
+    expect(manager.listenerCount('config')).toBe(before + 2);
 
     await until(() => dead.closed);
     expect(dead.closed).toBe(true);
-    await until(() => manager.listenerCount('event') === before + 1);
-    expect(manager.listenerCount('event')).toBe(before + 1);
+    await until(() => manager.listenerCount('config') === before + 1);
+    expect(manager.listenerCount('config')).toBe(before + 1);
     // ping を何回か挟んでも、pong を返す接続は残る
     await new Promise((r) => setTimeout(r, 200));
     expect(live.closed).toBe(false);
     live.ws.close();
-    await until(() => manager.listenerCount('event') === before);
-    expect(manager.listenerCount('event')).toBe(before);
+    await until(() => manager.listenerCount('config') === before);
+    expect(manager.listenerCount('config')).toBe(before);
   });
 
   it('接続ごとのリスナーが 10 本を超えても MaxListenersExceededWarning を出さない', () => {

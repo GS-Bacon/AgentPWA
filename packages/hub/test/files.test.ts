@@ -24,6 +24,8 @@ let proj: string;
 let store: Store;
 let app: FastifyInstance;
 let sid: string;
+/** sid のセッションの合言葉（X-AgentPWA-Token） */
+let sidToken: string;
 /** POST /api/sessions/:id/reveal で開いたもの（実際にはエクスプローラーを開かない） */
 let revealed: { real: string; dir: boolean }[];
 
@@ -70,6 +72,7 @@ beforeEach(async () => {
   const manager = new SessionManager(store, new Map([['claude', silentDriver]]), config);
   manager.init();
   sid = (await manager.create({ agent: 'claude', cwd: proj, permissionMode: 'ask' })).id;
+  sidToken = manager.sessionToken(sid);
   revealed = [];
   app = await buildServer({ manager, config, configPath: path.join(dir, 'config.json'), fakeAgents: ['claude'], reveal: (real, d) => revealed.push({ real, dir: d }) });
 });
@@ -236,7 +239,7 @@ describe('AI からのセッション作成と空のセッション（HTTP）', 
     app.inject({ method: 'POST', url, headers: { ...H, 'content-type': 'application/json', ...headers }, payload: JSON.stringify(payload) });
 
   it('X-AgentPWA-Session を付けると cwd を省けて、作成元が記録される', async () => {
-    const r = await postJson('/api/sessions', { prompt: '別の作業' }, { 'x-agentpwa-session': sid });
+    const r = await postJson('/api/sessions', { prompt: '別の作業' }, { 'x-agentpwa-session': sid, 'x-agentpwa-token': sidToken });
     expect(r.statusCode).toBe(200);
     expect(r.json()).toMatchObject({ parentSessionId: sid, cwd: proj, empty: false });
     // 作成元なしで cwd を省くと 400

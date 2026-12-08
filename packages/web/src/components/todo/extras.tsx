@@ -4,6 +4,7 @@ import type { AidbCollection, AidbRecord } from '@agentpwa/hub/api';
 import { fieldLabel, isDone, titleField } from '../../lib/aidb.ts';
 import { answerField, isQuestion, questionTextField, summaryField, valueColor } from '../../lib/aidbView.ts';
 import { LongInput } from './fields.tsx';
+import { IconPlus } from '../Icons.tsx';
 
 /**
  * 質問の箱: 人に聞くもの（ui.questions に合い、完了していない）を、答えの欄つきのカードで並べる。
@@ -119,7 +120,7 @@ export function ColumnMenu({
                   onChange={(e) => onChange(order, e.target.checked ? order.filter((x) => x === k || shown.includes(x)) : shown.filter((x) => x !== k))}
                 />
                 <span className="ellipsis">{fieldLabel(c, k)}</span>
-                {c.fields[k]?.human === 'rw' && <span title="人が直せる" style={{ color: 'var(--fg-faint)' }}>✎</span>}
+                {c.fields[k]?.human === 'rw' && <span data-hover="人が直せる" style={{ color: 'var(--fg-faint)' }}>✎</span>}
               </label>
               <button className="btn-x" aria-label={`${fieldLabel(c, k)} を上へ`} disabled={i === 0} onClick={() => move(k, -1)}>
                 ↑
@@ -141,7 +142,7 @@ export function ColumnMenu({
   );
 }
 
-/** 部品などの詳細の中に出す、結び付いたほかのコレクションのレコードの一覧（ui.children）と「＋ 足す」 */
+/** 部品などの詳細の中に出す、結び付いたほかのコレクションのレコードの一覧（ui.children）と「足す」のボタン */
 export function ChildList({
   coll,
   records,
@@ -181,8 +182,9 @@ export function ChildList({
         ))}
       </div>
       {onAdd && (
-        <button className="btn btn-sm" style={{ alignSelf: 'flex-start' }} onClick={onAdd} title={`「${parentLabel}」に結び付けて作る`}>
-          ＋ {coll.label || coll.name}を足す
+        <button className="btn btn-sm" style={{ alignSelf: 'flex-start' }} onClick={onAdd} data-hover={`「${parentLabel}」に結び付けて作る`}>
+          <IconPlus size={14} />
+          {coll.label || coll.name}を足す
         </button>
       )}
     </section>

@@ -5,22 +5,22 @@ import type { ProjectColor, SessionSummary } from '@agentpwa/hub/api';
 export const AGENT_LABEL: Record<AgentKind, string> = { claude: 'Claude', codex: 'Codex' };
 export const AGENT_COLOR: Record<AgentKind, string> = { claude: 'var(--claude)', codex: 'var(--codex)' };
 
-/** プロジェクトの色のパレット（Primer dark の各色。並びは設定画面の並び） */
-export const PROJECT_COLOR_HEX: Record<ProjectColor, string> = {
-  red: '#f85149',
-  orange: '#db6d28',
-  yellow: '#d29922',
-  green: '#3fb950',
-  teal: '#39c5cf',
-  blue: '#4493f8',
-  purple: '#ab7df8',
-  pink: '#db61a2',
-  gray: '#9198a1',
+/** プロジェクトの色（styles.css の :root のパレットを指す。並びは設定画面の並び） */
+export const PROJECT_COLOR_VAR: Record<ProjectColor, string> = {
+  red: 'var(--red)',
+  orange: 'var(--orange)',
+  yellow: 'var(--yellow)',
+  green: 'var(--green)',
+  teal: 'var(--teal)',
+  blue: 'var(--blue)',
+  purple: 'var(--purple)',
+  pink: 'var(--pink)',
+  gray: 'var(--gray)',
 };
 export const PROJECT_COLOR_LABEL: Record<ProjectColor, string> = {
   red: '赤', orange: 'オレンジ', yellow: '黄', green: '緑', teal: '青緑', blue: '青', purple: '紫', pink: 'ピンク', gray: 'グレー',
 };
-export const PROJECT_COLORS = Object.keys(PROJECT_COLOR_HEX) as ProjectColor[];
+export const PROJECT_COLORS = Object.keys(PROJECT_COLOR_VAR) as ProjectColor[];
 
 /**
  * プロジェクトの色で塗るヘッダーの style（左端の帯 + 背景をその色で薄く塗る）。色が無ければ空。
@@ -28,8 +28,8 @@ export const PROJECT_COLORS = Object.keys(PROJECT_COLOR_HEX) as ProjectColor[];
  */
 export function projectHeadStyle(color: ProjectColor | undefined): React.CSSProperties {
   if (!color) return {};
-  const hex = PROJECT_COLOR_HEX[color];
-  return { background: `color-mix(in srgb, ${hex} 22%, var(--bg-muted))`, boxSizing: 'border-box', borderLeft: `4px solid ${hex}` };
+  const c = PROJECT_COLOR_VAR[color];
+  return { background: `color-mix(in srgb, ${c} 22%, var(--bg-muted))`, boxSizing: 'border-box', borderLeft: `4px solid ${c}` };
 }
 
 export const MODE_LABEL: Record<PermissionMode, string> = {
@@ -64,7 +64,7 @@ export interface StatusView {
 
 export function statusView(s: SessionSummary): StatusView {
   // 「あとで返信」の印があるもの（許可待ちを除く）。印を付けた後に返答が届いていれば未読も添える
-  if (s.laterSince && s.status !== 'waiting_approval') return s.unread ? { label: 'あとで・未読', cls: 'st-unread' } : { label: 'あとで', cls: 'st-later' };
+  if (s.laterSince && s.status !== 'waiting_approval') return s.unread ? { label: 'あとで返信・未読', cls: 'st-unread' } : { label: 'あとで返信', cls: 'st-later' };
   switch (s.status) {
     case 'waiting_approval':
       return { label: s.agent === 'codex' ? '承認待ち' : '許可待ち', cls: 'st-approval' };

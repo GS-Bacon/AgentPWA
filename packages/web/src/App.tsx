@@ -1,14 +1,21 @@
 // 画面幅で iPhone 用（タブと1画面ずつの遷移）と iPad / Web 用（複数ペイン）を切り替える。
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { useStore } from './lib/store.ts';
-import { PhoneApp } from './phone/PhoneApp.tsx';
-import { DesktopApp } from './desktop/DesktopApp.tsx';
 import { ConfirmHost, Toast } from './components/common.tsx';
+import { prefetchLazy } from './components/lazy.tsx';
 import { NoticeToasts } from './components/NoticeToasts.tsx';
 import { webBuild } from './lib/clientLog.ts';
 import { isOutdated, reloadToLatest } from './lib/webUpdate.ts';
 
 const PHONE_MAX = 700;
+
+// iPhone 用と iPad / Web 用の画面は、使う方だけを読み込む（別のファイル（chunk）に分ける）。
+// Hub につながるのを待つあいだに読み込みを始めておく
+const loadPhone = () => import('./phone/PhoneApp.tsx');
+const loadDesktop = () => import('./desktop/DesktopApp.tsx');
+const PhoneApp = lazy(() => loadPhone().then((m) => ({ default: m.PhoneApp })));
+const DesktopApp = lazy(() => loadDesktop().then((m) => ({ default: m.DesktopApp })));
+if (typeof window !== 'undefined') void (window.innerWidth < PHONE_MAX ? loadPhone() : loadDesktop()).catch(() => {});
 /** 一覧の末尾の「アーカイブ済み」を開いているか（端末ごとに覚える） */
 const ARCHIVE_OPEN_KEY = 'agentpwa.archivedOpen';
 
@@ -136,10 +143,15 @@ export function App() {
       /* noop */
     }
   };
+  useEffect(() => {
+    if (ready) prefetchLazy([loadPhone, loadDesktop]);
+  }, [ready]);
   if (!ready) return <Connecting />;
   return (
     <>
-      {phone ? <PhoneApp archivedOpen={archivedOpen} setArchivedOpen={setArchivedOpen} /> : <DesktopApp archivedOpen={archivedOpen} setArchivedOpen={setArchivedOpen} />}
+      <Suspense fallback={null}>
+        {phone ? <PhoneApp archivedOpen={archivedOpen} setArchivedOpen={setArchivedOpen} /> : <DesktopApp archivedOpen={archivedOpen} setArchivedOpen={setArchivedOpen} />}
+      </Suspense>
       <UpdateNotice />
       <Toast />
       <NoticeToasts />

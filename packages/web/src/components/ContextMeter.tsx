@@ -39,7 +39,7 @@ function usageTitle(u: Usage): string {
  */
 export function ContextLine({ session }: { session?: SessionSummary }) {
   const u = usageOf(session);
-  if (!u || u.percent === undefined) return <div className="ctx-line" aria-hidden="true" title={u ? usageTitle(u) : undefined} />;
+  if (!u || u.percent === undefined) return <div className="ctx-line" aria-hidden="true" data-hover={u ? usageTitle(u) : undefined} />;
   return (
     <div
       className="ctx-line"
@@ -48,7 +48,7 @@ export function ContextLine({ session }: { session?: SessionSummary }) {
       aria-valuemin={0}
       aria-valuemax={100}
       aria-valuenow={Math.round(u.percent)}
-      title={usageTitle(u)}
+      data-hover={usageTitle(u)}
     >
       <span style={{ width: `${u.percent}%`, background: usageColor(u.percent) }} />
     </div>
@@ -63,7 +63,7 @@ export function ContextDetail({ session }: { session: SessionSummary }) {
   return (
     <>
       <div className="menu-head menu-sep">コンテキスト</div>
-      <div className="ctx-detail" title={usageTitle(u)}>
+      <div className="ctx-detail" data-hover={usageTitle(u)}>
         {u.percent !== undefined && (
           <span className="ctx-bar" aria-hidden="true">
             <span style={{ width: `${u.percent}%`, background: color }} />

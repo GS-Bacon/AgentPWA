@@ -71,7 +71,7 @@ export function HtmlView({ db, collection, file, label }: { db: string; collecti
       sandbox="allow-scripts allow-popups"
       src={aidbFileUrl(db, file)}
       onLoad={() => frame.current?.contentWindow?.postMessage({ type: 'agentpwa:aidb-hello', db, collection }, '*')}
-      style={{ flex: '1 1 auto', width: '100%', border: 'none', background: '#ffffff' }}
+      style={{ flex: '1 1 auto', width: '100%', border: 'none', background: 'var(--page-bg)' }}
     />
   );
 }

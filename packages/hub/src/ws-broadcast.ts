@@ -1,0 +1,126 @@
+// WebSocket への配信（server.ts の /ws）。
+// - 全部の接続へ同じものを送るメッセージは、JSON を1回だけ作って使い回す（接続ごとに JSON.stringify しない）。
+// - 発話の断片（message_delta）はセッションごとに少しためて、続いた断片を1件にまとめて送る。
+//   ほかのイベントが来たら、先にためた断片を送ってから送る（seq の順は崩さない）。
+// - 断片は、Web が「stream」で伝えたセッション（イベントを読み込んでいるもの）にだけ送る。
+//   伝えていない接続（古い版の画面）には、今までどおり全部送る。
+import type { SessionEvent } from '@agentpwa/shared';
+import type { ServerMessage } from './api.ts';
+
+/** 送り先（ws の WebSocket の必要な部分） */
+export interface WsSink {
+  readonly readyState: number;
+  readonly OPEN: number;
+  send(data: string): void;
+}
+
+type DeltaEvent = Extract<SessionEvent, { type: 'message_delta' }>;
+
+/** 断片をためる時間 */
+export const DELTA_FLUSH_MS = 50;
+/** stream で受け付けるセッションの数の上限 */
+const MAX_STREAM_SESSIONS = 200;
+
+/**
+ * 続いた断片（同じ発話・同じサブエージェント）を1件にまとめる。まとめたものの seq と時刻は最後の断片のもの、
+ * fromSeq は最初の断片の seq（Web は fromSeq で抜けが無いかを確かめる）。
+ */
+export function coalesceDeltas(deltas: readonly DeltaEvent[]): { event: DeltaEvent; fromSeq: number }[] {
+  const out: { event: DeltaEvent; fromSeq: number; parts: string[] }[] = [];
+  for (const d of deltas) {
+    const last = out[out.length - 1];
+    if (last && last.event.messageId === d.messageId && last.event.parentToolId === d.parentToolId && last.event.seq + 1 === d.seq) {
+      last.parts.push(d.text);
+      last.event = { ...last.event, seq: d.seq, at: d.at };
+      continue;
+    }
+    out.push({ event: d, fromSeq: d.seq, parts: [d.text] });
+  }
+  return out.map((r) => ({ event: r.parts.length > 1 ? { ...r.event, text: r.parts.join('') } : r.event, fromSeq: r.fromSeq }));
+}
+
+export class WsBroadcaster {
+  /** 接続 → 断片を受け取るセッション（null ならすべて） */
+  private clients = new Map<WsSink, { stream: Set<string> | null }>();
+  /** セッション → ためている断片 */
+  private pending = new Map<string, { deltas: DeltaEvent[]; timer: NodeJS.Timeout }>();
+
+  constructor(private readonly flushMs = DELTA_FLUSH_MS) {}
+
+  get size(): number {
+    return this.clients.size;
+  }
+
+  add(sock: WsSink): void {
+    this.clients.set(sock, { stream: null });
+  }
+
+  remove(sock: WsSink): void {
+    this.clients.delete(sock);
+  }
+
+  /** その接続に断片を送るセッションを決める（Web の stream メッセージ） */
+  setStream(sock: WsSink, sessions: readonly string[]): void {
+    const c = this.clients.get(sock);
+    if (c) c.stream = new Set(sessions.slice(0, MAX_STREAM_SESSIONS));
+  }
+
+  /** 全部の接続へ送る（JSON は1回だけ作る） */
+  broadcast(m: ServerMessage): void {
+    if (this.clients.size === 0) return;
+    const raw = JSON.stringify(m);
+    for (const s of this.clients.keys()) write(s, raw);
+  }
+
+  /** セッションのイベント（SessionManager の event） */
+  event(ev: SessionEvent): void {
+    if (ev.type === 'message_delta') {
+      if (this.clients.size === 0) return;
+      const p = this.pending.get(ev.sessionId);
+      if (p) p.deltas.push(ev);
+      else {
+        const timer = setTimeout(() => this.flush(ev.sessionId), this.flushMs);
+        timer.unref?.();
+        this.pending.set(ev.sessionId, { deltas: [ev], timer });
+      }
+      return;
+    }
+    this.flush(ev.sessionId);
+    this.broadcast({ type: 'event', event: ev });
+  }
+
+  /** セッションを削除した（ためている断片は捨てる） */
+  removed(sessionId: string): void {
+    this.drop(sessionId);
+    this.broadcast({ type: 'session_removed', sessionId });
+  }
+
+  /** ためている断片を送る */
+  flush(sessionId: string): void {
+    const p = this.pending.get(sessionId);
+    if (!p) return;
+    this.drop(sessionId);
+    for (const run of coalesceDeltas(p.deltas)) {
+      // 1件だけなら今までと同じ形で送る（fromSeq を付けない）
+      const m: ServerMessage = run.fromSeq === run.event.seq ? { type: 'event', event: run.event } : { type: 'event', event: run.event, fromSeq: run.fromSeq };
+      const raw = JSON.stringify(m);
+      for (const [s, c] of this.clients) if (!c.stream || c.stream.has(sessionId)) write(s, raw);
+    }
+  }
+
+  close(): void {
+    for (const id of [...this.pending.keys()]) this.drop(id);
+    this.clients.clear();
+  }
+
+  private drop(sessionId: string): void {
+    const p = this.pending.get(sessionId);
+    if (!p) return;
+    clearTimeout(p.timer);
+    this.pending.delete(sessionId);
+  }
+}
+
+function write(s: WsSink, raw: string): void {
+  if (s.readyState === s.OPEN) s.send(raw);
+}

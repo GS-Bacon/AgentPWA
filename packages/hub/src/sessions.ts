@@ -5,7 +5,8 @@ import { DEFAULT_PERMISSION_MODE, EFFORT_LEVELS, PERMISSION_MODES, formatPeerMes
 import type { CreateSessionRequest, DeleteSessionResult, SessionSummary, UpdateSessionRequest, UsageInfo } from './api.ts';
 import { findAllowedFolder, isModeAllowed, isModelName, projectDefaultMode, MODEL_INVALID, type HubConfig } from './config.ts';
 import { buildHubGuide } from './hub-guide.ts';
-import type { Store } from './db.ts';
+import { SessionTokens } from './session-token.ts';
+import { EVENTS_PAGE, type Store } from './db.ts';
 import { applyEvent, clearLater, effectiveEvents, isEmptySession, markLater, markRead, markUnread, newRecord, normalizeRecord, recoverAfterRestart, sortRecords, titleFromPrompt, toSummary, type SessionRecord } from './state.ts';
 
 /** フォークで新しいセッションに写すイベント（会話の表示に要るもの） */
@@ -14,6 +15,13 @@ const FORK_COPY = new Set<DriverEvent['type']>(['message', 'tool', 'approval_req
 /** ターンの途中（作業中・許可待ち・質問待ち・起動中） */
 function isTurnActive(rec: { status: string }): boolean {
   return rec.status === 'starting' || rec.status === 'running' || rec.status === 'waiting_approval' || rec.status === 'waiting_input';
+}
+
+/** このPCのプログラムがセッションの外から送った発言の先頭に付ける段落（hub-guide.ts で AI に伝える） */
+export const LOCAL_PROGRAM_HEAD = '[AgentPWA] このPCのプログラム（どのセッションでもないもの）から Hub の API で届いたメッセージです。ユーザーの発言ではありません。';
+
+export function formatLocalProgramMessage(text: string): string {
+  return `${LOCAL_PROGRAM_HEAD}\n\n${text}`;
 }
 
 export class HttpError extends Error {
@@ -32,6 +40,31 @@ export interface AidbRefsHook {
 }
 
 const AUTH_CACHE_MS = 60_000;
+/**
+ * ツールの出力（tool の output）とサブエージェントの報告（subagent の result）の上限（文字数）。
+ * どの Driver から来ても、これを超える分は保存・配信の前に切る（driver-claude は自分で 4000 文字に切っている）
+ */
+export const TOOL_OUTPUT_MAX = 16_000;
+/**
+ * セッション本体の保存をまとめて遅らせるイベント（ツールの進み具合・使用量など）。
+ * 変わるのは一覧の「いまの作業」・更新時刻・使用量だけで、落ちても次のイベントや再起動後の処理で戻るもの。
+ * 発言・許可要求・状態・再開用の ID などは、これまでどおりイベントと一緒にすぐ保存する
+ */
+const DEFERRED_SAVE = new Set<DriverEvent['type']>(['tool', 'subagent', 'context', 'usage']);
+/** 遅らせた保存を書き出すまでの時間 */
+const DEFERRED_SAVE_MS = 1000;
+
+/** 長すぎる出力を切る（driver-claude の truncate と同じ書き方） */
+function capText(s: string | undefined, n = TOOL_OUTPUT_MAX): string | undefined {
+  return s !== undefined && s.length > n ? s.slice(0, n) + `\n…（${s.length - n} 文字省略）` : s;
+}
+
+/** 保存・配信の前に、大きすぎる中身を切る */
+function capEvent(ev: DriverEvent): DriverEvent {
+  if (ev.type === 'tool' && ev.output !== undefined && ev.output.length > TOOL_OUTPUT_MAX) return { ...ev, output: capText(ev.output) };
+  if (ev.type === 'subagent' && ev.result !== undefined && ev.result.length > TOOL_OUTPUT_MAX) return { ...ev, result: capText(ev.result) };
+  return ev;
+}
 /** スラッシュコマンドの一覧を覚えておく時間（スキルを足したときなどは、この時間で反映される） */
 const COMMANDS_CACHE_MS = 5 * 60_000;
 
@@ -59,6 +92,9 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
   private commandCache = new Map<string, { at: number; value: SlashCommand[] }>();
   private commandLoads = new Map<string, Promise<SlashCommand[]>>();
   private shuttingDown = false;
+  /** 本体の保存を遅らせているセッション（DEFERRED_SAVE） */
+  private dirty = new Set<string>();
+  private saveTimer: NodeJS.Timeout | null = null;
 
   constructor(
     private readonly store: Store,
@@ -102,9 +138,11 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
     return this.summary(this.mustGet(id));
   }
 
-  events(id: string, afterSeq: number): SessionEvent[] {
+  /** afterSeq より後のイベントを seq 順に、最大 limit 件（EVENTS_PAGE まで）。limit 件ちょうど返ったら続きがありうる */
+  events(id: string, afterSeq: number, limit: number = EVENTS_PAGE): SessionEvent[] {
     this.mustGet(id);
-    return this.store.eventsAfter(id, afterSeq);
+    const n = Number.isFinite(limit) && limit >= 1 ? Math.min(Math.floor(limit), EVENTS_PAGE) : EVENTS_PAGE;
+    return this.store.eventsAfter(id, afterSeq, n);
   }
 
   usageOf(agent: AgentKind): UsageInfo[] {
@@ -160,6 +198,25 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
 
   setRemoteResolver(fn: (agent: AgentKind, cwd: string) => { machine: string; name: string; driver: AgentDriver | undefined } | null): void {
     this.remoteResolver = fn;
+  }
+
+  /**
+   * セッションの合言葉（X-AgentPWA-Token。session-token.ts）。main.ts が dataDir の秘密の値で作り直す。
+   * 省略時はこの Hub の中だけの値（テスト用）
+   */
+  private tokens = new SessionTokens();
+  setSessionTokens(tokens: SessionTokens): void {
+    this.tokens = tokens;
+  }
+
+  /** セッションの合言葉（Hub の説明に書いて AI に伝える値） */
+  sessionToken(id: string): string {
+    return this.tokens.token(id);
+  }
+
+  /** X-AgentPWA-Session と X-AgentPWA-Token の組が合っているか */
+  verifySessionToken(id: string, token: string | undefined): boolean {
+    return this.tokens.verify(id, token);
   }
 
   /** aidb のレコードの参照（入力欄の @ID）を扱うもの（aidb-refs.ts）。無ければ送る文をそのまま渡す */
@@ -273,7 +330,8 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
 
   /** 設定ファイルが読み直されたことを Web に知らせる */
   notifyConfigChanged(): void {
-    this.authCache.clear();
+    // 認証の結果は消さずに期限切れにする（画面の表示は前の結果をすぐ使い、裏で取り直す。セッションの起動前は取り直しを待つ）
+    for (const [k, v] of this.authCache) this.authCache.set(k, { at: 0, value: v.value });
     this.authLoads.clear();
     this.authTokens.clear();
     this.commandCache.clear();
@@ -292,8 +350,10 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
   /**
    * セッションを作る。parentSessionId は、AI が Hub の API で作ったときの作成元のセッション
    * （Driver が子プロセスに渡した AGENTPWA_SESSION_ID）。作成元があれば、cwd を省いたときは作成元と同じフォルダにする。
+   * from.localProgram は、このPCのプログラムがセッションの外から作ったとき（server.ts の「名乗らないこのPCのプログラム」）。
+   * 作成元が「すべて自動」でないときと同じく、「すべて自動」のセッションは作れない。
    */
-  async create(req: CreateSessionRequest, parentSessionId?: string): Promise<SessionSummary> {
+  async create(req: CreateSessionRequest, parentSessionId?: string, from: { localProgram?: boolean } = {}): Promise<SessionSummary> {
     const parent = parentSessionId ? this.records.get(parentSessionId) : undefined;
     if (parentSessionId && !parent) throw new HttpError(400, '作成元のセッションが見つかりません');
     const cwd = req.cwd || parent?.cwd || '';
@@ -318,6 +378,9 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
     // AI が作るセッションは、作成元より確認を減らせない（「すべて自動」は作成元も「すべて自動」のときだけ）
     if (parent && permissionMode === 'full_auto' && parent.permissionMode !== 'full_auto') {
       throw new HttpError(403, '作成元のセッションが「すべて自動」でないため、「すべて自動」のセッションは作れません');
+    }
+    if (!parent && from.localProgram && permissionMode === 'full_auto') {
+      throw new HttpError(403, 'このPCのプログラム（セッションの外）からは、「すべて自動」のセッションは作れません。画面から作ってください');
     }
     // モデルとエフォートを省いたときは、設定の既定（agentDefaults）。それも無ければ CLI の既定
     const defaults = this.config.agentDefaults?.[agent] ?? {};
@@ -385,9 +448,16 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
   /**
    * 操作を Driver に渡す。fromSessionId は、AI が Hub の API で別のセッションから送ったときの送り元
    * （X-AgentPWA-Session）。送り元があれば send だけを受け付け、送り元を先頭に書いた本文にして渡す（v13）。
+   * from.localProgram は、このPCのプログラムがセッションの外から送ったとき。send だけを受け付け、
+   * ユーザーの発言と取り違えないよう、そのことを書いた段落を先頭に付ける。
    */
-  async action(id: string, action: UserAction, fromSessionId?: string): Promise<void> {
+  async action(id: string, action: UserAction, fromSessionId?: string, from: { localProgram?: boolean } = {}): Promise<void> {
     const rec = this.mustGet(id);
+    if (!fromSessionId && from.localProgram) {
+      if (action.type !== 'send') throw new HttpError(403, 'このPCのプログラム（セッションの外）からは send だけを送れます');
+      if (action.attachments?.length) throw new HttpError(403, 'このPCのプログラム（セッションの外）からはファイルを添付できません');
+      action = { type: 'send', text: formatLocalProgramMessage(action.text) };
+    }
     if (fromSessionId) {
       const from = this.records.get(fromSessionId);
       if (!from) throw new HttpError(400, '送り元のセッションが見つかりません');
@@ -424,7 +494,7 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
     }
     if (refs?.db) this.refs?.record(refs.db, refs.ids, id, first, this.now());
     // ユーザーが送信・回答したら「あとで返信」の印を外す（ほかのセッションの AI から届いたものでは外さない）
-    if (!fromSessionId && (action.type === 'send' || action.type === 'answer')) this.dropLater(id);
+    if (!fromSessionId && !from.localProgram && (action.type === 'send' || action.type === 'answer')) this.dropLater(id);
   }
 
   private dropLater(id: string): void {
@@ -641,6 +711,7 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
   /** Hub の終了時: 子プロセスを止める。状態は書き換えない（次の起動時に recoverAfterRestart が整える）。 */
   async shutdown(): Promise<void> {
     this.shuttingDown = true;
+    this.flushSaves();
     await Promise.allSettled([...this.live.values()].map((s) => s.stop()));
     this.live.clear();
   }
@@ -716,7 +787,7 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
             // SSH 先では、Hub の API は Runner の中継（AGENTPWA_HUB_URL）を通し、合言葉（AGENTPWA_HUB_TOKEN）を付ける
             hubGuide: remote
               ? buildHubGuide(process.env.AGENTPWA_HUB_URL ? '$AGENTPWA_HUB_URL' : undefined, id, rec.agent, { relayed: true })
-              : buildHubGuide(process.env.AGENTPWA_HUB_URL, id, rec.agent),
+              : buildHubGuide(process.env.AGENTPWA_HUB_URL, id, rec.agent, { token: this.tokens.token(id) }),
           },
           (ev) => {
             if (ev.type === 'error' && ev.fatal) fatalReported = true;
@@ -751,16 +822,43 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
     this.record(id, ev);
   }
 
+  /** 遅らせているセッション本体の保存を書き出す（Hub の終了時と、DEFERRED_SAVE_MS ごと） */
+  flushSaves(): void {
+    if (this.saveTimer) clearTimeout(this.saveTimer);
+    this.saveTimer = null;
+    if (this.dirty.size === 0) return;
+    const recs = [...this.dirty].map((id) => this.records.get(id)).filter((r): r is SessionRecord => !!r);
+    this.dirty.clear();
+    try {
+      this.store.saveSessions(recs);
+    } catch (e) {
+      // 保存先を閉じたあと（テストの後片付けなど）は書けない。イベントは保存済みで、再起動時に lastSeq は戻る
+      console.warn(`[hub] セッションの保存に失敗しました: ${(e as Error).message}`);
+    }
+  }
+
   /** イベントに seq と時刻（省略時は今）を付けて保存・適用・配信する。 */
-  private record(id: string, ev: DriverEvent, at?: string): void {
+  private record(id: string, ev0: DriverEvent, at?: string): void {
     const rec = this.records.get(id);
     if (!rec) return;
+    const ev = capEvent(ev0);
     const full = { ...ev, sessionId: id, seq: rec.lastSeq + 1, at: at ?? this.now() } as SessionEvent;
     const next = applyEvent(rec, full);
     this.records.set(id, next);
-    this.store.insertEvent(full);
-    // 断片はセッション本体の保存を省く（再起動時は events の最大 seq から lastSeq を戻す）
-    if (ev.type !== 'message_delta') this.store.saveSession(next);
+    // 断片はセッション本体の保存を省く（再起動時は events の最大 seq から lastSeq を戻す）。
+    // ツールの進み具合などは本体の保存をまとめて遅らせ、それ以外はイベントと同じトランザクションですぐ保存する
+    if (ev.type === 'message_delta') this.store.recordEvent(full, null);
+    else if (DEFERRED_SAVE.has(ev.type)) {
+      this.store.recordEvent(full, null);
+      this.dirty.add(id);
+      if (!this.saveTimer) {
+        this.saveTimer = setTimeout(() => this.flushSaves(), DEFERRED_SAVE_MS);
+        this.saveTimer.unref?.();
+      }
+    } else {
+      this.dirty.delete(id);
+      this.store.recordEvent(full, next);
+    }
     this.emit('event', full);
     if (ev.type !== 'message_delta' || rec.status !== next.status) this.emit('session', this.summary(next));
   }

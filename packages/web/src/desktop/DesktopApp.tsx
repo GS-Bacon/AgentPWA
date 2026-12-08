@@ -39,10 +39,7 @@ import { PaneHeadInfo } from './PaneHeadInfo.tsx';
 import { ContextLine } from '../components/ContextMeter.tsx';
 import { SessionView } from '../components/SessionView.tsx';
 import { NewSessionForm, startSessionIn } from '../components/NewSession.tsx';
-import { Settings } from '../components/Settings.tsx';
-import { FileViewer } from '../components/FileViewer.tsx';
-import { TodoPane } from '../components/todo/TodoPane.tsx';
-import { TodoRefPane } from '../components/todo/TodoRefPane.tsx';
+import { FileViewer, Settings, TodoPane, TodoRefPane } from '../components/lazy.tsx';
 import { onOpenRef } from '../lib/aidbRefs.ts';
 import { onPushOpen, parseSessionUrl, parseTodoUrl } from '../lib/push.ts';
 import { requestTodoFocus } from '../lib/store.ts';
@@ -307,14 +304,14 @@ function PaneView({
 
   const paneButtons = (
     <>
-      <button className="btn btn-ghost btn-icon-sm" aria-label={maximized ? '元に戻す' : '最大化'} title={maximized ? '元に戻す' : '最大化'} onClick={() => setMaximized(maximized ? null : pane.id)}>
+      <button className="btn btn-ghost btn-icon-sm" aria-label={maximized ? '元に戻す' : '最大化'} data-hover={maximized ? '元に戻す' : '最大化'} onClick={() => setMaximized(maximized ? null : pane.id)}>
         <IconMaximize size={14} />
       </button>
       <button
         className="btn btn-ghost btn-icon-sm"
         aria-label="ペインを閉じる"
         data-close-pane
-        title="ペインを閉じる"
+        data-hover="ペインを閉じる"
         onClick={() => {
           if (maximized) setMaximized(null);
           update((l) => closePane(l, pane.id));
@@ -422,7 +419,7 @@ function PaneView({
         onDragStart={onHeadDragStart}
         onDragEnd={onHeadDragEnd}
         // セッションのペインは、題名とプロジェクトにマウスを載せると枠で詳しく出す（PaneHeadInfo）
-        title={s ? undefined : 'ドラッグしてペインを移動・分割'}
+        data-hover={s ? undefined : 'ドラッグしてペインを移動・分割'}
         style={{
           cursor: 'grab', borderTop: `2px solid ${waiting ? 'var(--attention)' : 'transparent'}`,
           // プロジェクトの色（設定画面で選ぶ）で左端の帯と背景を塗り、どのプロジェクトのペインかを見分けやすくする
@@ -452,7 +449,7 @@ function PaneView({
                 className="btn btn-ghost btn-icon-sm"
                 aria-label="あとで返信にして閉じる"
                 data-close-pane
-                title="あとで返信にして閉じる"
+                data-hover="あとで返信にして閉じる"
                 onClick={() => {
                   void setLater(s.id, true);
                   if (maximized) setMaximized(null);
@@ -498,7 +495,7 @@ function Splitter({ dir, onDrag, onReset }: { dir: 'col' | 'row'; onDrag: (delta
     <div
       role="separator"
       aria-orientation={dir === 'col' ? 'vertical' : 'horizontal'}
-      title="ドラッグで大きさを変更 · ダブルクリックで均等"
+      data-hover="ドラッグで大きさを変更 · ダブルクリックで均等"
       onDoubleClick={onReset}
       onPointerDown={(e) => {
         start.current = dir === 'col' ? e.clientX : e.clientY;
@@ -946,20 +943,20 @@ export function DesktopApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProp
         <button className="btn btn-ghost btn-icon-sm" aria-label={sidebarShown ? '一覧を畳む' : '一覧を広げる'} aria-pressed={sidebarShown} onClick={() => update((l) => ({ ...l, sidebarOpen: !l.sidebarOpen }))}>
           <IconSidebar size={18} />
         </button>
-        <h1 style={{ fontSize: 13, fontWeight: 600 }} title={hint}>AgentPWA</h1>
+        <h1 style={{ fontSize: 13, fontWeight: 600 }} data-hover={hint}>AgentPWA</h1>
         <span style={{ flex: '1 1 auto' }} />
         <ConnState />
-        <button className="btn btn-sm" onClick={nextUnread} disabled={unread.length === 0} title={`未読のセッション（確認待ちを含む）へ順に移動${keys.nextUnread ? `（${comboLabel(keys.nextUnread)}）` : ''}`}>
+        <button className="btn btn-sm" onClick={nextUnread} disabled={unread.length === 0} data-hover={`未読のセッション（確認待ちを含む）へ順に移動${keys.nextUnread ? `（${comboLabel(keys.nextUnread)}）` : ''}`}>
           次の未読へ
           {isFinePointer && keys.nextUnread && <kbd>{comboLabel(keys.nextUnread)}</kbd>}
           {unread.length > 0 && <span className="count">{unread.length}</span>}
         </button>
-        <button className={`btn btn-sm${asking.length ? ' btn-attention' : ''}`} onClick={nextAsking} disabled={asking.length === 0} title={`許可・質問が出ているセッションへ順に移動${keys.nextAsking ? `（${comboLabel(keys.nextAsking)}）` : ''}`}>
+        <button className={`btn btn-sm${asking.length ? ' btn-attention' : ''}`} onClick={nextAsking} disabled={asking.length === 0} data-hover={`許可・質問が出ているセッションへ順に移動${keys.nextAsking ? `（${comboLabel(keys.nextAsking)}）` : ''}`}>
           確認待ちへ
           {isFinePointer && keys.nextAsking && <kbd>{comboLabel(keys.nextAsking)}</kbd>}
           {asking.length > 0 && <span className="count">{asking.length}</span>}
         </button>
-        <button className="btn btn-sm" style={{ width: 28, padding: 0 }} aria-label="ペインを追加" title="ペインを追加" onClick={() => update((l) => addPane(l))}>
+        <button className="btn btn-sm" style={{ width: 28, padding: 0 }} aria-label="ペインを追加" data-hover="ペインを追加" onClick={() => update((l) => addPane(l))}>
           <IconPlus size={14} />
         </button>
       </header>

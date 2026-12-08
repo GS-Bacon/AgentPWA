@@ -114,7 +114,7 @@ export function EffortSegment({ s, sw, onPick }: { s: SessionSummary; sw: ModelS
             role="menuitemradio"
             aria-checked={on}
             className={on ? 'on' : undefined}
-            title={e ? undefined : defLabel}
+            data-hover={e ? undefined : defLabel}
             onClick={() => {
               onPick();
               void sw.apply({ effort: e ?? null });

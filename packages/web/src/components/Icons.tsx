@@ -1,7 +1,7 @@
 // 線のアイコン（装飾なので aria-hidden）
 import type { ReactNode } from 'react';
 import type { ProjectColor } from '@agentpwa/hub/api';
-import { PROJECT_COLOR_HEX } from '../lib/format.ts';
+import { PROJECT_COLOR_VAR } from '../lib/format.ts';
 
 function Svg({ size = 16, children, fill = false, sw = 2 }: { size?: number; children: ReactNode; fill?: boolean; sw?: number }) {
   return (
@@ -92,5 +92,5 @@ export function AgentIcon({ agent, size = 14 }: { agent: 'claude' | 'codex'; siz
 /** プロジェクトの色の見本（一覧のプロジェクト名の横）。色が無ければ何も出さない */
 export function ProjectSwatch({ color, size = 10 }: { color?: ProjectColor; size?: number }) {
   if (!color) return null;
-  return <span aria-hidden="true" style={{ width: size, height: size, flex: 'none', display: 'inline-block', background: PROJECT_COLOR_HEX[color] }} />;
+  return <span aria-hidden="true" style={{ width: size, height: size, flex: 'none', display: 'inline-block', background: PROJECT_COLOR_VAR[color] }} />;
 }

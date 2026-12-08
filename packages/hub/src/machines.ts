@@ -37,6 +37,8 @@ export interface MachineManagerOptions {
   hubUrl: string;
   /** そのセッションのプロジェクトのマシン（中継で届いたリクエストが、そのマシンのセッションからかを確かめる） */
   machineOfSession: (sessionId: string) => string | undefined;
+  /** セッションの合言葉（session-token.ts）。中継で Hub に送るリクエストに X-AgentPWA-Token として付ける */
+  sessionToken?: (sessionId: string) => string;
   /** 接続状態が変わった（画面に知らせる） */
   onChange?: () => void;
   log?: (msg: string) => void;
@@ -121,11 +123,14 @@ export class MachineManager {
   /** 設定に合わせて、つなぐマシンを増やしたり減らしたりする（設定の読み直しのたびに呼ぶ） */
   sync(): void {
     const want = new Map((this.config.machines ?? []).map((m) => [m.id, m]));
+    // 接続を閉じた・作ったときだけ各端末へ知らせる（設定の読み直しのたびに info を送り直さない）
+    let changed = false;
     for (const [id, c] of this.conns) {
       const m = want.get(id);
       if (!m || keyOf(m) !== c.key) {
         c.client.close();
         this.conns.delete(id);
+        changed = true;
         this.log(`マシン ${c.entry.name} との接続を閉じました`);
       }
     }
@@ -133,9 +138,16 @@ export class MachineManager {
       void this.load().then(() => this.sync());
       return;
     }
-    if (!this.mod) return;
-    for (const m of want.values()) if (!this.conns.has(m.id)) this.connect(m);
-    this.options.onChange?.();
+    if (!this.mod) {
+      if (changed) this.options.onChange?.();
+      return;
+    }
+    for (const m of want.values()) {
+      if (this.conns.has(m.id)) continue;
+      this.connect(m);
+      changed = true;
+    }
+    if (changed) this.options.onChange?.();
   }
 
   private connect(m: MachineEntry): void {
@@ -178,6 +190,9 @@ export class MachineManager {
     }
     const method = req.method.toUpperCase();
     const headers: Record<string, string> = { 'x-agentpwa-session': req.sessionId };
+    // Runner が合言葉（AGENTPWA_HUB_TOKEN）を確かめ済みなので、Hub にはそのセッションの合言葉を付けて送る
+    const token = this.options.sessionToken?.(req.sessionId);
+    if (token) headers['x-agentpwa-token'] = token;
     if (req.contentType) headers['content-type'] = req.contentType;
     const res = await fetch(this.options.hubUrl + req.path, {
       method,
