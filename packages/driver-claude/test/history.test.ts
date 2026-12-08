@@ -63,17 +63,24 @@ class FakeCli extends EventEmitter {
   stdin = new PassThrough();
   stdout = new PassThrough();
   stderr = new PassThrough();
-  constructor() {
+  killed = 0;
+  /** ignoreEof: stdin を閉じても終わらない CLI（終わるのは kill されたときだけ） */
+  constructor(ignoreEof = false) {
     super();
-    this.stdin.on('finish', () => this.emit('exit', 0));
+    if (!ignoreEof) this.stdin.on('finish', () => this.emit('exit', 0));
   }
   kill(): void {
+    this.killed++;
     this.emit('exit', null);
+  }
+  out(obj: unknown): void {
+    this.stdout.write(JSON.stringify(obj) + '\n');
   }
 }
 
-function setup(opts: { runCode?: number } = {}) {
+function setup(opts: { runCode?: number; ignoreEof?: boolean } = {}) {
   const specs: LaunchSpec[] = [];
+  const clis: FakeCli[] = [];
   const runs: LaunchSpec[] = [];
   const reads: string[] = [];
   const launcher: ProcessLauncher = {
@@ -81,7 +88,9 @@ function setup(opts: { runCode?: number } = {}) {
     homeDir: async () => '/home/me',
     spawn(spec) {
       specs.push(spec);
-      return new FakeCli() as unknown as ChildProcessWithoutNullStreams;
+      const c = new FakeCli(opts.ignoreEof);
+      clis.push(c);
+      return c as unknown as ChildProcessWithoutNullStreams;
     },
     run: async (spec) => {
       runs.push(spec);
@@ -99,7 +108,7 @@ function setup(opts: { runCode?: number } = {}) {
     (e) => events.push(e),
     { launcher, claudePath: 'claude', env: {}, rewind: true },
   );
-  return { session, events, specs, runs, reads };
+  return { session, events, specs, runs, reads, clis };
 }
 
 describe('ClaudeSession の巻き戻し', () => {
@@ -139,6 +148,39 @@ describe('ClaudeSession の巻き戻し', () => {
     await session.init();
     await expect(session.send({ type: 'rewind', messageId: 'u2', restore: 'both' })).rejects.toThrow('no checkpoint');
     expect(events.some((e) => e.type === 'rewound' || e.type === 'resume_token')).toBe(false);
+  });
+
+  it('動いているプロセスは stdin の EOF を待たずにすぐ終わらせてから戻す', async () => {
+    const { session, events, specs, clis } = setup({ ignoreEof: true });
+    await session.init();
+    await session.send({ type: 'send', text: 'x' });
+    clis[0].out({ type: 'result', subtype: 'success', is_error: false, result: 'ok' });
+    await new Promise((r) => setTimeout(r, 10));
+    const t0 = Date.now();
+    await session.send({ type: 'rewind', messageId: 'u2', restore: 'conversation' });
+    // 以前は EOF の後に終わるのを上限（3 秒）まで待っていた
+    expect(Date.now() - t0).toBeLessThan(500);
+    expect(clis[0].killed).toBe(1);
+    expect(events.at(-1)).toEqual({ type: 'rewound', messageId: 'u2' });
+    // 捨てたプロセスの終わりはエラーにしない
+    expect(events.some((e) => e.type === 'error')).toBe(false);
+    await session.send({ type: 'send', text: 'やり直し' });
+    expect(specs).toHaveLength(2);
+    expect(specs[1].args).toContain('--fork-session');
+  });
+
+  it('kill しても終わりが来ないプロセスは、短く待って先へ進む', async () => {
+    const { session, events, clis } = setup({ ignoreEof: true });
+    await session.init();
+    await session.send({ type: 'send', text: 'x' });
+    clis[0].out({ type: 'result', subtype: 'success', is_error: false, result: 'ok' });
+    await new Promise((r) => setTimeout(r, 10));
+    clis[0].kill = () => void clis[0].killed++;
+    const t0 = Date.now();
+    await session.send({ type: 'rewind', messageId: 'u2', restore: 'conversation' });
+    expect(Date.now() - t0).toBeLessThan(2000);
+    expect(clis[0].killed).toBe(1);
+    expect(events.at(-1)).toEqual({ type: 'rewound', messageId: 'u2' });
   });
 
   it('作業中は巻き戻せない', async () => {

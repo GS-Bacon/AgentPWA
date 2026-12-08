@@ -26,6 +26,8 @@ const REWIND_FILES_TIMEOUT_MS = 60_000;
 /** 中断要求に CLI が応じないとき、プロセスを終了させるまでの待ち時間 */
 const INTERRUPT_TIMEOUT_MS = 5000;
 const STOP_TIMEOUT_MS = 3000;
+/** すぐ終わらせる（kill した）プロセスの終わりを待つ上限 */
+const KILL_WAIT_MS = 1000;
 /** こちらから送った制御要求（権限モードの切り替えなど）の応答を待つ上限 */
 const CONTROL_TIMEOUT_MS = 15_000;
 /** 返答待ち（idle）のまま使われなかったプロセスを終わらせるまでの時間の既定（次の送信で --resume して続ける） */
@@ -591,7 +593,9 @@ export class ClaudeSession implements DriverSession {
     if (text === null) throw new Error('claude CLI の会話の記録が見つかりません');
     const point = rewindPoint(parseTranscript(text), messageId);
 
-    await this.closeProcess();
+    // 今のプロセスは捨てるだけなので、stdin を閉じて終わるのを待たずにすぐ終わらせる
+    // （CLI が EOF ですぐ終わらず、上限まで待ってしまうことがあった。ターンの合間なので記録は書き終わっている）
+    await this.closeProcess(true);
 
     if (restore !== 'conversation') {
       const r = await this.deps.launcher.run(
@@ -617,21 +621,28 @@ export class ClaudeSession implements DriverSession {
     if (this.status !== 'idle') this.setStatus('idle');
   }
 
-  /** ターンの合間に、プロセスを終わらせる（次の送信で起動し直す）。状態は変えない */
-  private async closeProcess(): Promise<void> {
+  /**
+   * ターンの合間に、プロセスを終わらせる（次の送信で起動し直す）。状態は変えない。
+   * 普段は stdin を閉じて CLI が自分で終わるのを待つ（来なければ kill）。immediate なら、すぐ kill して終わりを短く待つ
+   */
+  private async closeProcess(immediate = false): Promise<void> {
     const proc = this.proc;
     if (!proc) return;
     this.killedOnPurpose = true;
     await new Promise<void>((resolve) => {
-      const timer = setTimeout(() => {
-        proc.kill();
-        resolve();
-      }, STOP_TIMEOUT_MS);
+      const timer = setTimeout(
+        () => {
+          if (!immediate) proc.kill();
+          resolve();
+        },
+        immediate ? KILL_WAIT_MS : STOP_TIMEOUT_MS,
+      );
       proc.once('exit', () => {
         clearTimeout(timer);
         resolve();
       });
-      proc.stdin.end();
+      if (immediate) proc.kill();
+      else proc.stdin.end();
     });
     if (this.proc === proc) {
       this.proc = null;
