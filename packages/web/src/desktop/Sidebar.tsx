@@ -8,10 +8,10 @@ import { isViewUrl } from '../lib/viewer.ts';
 import { AGENT_LABEL, elapsed, timeLabel } from '../lib/format.ts';
 import { openSessionInNewPane, openTodo, type LayoutState } from '../lib/layout.ts';
 import { aidbDbFor } from '../lib/aidb.ts';
-import { TodoCounts } from '../components/todo/TodoPane.tsx';
+import { TodoCounts } from '../components/todo/TodoCounts.tsx';
 import { archivedSessions, buildProjects, projectKey, type Project, type ProjectRef } from '../lib/projects.ts';
 import { useNow } from '../components/Requests.tsx';
-import { AutoWarn, ConnState, ContextMenu, PinMark, sessionMenuItems, ShowMoreButton, StatusLabel, UsageCompact, useLongPress, useShowMore } from '../components/common.tsx';
+import { ArchiveToggle, AutoWarn, ConnState, ContextMenu, EmptyState, PinMark, sessionMenuItems, ShowMoreButton, StatusLabel, UsageCompact, useLongPress, useShowMore } from '../components/common.tsx';
 import { AgentIcon, IconGear, IconGlobe, IconPlus, IconTodo, ProjectSwatch } from '../components/Icons.tsx';
 
 export const DRAG_TYPE = 'application/x-agentpwa-session';
@@ -53,7 +53,7 @@ function SideRow({ s, paneNo, selected, now, onOpen, onMenu }: { s: SessionSumma
       </span>
     ) : s.status === 'error' ? (
       <span className="srow-sub ellipsis muted">エラー · {elapsed(s.updatedAt, now)}</span>
-    ) : // アイドル・停止は「アイドル · 11分」を出さず1行にする（行の点の色で分かり、時間は title に出す）
+    ) : // アイドル・停止は「アイドル · 11分」を出さず1行にする（行の点の色で分かり、時間はマウスを載せたときの枠に出す）
     null;
   return (
     <div
@@ -73,7 +73,10 @@ function SideRow({ s, paneNo, selected, now, onOpen, onMenu }: { s: SessionSumma
       tabIndex={0}
       aria-haspopup="menu"
       onKeyDown={(e) => {
-        if (e.key === 'Enter') onOpen();
+        if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+          e.preventDefault();
+          onOpen();
+        }
         // キーボードでもメニューを開ける（Shift+F10 / コンテキストメニューキー）
         if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) {
           e.preventDefault();
@@ -81,7 +84,7 @@ function SideRow({ s, paneNo, selected, now, onOpen, onMenu }: { s: SessionSumma
           onMenu(s.id, r.left + 24, r.bottom);
         }
       }}
-      title={sub ? s.title : `${s.title}\n${s.status === 'stopped' ? '停止' : 'アイドル'} · ${elapsed(s.updatedAt, now)}`}
+      data-hover={sub ? s.title : `${s.title}\n${s.status === 'stopped' ? '停止' : 'アイドル'} · ${elapsed(s.updatedAt, now)}`}
       style={{ paddingLeft: selected ? 26 : 28 }}
     >
       {(s.rank === 4 || s.rank === 6 || s.archived) && (
@@ -96,7 +99,7 @@ function SideRow({ s, paneNo, selected, now, onOpen, onMenu }: { s: SessionSumma
       <PinMark s={s} />
       <AutoWarn s={s} />
       {paneNo && (
-        <span className="pane-tag" title={`ペイン${paneNo}で表示中`}>
+        <span className="pane-tag" data-hover={`ペイン${paneNo}で表示中`} aria-label={`ペイン${paneNo}で表示中`}>
           {paneNo}
         </span>
       )}
@@ -162,7 +165,7 @@ function ProjectGroup({
           if (from) dropProject(from, p.key, e.clientY >= r.top + r.height / 2);
         }}
         onDragEnd={() => setDropAt(null)}
-        title={p.registered ? 'ドラッグで並べ替え' : undefined}
+        data-hover={p.registered ? 'ドラッグで並べ替え' : undefined}
         style={{
           display: 'flex', alignItems: 'center', gap: 6, padding: '0 6px 0 8px', minHeight: 36, borderBottom: '1px solid var(--border)',
           background: 'var(--bg-muted)', position: 'sticky', top: 0, zIndex: 1,
@@ -171,13 +174,8 @@ function ProjectGroup({
         {dropAt && (
           <span aria-hidden="true" style={{ position: 'absolute', left: 0, right: 0, height: 2, background: 'var(--link)', pointerEvents: 'none', ...(dropAt === 'before' ? { top: -1 } : { bottom: -1 }) }} />
         )}
-        <button
-          onClick={toggle}
-          aria-expanded={!collapsed}
-          style={{ all: 'unset', cursor: 'pointer', flex: '1 1 auto', minWidth: 0, display: 'flex', alignItems: 'center', gap: 6, padding: '8px 0' }}
-          title={`${p.path}（${AGENT_LABEL[p.agent]}）`}
-        >
-          <span aria-hidden="true" style={{ color: 'var(--fg-muted)', width: 12, display: 'inline-block', transform: collapsed ? 'none' : 'rotate(90deg)', transition: 'transform .1s' }}>
+        <button className="project-toggle" onClick={toggle} aria-expanded={!collapsed} data-hover={`${p.path}（${AGENT_LABEL[p.agent]}）`}>
+          <span className={`disclosure${collapsed ? '' : ' open'}`} aria-hidden="true">
             ▸
           </span>
           <AgentIcon agent={p.agent} />
@@ -191,14 +189,14 @@ function ProjectGroup({
           <button
             className="btn btn-ghost btn-icon-sm"
             aria-label={`${p.name} のビュワーを開く`}
-            title={`ビュワーを開く（${p.viewerUrl}）`}
+            data-hover={`ビュワーを開く（${p.viewerUrl}）`}
             onClick={() => onViewer(p, p.viewerUrl!)}
           >
             <IconGlobe size={14} />
           </button>
         )}
         {p.registered && (
-          <button className="btn btn-ghost btn-icon-sm" aria-label={`${p.name} で新しいセッション`} title="このプロジェクトで新しいセッション" onClick={() => onNew(p)}>
+          <button className="btn btn-ghost btn-icon-sm" aria-label={`${p.name} で新しいセッション`} data-hover="このプロジェクトで新しいセッション" onClick={() => onNew(p)}>
             <IconPlus size={14} />
           </button>
         )}
@@ -206,7 +204,7 @@ function ProjectGroup({
       {!collapsed && todoDb && (
         <button
           className={`todo-entry${todoPane && todoPane.id === layout.focused ? ' on' : ''}`}
-          title={`Todo を開く（aidb: ${todoDb}）`}
+          data-hover={`Todo を開く（aidb: ${todoDb}）`}
           onClick={() => update((l) => openTodo(l, todoDb, p.path, p.agent))}
         >
           <IconTodo size={14} />
@@ -216,7 +214,7 @@ function ProjectGroup({
       )}
       {!collapsed &&
         (p.sessions.length === 0 ? (
-          <div className="muted" style={{ fontSize: 12, padding: '8px 28px', borderBottom: '1px solid #3d444d80' }}>セッションはありません</div>
+          <EmptyState inline text="セッションはまだありません" />
         ) : (
           <>
             {page.shown.map((s) => (
@@ -241,7 +239,7 @@ export function Sidebar({
 }: {
   layout: LayoutState;
   update: Update;
-  /** 「＋ 新規」: 新しいセッションの画面を開く */
+  /** 「新規」: 新しいセッションの画面を開く */
   onNew: (project?: ProjectRef) => void;
   /** プロジェクト横の＋: 画面を挟まずにそのプロジェクトでセッションを始める */
   onStartIn: (project: ProjectRef) => void;
@@ -296,11 +294,16 @@ export function Sidebar({
         <label htmlFor="side-search" className="sr-only">セッションを検索</label>
         <input id="side-search" type="search" className="input" placeholder="検索…" value={q} onChange={(e) => setQ(e.target.value)} style={{ flex: 1, height: 32, padding: '4px 8px' }} />
         <button className="btn" style={{ height: 32 }} onClick={() => onNew()}>
-          ＋ 新規
+          <IconPlus size={14} /> 新規
         </button>
       </div>
       <div style={{ flex: '1 1 auto', overflowY: 'auto', minHeight: 0 }}>
-        {projects.length === 0 && <div className="empty">{query ? '見つかりません' : '作業フォルダが登録されていません'}</div>}
+        {projects.length === 0 &&
+          (query ? (
+            <EmptyState text={`「${q.trim()}」に合うセッションはありません`} />
+          ) : (
+            <EmptyState text="プロジェクトがまだありません" action={{ label: '新しいセッションを始める', onClick: () => onNew() }} />
+          ))}
         {projects.map((p) => (
           <ProjectGroup
             key={p.key}
@@ -317,16 +320,7 @@ export function Sidebar({
         ))}
         {archived.length > 0 && (
           <div>
-            <button
-              className="archive-head"
-              onClick={() => setArchivedOpen(!archivedOpen)}
-              aria-expanded={archivedOpen || Boolean(query)}
-            >
-              <span aria-hidden="true" style={{ width: 12, display: 'inline-block', transform: archivedOpen || query ? 'rotate(90deg)' : 'none', transition: 'transform .1s' }}>
-                ▸
-              </span>
-              アーカイブ済み（{archived.length}）
-            </button>
+            <ArchiveToggle open={archivedOpen || Boolean(query)} count={archived.length} onToggle={() => setArchivedOpen(!archivedOpen)} />
             {(archivedOpen || query) && (
               <>
                 {archivedPage.shown.map((s) => (

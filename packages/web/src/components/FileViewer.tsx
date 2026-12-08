@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FileInfo } from '@agentpwa/hub/api';
 import { api } from '../lib/api.ts';
-import { loadEvents, useStore } from '../lib/store.ts';
+import { loadEvents, retainEvents, useStore } from '../lib/store.ts';
 import { displayPath, fileUrl, isViewUrl, samePath, standaloneViewerUrl } from '../lib/viewer.ts';
 import { handleViewerMessage } from '../lib/viewerBridge.ts';
 import { typingElement } from '../lib/focus.ts';
@@ -260,6 +260,7 @@ export function FileViewer({
 
   useEffect(() => {
     void loadEvents(sessionId);
+    return retainEvents(sessionId);
   }, [sessionId]);
 
   useEffect(() => {
@@ -283,12 +284,21 @@ export function FileViewer({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionId, path, nonce]);
 
-  const changed = useMemo(
-    () =>
-      !!info &&
-      (events ?? []).some((e) => e.seq > loadedSeq && e.type === 'tool' && e.state === 'done' && (e.paths ?? []).some((p) => samePath(p, info.path, cwd))),
-    [events, info, loadedSeq, cwd],
-  );
+  // イベントが届くたびに全部を見直さないよう、前回見たところより後ろ（かつ読み込みより後）だけを見る。一度見つけたら変わらない
+  const scan = useRef({ key: '', len: 0, hit: false });
+  const changed = useMemo(() => {
+    if (!info || !events) return false;
+    const c = scan.current;
+    const key = JSON.stringify([info.path, loadedSeq, cwd]);
+    if (c.key !== key || events.length < c.len) scan.current = { key, len: 0, hit: false };
+    const cur = scan.current;
+    for (let i = events.length - 1; !cur.hit && i >= cur.len && events[i].seq > loadedSeq; i--) {
+      const e = events[i];
+      if (e.type === 'tool' && e.state === 'done' && (e.paths ?? []).some((p) => samePath(p, info.path, cwd))) cur.hit = true;
+    }
+    cur.len = events.length;
+    return cur.hit;
+  }, [events, info, loadedSeq, cwd]);
 
   const fullscreen = () => {
     const el = box.current as FsElement | null;
@@ -309,7 +319,7 @@ export function FileViewer({
       <header className="viewer-head" draggable={!!onHeadDragStart} onDragStart={onHeadDragStart}>
         {lead}
         <div style={{ flex: '1 1 auto', minWidth: 0, display: 'flex', flexDirection: 'column' }}>
-          <h2 className="ellipsis mono" style={{ fontSize: 12.5, fontWeight: 600 }} title={shown}>{shown}</h2>
+          <h2 className="ellipsis mono" style={{ fontSize: 12.5, fontWeight: 600 }} data-hover={shown}>{shown}</h2>
           {session && (
             <span className="ellipsis muted" style={{ fontSize: 11 }}>
               {session.folderName}
@@ -317,14 +327,14 @@ export function FileViewer({
             </span>
           )}
         </div>
-        <button className="btn btn-ghost btn-icon-sm" aria-label={changed ? '再読み込み（更新あり）' : '再読み込み'} title={changed ? '再読み込み（ファイルが更新されています）' : '再読み込み'} onClick={() => setNonce((n) => n + 1)} style={{ position: 'relative' }}>
+        <button className="btn btn-ghost btn-icon-sm" aria-label={changed ? '再読み込み（更新あり）' : '再読み込み'} data-hover={changed ? '再読み込み（ファイルが更新されています）' : '再読み込み'} onClick={() => setNonce((n) => n + 1)} style={{ position: 'relative' }}>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
             <path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7" />
           </svg>
           {changed && <span className="viewer-dot" aria-hidden="true" />}
         </button>
         {(isUrl || (info && (info.kind === 'html' || info.kind === 'pdf' || info.kind === 'image' || info.kind === 'media'))) && (
-          <button className="btn btn-ghost btn-icon-sm" aria-label="全画面" title="全画面" onClick={fullscreen}>
+          <button className="btn btn-ghost btn-icon-sm" aria-label="全画面" data-hover="全画面" onClick={fullscreen}>
             {/* ペインの「最大化」と見分けるため、斜めの矢印にする */}
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
               <path d="M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7" />
@@ -333,7 +343,7 @@ export function FileViewer({
         )}
         {url && info && (
           // 表示の中身ではなく、元のファイルをそのまま保存する（Hub が元のファイル名で Content-Disposition: attachment を付ける）
-          <a className="btn btn-ghost btn-icon-sm" href={downloadUrl(url)} download={baseName(info.path)} aria-label="ダウンロード" title="ダウンロード">
+          <a className="btn btn-ghost btn-icon-sm" href={downloadUrl(url)} download={baseName(info.path)} aria-label="ダウンロード" data-hover="ダウンロード">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <path d="M12 4v11M7 10l5 5 5-5M5 20h14" />
             </svg>
@@ -341,7 +351,7 @@ export function FileViewer({
         )}
         {/* URL のページは、iPad でも新しいタブで開けるようにする（http のページは、この画面の中に出せないことがある） */}
         {!standalone && tabUrl && (isUrl || !isTouch) && (
-          <a className="btn btn-ghost btn-icon-sm" href={tabUrl} target="_blank" rel="noopener noreferrer" aria-label="新しいタブで開く" title="新しいタブで開く">
+          <a className="btn btn-ghost btn-icon-sm" href={tabUrl} target="_blank" rel="noopener noreferrer" aria-label="新しいタブで開く" data-hover="新しいタブで開く">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
               <path d="M14 4h6v6M20 4l-9 9M18 14v6H4V6h6" />
             </svg>

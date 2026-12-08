@@ -202,7 +202,7 @@ export function TodoRefPane({
       <header className="viewer-head" draggable={!!onHeadDragStart} onDragStart={onHeadDragStart}>
         {lead}
         <div style={{ flex: '1 1 auto', minWidth: 0, display: 'flex', flexDirection: 'column' }}>
-          <h2 className="ellipsis" style={{ fontSize: 12.5, fontWeight: 600 }} title={cur}>
+          <h2 className="ellipsis" style={{ fontSize: 12.5, fontWeight: 600 }} data-hover={cur}>
             <span className="mono">{cur}</span>
             {c && <span className="muted" style={{ fontWeight: 400 }}> · {c.label || c.name}</span>}
           </h2>
@@ -211,11 +211,11 @@ export function TodoRefPane({
             {session ? `${data ? ' · ' : ''}${session.title}` : ''}
           </span>
         </div>
-        <button className="btn btn-ghost btn-icon-sm" aria-label="読み直す" title="読み直す" onClick={() => setNonce((n) => n + 1)}>
+        <button className="btn btn-ghost btn-icon-sm" aria-label="読み直す" data-hover="読み直す" onClick={() => setNonce((n) => n + 1)}>
           <IconRefresh size={14} />
         </button>
         {data && info?.aidb?.links.some((l) => l.db === data.db) && (
-          <button className="btn btn-ghost btn-icon-sm" aria-label="Todo の一覧で開く" title="Todo の一覧で開く" onClick={openInList}>
+          <button className="btn btn-ghost btn-icon-sm" aria-label="Todo の一覧で開く" data-hover="Todo の一覧で開く" onClick={openInList}>
             <IconTodo size={14} />
           </button>
         )}

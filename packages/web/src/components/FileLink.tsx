@@ -57,7 +57,7 @@ export function FileLink({
       <button
         type="button"
         className={className}
-        title={title}
+        data-hover={title}
         onClick={(e) => {
           onClick?.(e);
           openFile(sessionId, path);

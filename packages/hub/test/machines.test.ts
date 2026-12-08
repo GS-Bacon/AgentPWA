@@ -45,12 +45,12 @@ async function setup(opts: { codexModule?: CodexDriverModule | null; codexPath?:
   });
 
   // Hub の代わり（中継で届いたリクエストを記録して返す）
-  const seen: { method: string; url: string; session?: string; body: string }[] = [];
+  const seen: { method: string; url: string; session?: string; token?: string; body: string }[] = [];
   const hub = http.createServer((req, res) => {
     let body = '';
     req.on('data', (c) => (body += c));
     req.on('end', () => {
-      seen.push({ method: req.method ?? '', url: req.url ?? '', session: req.headers['x-agentpwa-session'] as string | undefined, body });
+      seen.push({ method: req.method ?? '', url: req.url ?? '', session: req.headers['x-agentpwa-session'] as string | undefined, token: req.headers['x-agentpwa-token'] as string | undefined, body });
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(JSON.stringify({ ok: true }));
     });
@@ -71,6 +71,7 @@ async function setup(opts: { codexModule?: CodexDriverModule | null; codexPath?:
   const machines = new MachineManager(config, {
     hubUrl,
     machineOfSession: (id) => (id === 'sess-box' ? 'box' : undefined),
+    sessionToken: (id) => `token-of-${id}`,
     runnerModule: mod,
     codexModule: opts.codexModule === undefined ? null : opts.codexModule,
     log: () => {},
@@ -158,9 +159,10 @@ describe('SSH のマシン', () => {
     proc.stdout.on('data', (d: string) => (out += d));
     await new Promise((r) => proc.once('exit', r));
     expect(out.trim()).toBe('200,200,401');
-    expect(seen.map((s) => [s.method, s.url, s.session])).toEqual([
-      ['GET', '/api/sessions?brief=1', 'sess-box'],
-      ['POST', '/api/sessions/x/action', 'sess-box'],
+    // Hub には、そのセッションの合言葉（X-AgentPWA-Token）を付けて送る
+    expect(seen.map((s) => [s.method, s.url, s.session, s.token])).toEqual([
+      ['GET', '/api/sessions?brief=1', 'sess-box', 'token-of-sess-box'],
+      ['POST', '/api/sessions/x/action', 'sess-box', 'token-of-sess-box'],
     ]);
     expect(seen[1]?.body).toBe(JSON.stringify({ type: 'send', text: 'hi' }));
 

@@ -10,7 +10,7 @@ import { FieldValue, LongInput, PropInput } from './fields.tsx';
 
 function AiMark() {
   return (
-    <span className="ai-mark" title="AI が書く項目（ここでは直せません）">
+    <span className="ai-mark" data-hover="AI が書く項目（ここでは直せません）">
       AI
     </span>
   );
@@ -78,12 +78,12 @@ export function TodoDetail({
           <button
             className="todo-rel"
             onClick={() => (f.target === c.name ? onOpenRecord(String(id)) : onJump(f.target as string, String(id)))}
-            title={f.target === c.name ? String(id) : `${String(id)}（${f.target} へ移る）`}
+            data-hover={f.target === c.name ? String(id) : `${String(id)}（${f.target} へ移る）`}
           >
             {titles.get(String(id)) ?? String(id)}
           </button>
         ) : (
-          <span title={String(id)}>{titles.get(String(id)) ?? String(id)}</span>
+          <span data-hover={String(id)}>{titles.get(String(id)) ?? String(id)}</span>
         )}
       </span>
     ));
@@ -95,7 +95,7 @@ export function TodoDetail({
     <>
       <div className="todo-detail-head">
         {onBack && (
-          <button className="btn btn-ghost btn-sm ellipsis" style={{ maxWidth: '50%', paddingLeft: 4 }} onClick={onBack} title={`${backLabel ?? ''} に戻る`}>
+          <button className="btn btn-ghost btn-sm ellipsis" style={{ maxWidth: '50%', paddingLeft: 4 }} onClick={onBack} data-hover={`${backLabel ?? ''} に戻る`}>
             <IconBack size={14} />
             {backLabel}
           </button>
@@ -105,7 +105,7 @@ export function TodoDetail({
           <span style={{ color: 'var(--fg-faint)' }}> · 版 {record.rev}</span>
         </span>
         {onClose && (
-          <button className="btn btn-ghost btn-icon-sm" aria-label="詳細を閉じる" title="閉じる" onClick={onClose}>
+          <button className="btn btn-ghost btn-icon-sm" aria-label="詳細を閉じる" data-hover="閉じる" onClick={onClose}>
             <IconClose size={14} />
           </button>
         )}
@@ -123,7 +123,7 @@ export function TodoDetail({
             const v = record[k];
             return (
               <div key={k} style={{ display: 'contents' }}>
-                <dt title={f.description}>
+                <dt data-hover={f.description}>
                   <span className="ellipsis">{label}</span>
                   {!rw && <AiMark />}
                 </dt>
@@ -155,7 +155,7 @@ export function TodoDetail({
           const v = record[k];
           return (
             <section key={k} className="todo-long">
-              <h3 title={f.description}>
+              <h3 data-hover={f.description}>
                 {label}
                 {!rw && <AiMark />}
               </h3>
@@ -223,7 +223,7 @@ export function TodoCreate({
     <>
       <div className="todo-detail-head">
         <span style={{ fontSize: 13, fontWeight: 600, flex: '1 1 auto' }}>新しい{c.label || c.name}</span>
-        <button className="btn btn-ghost btn-icon-sm" aria-label="やめる" title="やめる" onClick={onClose}>
+        <button className="btn btn-ghost btn-icon-sm" aria-label="やめる" data-hover="やめる" onClick={onClose}>
           <IconClose size={14} />
         </button>
       </div>

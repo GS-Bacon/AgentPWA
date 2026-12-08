@@ -152,7 +152,7 @@ export function NewProjectForm({
         >
           ↑ 上へ
         </button>
-        <span className="mono ellipsis" style={{ fontSize: 12, flex: '1 1 auto', minWidth: 0 }} title={current}>
+        <span className="mono ellipsis" style={{ fontSize: 12, flex: '1 1 auto', minWidth: 0 }} data-hover={current}>
           {current ?? 'ルートフォルダ'}
         </span>
         {loading && <span className="muted" style={{ fontSize: 12, flex: 'none' }}>読み込み中…</span>}
@@ -174,7 +174,7 @@ export function NewProjectForm({
               {e.name}
             </span>
             {e.registeredAgents.length > 0 && (
-              <span className="muted" style={{ fontSize: 12, flex: 'none', display: 'flex', alignItems: 'center', gap: 4 }} title={e.registeredAgents.map((a) => AGENT_LABEL[a]).join('・') + ' で登録済み'}>
+              <span className="muted" style={{ fontSize: 12, flex: 'none', display: 'flex', alignItems: 'center', gap: 4 }} data-hover={e.registeredAgents.map((a) => AGENT_LABEL[a]).join('・') + ' で登録済み'}>
                 {e.registeredAgents.map((a) => (
                   <AgentIcon key={a} agent={a} size={12} />
                 ))}
@@ -229,7 +229,7 @@ export function NewProjectForm({
                     {m.host}
                   </span>
                 </span>
-                <span className={st.cls} style={{ fontWeight: 500, flex: 'none' }} title={m.error}>
+                <span className={st.cls} style={{ fontWeight: 500, flex: 'none' }} data-hover={m.error}>
                   {st.label}
                 </span>
               </label>

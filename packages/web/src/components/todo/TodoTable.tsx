@@ -4,6 +4,7 @@ import type { AidbCollection, AidbField, AidbRecord } from '@agentpwa/hub/api';
 import { fieldLabel, humanWritable, isDone, titleField, toInput } from '../../lib/aidb.ts';
 import { countBy, isQuestion, summaryField, valueColor, type DisplayItem } from '../../lib/aidbView.ts';
 import { FieldValue, LineInput, SelectOptions } from './fields.tsx';
+import { activateOnKey } from '../common.tsx';
 
 /** 列の幅の下限と上限（px。ドラッグで変えるとき） */
 const MIN_COL = 48;
@@ -154,7 +155,7 @@ export function TodoTable({
       <thead>
         <tr>
           {columns.map((k) => (
-            <th key={k} title={c.fields[k]?.description ?? fieldLabel(c, k)}>
+            <th key={k} data-hover={c.fields[k]?.description ?? fieldLabel(c, k)}>
               {fieldLabel(c, k)}
               {onResizeColumn && (
                 <span
@@ -162,7 +163,7 @@ export function TodoTable({
                   role="separator"
                   aria-orientation="vertical"
                   aria-label={`${fieldLabel(c, k)} の列の幅（ドラッグで変える。ダブルクリックで元に戻す）`}
-                  title="ドラッグで幅を変える（ダブルクリックで元に戻す）"
+                  data-hover="ドラッグで幅を変える（ダブルクリックで元に戻す）"
                   onPointerDown={startResize(k)}
                   onClick={(e) => e.stopPropagation()}
                 />
@@ -205,7 +206,7 @@ export function TodoTable({
               // select と date は本物の部品をマスに重ねる（1回押せば開く）
               if (rw && f.type === 'select') {
                 return (
-                  <td key={k} className={cls} title={toInput(v)} onClick={() => onSelect(r.id, false)}>
+                  <td key={k} className={cls} data-hover={toInput(v)} onClick={() => onSelect(r.id, false)}>
                     {value}
                     <select className="todo-native" aria-label={label} value={typeof v === 'string' ? v : ''} onChange={(e) => onSave(r, k, e.target.value || null)}>
                       <SelectOptions f={f} value={v} />
@@ -280,7 +281,7 @@ export function TodoTable({
                 <td
                   key={k}
                   className={cls}
-                  title={typeof v === 'string' && v.length > 20 ? v.slice(0, 500) : undefined}
+                  data-hover={typeof v === 'string' && v.length > 20 ? v.slice(0, 500) : undefined}
                   onClick={() => {
                     if (rw) {
                       onSelect(r.id, false);
@@ -303,7 +304,7 @@ export function TodoTable({
                       {item.hasKids ? (item.open ? '▼' : '▶') : ''}
                     </button>
                   )}
-                  {k === tKey && isQuestion(c, r) && <span className="todo-q" title="人に聞くもの">?</span>}
+                  {k === tKey && isQuestion(c, r) && <span className="todo-q" data-hover="人に聞くもの">?</span>}
                   {value}
                 </td>
               );
@@ -364,15 +365,15 @@ function GroupRow({ c, item, span, summaryKey, onToggle }: { c: AidbCollection; 
   const segs = summaryKey ? countBy(c, summaryKey, list) : [];
   const q = list.filter((r) => isQuestion(c, r)).length;
   return (
-    <tr className="grp" onClick={() => onToggle(item.key)}>
+    <tr className="grp" onClick={() => onToggle(item.key)} tabIndex={0} aria-expanded={!item.closed} onKeyDown={activateOnKey(() => onToggle(item.key))}>
       <td colSpan={span}>
         <div className="todo-grp">
           <span className="todo-tw" aria-hidden="true">{item.closed ? '▶' : '▼'}</span>
-          <span className="ellipsis" style={{ fontWeight: 600, flex: '0 1 auto' }} title={item.label}>{item.label}</span>
+          <span className="ellipsis" style={{ fontWeight: 600, flex: '0 1 auto' }} data-hover={item.label}>{item.label}</span>
           {segs.length > 0 && (
             <span className="todo-roll" aria-hidden="true">
               {segs.map((x) => (
-                <i key={x.value} style={{ width: `${(x.n / list.length) * 100}%`, background: x.color }} title={`${x.value} ${x.n}`} />
+                <i key={x.value} style={{ width: `${(x.n / list.length) * 100}%`, background: x.color }} data-hover={`${x.value} ${x.n}`} />
               ))}
             </span>
           )}
@@ -414,11 +415,11 @@ function ChildRow({
   const ct = titleField(cc);
   const sk = summaryField(cc);
   return (
-    <tr className={['child', selected ? 'sel' : '', isDone(cc, r) ? 'done' : '', flash ? 'flash' : ''].filter(Boolean).join(' ')} data-row={`${cc.name}:${r.id}`} onClick={onOpen}>
+    <tr className={['child', selected ? 'sel' : '', isDone(cc, r) ? 'done' : '', flash ? 'flash' : ''].filter(Boolean).join(' ')} data-row={`${cc.name}:${r.id}`} onClick={onOpen} tabIndex={0} onKeyDown={activateOnKey(onOpen)}>
       {columns.map((k) => {
         if (k === titleKey) {
           return (
-            <td key={k} className="title" style={{ paddingLeft: 4 + item.depth * 16 + 16 }} title={`${cc.label || cc.name} ${r.id}`}>
+            <td key={k} className="title" style={{ paddingLeft: 4 + item.depth * 16 + 16 }} data-hover={`${cc.label || cc.name} ${r.id}`}>
               <span className="todo-child-dot" style={{ background: sk ? valueColor(cc, sk, r[sk]) : 'var(--fg-faint)' }} />
               {isQuestion(cc, r) && <span className="todo-q">?</span>}
               {ct ? String(r[ct] ?? '') : r.id}

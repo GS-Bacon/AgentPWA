@@ -527,15 +527,28 @@ SSH 先の CLI から見ると、`127.0.0.1` は自分のマシンです。そ�
 
 - Hub は起動時に自分の URL（`http://127.0.0.1:<port>`）を環境変数 `AGENTPWA_HUB_URL` に入れます。子プロセスはこれを引き継ぎます。SSH 先のマシンでは、`AGENTPWA_HUB_URL` は Runner の中継を指し、合言葉の `AGENTPWA_HUB_TOKEN` も渡します（6.4「Hub の API の中継」）。
 - Hub は Driver を起動・再開するたびに、AI への説明（Hub の API の使い方。このセッションの ID と、エージェントのシェルに合わせた例（Claude は bash の `curl`、Codex は PowerShell の `Invoke-RestMethod`）を含む）を `StartOptions.hubGuide` で渡します（v13。文面は `packages/hub/src/hub-guide.ts`）。Claude の Driver は、これを `--append-system-prompt` で伝え、CLI に `AGENTPWA_SESSION_ID`（Hub のセッション ID）も渡します。
-- AI は `POST /api/sessions` に `X-AgentPWA-Session: <自分のセッション ID>` を付けて送ります。本文は Web と同じ `CreateSessionRequest` で、`cwd` を省くと作成元と同じプロジェクトになります。Hub は作成元を `parentSessionId` として記録し、Web は `parentSessionId` 付きで新しく届いたセッションを自動で開きます。
+- **セッションの合言葉**: Hub は、セッションごとの合言葉（`HMAC-SHA256(秘密の値, セッション ID)` の先頭 32 文字）を説明に入れます。秘密の値は初回に作って `dataDir/session-secret`（このユーザーだけが読める 0600）に置き、再起動しても同じ合言葉になります（`packages/hub/src/session-token.ts`）。AI は `X-AgentPWA-Session` と一緒に `X-AgentPWA-Token: <合言葉>` を付けます。合言葉が無い・合わない `X-AgentPWA-Session` のリクエストは、GET も含めて 403 にします（別のセッション、たとえば「すべて自動」のセッションを名乗れないようにするため）。古い説明のまま動いているセッションは合言葉を知らないので、止めて再開すると新しい説明が届きます。SSH 先のセッションは、説明に合言葉を書かず Runner の中継の合言葉（`$AGENTPWA_HUB_TOKEN`）を使い、Hub の `MachineManager` が中継したリクエストに、そのセッションの合言葉を付けて Hub へ送ります。
+- **AI ができること**: セッションの AI（合言葉の合うもの）と、名乗らないこのPCのプログラム（下の「呼び出し元の区別」）は、GET と、説明にある書き込み（セッションの作成、`send`、`view`、`PATCH /api/projects` の `tags`・`viewerUrl`）だけを使えます。それ以外（許可の承認・質問への答え・中断・権限モードやモデルの変更・巻き戻し・セッションの変更や削除・プロジェクトや設定の変更・アクセスの許可・マシンの追加・`/ws` への接続など）は 403 です。ヘッダーを外しても、ユーザーの権限にはなりません（7）。
+- AI は `POST /api/sessions` に `X-AgentPWA-Session: <自分のセッション ID>` と `X-AgentPWA-Token` を付けて送ります。本文は Web と同じ `CreateSessionRequest` で、`cwd` を省くと作成元と同じプロジェクトになります。Hub は作成元を `parentSessionId` として記録し、Web は `parentSessionId` 付きで新しく届いたセッションを自動で開きます。
 - 作成元が「すべて自動」でなければ、「すべて自動」のセッションは作れません（AI が確認を減らす抜け道にしないため）。プロジェクトの許可リストと `allowFullAuto` の確認は、Web から作るときと同じです。
 - このPCからの直接のリクエストになるので、設定ファイルの `allowLocalhost` が `true`（既定）である必要があります。
+- **名乗らないこのPCのプログラム**（`X-AgentPWA-Session` も `Origin` も Tailscale のヘッダーも無いもの。夜の自動作業の朝の報告や、手で打つ `curl` など）も、同じ範囲だけを使えます。セッションは作成元なしで作れますが、「すべて自動」になるもの（明示した場合も、プロジェクトの既定が「すべて自動」の場合も）は 403 です。`send` は添付なしだけで、本文の先頭に「[AgentPWA] このPCのプログラム（どのセッションでもないもの）から Hub の API で届いたメッセージです。ユーザーの発言ではありません。」の段落を付けて届けます（`formatLocalProgramMessage`。AI がヘッダーを外して送ったものを、ユーザーの発言と見分けられるように）。
 - **セッション間のメッセージ**: AI は、ほかのセッション（Claude でも Codex でも）にメッセージを送れます。宛先は `GET /api/sessions?brief=1`（アーカイブしていないセッションの `id`・`title`・`agent`・`project`・`cwd`・`status`）で探し、`POST /api/sessions/<宛先>/action` に `{ "type": "send", "text": "…" }` を `X-AgentPWA-Session` 付きで送ります。
-  - Hub は送り元を確かめ（存在しない・自分宛て・`send` 以外・添付ありは 400）、本文の先頭に「[AgentPWA] セッション「題名」（Claude、ID: …）からのメッセージです。…」の段落を付けて、宛先の Driver にふつうの `send` として渡します（`formatPeerMessage`）。宛先が作業中なら作業中の追加の指示として、止まっていれば起動して届きます。
+  - Hub は送り元を確かめ（`send` 以外は 403、存在しない・自分宛て・添付ありは 400）、本文の先頭に「[AgentPWA] セッション「題名」（Claude、ID: …）からのメッセージです。…」の段落を付けて、宛先の Driver にふつうの `send` として渡します（`formatPeerMessage`）。宛先が作業中なら作業中の追加の指示として、止まっていれば起動して届きます。
   - 返事は自動では戻りません。受け取った AI が、送り元の ID 宛てに同じ方法で送り返します。お礼や了解だけの返事はしないよう、説明に書いています。
   - Web は先頭の段落を外し（`parsePeerMessage`）、発言の上に「セッション「題名」から」と出します。押すと送り元のセッションを開きます。
 - **ペインにページやファイルを開く**: AI は `POST /api/sessions/<ID>/view` に `{ "url": … }` か `{ "path": … }` を送って、セッションのビュワーのペインに開かせられます（5.1「URL を開く」）。説明（`hubGuide`）にも書いています。
 - Codex の Driver も `StartOptions.hubGuide` を開発者向けの指示（`developerInstructions`）に足すので、Codex のセッションも新しいセッションの作成と、ほかのセッションへのメッセージができます（docs/protocol.md の Codex の対応表）。
+
+### 6.9 履歴と配信の重さへの対策
+
+- 履歴（`GET /api/sessions/:id/events?after=&limit=`）は 1 回に最大 5000 件を古い順に返します。Web は満杯なら `after` をずらして続きを取ります。`limit` を付けない古い画面にも 5000 件まで返します。
+- `/ws` の配信は 1 回だけ JSON にして全接続へ送ります。返答の断片（`message_delta`）はセッションごとに 50ms ためて、続いた同じ発話の断片を 1 件にまとめ、`{ type: "event", event, fromSeq }`（`fromSeq` はまとめた最初の seq、`event.seq` は最後）で送ります。断片以外のイベントが来たら、ためた断片を先に送ってから送ります（順番は変わりません）。Web は `fromSeq` が続きでなければ差分を取り直します。
+- Web は履歴を持っている・読み込み中のセッションを `{ type: "stream", sessions }` で Hub に伝え、Hub はほかのセッションの断片を送りません（断片以外は全部送ります）。`stream` を送らない画面には全部送ります。
+- ツールの出力とサブエージェントの結果は、どの Driver から来ても Hub が 16,000 文字で切ってから保存・配信します。
+- イベントの保存とセッション本体の保存は 1 つのトランザクションにします。ツールの進み具合・サブエージェント・コンテキスト・使用量では本体の保存を最大 1 秒遅らせ（Hub の終了時にも書き出す）、発言・状態などはすぐ保存します。
+- 設定ファイルは中身が変わらないとき、Hub が書いて反映済みのときは読み直さず、`info` も配りません。
+- Web は会話の描き直しを 100ms ごとに 1 回までにし、変わっていない行は描き直しません。誰も表示していないセッションの履歴は 5 分で手放し、また開いたら読み直します。設定・Todo・ファイルビュワーと、iPhone 用・iPad / Web 用の画面は別のファイル（chunk）に分け、使う方だけを読み込みます。
 
 ## 7. セキュリティ
 
@@ -545,6 +558,13 @@ SSH 先の CLI から見ると、`127.0.0.1` は自分のマシンです。そ�
   - 許可されていないユーザーが開こうとすると、Hub はそのユーザーを「許可待ち」としてメモリに覚え（20件まで。再起動で消える）、設定タブの「アクセス」に出します。許可された端末か、このPCのブラウザ（127.0.0.1）から「許可」すると `allowedUsers` に書き足します（`POST /api/access/allow`。取り消しは `/api/access/revoke`、許可待ちから外すのは `/api/access/dismiss`）。許可されていないユーザーは API に届かないので、自分を許可することはできません。自分自身の許可は取り消せません。
   - 許可されていないユーザーには、理由と次にやることを書いたページを返します（ブラウザの画面遷移のとき。PWA は画面をキャッシュから出すので、Web の側でも `/api/info` の 401 / 403 を見て同じ説明を出します）。
 - Tailscale の ACL で、Hub のポートに届く端末を自分の端末に限定します。
+- **呼び出し元の区別**（`packages/hub/src/auth.ts` の `classifyCaller`。6.8）: Hub はリクエストごとに、次のどれかに分けます。
+  - ユーザー（何でもできる）: serve を通った許可済みの Tailscale ユーザーと、`Origin` が PWA 自身のこのPCのブラウザ。
+  - セッションの AI: `X-AgentPWA-Session` と、そのセッションの合言葉（`X-AgentPWA-Token`）が合うもの。合言葉が無い・合わなければ 403。
+  - 名乗らないこのPCのプログラム: 上のどれでもない `127.0.0.1` からのリクエスト。
+  - ユーザー以外が使えるのは、GET（`/ws` を除く）と `POST /api/sessions`・`POST /api/sessions/:id/action`（`send` だけ）・`POST /api/sessions/:id/view`・`PATCH /api/projects`（`tags`・`viewerUrl` だけ）です（`restrictedMayCall`）。`/ws` は、Tailscale を通らないときは `Origin` が PWA 自身のときだけつなげます。
+  - **残る危険**: これは、セッションの AI がプロンプトインジェクションや思い違いで許可の承認や設定の変更をしないための備えで、サンドボックスではありません。このPCで同じ OS ユーザーとして動くプログラム（AI が実行するコマンドを含む）は、`Origin` ヘッダーを偽って送ることも、`hub.db`・設定ファイル・`session-secret` を直接読み書きすることもできます。AI のコマンドの実行そのものは、エージェント側の権限モードと承認で止めます。
+- **クリックジャッキング**: Hub が返す HTML（PWA の画面・拒否のページ）には `Content-Security-Policy: frame-ancestors 'self'`（ほかの CSP があれば足す）と `X-Frame-Options: SAMEORIGIN` を付け、ほかのサイトの iframe に入れさせません。ビュワーで開くプロジェクトのファイル（`/files/`・`/aidb-files/`）は除きます。画面の操作は入っておらず、サンドボックスの HTML（オリジンが `null`）の中の iframe で別のファイルを開いたときに表示できなくなるためです。
 - セッションは、登録したプロジェクトでだけ起動します。プロジェクトのフォルダは、マシンごとに決めたルートフォルダの下に限ります（6.3）。
 - SSH は鍵認証だけを使い、Hub はパスワードと秘密鍵を保存しません。ホスト鍵の確認は省きません（6.2）。
 - Runner は、そのマシンのユーザーだけがつなげるソケット・名前付きパイプで待ち受け、TCP では待ち受けません。Runner に頼めることは、そのユーザーで SSH にログインできる人ができることと同じです。例外の Hub の API の中継は `127.0.0.1` だけで待ち受け、CLI ごとの合言葉が無いリクエストを断ります（6.4）。
@@ -624,6 +644,19 @@ Hub は不具合と性能の手がかりを `dataDir/logs`（既定 `~/.agentpwa
 | エラー・削除行 | `#f85149` |
 | Claude の識別色 | `#db6d28` |
 | Codex の識別色 | `#4493f8` |
+
+- 色は packages/web/src/styles.css の `:root` の変数に1か所でまとめ、部品やスクリプトには16進の値を直接書かない。
+  - パレット: `--red` `--orange` `--yellow` `--green` `--teal` `--blue` `--purple` `--pink` `--gray`（Primer dark の各色）。上の表の用途の変数（`--attention` `--question` `--running` `--danger` `--claude` `--codex` `--link` など）はこのパレットを指す。
+  - プロジェクトの色（lib/format.ts の `PROJECT_COLOR_VAR`）と、Todo の選択肢の色（lib/aidbView.ts）もパレットの変数を使う。薄い色は `color-mix()` で作る。
+  - 使用量のバーは段で色を変える: 50% 未満は `--link`、75% 未満は `--attention`、90% 未満は `--severe`（橙）、それ以上は `--danger`。
+  - 角丸は `--radius`（6px）と `--radius-sm`（3px。件数・ペイン番号・キーの表示・インラインのコード）の2つだけ。
+- キーボードで移ったときは、どの部品にも 2px の `--link` の枠を出す（`all: unset` の部品も含む）。
+- マウスを載せたときの説明は `title` を使わず（iPad では出ない）、要素に `data-hover="文字"` を付ける。App に置いた `HoverCardHost`（components/HoverCard.tsx）が `.hover-card` の枠で出す。読み上げ用に、アイコンだけのボタンには `aria-label` も付ける。中身の多い枠は `useHoverAnchor` と `<HoverCard>` で作る。
+- 確認・文字の入力は `window.confirm` / `window.prompt` を使わず、`askConfirm`（lib/store.ts）と `askText`（lib/textPrompt.ts）のダイアログで出す。
+- iPhone と iPad / Web で同じ部品・同じ文言を使う（components/common.tsx）。
+  - `BackButton`（戻る）、`EmptyState`（一覧が空のとき）、`ArchiveToggle`（「アーカイブ済み（n）」の開け閉め）、追加のボタンは `IconPlus` と文字。
+  - セッションの操作の文言はメニューと iPhone のスワイプで共通（`sessionMenuItems` / `sessionSwipeItems`）。「あとで返信」は略さない。
+- iPhone で押す部品は 44px 四方以上にする。見出しの 30px のボタンのように見た目を小さくしたいときは `.tap-44` で押せる範囲だけ広げる。押せる `div` などには `role`・`tabIndex` を付け、Enter と Space でも動かす（`activateOnKey`）。
 
 - 形はシンプルにする。角丸は、ボタン・入力欄・コード枠など操作部品だけに 6px（件数バッジは 3px）を使い、一覧・ペイン・パネルは角丸なしにする。
 - 影、グラデーション、丸いピル型のラベルは使わない。状態は「● 許可待ち」のように、色付きの点と文字で表す。

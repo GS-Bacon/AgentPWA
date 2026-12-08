@@ -98,7 +98,7 @@ describe('セッション間のメッセージ', () => {
       const r = await app.inject({
         method: 'POST',
         url: `/api/sessions/${a.id}/action`,
-        headers: { ...H, 'content-type': 'application/json', 'x-agentpwa-session': b.id },
+        headers: { ...H, 'content-type': 'application/json', 'x-agentpwa-session': b.id, 'x-agentpwa-token': manager.sessionToken(b.id) },
         payload: JSON.stringify({ type: 'send', text: '終わりました' }),
       });
       expect(r.statusCode).toBe(200);
@@ -122,6 +122,17 @@ describe('Hub の説明（hubGuide）', () => {
     expect(claude.starts[0].hubGuide).toContain('curl -sS');
     expect(codex.starts[0].hubGuide).toContain(`'X-AgentPWA-Session' = '${b.id}'`);
     expect(codex.starts[0].hubGuide).toContain('Invoke-RestMethod');
+  });
+
+  it('このPCのセッションには、そのセッションの合言葉を X-AgentPWA-Token として伝える', async () => {
+    const { manager, claude, codex, a, b } = await setup();
+    expect(claude.starts[0].hubGuide).toContain(`-H "X-AgentPWA-Token: ${manager.sessionToken(a.id)}"`);
+    expect(codex.starts[0].hubGuide).toContain(`'X-AgentPWA-Token' = '${manager.sessionToken(b.id)}'`);
+    expect(manager.sessionToken(a.id)).not.toBe(manager.sessionToken(b.id));
+    // SSH 先は Runner の中継の合言葉（環境変数）を使い、セッションの合言葉は書かない
+    const relayed = buildHubGuide('$AGENTPWA_HUB_URL', 's', 'claude', { relayed: true, token: 'secret-token' })!;
+    expect(relayed).toContain('X-AgentPWA-Token: $AGENTPWA_HUB_TOKEN');
+    expect(relayed).not.toContain('secret-token');
   });
 
   it('Hub の URL が分からなければ何も渡さない', () => {

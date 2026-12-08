@@ -5,8 +5,10 @@ import type { SessionSummary, UsageInfo } from '@agentpwa/hub/api';
 import { api } from '../lib/api.ts';
 import { dismissToast, run, useStore } from '../lib/store.ts';
 import { archiveSession, deleteSession, setLater, setPinned, setUnread, unarchiveSession } from '../lib/sessionActions.ts';
+import { askText, useTextPrompt } from '../lib/textPrompt.ts';
 import { elapsed, resetLabel, statusView } from '../lib/format.ts';
-import { AgentIcon, IconClock, IconMore, IconPin } from './Icons.tsx';
+import { AgentIcon, IconBack, IconClock, IconMore, IconPin } from './Icons.tsx';
+import { HoverCardHost } from './HoverCard.tsx';
 
 export function StatusLabel({ s, withTime, now }: { s: SessionSummary; withTime?: boolean; now?: number }) {
   const v = statusView(s);
@@ -24,7 +26,7 @@ export function StatusDot({ s, now }: { s: SessionSummary; now?: number }) {
   const time = s.rank <= 3 ? elapsed(s.statusSince, now) : '';
   const text = time ? `${v.label} ${time}` : v.label;
   return (
-    <span className={`st st-dot ${v.cls}`} title={text} aria-label={text} role="img">
+    <span className={`st st-dot ${v.cls}`} data-hover={text} aria-label={text} role="img">
       ●{time && <span className="st-time">{time}</span>}
     </span>
   );
@@ -34,7 +36,7 @@ export function StatusDot({ s, now }: { s: SessionSummary; now?: number }) {
 export function AutoWarn({ s }: { s: Pick<SessionSummary, 'permissionMode'> }) {
   if (s.permissionMode !== 'full_auto') return null;
   return (
-    <span className="auto-warn" title="権限モード: すべて自動（確認せずに実行します）">
+    <span className="auto-warn" data-hover="権限モード: すべて自動（確認せずに実行します）">
       ⚠ 自動
     </span>
   );
@@ -49,32 +51,50 @@ export interface MenuItem {
   danger?: boolean;
 }
 
+/** ピン止め・未読・あとで返信の切り替え（アーカイブ済みには出さない） */
+function toggleItems(s: SessionSummary): MenuItem[] {
+  return [
+    s.pinned ? { label: 'ピン止めを外す', onClick: () => void setPinned(s.id, false) } : { label: 'ピン止め', onClick: () => void setPinned(s.id, true) },
+    s.unread ? { label: '既読にする', onClick: () => void setUnread(s.id, false) } : { label: '未読にする', onClick: () => void setUnread(s.id, true) },
+    s.laterSince ? { label: 'あとで返信を外す', onClick: () => void setLater(s.id, false) } : { label: 'あとで返信', onClick: () => void setLater(s.id, true) },
+  ];
+}
+
+/** アーカイブ（解除）と削除 */
+function closeItems(s: SessionSummary): MenuItem[] {
+  return [
+    s.archived ? { label: 'アーカイブを解除', onClick: () => void unarchiveSession(s.id) } : { label: 'アーカイブ', onClick: () => void archiveSession(s.id) },
+    { label: '削除', onClick: () => void deleteSession(s.id), danger: true },
+  ];
+}
+
 /** セッションの操作（ペインのヘッダーの「⋯」と、一覧の行の右クリック・長押しで共通） */
 export function sessionMenuItems(s: SessionSummary): MenuItem[] {
   const items: MenuItem[] = [
     {
       label: '名前を変更',
       onClick: () => {
-        const t = window.prompt('セッションの名前', s.title);
-        if (t && t.trim()) void run(() => api.update(s.id, { title: t }));
+        void askText({ title: '名前を変更', label: 'セッションの名前', initial: s.title, confirmLabel: '変更' }).then((t) => {
+          if (t && t !== s.title) void run(() => api.update(s.id, { title: t }));
+        });
       },
     },
   ];
   if (!s.archived) {
     items.push(
-      s.pinned ? { label: 'ピン止めを外す', onClick: () => void setPinned(s.id, false) } : { label: 'ピン止め', onClick: () => void setPinned(s.id, true) },
-      s.unread ? { label: '既読にする', onClick: () => void setUnread(s.id, false) } : { label: '未読にする', onClick: () => void setUnread(s.id, true) },
-      s.laterSince ? { label: 'あとで返信を外す', onClick: () => void setLater(s.id, false) } : { label: 'あとで返信', onClick: () => void setLater(s.id, true) },
+      ...toggleItems(s),
       s.live
         ? { label: '停止', onClick: () => void run(() => api.stop(s.id)), danger: true }
         : { label: s.resumable ? '再開' : '起動', onClick: () => void run(() => api.resume(s.id)) },
     );
   }
-  items.push(
-    s.archived ? { label: 'アーカイブを解除', onClick: () => void unarchiveSession(s.id) } : { label: 'アーカイブ', onClick: () => void archiveSession(s.id) },
-    { label: '削除', onClick: () => void deleteSession(s.id), danger: true },
-  );
+  items.push(...closeItems(s));
   return items;
+}
+
+/** iPhone の一覧の行を左にスワイプしたときのボタン。文言はメニューと同じにする */
+export function sessionSwipeItems(s: SessionSummary): MenuItem[] {
+  return s.archived ? closeItems(s) : [...toggleItems(s), ...closeItems(s)];
 }
 
 function MenuButtons({ items, close }: { items: MenuItem[]; close: () => void }) {
@@ -122,10 +142,13 @@ export function SessionMenu({
   size = 36,
   head,
   top,
+  tap,
 }: {
   s: SessionSummary;
   extra?: MenuItem[];
   size?: number;
+  /** iPhone の見出しの小さなボタン: 見た目は変えずに押せる範囲を 44px 四方に広げる */
+  tap?: boolean;
   head?: React.ReactNode;
   /** 項目の上に置く切り替え（ペインでは権限モード・モデル・エフォート）。close で閉じる */
   top?: (close: () => void) => React.ReactNode;
@@ -136,7 +159,7 @@ export function SessionMenu({
   useDismiss(open, ref, close);
   return (
     <div className="menu-wrap" ref={ref} style={{ flex: 'none' }}>
-      <button className="btn btn-ghost btn-icon" aria-label="メニュー" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)} style={{ width: size, height: size }}>
+      <button className={`btn btn-ghost btn-icon${tap ? ' tap-44' : ''}`} aria-label="メニュー" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)} style={{ width: size, height: size }}>
         <IconMore size={size < 32 ? 16 : undefined} />
       </button>
       {open && (
@@ -246,12 +269,12 @@ export function PinMark({ s }: { s: Pick<SessionSummary, 'pinned' | 'laterSince'
   return (
     <>
       {s.laterSince && (
-        <span className="pin-mark" title="あとで返信" aria-label="あとで返信">
+        <span className="pin-mark" role="img" data-hover="あとで返信" aria-label="あとで返信">
           <IconClock size={12} />
         </span>
       )}
       {s.pinned && (
-        <span className="pin-mark" title="ピン止め" aria-label="ピン止め">
+        <span className="pin-mark" role="img" data-hover="ピン止め" aria-label="ピン止め">
           <IconPin size={12} />
         </span>
       )}
@@ -275,11 +298,12 @@ function usageTicks(u: UsageInfo): number {
   return 0;
 }
 
-/** 使用率に応じた色。0% の青（Primer の accent に近い色相）から、100% の赤へ色相を回す。 */
+/** 使用率に応じた色（Primer の段で変える）。50% 未満は青、75% 未満は黄、90% 未満は橙、それ以上は赤 */
 export function usageColor(percent: number): string {
-  const t = Math.max(0, Math.min(1, percent / 100));
-  const hue = 212 * (1 - t);
-  return `hsl(${hue.toFixed(0)} 85% 60%)`;
+  if (percent < 50) return 'var(--link)';
+  if (percent < 75) return 'var(--attention)';
+  if (percent < 90) return 'var(--severe)';
+  return 'var(--danger)';
 }
 
 /** 枠の短い名前（5時間 / 週） */
@@ -302,7 +326,7 @@ export function UsageCompact({ agent, usage, now }: { agent: AgentKind; usage: U
         const color = usageColor(p);
         const reset = resetLabel(u.resetsAt, now);
         return (
-          <div key={u.label} className="usage-line" title={`${u.label}: ${u.percent !== undefined ? `${u.percent}%` : '不明'}${reset ? ` · ${reset.full}` : ''}`}>
+          <div key={u.label} className="usage-line" data-hover={`${u.label}: ${u.percent !== undefined ? `${u.percent}%` : '不明'}${reset ? ` · ${reset.full}` : ''}`}>
             <span className="usage-agent">{i === 0 && <AgentIcon agent={agent} size={12} />}</span>
             <span className="usage-name">{usageShortLabel(u)}</span>
             <span className="usage-bar usage-bar-thin">
@@ -377,8 +401,75 @@ export function Toast() {
   );
 }
 
-/** 確認ダイアログ（askConfirm で出す）。削除などの確定ボタンはエラー色の文字にする */
+/** 確認ダイアログ（askConfirm）・文字入力ダイアログ（askText）・マウスオーバーの枠をまとめて出す */
 export function ConfirmHost() {
+  return (
+    <>
+      <ConfirmDialog />
+      <TextDialog />
+      <HoverCardHost />
+    </>
+  );
+}
+
+/** 文字を1行入れてもらうダイアログ（askText で出す。window.prompt の代わり） */
+function TextDialog() {
+  const p = useTextPrompt();
+  const [value, setValue] = useState('');
+  const inputRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (!p) return;
+    setValue(p.initial ?? '');
+    // 出したらすぐ打てるように、入力欄に移して中身を選んでおく
+    requestAnimationFrame(() => {
+      inputRef.current?.focus();
+      inputRef.current?.select();
+    });
+  }, [p]);
+  if (!p) return null;
+  return (
+    <div className="overlay" style={{ zIndex: 70 }} onMouseDown={(e) => e.target === e.currentTarget && p.resolve(null)}>
+      <form
+        className="dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="text-prompt-title"
+        style={{ width: 'min(420px, 100%)' }}
+        onSubmit={(e) => {
+          e.preventDefault();
+          p.resolve(value);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') {
+            e.preventDefault();
+            p.resolve(null);
+          }
+        }}
+      >
+        <div className="dialog-head" style={{ padding: '12px 16px' }}>
+          <h2 id="text-prompt-title" className="ellipsis">{p.title}</h2>
+        </div>
+        <div className="dialog-body" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <label htmlFor="text-prompt-input" className="muted" style={{ fontSize: 12 }}>
+            {p.label}
+          </label>
+          <input id="text-prompt-input" ref={inputRef} className="input" value={value} onChange={(e) => setValue(e.target.value)} autoComplete="off" />
+        </div>
+        <div className="dialog-foot">
+          <button type="button" className="btn" onClick={() => p.resolve(null)}>
+            キャンセル
+          </button>
+          <button type="submit" className="btn btn-primary" disabled={!value.trim()}>
+            {p.confirmLabel ?? 'OK'}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
+/** 確認ダイアログ（askConfirm で出す）。削除などの確定ボタンはエラー色の文字にする */
+function ConfirmDialog() {
   const c = useStore((s) => s.confirm);
   const cancelRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -413,6 +504,55 @@ export function ConfirmHost() {
       </div>
     </div>
   );
+}
+
+/** 戻るボタン（iPhone の画面の左上）。ふだんは 30px 角（見出しの高さに合わせる）、large は 44px 角。tap は見た目を変えずに押せる範囲だけ 44px に広げる */
+export function BackButton({ onClick, label = '戻る', large, tap }: { onClick: () => void; label?: string; large?: boolean; tap?: boolean }) {
+  return (
+    <button className={`btn btn-ghost btn-back${large ? ' btn-back-lg' : ''}${tap ? ' tap-44' : ''}`} onClick={onClick} aria-label={label}>
+      <IconBack size={large ? 20 : 18} />
+    </button>
+  );
+}
+
+/** 一覧が空のときの表示（iPhone と PC で同じ文言・同じ形にする）。action を渡すとボタンを添える。large は iPhone 向けにボタンを 44px にする */
+export function EmptyState({ text, action, inline, large }: { text: string; action?: { label: string; onClick: () => void }; inline?: boolean; large?: boolean }) {
+  return (
+    <div className={inline ? 'empty empty-inline' : 'empty'}>
+      <span>{text}</span>
+      {action && (
+        <button className={`btn btn-primary${large ? ' btn-lg' : ''}`} onClick={action.onClick}>
+          {action.label}
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** 「アーカイブ（件数）」の開け閉め。large は iPhone 向けに行の高さを 44px にする */
+export function ArchiveToggle({ open, count, onToggle, large }: { open: boolean; count: number; onToggle: () => void; large?: boolean }) {
+  return (
+    <button className={`archive-head${large ? ' archive-head-lg' : ''}`} aria-expanded={open} onClick={onToggle}>
+      <span className={`disclosure${open ? ' open' : ''}`} aria-hidden="true">
+        ▸
+      </span>
+      アーカイブ済み（{count}）
+    </button>
+  );
+}
+
+/**
+ * role="button" の div などで Enter・Space を押したときにも動かす（onKeyDown に渡す）。
+ * 中のボタンや入力欄から来たキーは、それぞれの操作に任せる。
+ */
+export function activateOnKey(run: () => void) {
+  return (e: React.KeyboardEvent<HTMLElement>) => {
+    if (e.target !== e.currentTarget) return;
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      run();
+    }
+  };
 }
 
 export function agentTitle(agent: AgentKind): string {

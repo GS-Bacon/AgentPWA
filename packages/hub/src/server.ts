@@ -8,7 +8,7 @@ import fastifyStatic from '@fastify/static';
 import { EFFORT_LEVELS, PERMISSION_MODES, PROTOCOL_VERSION, type AgentKind, type Attachment, type EffortLevel, type PermissionMode, type SessionEvent, type SlashCommand, type UserAction } from '@agentpwa/shared';
 import type { AidbChange, AidbDbStatus, AidbRefSession, AidbViewPrefs, ClientMessage, CreateProjectRequest, ReorderProjectsRequest, CreateSessionRequest, FileInfo, HubInfo, Notice, ViewerStoreValue, ViewResponse, MentionItem, ServerMessage, SessionSummary, UpdateSessionRequest, UsageInfo } from './api.ts';
 import { AccessRequests, accessInfo, allowUser, deniedPage, dismissUser, revokeUser, type AccessDeps } from './access.ts';
-import { checkOrigin, checkRequest } from './auth.ts';
+import { checkOrigin, checkRequest, classifyCaller, restrictedMayCall, withFrameAncestors, RESTRICTED_PROJECT_KEYS, type Caller } from './auth.ts';
 import { findAllowedFolder, findMachine, normalizeNoticeKinds, NOTICE_KINDS, type HubConfig } from './config.ts';
 import { downloadDisposition, extraViewerRoots, fileHeaders, resolveProjectFile, toInfo } from './files.ts';
 import { readViewerValue, writeViewerValue, MAX_VIEWER_VALUE } from './viewer-store.ts';
@@ -25,11 +25,14 @@ import { checkSubscription, type PushService } from './push.ts';
 import type { DesktopNotifier } from './desktop-notify.ts';
 import { isLocalClient, type Notifier, type Presence } from './notifier.ts';
 import { createWebBuildReader } from './web-build.ts';
+import { WsBroadcaster } from './ws-broadcast.ts';
 import { resolveRevealPath, revealKind, revealWithFileManager, type RevealFn } from './reveal.ts';
 
 declare module 'fastify' {
   interface FastifyRequest {
     tailscaleUser?: string;
+    /** 呼び出し元の種類（auth.ts の classifyCaller。docs/architecture.md の 6.8・7） */
+    caller?: Caller;
   }
 }
 
@@ -65,6 +68,8 @@ export interface ServerOptions {
   reveal?: RevealFn;
   /** WebSocket の ping の間隔（ミリ秒）。次の ping までに pong が無い接続は切る。省略時は 25 秒（テスト用） */
   wsPingMs?: number;
+  /** 発話の断片をためて送る間隔（テスト用。既定は ws-broadcast.ts の DELTA_FLUSH_MS） */
+  wsDeltaFlushMs?: number;
   logger?: boolean;
 }
 
@@ -107,10 +112,14 @@ function parseAttachments(v: unknown): Attachment[] | undefined {
   return out.length > 0 ? out : undefined;
 }
 
-/** AI がセッションの中から Hub の API を呼んだときの、呼び出し元のセッション（X-AgentPWA-Session） */
-function callerSession(headers: Record<string, string | string[] | undefined>): string | undefined {
-  const h = headers['x-agentpwa-session'];
-  return (Array.isArray(h) ? h[0] : h)?.trim() || undefined;
+/** 合言葉を確かめたセッションの AI が呼んだときの、呼び出し元のセッション（X-AgentPWA-Session） */
+function callerSession(req: FastifyRequest): string | undefined {
+  return req.caller?.kind === 'session' ? req.caller.sessionId : undefined;
+}
+
+/** 呼び出し元が、ユーザー（Tailscale のユーザー・このPCのブラウザ）でない（セッションの AI か、名乗らないこのPCのプログラム） */
+function isRestricted(req: FastifyRequest): boolean {
+  return req.caller?.kind !== 'user';
 }
 
 /** ビュワーで開かせる URL の上限（文字数） */
@@ -208,6 +217,40 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
       reply.code(403).type('text/plain; charset=utf-8').send(o.reason);
       return reply;
     }
+    // 呼び出し元を分け、セッションの AI と名乗らないこのPCのプログラムは、Hub の説明にある操作と GET だけにする
+    // （AI がヘッダーを外したり別のセッションを名乗ったりして、許可の承認や設定の変更をしないように。docs/architecture.md の 6.8・7）
+    const c = classifyCaller(req.headers, (id, token) => manager.verifySessionToken(id, token));
+    if (!c.ok) {
+      reply.code(403).type('text/plain; charset=utf-8').send(c.reason);
+      return reply;
+    }
+    req.caller = c.caller;
+    if (c.caller.kind !== 'user' && !restrictedMayCall(req.method, req.routeOptions?.url)) {
+      const who = c.caller.kind === 'session' ? 'セッションの中の AI' : 'このPCのプログラム（Tailscale のユーザーでも、この画面でもないもの）';
+      const msg = req.routeOptions?.url === '/ws'
+        ? 'WebSocket は AgentPWA の画面からだけつなげます'
+        : `${who}からは、この操作はできません（AI が使えるのは Hub の説明にある操作と GET だけです。AgentPWA の画面から操作してください）`;
+      reply.code(403).type('text/plain; charset=utf-8').send(msg);
+      return reply;
+    }
+  });
+
+  // 上の onRequest で断った WebSocket の接続は、応答を送ったあと閉じる
+  // （@fastify/websocket が閉じるのは、自分の onRequest まで進んだ接続だけ。残すとつながったままになり、Hub も終われない）
+  app.addHook('onResponse', async (req) => {
+    if (req.headers.upgrade && !req.ws) req.raw.socket?.destroy();
+  });
+
+  // HTML の応答は、ほかのサイトの iframe に入れさせない（クリックジャッキング対策。docs/architecture.md の 7）。
+  // ビュワーで開くプロジェクトのファイル（/files/・/aidb-files/）は除く: 画面の操作は入っておらず、
+  // サンドボックスの HTML（オリジンが null）の中の iframe で別のファイルを開いたときに、frame-ancestors 'self' では表示できなくなるため
+  app.addHook('onSend', async (req, reply, payload) => {
+    if (!String(reply.getHeader('content-type') ?? '').startsWith('text/html')) return payload;
+    if (/^\/(files|aidb-files)\//.test(req.url)) return payload;
+    const csp = reply.getHeader('content-security-policy');
+    reply.header('content-security-policy', withFrameAncestors(Array.isArray(csp) ? csp.join('; ') : csp === undefined ? undefined : String(csp)));
+    reply.header('x-frame-options', 'SAMEORIGIN');
+    return payload;
   });
 
   // 本文のある API は JSON だけを受け付ける（text/plain の本文は、別のオリジンのフォームなどから送れてしまうため）
@@ -340,7 +383,14 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
   // プロジェクトの並び順（設定ファイルの folders の順）。登録済みのプロジェクトをすべて、新しい順で受け取る
   app.put('/api/projects/order', async (req) => reorderProjects(projectDeps, (req.body as Partial<ReorderProjectsRequest> | undefined)?.projects));
   // プロジェクトの設定の変更（いまは色だけ。UpdateProjectRequest）
-  app.patch('/api/projects', async (req) => updateProject(projectDeps, req.body));
+  // セッションの AI・このPCのプログラムは、# の候補（tags）とビュワーの URL（viewerUrl）だけ（hub-guide.ts）
+  app.patch('/api/projects', async (req) => {
+    if (isRestricted(req) && req.body && typeof req.body === 'object') {
+      const extra = Object.keys(req.body).filter((k) => !RESTRICTED_PROJECT_KEYS.has(k));
+      if (extra.length > 0) throw new HttpError(403, `AI からは tags と viewerUrl だけを変えられます（${extra.join(', ')} は画面から変えてください）`);
+    }
+    return updateProject(projectDeps, req.body);
+  });
   // AI ごとの既定のモデルとエフォート（設定ファイルの agentDefaults。UpdateAgentDefaultsRequest）
   app.patch('/api/agent-defaults', async (req) => updateAgentDefaults(projectDeps, req.body));
   // Hub のPCに直接出すデスクトップ通知（設定ファイルの desktopNotify。UpdateNotifyRequest）と、その試し
@@ -359,8 +409,8 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
 
   app.post('/api/sessions', async (req) => {
     const b = (req.body ?? {}) as Partial<CreateSessionRequest>;
-    // AI がセッションの中から作るときは、作成元のセッションを X-AgentPWA-Session で渡す（docs/architecture.md「AI からのセッション作成」）
-    const parent = callerSession(req.headers);
+    // AI がセッションの中から作るときは、作成元のセッションを X-AgentPWA-Session（と合言葉）で渡す（docs/architecture.md の 6.8）
+    const parent = callerSession(req);
     if (b.agent !== undefined && !AGENTS.includes(b.agent)) throw new HttpError(400, 'agent が正しくありません');
     if (typeof b.cwd !== 'string' && !(parent && b.cwd === undefined)) throw new HttpError(400, 'フォルダを指定してください');
     // 省略時はプロジェクトの既定のモード。full_auto の可否は SessionManager が確かめる
@@ -374,7 +424,7 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
       permissionMode: b.permissionMode,
       prompt: typeof b.prompt === 'string' ? b.prompt : undefined,
       title: typeof b.title === 'string' ? b.title : undefined,
-    }, parent);
+    }, parent, { localProgram: req.caller?.kind === 'local' });
   });
 
   app.get<{ Params: { id: string } }>('/api/sessions/:id', async (req) => manager.get(req.params.id));
@@ -397,8 +447,9 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
   // 削除は1件ずつ（一括削除は作らない）。エージェント側の履歴を消せなかったときは historyError を返す
   app.delete<{ Params: { id: string } }>('/api/sessions/:id', async (req) => manager.remove(req.params.id));
 
-  app.get<{ Params: { id: string }; Querystring: { after?: string } }>('/api/sessions/:id/events', async (req) =>
-    manager.events(req.params.id, Number(req.query.after ?? 0) || 0),
+  // 1回に返すのは limit 件（省略時と上限は EVENTS_PAGE = 5000）まで。limit 件ちょうど返ったら、最後の seq を after にして続きを取る
+  app.get<{ Params: { id: string }; Querystring: { after?: string; limit?: string } }>('/api/sessions/:id/events', async (req) =>
+    manager.events(req.params.id, Number(req.query.after ?? 0) || 0, req.query.limit === undefined ? undefined : Number(req.query.limit)),
   );
 
   app.post<{ Params: { id: string } }>('/api/sessions/:id/resume', async (req) => manager.resume(req.params.id));
@@ -408,8 +459,11 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
   );
   // 添付ファイル（base64）を含められるよう、この API だけ本文の上限を上げる
   app.post<{ Params: { id: string } }>('/api/sessions/:id/action', { bodyLimit: ACTION_BODY_LIMIT }, async (req) => {
-    // AI が別のセッションから送ったときは、送り元を X-AgentPWA-Session で渡す（セッション間のメッセージ、v13）
-    await manager.action(req.params.id, parseAction(req.body), callerSession(req.headers));
+    // AI が別のセッションから送ったときは、送り元を X-AgentPWA-Session で渡す（セッション間のメッセージ、v13）。
+    // セッションの AI と名乗らないこのPCのプログラムは send だけ（許可の承認・権限モードの変更などはユーザーだけ）
+    const action = parseAction(req.body);
+    if (isRestricted(req) && action.type !== 'send') throw new HttpError(403, 'AI・このPCのプログラムからは send だけを送れます（承認・回答・権限モードの変更などは AgentPWA の画面から）');
+    await manager.action(req.params.id, action, callerSession(req), { localProgram: req.caller?.kind === 'local' });
     return { ok: true };
   });
   // フォーク（v11）: messageId（ユーザーの発言）のターンの終わりまでを引き継ぐ新しいセッションを作る
@@ -614,19 +668,38 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
 
   // WebSocket: 接続時に一覧を送り、以後はセッションの変化とイベントを流す。
   // 再接続した Web は、表示中のセッションについて /events?after=<最後の seq> で差分を取り直す。
+  // セッションの変化・イベント・使用量は全部の接続へ同じものを送るので、WsBroadcaster が JSON を1回だけ作って配る
+  const broadcaster = new WsBroadcaster(opts.wsDeltaFlushMs);
+  const onSession = (session: SessionSummary) => broadcaster.broadcast({ type: 'session', session });
+  const onRemoved = (sessionId: string) => broadcaster.removed(sessionId);
+  const onEvent = (event: SessionEvent) => broadcaster.event(event);
+  const onUsage = (agent: AgentKind, usage: UsageInfo[]) => broadcaster.broadcast({ type: 'usage', agent, usage });
+  manager.on('session', onSession);
+  manager.on('removed', onRemoved);
+  manager.on('event', onEvent);
+  manager.on('usage', onUsage);
+  app.addHook('onClose', async () => {
+    manager.off('session', onSession);
+    manager.off('removed', onRemoved);
+    manager.off('event', onEvent);
+    manager.off('usage', onUsage);
+    broadcaster.close();
+  });
+
   app.get('/ws', { websocket: true }, async (socket, req) => {
     const send = (m: ServerMessage) => {
       if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(m));
     };
-    const onSession = (session: SessionSummary) => send({ type: 'session', session });
-    const onRemoved = (sessionId: string) => send({ type: 'session_removed', sessionId });
-    const onEvent = (event: SessionEvent) => send({ type: 'event', event });
-    const onUsage = (agent: AgentKind, usage: UsageInfo[]) => send({ type: 'usage', agent, usage });
-    const onConfig = () => void info(req).then((i) => send({ type: 'info', info: i }));
-    manager.on('session', onSession);
-    manager.on('removed', onRemoved);
-    manager.on('event', onEvent);
-    manager.on('usage', onUsage);
+    broadcaster.add(socket);
+    // 設定の読み直しが続いたとき（Hub 自身の書き込みと、その監視など）は、info を1回にまとめて送る
+    let infoTimer: NodeJS.Timeout | null = null;
+    const onConfig = () => {
+      if (infoTimer) return;
+      infoTimer = setTimeout(() => {
+        infoTimer = null;
+        void info(req).then((i) => send({ type: 'info', info: i }));
+      }, 30);
+    };
     manager.on('config', onConfig);
     const onAidbStatus = (dbs: AidbDbStatus[]) => send({ type: 'aidb_status', dbs });
     const onAidbChange = (db: string, change: AidbChange) => send({ type: 'aidb_change', db, change });
@@ -661,10 +734,8 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
     }, opts.wsPingMs ?? 25_000);
     socket.on('close', () => {
       clearInterval(ping);
-      manager.off('session', onSession);
-      manager.off('removed', onRemoved);
-      manager.off('event', onEvent);
-      manager.off('usage', onUsage);
+      if (infoTimer) clearTimeout(infoTimer);
+      broadcaster.remove(socket);
       manager.off('config', onConfig);
       opts.aidb?.off('status', onAidbStatus);
       opts.aidb?.off('change', onAidbChange);
@@ -676,12 +747,16 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
       viewBuilds.delete(send);
       opts.presence?.delete(socket);
     });
-    // Web からの送信は REST で受ける。WebSocket で受けるのは presence だけ
+    // Web からの送信は REST で受ける。WebSocket で受けるのは presence と stream だけ
     socket.on('message', (data: Buffer) => {
       let m: ClientMessage;
       try {
         m = JSON.parse(data.toString()) as ClientMessage;
       } catch {
+        return;
+      }
+      if (m?.type === 'stream') {
+        broadcaster.setStream(socket, Array.isArray(m.sessions) ? m.sessions.filter((s): s is string => typeof s === 'string') : []);
         return;
       }
       if (m?.type !== 'presence' || !opts.presence) return;

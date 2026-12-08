@@ -26,7 +26,7 @@ export function NoticeToasts() {
               dismissNoticeToast(t.id);
               openNoticeUrl(t.url);
             }}
-            title="押すと開きます"
+            data-hover="押すと開きます"
           >
             <span className="notice-kind" style={{ color: TONE[t.kind] }}>
               {NOTICE_LABEL[t.kind]}

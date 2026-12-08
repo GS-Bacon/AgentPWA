@@ -1,0 +1,326 @@
+// 呼び出し元の区別（ユーザー・セッションの AI・名乗らないこのPCのプログラム）と、セッションの合言葉（X-AgentPWA-Token）、
+// HTML のクリックジャッキング対策の確認（docs/architecture.md の 6.8・7）。
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { FastifyInstance } from 'fastify';
+import WebSocket from 'ws';
+import type { AgentDriver, AgentKind, DriverSession, StartOptions, UserAction } from '@agentpwa/shared';
+import { classifyCaller, restrictedMayCall, withFrameAncestors } from '../src/auth.ts';
+import type { HubConfig } from '../src/config.ts';
+import { Store } from '../src/db.ts';
+import { buildServer } from '../src/server.ts';
+import { loadSessionSecret, SessionTokens } from '../src/session-token.ts';
+import { LOCAL_PROGRAM_HEAD, SessionManager } from '../src/sessions.ts';
+
+/** 起動の引数と、受け取った操作を記録する Driver */
+function recorder(kind: AgentKind) {
+  const starts: StartOptions[] = [];
+  const actions: { sessionId: string; action: UserAction }[] = [];
+  const driver: AgentDriver = {
+    kind,
+    checkAuth: async () => ({ ok: true, auth: 'subscription' }),
+    start: async (opts, emit): Promise<DriverSession> => {
+      starts.push(opts);
+      emit({ type: 'resume_token', token: `t-${opts.sessionId}` });
+      emit({ type: 'permission_mode', mode: opts.permissionMode });
+      emit({ type: 'status', status: 'idle' });
+      return {
+        send: async (action) => {
+          actions.push({ sessionId: opts.sessionId, action });
+          if (action.type === 'set_permission_mode') emit({ type: 'permission_mode', mode: action.mode });
+        },
+        stop: async () => {},
+      };
+    },
+  };
+  return { driver, starts, actions };
+}
+
+const LOCAL_HOST = '127.0.0.1:8787';
+const TS_HOST = 'testhost.example.ts.net';
+/** tailscale serve を通ったユーザー */
+const TS = { 'tailscale-user-login': 'me@example.com', host: TS_HOST };
+/** このPCのブラウザ（Origin が PWA 自身） */
+const BROWSER = { host: LOCAL_HOST, origin: `http://${LOCAL_HOST}` };
+/** 名乗らないこのPCのプログラム（curl・夜の自動作業のスクリプト） */
+const LOCAL = { host: LOCAL_HOST };
+
+let dir: string;
+let store: Store | undefined;
+let app: FastifyInstance | undefined;
+const prevUrl = process.env.AGENTPWA_HUB_URL;
+
+beforeEach(() => {
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agentpwa-caller-'));
+  process.env.AGENTPWA_HUB_URL = 'http://127.0.0.1:8787';
+});
+
+afterEach(async () => {
+  await app?.close();
+  app = undefined;
+  store?.close();
+  store = undefined;
+  fs.rmSync(dir, { recursive: true, force: true });
+  if (prevUrl === undefined) delete process.env.AGENTPWA_HUB_URL;
+  else process.env.AGENTPWA_HUB_URL = prevUrl;
+});
+
+async function setup(opts: { webDist?: string } = {}) {
+  const proj = path.join(dir, 'p');
+  fs.mkdirSync(proj, { recursive: true });
+  fs.writeFileSync(path.join(proj, 'a.html'), '<p>hi</p>');
+  const folders = [
+    { name: 'cl', path: proj, agent: 'claude' as const, allowFullAuto: true },
+    { name: 'cx', path: proj, agent: 'codex' as const },
+  ];
+  const configPath = path.join(dir, 'config.json');
+  fs.writeFileSync(configPath, JSON.stringify({ allowedUsers: ['me@example.com'], folders }, null, 2));
+  const config = {
+    port: 0,
+    machineName: 'testhost',
+    allowedUsers: ['me@example.com'],
+    allowLocalhost: true,
+    folders,
+    projectRoots: [],
+    codex: 'fake',
+    dataDir: dir,
+  } as HubConfig;
+  const claude = recorder('claude');
+  const codex = recorder('codex');
+  store = new Store(path.join(dir, 'hub.db'));
+  const manager = new SessionManager(store, new Map([['claude', claude.driver], ['codex', codex.driver]]), config);
+  manager.init();
+  const a = await manager.create({ agent: 'claude', cwd: proj, permissionMode: 'ask', title: '設計' });
+  const full = await manager.create({ agent: 'claude', cwd: proj, permissionMode: 'full_auto', title: 'まかせ' });
+  const b = await manager.create({ agent: 'codex', cwd: proj, permissionMode: 'ask', title: '実装' });
+  app = await buildServer({ manager, config, configPath, fakeAgents: [], webDist: opts.webDist });
+  const asSession = (id: string, token = manager.sessionToken(id)) => ({ host: LOCAL_HOST, 'x-agentpwa-session': id, 'x-agentpwa-token': token });
+  const call = (method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE', url: string, headers: Record<string, string>, payload?: unknown) =>
+    app!.inject({
+      method,
+      url,
+      headers: payload === undefined ? headers : { ...headers, 'content-type': 'application/json' },
+      ...(payload === undefined ? {} : { payload: JSON.stringify(payload) }),
+    });
+  return { manager, config, proj, claude, codex, a, full, b, app, asSession, call };
+}
+
+describe('セッションの合言葉（session-token.ts）', () => {
+  it('秘密の値は dataDir に残り、読み直しても同じ合言葉になる', () => {
+    const first = loadSessionSecret(dir);
+    expect(fs.readFileSync(path.join(dir, 'session-secret'), 'utf8').trim()).toMatch(/^[0-9a-f]{64}$/);
+    const t1 = new SessionTokens(first);
+    const t2 = new SessionTokens(loadSessionSecret(dir));
+    expect(t1.token('s1')).toBe(t2.token('s1'));
+    expect(t1.token('s1')).toMatch(/^[0-9a-f]{32}$/);
+    expect(t1.token('s1')).not.toBe(t1.token('s2'));
+    // 秘密の値が違えば、同じセッションでも合言葉は違う
+    expect(new SessionTokens().token('s1')).not.toBe(t1.token('s1'));
+    expect(t1.verify('s1', t1.token('s1'))).toBe(true);
+    expect(t1.verify('s1', t1.token('s2'))).toBe(false);
+    expect(t1.verify('s1', undefined)).toBe(false);
+    expect(t1.verify('s1', '')).toBe(false);
+    expect(t1.verify('s1', t1.token('s1').slice(0, 10))).toBe(false);
+  });
+});
+
+describe('呼び出し元の区別（auth.ts）', () => {
+  const verify = (id: string, token: string | undefined) => token === `ok-${id}`;
+
+  it('Tailscale のユーザーと、Origin が PWA 自身のこのPCのブラウザはユーザー。名乗らないものは local', () => {
+    expect(classifyCaller(TS, verify)).toEqual({ ok: true, caller: { kind: 'user' } });
+    expect(classifyCaller(BROWSER, verify)).toEqual({ ok: true, caller: { kind: 'user' } });
+    expect(classifyCaller(LOCAL, verify)).toEqual({ ok: true, caller: { kind: 'local' } });
+    // Origin が違う・null は、ユーザーとはみなさない
+    expect(classifyCaller({ ...LOCAL, origin: 'https://evil.example' }, verify)).toEqual({ ok: true, caller: { kind: 'local' } });
+    expect(classifyCaller({ ...LOCAL, origin: 'null' }, verify)).toEqual({ ok: true, caller: { kind: 'local' } });
+  });
+
+  it('X-AgentPWA-Session は合言葉が合うときだけ session。合わなければ拒否（Tailscale のヘッダーがあっても）', () => {
+    expect(classifyCaller({ ...LOCAL, 'x-agentpwa-session': 's1', 'x-agentpwa-token': 'ok-s1' }, verify)).toEqual({ ok: true, caller: { kind: 'session', sessionId: 's1' } });
+    expect(classifyCaller({ ...LOCAL, 'x-agentpwa-session': 's1' }, verify)).toMatchObject({ ok: false });
+    expect(classifyCaller({ ...LOCAL, 'x-agentpwa-session': 's1', 'x-agentpwa-token': 'ok-s2' }, verify)).toMatchObject({ ok: false });
+    expect(classifyCaller({ ...TS, 'x-agentpwa-session': 's1' }, verify)).toMatchObject({ ok: false });
+  });
+
+  it('制限された呼び出し元は、GET と Hub の説明にある書き込みだけ。WebSocket は使えない', () => {
+    expect(restrictedMayCall('GET', '/api/info')).toBe(true);
+    expect(restrictedMayCall('GET', '/api/sessions/:id/events')).toBe(true);
+    expect(restrictedMayCall('GET', '/ws')).toBe(false);
+    expect(restrictedMayCall('POST', '/api/sessions')).toBe(true);
+    expect(restrictedMayCall('POST', '/api/sessions/:id/action')).toBe(true);
+    expect(restrictedMayCall('POST', '/api/sessions/:id/view')).toBe(true);
+    expect(restrictedMayCall('PATCH', '/api/projects')).toBe(true);
+    for (const [m, r] of [
+      ['POST', '/api/projects'],
+      ['PUT', '/api/projects/order'],
+      ['PATCH', '/api/agent-defaults'],
+      ['PATCH', '/api/notify'],
+      ['POST', '/api/access/allow'],
+      ['POST', '/api/machines'],
+      ['DELETE', '/api/machines/:id'],
+      ['PATCH', '/api/sessions/:id'],
+      ['DELETE', '/api/sessions/:id'],
+      ['POST', '/api/sessions/:id/fork'],
+      ['POST', '/api/sessions/:id/stop'],
+      ['POST', '/api/sessions/:id/reveal'],
+      ['PUT', '/api/sessions/:id/viewer-store'],
+      ['POST', '/api/aidb/:db/*'],
+      ['POST', '/api/push/subscribe'],
+      ['POST', '/api/client-log'],
+    ]) {
+      expect(restrictedMayCall(m, r), `${m} ${r}`).toBe(false);
+    }
+  });
+
+  it('frame-ancestors は今の CSP に足す（あればそのまま）', () => {
+    expect(withFrameAncestors(undefined)).toBe("frame-ancestors 'self'");
+    expect(withFrameAncestors("default-src 'self';")).toBe("default-src 'self'; frame-ancestors 'self'");
+    expect(withFrameAncestors("frame-ancestors 'none'")).toBe("frame-ancestors 'none'");
+  });
+});
+
+describe('セッションの AI からの呼び出し（HTTP）', () => {
+  it('合言葉が無い・別のセッションの合言葉なら、GET も 403', async () => {
+    const { a, full, asSession, call, manager } = await setup();
+    expect((await call('GET', '/api/sessions?brief=1', asSession(a.id))).statusCode).toBe(200);
+    const none = await call('GET', '/api/sessions?brief=1', { host: LOCAL_HOST, 'x-agentpwa-session': a.id });
+    expect(none.statusCode).toBe(403);
+    expect(none.body).toContain('X-AgentPWA-Token');
+    // 一覧で見える「すべて自動」のセッションの ID を名乗っても、合言葉が合わない
+    const fake = await call('POST', '/api/sessions', asSession(full.id, manager.sessionToken(a.id)), { prompt: 'x', permissionMode: 'full_auto' });
+    expect(fake.statusCode).toBe(403);
+  });
+
+  it('作成元が「すべて自動」のときだけ「すべて自動」の子を作れる', async () => {
+    const { a, full, asSession, call } = await setup();
+    expect((await call('POST', '/api/sessions', asSession(a.id), { prompt: 'x', permissionMode: 'full_auto' })).statusCode).toBe(403);
+    const ok = await call('POST', '/api/sessions', asSession(full.id), { prompt: 'x', permissionMode: 'full_auto' });
+    expect(ok.statusCode).toBe(200);
+    expect(ok.json()).toMatchObject({ parentSessionId: full.id, permissionMode: 'full_auto' });
+  });
+
+  it('send と view と # の候補は使えるが、承認・権限モード・設定の変更などは 403', async () => {
+    const { a, b, proj, asSession, call, claude } = await setup();
+    const sent = await call('POST', `/api/sessions/${a.id}/action`, asSession(b.id), { type: 'send', text: '終わりました' });
+    expect(sent.statusCode).toBe(200);
+    expect((await call('POST', `/api/sessions/${a.id}/view`, asSession(a.id), { path: 'a.html' })).statusCode).toBe(200);
+    expect((await call('PATCH', '/api/projects', asSession(a.id), { path: proj, agent: 'claude', tags: [{ name: 'T1' }] })).statusCode).toBe(200);
+    expect((await call('PATCH', '/api/projects', asSession(a.id), { path: proj, agent: 'claude', color: 'red' })).statusCode).toBe(403);
+    const before = claude.actions.length;
+    for (const action of [
+      { type: 'approve', requestId: 'r1', decision: 'allow' },
+      { type: 'answer', requestId: 'r1', text: 'はい' },
+      { type: 'set_permission_mode', mode: 'full_auto' },
+      { type: 'interrupt' },
+    ]) {
+      expect((await call('POST', `/api/sessions/${a.id}/action`, asSession(b.id), action)).statusCode, action.type).toBe(403);
+    }
+    expect(claude.actions.length).toBe(before);
+    for (const [method, url, body] of [
+      ['POST', '/api/projects', { path: proj, agent: 'claude', allowFullAuto: true }],
+      ['PATCH', '/api/agent-defaults', { claude: { model: 'x' } }],
+      ['POST', '/api/access/allow', { login: 'evil@example.com' }],
+      ['POST', '/api/machines', { id: 'm', host: 'evil', os: 'linux' }],
+      ['PATCH', `/api/sessions/${a.id}`, { archived: true }],
+      ['DELETE', `/api/sessions/${a.id}`, undefined],
+      ['POST', `/api/sessions/${a.id}/fork`, { messageId: 'm1' }],
+      ['POST', `/api/sessions/${a.id}/stop`, {}],
+    ] as const) {
+      expect((await call(method, url, asSession(b.id), body)).statusCode, `${method} ${url}`).toBe(403);
+    }
+  });
+});
+
+describe('名乗らないこのPCのプログラム（HTTP）', () => {
+  it('夜の自動作業の朝の報告（cwd・agent・title・prompt だけ）は作れる。作成元は無い', async () => {
+    const { proj, call } = await setup();
+    const r = await call('POST', '/api/sessions', LOCAL, { cwd: proj, agent: 'claude', title: '朝の報告のテスト', prompt: '報告' });
+    expect(r.statusCode).toBe(200);
+    expect(r.json().parentSessionId).toBeUndefined();
+    expect(r.json().permissionMode).not.toBe('full_auto');
+  });
+
+  it('「すべて自動」は作れない。X-AgentPWA-Session を外しても、AI はユーザーの権限にならない', async () => {
+    const { a, proj, call } = await setup();
+    expect((await call('POST', '/api/sessions', LOCAL, { cwd: proj, agent: 'claude', prompt: 'x', permissionMode: 'full_auto' })).statusCode).toBe(403);
+    expect((await call('POST', `/api/sessions/${a.id}/action`, LOCAL, { type: 'set_permission_mode', mode: 'full_auto' })).statusCode).toBe(403);
+    expect((await call('POST', `/api/sessions/${a.id}/action`, LOCAL, { type: 'approve', requestId: 'r1', decision: 'allow' })).statusCode).toBe(403);
+    expect((await call('POST', '/api/projects', LOCAL, { path: proj, agent: 'claude' })).statusCode).toBe(403);
+    expect((await call('PATCH', '/api/agent-defaults', LOCAL, { claude: { model: 'x' } })).statusCode).toBe(403);
+    expect((await call('POST', '/api/access/allow', LOCAL, { login: 'evil@example.com' })).statusCode).toBe(403);
+    // 別のサイトのページ（Origin が違う）も同じ（書き込みは checkOrigin がもとから拒否する）
+    expect((await call('POST', '/api/machines', { ...LOCAL, origin: 'https://evil.example' }, { id: 'm' })).statusCode).toBe(403);
+    // GET は使える
+    expect((await call('GET', '/api/info', LOCAL)).statusCode).toBe(200);
+  });
+
+  it('send は、このPCのプログラムからと分かる段落を付けて届ける', async () => {
+    const { a, call, claude } = await setup();
+    expect((await call('POST', `/api/sessions/${a.id}/action`, LOCAL, { type: 'send', text: 'おはよう' })).statusCode).toBe(200);
+    const sent = claude.actions.at(-1)!.action as { type: string; text: string };
+    expect(sent.type).toBe('send');
+    expect(sent.text.startsWith(LOCAL_PROGRAM_HEAD)).toBe(true);
+    expect(sent.text.endsWith('おはよう')).toBe(true);
+  });
+});
+
+describe('ユーザー（HTTP）', () => {
+  it('このPCのブラウザと Tailscale のユーザーは、権限モードの変更など全部できる', async () => {
+    const { a, call, claude } = await setup();
+    expect((await call('POST', `/api/sessions/${a.id}/action`, BROWSER, { type: 'set_permission_mode', mode: 'auto_edit' })).statusCode).toBe(200);
+    expect((await call('POST', `/api/sessions/${a.id}/action`, { ...TS, origin: `https://${TS_HOST}` }, { type: 'set_permission_mode', mode: 'ask' })).statusCode).toBe(200);
+    expect(claude.actions.filter((x) => x.action.type === 'set_permission_mode')).toHaveLength(2);
+    // ユーザーの send には段落を付けない
+    expect((await call('POST', `/api/sessions/${a.id}/action`, BROWSER, { type: 'send', text: 'こんにちは' })).statusCode).toBe(200);
+    expect(claude.actions.at(-1)!.action).toEqual({ type: 'send', text: 'こんにちは' });
+  });
+
+  it('WebSocket は、このPCからは Origin が PWA 自身のときだけつながる', async () => {
+    const { app } = await setup();
+    const base = await app.listen({ port: 0, host: '127.0.0.1' });
+    const open = (headers: Record<string, string>) =>
+      new Promise<number | 'open'>((resolve) => {
+        const ws = new WebSocket(`${base.replace(/^http/, 'ws')}/ws`, { headers });
+        ws.on('open', () => {
+          ws.terminate();
+          resolve('open');
+        });
+        ws.on('unexpected-response', (req, res) => {
+          resolve(res.statusCode ?? 0);
+          // 応答を読み捨てて接続を切る（残すと app.close() が終わらない）
+          res.resume();
+          req.destroy();
+        });
+        ws.on('error', () => {});
+      });
+    expect(await open({})).toBe(403);
+    expect(await open({ origin: base })).toBe('open');
+  });
+});
+
+describe('クリックジャッキング対策', () => {
+  it('Web の HTML には frame-ancestors と X-Frame-Options を付け、ビュワーのファイルの CSP は変えない', async () => {
+    const dist = path.join(dir, 'dist');
+    fs.mkdirSync(dist, { recursive: true });
+    fs.writeFileSync(path.join(dist, 'index.html'), '<html></html>');
+    const { a, call } = await setup({ webDist: dist });
+    for (const url of ['/', '/some/route']) {
+      const r = await call('GET', url, { ...TS, accept: 'text/html' });
+      expect(r.statusCode, url).toBe(200);
+      expect(r.headers['content-security-policy']).toBe("frame-ancestors 'self'");
+      expect(r.headers['x-frame-options']).toBe('SAMEORIGIN');
+    }
+    // 許可されていないユーザーに見せるページも
+    const denied = await call('GET', '/', { 'tailscale-user-login': 'other@example.com', host: TS_HOST, accept: 'text/html' });
+    expect(denied.statusCode).toBe(403);
+    expect(denied.headers['content-security-policy']).toContain("frame-ancestors 'self'");
+    // ビュワーのファイル（サンドボックスの CSP）はそのまま
+    const f = await call('GET', `/files/${a.id}/a.html`, TS);
+    expect(f.statusCode).toBe(200);
+    expect(f.headers['content-security-policy']).toBe('sandbox allow-scripts allow-popups');
+    expect(f.headers['x-frame-options']).toBeUndefined();
+  });
+});

@@ -23,7 +23,7 @@ function PeerFrom({ from }: { from: PeerMessageFrom }) {
   const title = current?.title ?? from.title;
   const label = `セッション「${title}」から`;
   return (
-    <button type="button" className="msg-peer" disabled={!current} title={current ? `${label}（押すと開きます）` : `${label}（削除済み）`} onClick={() => openSession(from.sessionId)}>
+    <button type="button" className="msg-peer" disabled={!current} data-hover={current ? `${label}（押すと開きます）` : `${label}（削除済み）`} onClick={() => openSession(from.sessionId)}>
       <AgentIcon agent={from.agent} size={12} />
       <span className="ellipsis">{label}</span>
     </button>
@@ -34,7 +34,7 @@ function AttachmentList({ items }: { items: AttachmentInfo[] }) {
   return (
     <div className="msg-attach">
       {items.map((a, i) => (
-        <span key={i} className="msg-attach-item" title={`${a.name}（${a.mimeType}）`}>
+        <span key={i} className="msg-attach-item" data-hover={`${a.name}（${a.mimeType}）`}>
           <IconFile size={12} />
           <span className="ellipsis">{a.name}</span>
           <span className="muted">{formatBytes(a.size)}</span>
@@ -187,7 +187,7 @@ function RefLink({ db, id, session, label }: { db: string | undefined; id: strin
   const info = useStore((s) => s.info);
   const r = useRefInfo(db ?? sessionDb(info, session), id);
   return (
-    <button type="button" className="inline-ref" title={r ? `${id} ${r.title}` : id} onClick={() => openRef(session.id, id, db)}>
+    <button type="button" className="inline-ref" data-hover={r ? `${id} ${r.title}` : id} onClick={() => openRef(session.id, id, db)}>
       {label}
     </button>
   );
@@ -195,7 +195,7 @@ function RefLink({ db, id, session, label }: { db: string | undefined; id: strin
 
 function ActionButton({ label, disabled, onClick, children }: { label: string; disabled?: boolean; onClick: () => void; children: React.ReactNode }) {
   return (
-    <button type="button" className="msg-action" title={label} aria-label={label} disabled={disabled} onClick={onClick}>
+    <button type="button" className="msg-action" data-hover={label} aria-label={label} disabled={disabled} onClick={onClick}>
       {children}
     </button>
   );
@@ -279,7 +279,7 @@ export function UserMessage({ session, messageId, text: raw, at, attachments, re
       )}
       {mode !== 'edit' && (
         <div className="msg-actions">
-          <span className="msg-time" title={new Date(at).toLocaleString()}>
+          <span className="msg-time" data-hover={new Date(at).toLocaleString()}>
             {elapsed(at)}前
           </span>
           {canFork && (

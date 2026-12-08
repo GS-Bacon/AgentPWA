@@ -835,7 +835,7 @@ export function TodoPane({
         style={{ width: narrow ? 120 : 160, flex: '0 1 auto' }}
       />
     ) : (
-      <button className={`btn btn-ghost btn-icon-sm${q ? ' todo-toggle on' : ''}`} aria-label="検索" title="検索" onClick={() => setSearchOpen(true)}>
+      <button className={`btn btn-ghost btn-icon-sm${q ? ' todo-toggle on' : ''}`} aria-label="検索" data-hover="検索" onClick={() => setSearchOpen(true)}>
         <IconSearch size={14} />
       </button>
     );
@@ -843,7 +843,7 @@ export function TodoPane({
     <button
       className={`btn btn-ghost todo-toggle${view.questions ? ' on' : ''}`}
       aria-pressed={view.questions}
-      title={view.questions ? '人に聞くものの絞り込みをやめる' : '人に聞くものだけ出す'}
+      data-hover={view.questions ? '人に聞くものの絞り込みをやめる' : '人に聞くものだけ出す'}
       onClick={() => setView({ questions: !view.questions })}
       style={{ color: questionCount > 0 ? 'var(--question)' : undefined, fontWeight: 600 }}
     >
@@ -859,7 +859,7 @@ export function TodoPane({
     <button
       className={`btn btn-ghost todo-toggle${showHtml ? ' on' : ''}`}
       aria-pressed={showHtml}
-      title={showHtml ? '表に戻す' : `プロジェクトの HTML（${htmlFile}）を開く`}
+      data-hover={showHtml ? '表に戻す' : `プロジェクトの HTML（${htmlFile}）を開く`}
       onClick={() => setHtmlOn((h) => ({ ...h, [c.name]: !showHtml }))}
     >
       {showHtml ? '表' : htmlLabel}
@@ -869,7 +869,7 @@ export function TodoPane({
     <button
       className="btn btn-ghost btn-icon-sm"
       aria-label={`新しい${c.label || c.name}`}
-      title={`新しい${c.label || c.name}`}
+      data-hover={`新しい${c.label || c.name}`}
       onClick={() => {
         setSelected(null);
         setDetail('new');
@@ -904,7 +904,7 @@ export function TodoPane({
               key={x.value}
               className={view.value !== null && view.value !== x.value ? 'off' : ''}
               style={{ flex: x.n, background: x.color }}
-              title={`${x.value || '（なし）'} ${x.n}（押すと絞り込む）`}
+              data-hover={`${x.value || '（なし）'} ${x.n}（押すと絞り込む）`}
               aria-pressed={view.value === x.value}
               onClick={() => setView({ value: view.value === x.value ? null : x.value })}
             >
@@ -921,7 +921,7 @@ export function TodoPane({
           </button>
         ))}
         {claimers.length > 0 && (
-          <span title="作業中の担当">
+          <span data-hover="作業中の担当">
             作業中: {claimers.map(([name, n]) => `${name} ${n}`).join(' · ')}
           </span>
         )}
@@ -954,12 +954,12 @@ export function TodoPane({
         </select>
       </label>
       {tKey && (
-        <button className={`btn btn-ghost todo-toggle${treeOn ? ' on' : ''}`} aria-pressed={treeOn} title="親子の字下げで出す" onClick={() => setViewPref({ tree: !treeOn })}>
+        <button className={`btn btn-ghost todo-toggle${treeOn ? ' on' : ''}`} aria-pressed={treeOn} data-hover="親子の字下げで出す" onClick={() => setViewPref({ tree: !treeOn })}>
           ツリー
         </button>
       )}
       {c.workflow && (
-        <button className={`btn btn-ghost todo-toggle${showDone ? ' on' : ''}`} aria-pressed={showDone} title={showDone ? '完了したものを隠す' : '完了したものも出す'} onClick={() => setPrefs({ showDone: !showDone })}>
+        <button className={`btn btn-ghost todo-toggle${showDone ? ' on' : ''}`} aria-pressed={showDone} data-hover={showDone ? '完了したものを隠す' : '完了したものも出す'} onClick={() => setPrefs({ showDone: !showDone })}>
           完了 {doneCount}
         </button>
       )}
@@ -974,7 +974,7 @@ export function TodoPane({
         <button
           className={`btn btn-ghost todo-toggle${mixedOn ? ' on' : ''}`}
           aria-pressed={mixedOn}
-          title={`各行の下に、結び付いた${childDefs.map((ch) => ch.coll.label || ch.coll.name).join('・')}を出す`}
+          data-hover={`各行の下に、結び付いた${childDefs.map((ch) => ch.coll.label || ch.coll.name).join('・')}を出す`}
           onClick={() => setViewPref({ mixed: !mixedOn })}
         >
           {childDefs.map((ch) => ch.coll.label || ch.coll.name).join('・')}も出す
@@ -989,7 +989,7 @@ export function TodoPane({
       className="todo-head pane-head"
       draggable={!!onHeadDragStart}
       onDragStart={onHeadDragStart}
-      title={onHeadDragStart ? 'ドラッグしてペインを移動・分割' : undefined}
+      data-hover={onHeadDragStart ? 'ドラッグしてペインを移動・分割' : undefined}
       // セッションのペインと同じく、プロジェクトの色で左端の帯と背景を塗る
       style={projectHeadStyle(folder?.color)}
     >
@@ -999,12 +999,12 @@ export function TodoPane({
       </span>
       {collectionSelect}
       {!compactTop && (
-        <span className="ellipsis muted" style={{ fontSize: 11, flex: '0 1 auto' }} title={path}>
+        <span className="ellipsis muted" style={{ fontSize: 11, flex: '0 1 auto' }} data-hover={path}>
           {projectName}
         </span>
       )}
       {c && !compactTop && (
-        <span className="todo-stat" title={c.workflow ? '残り（完了以外）の件数' : '件数'}>
+        <span className="todo-stat" data-hover={c.workflow ? '残り（完了以外）の件数' : '件数'}>
           <b>{c.workflow ? remaining : records.length}</b>
           {c.workflow ? ' 残り' : ' 件'}
         </span>
@@ -1018,7 +1018,7 @@ export function TodoPane({
           className={`btn btn-ghost todo-toggle${panelOpen || activeFilters > 0 ? ' on' : ''}`}
           aria-expanded={panelOpen}
           aria-label="集計と絞り込み"
-          title="集計と絞り込み"
+          data-hover="集計と絞り込み"
           onClick={() => {
             setPanelOpen(!panelOpen);
             setMenuOpen(false);
@@ -1034,7 +1034,7 @@ export function TodoPane({
             className="btn btn-ghost btn-icon-sm"
             aria-label="そのほかの操作"
             aria-expanded={menuOpen}
-            title="そのほかの操作"
+            data-hover="そのほかの操作"
             onClick={() => {
               setMenuOpen(!menuOpen);
               setPanelOpen(false);
@@ -1055,7 +1055,7 @@ export function TodoPane({
           )}
         </span>
       ) : (
-        <button className="btn btn-ghost btn-icon-sm" aria-label="読み直す" title="読み直す" onClick={() => void reload()}>
+        <button className="btn btn-ghost btn-icon-sm" aria-label="読み直す" data-hover="読み直す" onClick={() => void reload()}>
           <IconRefresh size={14} />
         </button>
       )}
@@ -1085,7 +1085,7 @@ export function TodoPane({
               {opts
                 .filter((v) => counts.get(v) || v === tabValue)
                 .map((v) => (
-                  <button key={v || '-'} role="tab" aria-selected={tabValue === v} className={tabValue === v ? 'on' : ''} onClick={() => choose(v)} title={v}>
+                  <button key={v || '-'} role="tab" aria-selected={tabValue === v} className={tabValue === v ? 'on' : ''} onClick={() => choose(v)} data-hover={v}>
                     {tabLabel(v)} <small>{counts.get(v) ?? 0}</small>
                   </button>
                 ))}
@@ -1291,7 +1291,7 @@ export function TodoPane({
       {top}
       {back.length > 0 && (
         <div className="todo-backbar">
-          <button className="btn btn-sm ellipsis" onClick={goBack} title="開き具合・選んだ行・スクロールも戻ります">
+          <button className="btn btn-sm ellipsis" onClick={goBack} data-hover="開き具合・選んだ行・スクロールも戻ります">
             ← {back[back.length - 1].label} に戻る
           </button>
         </div>
@@ -1330,7 +1330,7 @@ function CollectionMenu({ collections, current, onChoose }: { collections: AidbC
         aria-label="種類を切り替える"
         aria-haspopup="menu"
         aria-expanded={open}
-        title="種類を切り替える"
+        data-hover="種類を切り替える"
         onClick={() => setOpen(!open)}
       >
         <span className="ellipsis">{cur?.label || current}</span>
@@ -1356,28 +1356,5 @@ function CollectionMenu({ collections, current, onChoose }: { collections: AidbC
         </div>
       )}
     </span>
-  );
-}
-
-/** 一覧のプロジェクトの下に出す「Todo n・? m」の行の中身 */
-export function TodoCounts({ db }: { db: string }) {
-  const st = useStore((s) => s.aidb[db]);
-  if (!st) return <span className="muted">Todo</span>;
-  if (st.state === 'error') {
-    return (
-      <>
-        <span>{st.label ?? 'Todo'}</span>
-        <span className="err ellipsis" title={st.error}>
-          つながりません
-        </span>
-      </>
-    );
-  }
-  return (
-    <>
-      <span>{st.label ?? 'Todo'}</span>
-      {st.remaining !== undefined && <span style={{ fontVariantNumeric: 'tabular-nums' }}>{st.remaining}</span>}
-      {st.questions !== undefined && st.questions > 0 && <span className="q">· ? {st.questions}</span>}
-    </>
   );
 }

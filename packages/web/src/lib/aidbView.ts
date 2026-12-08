@@ -109,8 +109,8 @@ export function summaryField(c: AidbCollection): string | undefined {
   return Object.entries(c.fields).find(([, f]) => f.type === 'select')?.[0];
 }
 
-/** 色の並び（Primer dark の色。select の選択肢の順に使う） */
-const PALETTE = ['#4493f8', '#3fb950', '#d29922', '#ab7df8', '#f85149', '#db6d28', '#39c5cf', '#9198a1'];
+/** 色の並び（styles.css の :root のパレット。select の選択肢の順に使う） */
+const PALETTE = ['var(--blue)', 'var(--green)', 'var(--yellow)', 'var(--purple)', 'var(--red)', 'var(--orange)', 'var(--teal)', 'var(--gray)'];
 
 /** select の値の色。workflow の状態は段階で決める（未着手は灰、作業中は緑、完了は青、ほかの完了は薄い灰、残りは黄・紫・赤・橙） */
 export function valueColor(c: AidbCollection, key: string, value: unknown): string {

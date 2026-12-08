@@ -1,12 +1,12 @@
 // セッションの中身（会話・許可要求・入力欄）。iPhone の詳細画面と、iPad / Web のペインで共通に使う。
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { SessionSummary } from '@agentpwa/hub/api';
 import { api } from '../lib/api.ts';
-import { getState, loadEvents, run, useStore } from '../lib/store.ts';
+import { getState, loadEvents, retainEvents, run, useStore, useThrottledStore } from '../lib/store.ts';
 import { useViewingSession } from '../lib/notify.ts';
 import { relPath } from '../lib/format.ts';
 import { unarchiveSession } from '../lib/sessionActions.ts';
-import { buildItems, buildSubagents, rewoundEvents, type Item, type SubagentInfo, type ToolItem } from '../lib/transcript.ts';
+import { buildItems, buildSubagents, reuseItems, rewoundEvents, type Item, type SubagentInfo, type ToolItem } from '../lib/transcript.ts';
 import { SubagentLine, SubCtx, SubPane, subLabel, subOfRequest, useSubCtx, type SubLayout, type SubPaneState } from './Subagents.tsx';
 import { ApprovalCard, QuestionCard } from './Requests.tsx';
 import { IconChevron } from './Icons.tsx';
@@ -25,7 +25,7 @@ function ToolLine({ t, cwd, sessionId }: { t: ToolItem; cwd: string; sessionId: 
         <button
           onClick={() => t.output && setOpen(!open)}
           aria-expanded={t.output ? open : undefined}
-          title={t.output ? '出力を表示' : undefined}
+          data-hover={t.output ? '出力を表示' : undefined}
           // パスを横に出すときは、ツール名が縮んでパスと重ならないようにする
           style={file ? { flex: 'none' } : undefined}
         >
@@ -64,7 +64,7 @@ function ToolGroup({ tools, cwd, sessionId }: { tools: ToolItem[]; cwd: string; 
   return (
     <>
       <div className="tool-line tool-group">
-        <button onClick={() => setOpen(!open)} aria-expanded={open} title={open ? '折りたたむ' : '1件ずつ表示'}>
+        <button onClick={() => setOpen(!open)} aria-expanded={open} data-hover={open ? '折りたたむ' : '1件ずつ表示'}>
           <span className={open ? 'chev open' : 'chev'}>
             <IconChevron size={12} />
           </span>
@@ -98,7 +98,25 @@ function SubOrigin({ requestId }: { requestId: string }) {
   );
 }
 
-function ItemView({ item, session, focused, lastUser = false }: { item: Item; session: SessionSummary; focused: boolean; lastUser?: boolean }) {
+type ItemViewProps = { item: Item; session: SessionSummary; focused: boolean; lastUser?: boolean };
+
+/** session の中身（状態・許可待ちなど）を見る項目。ほかの項目は id と cwd しか使わない */
+const USES_SESSION = new Set<Item['kind']>(['user', 'approval', 'question']);
+
+/**
+ * 会話の 1 行。イベントが届くたびに全部の行を描き直さないよう、項目（reuseItems で同じものは同じオブジェクト）と、
+ * その行が使う session の値が変わったときだけ描き直す。
+ */
+const ItemView = memo(
+  ItemViewImpl,
+  (a: ItemViewProps, b: ItemViewProps) =>
+    a.item === b.item &&
+    a.focused === b.focused &&
+    a.lastUser === b.lastUser &&
+    (a.session === b.session || (!USES_SESSION.has(b.item.kind) && a.session.id === b.session.id && a.session.cwd === b.session.cwd)),
+);
+
+function ItemViewImpl({ item, session, focused, lastUser = false }: ItemViewProps) {
   switch (item.kind) {
     case 'subagent':
       return <SubagentLine toolId={item.toolId} />;
@@ -213,12 +231,20 @@ export function SessionView({
   /** サブエージェントの出し方（スマホは 'full'） */
   subLayout?: 'split' | 'full';
 }) {
-  const rawEvents = useStore((s) => s.events[session.id]);
+  // 返答の断片は次々に届くので、会話の描き直しは 100ms ごとに 1 回までにする
+  const rawEvents = useThrottledStore((s) => s.events[session.id], 100);
   // 表示している間は、このセッションの通知を出さない（Hub に presence で伝える）
   useViewingSession(session.id);
   // 巻き戻した範囲は、会話にもサブエージェントの一覧にも出さない
   const events = useMemo(() => rawEvents && rewoundEvents(rawEvents), [rawEvents]);
-  const items = useMemo(() => buildItems(events ?? []), [events]);
+  // 変わっていない行は前の項目を使い回す（ItemView の memo が効くように）
+  const prevItems = useRef<{ id: string; items: Item[] } | null>(null);
+  const items = useMemo(() => {
+    const prev = prevItems.current?.id === session.id ? prevItems.current.items : undefined;
+    const next = reuseItems(prev, buildItems(events ?? []));
+    prevItems.current = { id: session.id, items: next };
+    return next;
+  }, [events, session.id]);
   const full = subLayout === 'full';
   const { subs, ui, setUi } = useSubagents(session, events, full);
   const area = useRef<HTMLDivElement>(null);
@@ -247,7 +273,10 @@ export function SessionView({
     [session.id, subMap, layout, select, waiting, renderItem],
   );
   const showPane = layout !== 'inline' && ui.visible && subs.length > 0;
-  const lastUserKey = useMemo(() => [...items].reverse().find((i) => i.kind === 'user')?.key, [items]);
+  const lastUserKey = useMemo(() => {
+    for (let i = items.length - 1; i >= 0; i--) if (items[i].kind === 'user') return items[i].key;
+    return undefined;
+  }, [items]);
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const files = useFiles(session.id);
@@ -256,6 +285,7 @@ export function SessionView({
 
   useEffect(() => {
     void loadEvents(session.id);
+    return retainEvents(session.id);
   }, [session.id]);
 
   // フォーカス中で画面が見えているときに、未読を既読にする。
@@ -308,7 +338,7 @@ export function SessionView({
     >
       {session.status === 'error' && session.lastError && (
         <div className="banner banner-error">
-          <span className="ellipsis" title={session.lastError}>{session.lastError.split('\n')[0]}</span>
+          <span className="ellipsis" data-hover={session.lastError}>{session.lastError.split('\n')[0]}</span>
         </div>
       )}
       {session.archived && (

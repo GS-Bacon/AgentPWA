@@ -33,7 +33,7 @@ function CombinedButton({ session: s, perm, disabled }: { session: SessionSummar
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label={`${full}${pending ? '（切り替え中）' : ''}`}
-        title={pending ? '切り替え中…' : full}
+        data-hover={pending ? '切り替え中…' : full}
         disabled={disabled}
         data-full-auto={perm.shown === 'full_auto' || undefined}
         onClick={() => setOpen(!open)}

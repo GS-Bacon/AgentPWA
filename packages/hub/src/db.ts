@@ -3,6 +3,9 @@ import { DatabaseSync } from 'node:sqlite';
 import type { SessionEvent } from '@agentpwa/shared';
 import type { SessionRecord } from './state.ts';
 
+/** GET /api/sessions/:id/events が1回に返すイベントの上限（これより多いときは after をずらして続きを取る） */
+export const EVENTS_PAGE = 5000;
+
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS sessions (
   id TEXT PRIMARY KEY,
@@ -115,7 +118,30 @@ export class Store {
     if (ev.type === 'message') this.stmts.deleteDeltas.run(ev.sessionId, ev.messageId);
   }
 
-  eventsAfter(sessionId: string, afterSeq: number, limit = 5000): SessionEvent[] {
+  /**
+   * イベントを1件保存し、rec があればセッション本体も同じトランザクションで保存する（書き込みを1回にまとめる）。
+   * 断片（message_delta）だけのときは、1文なのでトランザクションを張らない。
+   */
+  recordEvent(ev: SessionEvent, rec: SessionRecord | null): void {
+    if (!rec && ev.type !== 'message') {
+      this.insertEvent(ev);
+      return;
+    }
+    this.transaction(() => {
+      this.insertEvent(ev);
+      if (rec) this.saveSession(rec);
+    });
+  }
+
+  /** セッション本体をまとめて保存する（あとでまとめて書くことにしたもの） */
+  saveSessions(recs: readonly SessionRecord[]): void {
+    if (recs.length === 0) return;
+    this.transaction(() => {
+      for (const r of recs) this.saveSession(r);
+    });
+  }
+
+  eventsAfter(sessionId: string, afterSeq: number, limit = EVENTS_PAGE): SessionEvent[] {
     return (this.stmts.eventsAfter.all(sessionId, afterSeq, limit) as { data: string }[]).map((r) => JSON.parse(r.data) as SessionEvent);
   }
 

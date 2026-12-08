@@ -70,7 +70,7 @@ export const PathMarkdown = memo(function PathMarkdown({ text, sessionId, classN
         if (href?.startsWith(REF_SCHEME)) {
           const id = href.slice(REF_SCHEME.length);
           return (
-            <button type="button" className="inline-ref" title={`${id} を Todo のペインで開く`} onClick={() => openRef(sessionId, id)}>
+            <button type="button" className="inline-ref" data-hover={`${id} を Todo のペインで開く`} onClick={() => openRef(sessionId, id)}>
               {children}
             </button>
           );
@@ -101,7 +101,7 @@ export const PathMarkdown = memo(function PathMarkdown({ text, sessionId, classN
         if (refId) {
           return (
             <code {...props}>
-              <button type="button" className="path-link" title={`${refId} を Todo のペインで開く`} onClick={() => openRef(sessionId, refId)}>
+              <button type="button" className="path-link" data-hover={`${refId} を Todo のペインで開く`} onClick={() => openRef(sessionId, refId)}>
                 {raw}
               </button>
             </code>
@@ -172,7 +172,7 @@ function CodeBlock({ children, ...props }: React.ComponentProps<'pre'>) {
   return (
     <div className="code-block">
       <pre ref={preRef} {...props}>{children}</pre>
-      <button type="button" className={`code-copy${state === 'copied' ? ' copied' : ''}`} title={label} aria-label={label} onClick={onCopy}>
+      <button type="button" className={`code-copy${state === 'copied' ? ' copied' : ''}`} data-hover={label} aria-label={label} onClick={onCopy}>
         {state === 'copied' ? <IconCheck size={14} /> : <IconCopy size={14} />}
       </button>
     </div>

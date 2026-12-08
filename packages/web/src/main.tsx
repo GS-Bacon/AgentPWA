@@ -1,9 +1,9 @@
-import { StrictMode } from 'react';
+import { lazy, StrictMode, Suspense } from 'react';
 import { createRoot } from 'react-dom/client';
 import { registerSW } from 'virtual:pwa-register';
 import { App } from './App.tsx';
 import { Toast } from './components/common.tsx';
-import { StandaloneViewer } from './components/StandaloneViewer.tsx';
+import { HoverCardHost } from './components/HoverCard.tsx';
 import { installClientLog } from './lib/clientLog.ts';
 import { connect } from './lib/store.ts';
 import { installNotify } from './lib/notify.ts';
@@ -13,6 +13,8 @@ import './styles.css';
 
 /** 別のウィンドウで開いたビュワー（/?viewer=…&path=…）なら、その画面だけを出す */
 const standalone = standaloneViewerParams();
+// 別のウィンドウのビュワーでしか使わないので、使うときだけ読み込む
+const StandaloneViewer = lazy(() => import('./components/StandaloneViewer.tsx').then((m) => ({ default: m.StandaloneViewer })));
 
 installClientLog();
 // 通知はアプリの画面に任せる（別のウィンドウのビュワーからも出すと二重になる）
@@ -25,8 +27,11 @@ createRoot(document.getElementById('root')!).render(
   <StrictMode>
     {standalone ? (
       <>
-        <StandaloneViewer sessionId={standalone.sessionId} path={standalone.path} />
+        <Suspense fallback={null}>
+          <StandaloneViewer sessionId={standalone.sessionId} path={standalone.path} />
+        </Suspense>
         <Toast />
+        <HoverCardHost />
       </>
     ) : (
       <App />
