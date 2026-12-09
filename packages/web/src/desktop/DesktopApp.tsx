@@ -24,6 +24,10 @@ import {
   openTodo,
   openTodoRef,
   openViewer,
+  popOutViewer,
+  restorePopped,
+  dismissPopped,
+  type PoppedView,
   resizeWeights,
   setPaneSession,
   useLayout,
@@ -43,7 +47,7 @@ import { FileViewer, Settings, TodoPane, TodoRefPane } from '../components/lazy.
 import { onOpenRef } from '../lib/aidbRefs.ts';
 import { onPushOpen, parseSessionUrl, parseTodoUrl } from '../lib/push.ts';
 import { requestTodoFocus } from '../lib/store.ts';
-import { isViewUrl, onOpenFile, viewUrlLabel } from '../lib/viewer.ts';
+import { displayPath, isViewUrl, onOpenFile, viewUrlLabel } from '../lib/viewer.ts';
 import { keepTypingFocus } from '../lib/focus.ts';
 import { expectLanding, paneRect, playLandings } from './paneMotion.ts';
 import { getPaneDrag, setPaneDrag, usePaneDrag } from './paneDrag.ts';
@@ -135,6 +139,30 @@ function paneTitle(p: Pane | undefined, sessions: Record<string, SessionSummary>
   return `ペイン${panes.indexOf(p) + 1}「${name}」`;
 }
 
+/**
+ * 別タブに出して閉じたビュワーを、ペインに戻すボタン（docs/architecture.md の 5.1）。セッションのペインの入力欄の上に出す。
+ * 押すと閉じる前の位置に戻す。× はボタンだけを消す
+ */
+function PoppedStrip({ popped, cwd, onRestore, onDismiss }: { popped: PoppedView; cwd: string; onRestore: () => void; onDismiss: () => void }) {
+  const name = isViewUrl(popped.path) ? viewUrlLabel(popped.path) : displayPath(popped.path, cwd);
+  return (
+    <div className="popped-strip">
+      <span className="popped-label">別タブで表示中</span>
+      <button className="btn popped-chip" onClick={onRestore} data-hover="ビュワーのペインに戻す">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+          <rect x="3" y="4" width="18" height="16" rx="1" />
+          <path d="M14 4v16" />
+        </svg>
+        <span className="ellipsis mono">{name} をペインに戻す</span>
+      </button>
+      <span style={{ flex: '1 1 auto' }} />
+      <button className="btn btn-ghost popped-x" aria-label="ペインに戻すボタンを消す" data-hover="消す" onClick={onDismiss}>
+        <IconClose size={12} />
+      </button>
+    </div>
+  );
+}
+
 function PaneView({
   pane,
   index,
@@ -174,6 +202,8 @@ function PaneView({
     };
   }, [zone]);
   const focused = layout.focused === pane.id;
+  // 別タブに出して閉じた、このセッションのビュワー（「ペインに戻す」）
+  const popped = s ? layout.popped?.find((x) => x.sessionId === s.id) : undefined;
   // ペインを閉じて自動でフォーカスが移っただけのペイン（触るまで既読にしない）
   const passive = focused && layout.passiveFocus === pane.id;
   const focusPane = (e: React.SyntheticEvent) => {
@@ -392,6 +422,10 @@ function PaneView({
         <FileViewer
           sessionId={pane.view.sessionId}
           path={pane.view.path}
+          onPopOut={() => {
+            if (maximized) setMaximized(null);
+            update((l) => popOutViewer(l, pane.id));
+          }}
           lead={<span className="pane-tag" style={focused ? { borderColor: 'var(--link)', color: 'var(--fg)' } : undefined}>{index + 1}</span>}
           trail={paneButtons}
           onHeadDragStart={onHeadDragStart}
@@ -468,7 +502,25 @@ function PaneView({
         <ContextLine session={s} />
       </header>
       {s ? (
-        <SessionView key={s.id} session={s} focused={focused} autoRead={!passive} />
+        <SessionView
+          key={s.id}
+          session={s}
+          focused={focused}
+          autoRead={!passive}
+          aboveComposer={
+            popped && (
+              <PoppedStrip
+                popped={popped}
+                cwd={s.cwd}
+                onRestore={() => {
+                  setMaximized(null);
+                  update((l) => restorePopped(l, s.id));
+                }}
+                onDismiss={() => update((l) => dismissPopped(l, s.id))}
+              />
+            )
+          }
+        />
       ) : (
         <div className="empty" style={{ flex: 1, justifyContent: 'center' }}>
           <span>左の一覧からセッションをドラッグするか、選んで表示します</span>

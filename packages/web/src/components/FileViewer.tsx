@@ -180,7 +180,7 @@ function isLoopback(host: string): boolean {
  * 別のオリジンのページなので allow-same-origin を付けても、この画面や Hub の API には触れない（ページは自分のオリジンの保存を使える）。
  * この画面と同じオリジンの URL だけは、ファイルの HTML と同じく allow-same-origin を付けない。
  */
-function UrlBody({ sessionId, url, nonce }: { sessionId: string; url: string; nonce: number }) {
+function UrlBody({ sessionId, url, nonce, onPopOut }: { sessionId: string; url: string; nonce: number; onPopOut?: () => void }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const target = useMemo(() => {
     try {
@@ -205,7 +205,7 @@ function UrlBody({ sessionId, url, nonce }: { sessionId: string; url: string; no
     return (
       <div className="empty">
         <span>この画面（https）の中には http のページを出せません（ブラウザが止めます）。ページを https で公開する（tailscale serve など）か、新しいタブで開いてください。</span>
-        <a className="btn" href={url} target="_blank" rel="noopener noreferrer">新しいタブで開く</a>
+        <a className="btn" href={url} target="_blank" rel="noopener noreferrer" onClick={() => afterOpen(onPopOut)}>新しいタブで開く</a>
       </div>
     );
   }
@@ -225,6 +225,14 @@ function UrlBody({ sessionId, url, nonce }: { sessionId: string; url: string; no
   );
 }
 
+/**
+ * 「新しいタブで開く」を押したあとの処理（ペインを閉じるなど）。リンクがタブを開いてから呼ぶ。
+ * 押した時点でペインを消すと、ブラウザによってはタブが開かないことがあるため
+ */
+function afterOpen(cb: (() => void) | undefined): void {
+  if (cb) setTimeout(cb, 0);
+}
+
 type FsElement = HTMLElement & { webkitRequestFullscreen?: () => void };
 
 export function FileViewer({
@@ -233,6 +241,7 @@ export function FileViewer({
   lead,
   trail,
   onHeadDragStart,
+  onPopOut,
   standalone = false,
 }: {
   sessionId: string;
@@ -241,6 +250,8 @@ export function FileViewer({
   trail?: React.ReactNode;
   /** ヘッダーをドラッグしてペインを動かす（iPad / Web） */
   onHeadDragStart?: (e: React.DragEvent) => void;
+  /** 「新しいタブで開く」で別タブに出したあと（iPad / Web はビュワーのペインを閉じ、会話に「ペインに戻す」を出す） */
+  onPopOut?: () => void;
   /** 別のウィンドウのビュワー（App.tsx の StandaloneViewer）。「新しいタブで開く」は出さない */
   standalone?: boolean;
 }) {
@@ -351,7 +362,7 @@ export function FileViewer({
         )}
         {/* URL のページは、iPad でも新しいタブで開けるようにする（http のページは、この画面の中に出せないことがある） */}
         {!standalone && tabUrl && (isUrl || !isTouch) && (
-          <a className="btn btn-ghost btn-icon-sm" href={tabUrl} target="_blank" rel="noopener noreferrer" aria-label="新しいタブで開く" data-hover="新しいタブで開く">
+          <a className="btn btn-ghost btn-icon-sm" href={tabUrl} target="_blank" rel="noopener noreferrer" aria-label="新しいタブで開く" data-hover={onPopOut ? '新しいタブで開く（このペインは閉じる）' : '新しいタブで開く'} onClick={() => afterOpen(onPopOut)}>
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
               <path d="M14 4h6v6M20 4l-9 9M18 14v6H4V6h6" />
             </svg>
@@ -360,7 +371,7 @@ export function FileViewer({
         {trail}
       </header>
       <div ref={box} className={immersive ? 'viewer-body viewer-immersive' : 'viewer-body'}>
-        {isUrl ? <UrlBody sessionId={sessionId} url={path} nonce={nonce} /> : error ? <div className="empty">ファイルを開けません: {error}</div> : info ? <Body sessionId={sessionId} info={info} nonce={nonce} /> : <div className="empty">読み込み中…</div>}
+        {isUrl ? <UrlBody sessionId={sessionId} url={path} nonce={nonce} onPopOut={onPopOut} /> : error ? <div className="empty">ファイルを開けません: {error}</div> : info ? <Body sessionId={sessionId} info={info} nonce={nonce} /> : <div className="empty">読み込み中…</div>}
         {immersive && (
           <button className="btn btn-icon viewer-exit" aria-label="全画面を終了" onClick={() => setImmersive(false)}>
             <IconClose size={18} />

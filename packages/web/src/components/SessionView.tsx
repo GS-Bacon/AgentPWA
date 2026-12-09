@@ -226,6 +226,7 @@ export function SessionView({
   focused = true,
   autoRead = true,
   subLayout = 'split',
+  aboveComposer,
 }: {
   session: SessionSummary;
   focused?: boolean;
@@ -233,6 +234,8 @@ export function SessionView({
   autoRead?: boolean;
   /** サブエージェントの出し方（スマホは 'full'） */
   subLayout?: 'split' | 'full';
+  /** 入力欄のすぐ上に出すもの（iPad / Web の「ペインに戻す」） */
+  aboveComposer?: React.ReactNode;
 }) {
   // 返答の断片は次々に届くので、会話の描き直しは 100ms ごとに 1 回までにする
   const rawEvents = useThrottledStore((s) => s.events[session.id], 100);
@@ -404,6 +407,7 @@ export function SessionView({
       {showPane && <SubPane subs={subs} ui={ui} setUi={setUi} layout={full ? 'full' : 'split'} area={area} />}
       </div>
       </SubCtx.Provider>
+      {aboveComposer}
       <Composer session={session} files={files} />
     </div>
   );
