@@ -213,6 +213,13 @@ function PaneView({
     if (!focused || passive) update((l) => ({ ...l, focused: pane.id }));
   };
   const waiting = needsAnswer(s);
+  // ペインが2枚以上見えているときは、フォーカスのあるペインを青い枠で囲み、ほかのペインの中身を少し暗くする（見出しは暗くしない）
+  const focusCls = layout.panes.length > 1 && !maximized ? (focused ? ' pane-focused' : ' pane-dim') : '';
+  const tag = (
+    <span className={`pane-tag${focusCls === ' pane-focused' ? ' pane-tag-on' : ''}`} style={focused && !focusCls ? { borderColor: 'var(--link)', color: 'var(--fg)' } : undefined}>
+      {index + 1}
+    </span>
+  );
   // ペインの中（ボタンや入力の外）をマウスでクリックしたら、入力欄へ移す。文字を選んだとき・ダブルクリックでは移さない
   const onPaneClick = (e: React.MouseEvent) => {
     if (lastInput !== 'mouse' || e.detail > 1) return;
@@ -358,6 +365,7 @@ function PaneView({
     return (
       <section
         data-pane={pane.id}
+        className={`pane-section${focusCls}`}
         aria-label={`ペイン${index + 1}（Todo）`}
         tabIndex={-1}
         onMouseDownCapture={focusPane}
@@ -370,7 +378,7 @@ function PaneView({
           db={pane.todo.db}
           path={pane.todo.path}
           agent={pane.todo.agent}
-          lead={<span className="pane-tag" style={focused ? { borderColor: 'var(--link)', color: 'var(--fg)' } : undefined}>{index + 1}</span>}
+          lead={tag}
           trail={paneButtons}
           onHeadDragStart={onHeadDragStart}
         />
@@ -385,6 +393,7 @@ function PaneView({
     return (
       <section
         data-pane={pane.id}
+        className={`pane-section${focusCls}`}
         aria-label={`ペイン${index + 1}（Todo ${pane.todoRef.id}）`}
         tabIndex={-1}
         onMouseDownCapture={focusPane}
@@ -397,7 +406,7 @@ function PaneView({
           sessionId={pane.todoRef.sessionId}
           id={pane.todoRef.id}
           db={pane.todoRef.db}
-          lead={<span className="pane-tag" style={focused ? { borderColor: 'var(--link)', color: 'var(--fg)' } : undefined}>{index + 1}</span>}
+          lead={tag}
           trail={paneButtons}
           onHeadDragStart={onHeadDragStart}
         />
@@ -412,6 +421,7 @@ function PaneView({
     return (
       <section
         data-pane={pane.id}
+        className={`pane-section${focusCls}`}
         aria-label={`ペイン${index + 1}（ファイル）`}
         tabIndex={-1}
         onMouseDownCapture={focusPane}
@@ -427,7 +437,7 @@ function PaneView({
             if (maximized) setMaximized(null);
             update((l) => popOutViewer(l, pane.id));
           }}
-          lead={<span className="pane-tag" style={focused ? { borderColor: 'var(--link)', color: 'var(--fg)' } : undefined}>{index + 1}</span>}
+          lead={tag}
           trail={paneButtons}
           onHeadDragStart={onHeadDragStart}
         />
@@ -440,6 +450,7 @@ function PaneView({
   return (
     <section
       data-pane={pane.id}
+      className={`pane-section${focusCls}`}
       aria-label={`ペイン${index + 1}`}
       tabIndex={-1}
       onMouseDownCapture={focusPane}
@@ -462,7 +473,7 @@ function PaneView({
         }}
       >
         <div className="session-head-row" style={{ height: 26, padding: '0 2px 0 6px', gap: 6 }}>
-        <span className="pane-tag" style={focused ? { borderColor: 'var(--link)', color: 'var(--fg)' } : undefined}>{index + 1}</span>
+        {tag}
         {s ? (
           <>
             <PaneHeadInfo s={s} />

@@ -583,6 +583,14 @@ kbd {
 .conn { font-size: 11px; display: inline-flex; align-items: center; gap: 4px; }
 .conn-off { color: var(--danger); }
 section[data-pane]:focus { outline: none; }
+/* ペインが2枚以上見えているとき（desktop/DesktopApp.tsx の PaneView）: 入力フォーカスのあるペインを青い枠で囲み、番号を青地にする。
+   ほかのペインは中身だけを少し暗くする。見出し（返答待ちの黄色い線・状態）は暗くしない */
+.pane-focused::after { content: ''; position: absolute; inset: 0; border: 2px solid var(--link); pointer-events: none; z-index: 4; }
+.pane-tag.pane-tag-on { background: var(--link); border-color: var(--link); color: #ffffff; }
+.pane-dim > :not(header, .viewer, .todo-root, .drop-overlay, .drop-rest, .drag-source, .pane-flash),
+.pane-dim > .viewer > :not(.viewer-head),
+.pane-dim .todo-root > :not(.todo-top),
+.pane-dim .todo-top > :not(.todo-head) { opacity: 0.7; }
 
 /* ---- ファイルビュワー（docs/architecture.md の 5.1） ---- */
 .btn-sm { height: 28px; padding: 0 10px; font-size: 12px; }
