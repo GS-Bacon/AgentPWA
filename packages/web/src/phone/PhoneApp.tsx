@@ -394,8 +394,9 @@ function TodoScreen({ db, path, agent, back }: { db: string; path: string; agent
   const color = useFolderColor(path, agent);
   return (
     <div
+      className="vv-frame"
       style={{
-        position: 'fixed', inset: 0, display: 'flex', flexDirection: 'column', paddingTop: 'var(--safe-top)',
+        display: 'flex', flexDirection: 'column', paddingTop: 'var(--safe-top)',
         // 上の帯を隠したときも、時計の並ぶ所はプロジェクトの色のままにする
         background: projectHeadStyle(color).background ?? 'var(--bg-muted)',
       }}
@@ -426,7 +427,7 @@ function DetailScreen({ id, back }: { id: string; back: () => void }) {
     );
   }
   return (
-    <div style={{ position: 'fixed', inset: 0, display: 'flex', flexDirection: 'column', background: 'var(--bg)', paddingBottom: 'var(--safe-bottom)' }}>
+    <div className="vv-frame" style={{ display: 'flex', flexDirection: 'column', background: 'var(--bg)', paddingBottom: 'var(--safe-bottom)' }}>
       {/* 見出しは1行（戻る・題名・権限モードとエフォート・状態・メニュー）。下端の線がコンテキストの使用量 */}
       <header className="session-head" style={{ paddingTop: 'var(--safe-top)', ...projectHeadStyle(color) }}>
         <div className="session-head-row" style={{ height: 30, padding: '0 2px 0 0', gap: 4 }}>
@@ -567,7 +568,7 @@ export function PhoneApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProps)
   if (route.name === 'session') return <DetailScreen id={route.id} back={back} />;
   if (route.name === 'file') {
     return (
-      <div style={{ position: 'fixed', inset: 0, display: 'flex', flexDirection: 'column', background: 'var(--bg)', paddingTop: 'var(--safe-top)', paddingBottom: 'var(--safe-bottom)' }}>
+      <div className="vv-frame" style={{ display: 'flex', flexDirection: 'column', background: 'var(--bg)', paddingTop: 'var(--safe-top)', paddingBottom: 'var(--safe-bottom)' }}>
         <FileViewer
           sessionId={route.id}
           path={route.path}
@@ -580,7 +581,7 @@ export function PhoneApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProps)
   }
   if (route.name === 'ref') {
     return (
-      <div style={{ position: 'fixed', inset: 0, display: 'flex', flexDirection: 'column', background: 'var(--bg)', paddingTop: 'var(--safe-top)', paddingBottom: 'var(--safe-bottom)' }}>
+      <div className="vv-frame" style={{ display: 'flex', flexDirection: 'column', background: 'var(--bg)', paddingTop: 'var(--safe-top)', paddingBottom: 'var(--safe-bottom)' }}>
         <TodoRefPane
           sessionId={route.id}
           id={route.ref}
@@ -599,7 +600,7 @@ export function PhoneApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProps)
     return <NewSessionForm project={route.project} fullscreen onClose={back} onCreated={(s) => go(`#/s/${s.id}`, true)} />;
   }
   return (
-    <div style={{ position: 'fixed', inset: 0, display: 'flex', flexDirection: 'column' }}>
+    <div className="vv-frame" style={{ display: 'flex', flexDirection: 'column' }}>
       {route.name === 'settings' ? (
         <>
           <header style={{ flex: 'none', padding: 'calc(16px + var(--safe-top)) 16px 12px', background: 'var(--bg-muted)', borderBottom: '1px solid var(--border)' }}>

@@ -369,7 +369,7 @@ export function NewProjectForm({
   // 新規セッションの画面（全画面 30 / ダイアログ 50）の上に重ねて開くことがあるので、その上にする。トースト（60）と確認（70）よりは下
   if (fullscreen) {
     return (
-      <div style={{ position: 'fixed', inset: 0, background: 'var(--bg)', display: 'flex', flexDirection: 'column', zIndex: 40 }}>
+      <div className="vv-frame" style={{ background: 'var(--bg)', display: 'flex', flexDirection: 'column', zIndex: 40 }}>
         {head}
         <div className="dialog-body">{body}</div>
         {foot}
