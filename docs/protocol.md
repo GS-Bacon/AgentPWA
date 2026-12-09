@@ -115,6 +115,18 @@ Web では、送ったメッセージの下に「フォーク・巻き戻し・�
 
 - ユーザーが入力欄に書いた `@ID`（aidb のレコードの ID。例 `@AP-7C4B`）が、セッションのプロジェクトに結び付いた DB の接頭辞に合うときは、Hub が本文の末尾に読み方の段落（`formatAidbRefs`。`<agentpwa-refs db="<DB>">` で囲み、`aidb --db <DB> get <ID>` で読めると書く）を足した、ふつうの `send`（作成時は `initialPrompt`）として届く。Driver は特別な扱いをしない（ユーザーの発言と同じく送り、`message`（`role: 'user'`）にもそのままの本文を入れる）。Web が `splitAidbRefs` で段落を外して表示する。本文の中の `@ID` は `findAidbRefIds` / `aidbRefRanges` で見つける。
 
+### 3.10 会話の圧縮（v16）
+
+エージェントが長くなった会話を要約して文脈を空ける（Claude Code の自動の圧縮・`/compact`）とき、Web は会話の中の圧縮した場所に区切り線（きっかけ・前後のトークン数・時刻）を出し、要約を畳んで置く。圧縮の間と、圧縮したあと次にユーザーが送るまでは、一覧の行にも印を出す。
+
+- 圧縮を始めたとき・終わったときに `compact` イベント（`compactId` / `state` / `trigger` / `preTokens` / `postTokens` / `summary` / `error`）を送る。1回の圧縮には同じ `compactId` を使う。
+  - 同じ `compactId` の後のイベントが前のものを上書きする。ただし省いた項目は前の値のまま（要約は後から別のイベントで足してよい）。
+  - `state` は `running` → `done` / `failed` の一方向。始まりの通知が無い圧縮は、いきなり `done` を送ってよい。プロセスやターンが圧縮の途中で終わったら `failed` にする。
+  - `trigger` は `auto`（文脈が上限に近づいて自動で）/ `manual`（ユーザーの指示で）。`preTokens` / `postTokens` は圧縮の前後で文脈に入っているトークン数。分からなければ省く。
+  - `summary` は以後の会話に引き継がれる要約の本文（表示用。Hub は 40,000 字を超える分を切る）。
+- 圧縮で文脈の使用量が減ったら、`context` も送り直す。
+- Hub はセッションの一覧に `compact`（最後の圧縮の `state` / `at` / `trigger` / トークン数）を載せる。圧縮の間は `activity` を「会話を圧縮しています…」にする。次のユーザーの発言で `compact` を外す（圧縮の途中を除く）。
+
 ## 4. 単体での開発とフィクスチャ
 
 Hub ができる前でも、各 Driver を単独で開発・確認できるようにします。
@@ -160,6 +172,7 @@ Hub ができる前でも、各 Driver を単独で開発・確認できるよ�
 | コンテキストの使用量（v12） | `parent_tool_use_id` の無い assistant メッセージの `message.usage` の `input_tokens` + `cache_read_input_tokens` + `cache_creation_input_tokens` + `output_tokens` を `context` の `usedTokens` にする（モデル `<synthetic>` は除く）。上限は result の `modelUsage[<モデル>].contextWindow`（Opus 5.5 は 1000000）を覚えて `windowTokens` に入れる。値が変わったときだけ送る。プロセスを起動し直した直後は上限が最初の result まで分からないので、Hub は前の上限を使い続ける |
 | Hub の説明（v13） | `StartOptions.hubGuide` を `--append-system-prompt` で渡す。子プロセスの環境変数に `AGENTPWA_SESSION_ID`（Hub のセッション ID）も入れる |
 | サブエージェント | `Agent`（古い版は `Task`）ツールの `tool_use` で `subagent`（running。`subagent_type` / `description` / `prompt`）を送る。`system/task_started` / `task_progress`（`description` を `progress` に）/ `task_updated`（`patch.status`）/ `task_notification`（`status` と `summary` を `result` に）を、`tool_use_id`（無いものは `task_id` から引く）で対応付けて送る。`task_type` が `local_agent` 以外（裏で動くシェルなど）は扱わない。既定では裏で動くので、`Agent` の `tool_result`（`tool_use_result.isAsync`）では終わりにしない。前面で動いたものは `tool_result` で `done` / `failed` にする。`parent_tool_use_id` の付いた assistant / user メッセージを、`parentToolId` 付きの `message` / `tool` にする（途中経過の stream_event は CLI が送らないので、`message_delta` は出さない）。CLI のプロセスが終わったら、動いたままのものを `stopped` にする |
+| 会話の圧縮（v16） | `system/status` の `status: "compacting"` で `compact`（running。`compactId` は `compact-<その uuid>`）を送る。`system/compact_boundary` の `compact_metadata`（`trigger` / `pre_tokens` / `post_tokens`）で `done` にし、`post_tokens` を `context` の `usedTokens` にする。その直後の `isSynthetic` な user メッセージ（`This session is being continued…` で始まる要約。会話の記録では `isCompactSummary: true`）の本文から `<system-reminder>` を除いて、同じ `compactId` の `summary` で送る。`system/status` の `compact_result` が `success` 以外なら `failed`（`compact_error` を `error` に）。自動の圧縮は始まりの通知なしに `compact_boundary` だけ届くことがある。ターンやプロセスが途中で終わったら `failed` にする（確認した版: 2.1.337） |
 
 ### Codex への依頼の状況（2026-11-27 時点、main の driver-codex で確認）
 
@@ -177,6 +190,7 @@ Hub ができる前でも、各 Driver を単独で開発・確認できるよ�
 | サブエージェント（v10） | 未対応（任意） |
 | コンテキストの使用量（v12） | 未対応（任意） |
 | Hub の説明（v13） | 済み |
+| 会話の圧縮（v16） | 未対応（任意） |
 
 ### Codex への依頼（権限モード）
 
@@ -239,6 +253,10 @@ Codex 担当で、できるものから対応してください（3.3 を参照�
 - `StartOptions.hubGuide` があれば、Codex の開発者向けの指示（`thread/start` / `thread/resume` の `developerInstructions` など、スレッドに付く指示）に足してください（3.8）。再開のたびに渡るので、同じ文が重ならないようにしてください。これで Codex のセッションも、新しいセッションの作成と、ほかのセッションへのメッセージができるようになります（説明は PowerShell の `Invoke-RestMethod` の例。ID は文中に書いてあるので、環境変数は要りません）。
 - ほかのセッションからのメッセージは、ふつうの `send` として届きます。特別な対応は要りません。
 
+### Codex への依頼（会話の圧縮、v16）
+
+- （任意）Codex 側で会話の圧縮（コンテキストの要約）が起きたら、3.10 のとおり `compact` イベントを送ってください。app-server の圧縮の通知（`thread/compacted` / `ContextCompactedNotification` や、圧縮の項目の開始・完了など）が使えるはずです。トークン数や要約が分からなければ省いて構いません。送れば、会話の区切り線と一覧の行の印が Codex のセッションにも出ます。
+
 ### Codex への依頼（SSH 先のマシンと Runner、フェーズ3）
 
 SSH 先のマシンは、そのマシンで常駐する Runner（`packages/runner`、Claude 担当）を通して CLI を起動する方針にしました（docs/architecture.md の 6.4、6.6）。共通の起動役の型を `packages/shared` に入れたら知らせます。それまでは急ぎません。
@@ -297,3 +315,4 @@ SSH 先のマシンは、そのマシンで常駐する Runner（`packages/runne
 | 2026-11-26 | 13 | `StartOptions.hubGuide`（Hub が AI に伝える Hub の API の説明。セッション ID を含む）と、セッション間のメッセージ（`PeerMessageFrom` / `formatPeerMessage` / `parsePeerMessage`）を追加（3.8）。足しただけで、Codex 側は `hubGuide` を指示に足す対応をお願いしたい（Codex への依頼） | Claude |
 | 2026-12-02 | 14 | aidb のレコードの参照（3.9）。`findAidbRefIds` / `aidbRefRanges` / `formatAidbRefs` / `splitAidbRefs` を追加。Hub が `@ID` の読み方の段落を本文に足すだけで、Driver の型は変えない。Codex 側の対応は不要 | Claude |
 | 2026-12-03 | 15 | `StartOptions.defaultPermissionMode`（プロジェクトの既定の権限モード。省略可）を追加。プランを承認したあと、プランモードに入る前のモードが分からないときに戻すモードとして使う。足しただけで、Codex 側の対応は任意 | Claude |
+| 2026-12-09 | 16 | 会話の圧縮（3.10）。`DriverEvent` に `compact`（`compactId` / `state` / `trigger` / `preTokens` / `postTokens` / `summary` / `error`）を追加し、Hub の `SessionSummary` に `compact` を載せる。足しただけで、Codex 側の対応は任意 | Claude |

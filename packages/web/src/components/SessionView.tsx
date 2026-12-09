@@ -14,6 +14,7 @@ import { Composer, useFiles } from './Composer.tsx';
 import { FileLink } from './FileLink.tsx';
 import { PathMarkdown } from './PathMarkdown.tsx';
 import { UserMessage } from './UserMessage.tsx';
+import { CompactDivider } from './Compact.tsx';
 
 function ToolLine({ t, cwd, sessionId }: { t: ToolItem; cwd: string; sessionId: string }) {
   const [open, setOpen] = useState(false);
@@ -174,6 +175,8 @@ function ItemViewImpl({ item, session, focused, lastUser = false }: ItemViewProp
       return <div className="note">— {item.text}</div>;
     case 'error':
       return <div className="note note-error">{item.text}</div>;
+    case 'compact':
+      return <CompactDivider item={item} />;
   }
 }
 
@@ -391,7 +394,11 @@ export function SessionView({
                 <QuestionCard session={session} req={q} />
               </Fragment>
             ))}
-          {(session.status === 'running' || session.status === 'starting') && <div className="note st-running">● {session.status === 'starting' ? '起動中…' : '作業中…'}</div>}
+          {(session.status === 'running' || session.status === 'starting') && (
+            <div className="note st-running">
+              ● {session.status === 'starting' ? '起動中…' : session.compact?.state === 'running' ? '会話を圧縮しています…' : '作業中…'}
+            </div>
+          )}
         </div>
       </div>
       {showPane && <SubPane subs={subs} ui={ui} setUi={setUi} layout={full ? 'full' : 'split'} area={area} />}

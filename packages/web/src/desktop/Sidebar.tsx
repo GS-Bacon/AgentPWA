@@ -12,6 +12,7 @@ import { TodoCounts } from '../components/todo/TodoCounts.tsx';
 import { archivedSessions, buildProjects, projectKey, type Project, type ProjectRef } from '../lib/projects.ts';
 import { useNow } from '../components/Requests.tsx';
 import { ArchiveToggle, AutoWarn, ConnState, ContextMenu, EmptyState, PinMark, sessionMenuItems, ShowMoreButton, StatusLabel, UsageCompact, useLongPress, useShowMore } from '../components/common.tsx';
+import { CompactMark } from '../components/Compact.tsx';
 import { AgentIcon, IconGear, IconGlobe, IconPlus, IconTodo, ProjectSwatch } from '../components/Icons.tsx';
 
 export const DRAG_TYPE = 'application/x-agentpwa-session';
@@ -98,6 +99,7 @@ function SideRow({ s, paneNo, selected, now, onOpen, onMenu }: { s: SessionSumma
       </span>
       <PinMark s={s} />
       <AutoWarn s={s} />
+      <CompactMark s={s} />
       {paneNo && (
         <span className="pane-tag" data-hover={`ペイン${paneNo}で表示中`} aria-label={`ペイン${paneNo}で表示中`}>
           {paneNo}

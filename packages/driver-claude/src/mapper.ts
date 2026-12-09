@@ -71,6 +71,14 @@ function epochToIso(v: unknown): string | undefined {
   return typeof v === 'number' ? new Date(v * 1000).toISOString() : undefined;
 }
 
+/** 圧縮の要約の本文から、CLI が足した <system-reminder> の段落を除く */
+export function compactSummaryText(s: string): string {
+  return s
+    .replace(/<system-reminder>[\s\S]*?<\/system-reminder>\n?/g, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
 export class StreamMapper {
   /** ストリーミング中のメッセージ ID（stream_event の message_start で分かる） */
   private curMessageId = '';
@@ -92,6 +100,11 @@ export class StreamMapper {
   /** モデル → コンテキストの上限（result の modelUsage[].contextWindow で分かる） */
   private ctxWindows = new Map<string, number>();
   private ctxSent = '';
+  /** 圧縮中の compactId（system/status の compacting で始まり、compact_boundary か compact_result の失敗で終わる） */
+  private compacting: string | undefined;
+  /** 要約を待っている圧縮（compact_boundary の直後に、要約を本文にした user メッセージが届く） */
+  private compactAwaitSummary: string | undefined;
+  private compactCounter = 0;
 
   map(msg: Json): MapResult {
     switch (msg?.type) {
@@ -106,6 +119,11 @@ export class StreamMapper {
           };
         }
         if (typeof msg.subtype === 'string' && msg.subtype.startsWith('task_')) return { events: this.mapTask(msg) };
+        if (msg.subtype === 'compact_boundary') return { events: this.mapCompactBoundary(msg), activity: true };
+        if (msg.subtype === 'status') {
+          const events = this.mapCompactStatus(msg);
+          if (events.length > 0) return { events, permissionMode: mode, activity: true };
+        }
         return { events: [], permissionMode: mode };
       }
       case 'stream_event':
@@ -118,7 +136,10 @@ export class StreamMapper {
         const isError = Boolean(msg.is_error) || (msg.subtype && msg.subtype !== 'success');
         const errors: string[] = Array.isArray(msg.errors) ? msg.errors.map(String) : [];
         if (isError && errors.length === 0 && typeof msg.result === 'string') errors.push(msg.result);
-        return { events: this.mapResultContext(msg), turnEnded: { isError: Boolean(isError), errors } };
+        this.compactAwaitSummary = undefined;
+        // 圧縮の途中でターンが終わった（中断など）ときは、圧縮中のままにしない
+        const stopped = this.stopCompact('圧縮の途中でターンが終わりました');
+        return { events: [...stopped, ...this.mapResultContext(msg)], turnEnded: { isError: Boolean(isError), errors } };
       }
       case 'rate_limit_event':
         return { events: this.mapRateLimit(msg.rate_limit_info) };
@@ -157,6 +178,7 @@ export class StreamMapper {
 
   private mapAssistant(msg: Json): MapResult {
     if (msg.parent_tool_use_id) return { events: this.mapSubAssistant(msg, String(msg.parent_tool_use_id)) };
+    this.compactAwaitSummary = undefined;
     const m = msg.message ?? {};
     const apiId = String(m.id ?? `m${Date.now()}`);
     const events: DriverEvent[] = [];
@@ -320,6 +342,56 @@ export class StreamMapper {
     return next;
   }
 
+  private newCompactId(uuid: unknown): string {
+    return typeof uuid === 'string' && uuid ? `compact-${uuid}` : `compact-${Date.now()}-${this.compactCounter++}`;
+  }
+
+  /**
+   * system/status の圧縮の始まり（status: 'compacting'）と、失敗（status: null と compact_result が success 以外）。
+   * 成功のときは、続けて届く compact_boundary で終わりにする。
+   */
+  private mapCompactStatus(msg: Json): DriverEvent[] {
+    if (msg.status === 'compacting') {
+      if (this.compacting) return [];
+      this.compacting = this.newCompactId(msg.uuid);
+      return [{ type: 'compact', compactId: this.compacting, state: 'running' }];
+    }
+    if (msg.compact_result !== undefined && msg.compact_result !== 'success') {
+      const detail = typeof msg.compact_error === 'string' && msg.compact_error.trim() ? msg.compact_error.trim() : undefined;
+      return this.stopCompact(detail ? `会話を圧縮できませんでした: ${detail}` : '会話を圧縮できませんでした');
+    }
+    return [];
+  }
+
+  /** system/compact_boundary（圧縮の境目）。圧縮の前後のトークン数が分かる。圧縮した後の量をコンテキストの使用量にする */
+  private mapCompactBoundary(msg: Json): DriverEvent[] {
+    const meta = msg.compact_metadata ?? {};
+    const compactId = this.compacting ?? this.newCompactId(msg.uuid);
+    this.compacting = undefined;
+    this.compactAwaitSummary = compactId;
+    const num = (v: unknown) => (typeof v === 'number' && v >= 0 ? v : undefined);
+    const ev: DriverEvent = { type: 'compact', compactId, state: 'done' };
+    if (meta.trigger === 'auto' || meta.trigger === 'manual') ev.trigger = meta.trigger;
+    const pre = num(meta.pre_tokens);
+    const post = num(meta.post_tokens);
+    if (pre !== undefined) ev.preTokens = pre;
+    if (post !== undefined) ev.postTokens = post;
+    const events: DriverEvent[] = [ev];
+    if (post) {
+      this.ctxUsed = post;
+      const ctx = this.contextEvent();
+      if (ctx) events.push(ctx);
+    }
+    return events;
+  }
+
+  /** 圧縮中なら、失敗（途中で終わった）として送るイベント */
+  stopCompact(error = '圧縮の途中で終わりました'): DriverEvent[] {
+    const compactId = this.compacting;
+    this.compacting = undefined;
+    return compactId ? [{ type: 'compact', compactId, state: 'failed', error }] : [];
+  }
+
   /** バックグラウンド作業（サブエージェント・シェルなど）が動いているか */
   hasRunningTasks(): boolean {
     return this.runningTasks.size > 0;
@@ -340,6 +412,13 @@ export class StreamMapper {
   private mapUser(msg: Json): MapResult {
     const sub = msg.parent_tool_use_id ? String(msg.parent_tool_use_id) : undefined;
     const content = msg.message?.content;
+    // 圧縮の境目の直後の user メッセージは、要約を本文にしたもの（CLI が足す。isSynthetic: true）
+    if (this.compactAwaitSummary && !sub && msg.isReplay !== true && typeof content === 'string') {
+      const compactId = this.compactAwaitSummary;
+      this.compactAwaitSummary = undefined;
+      const summary = compactSummaryText(content);
+      return { events: summary ? [{ type: 'compact', compactId, state: 'done', summary }] : [] };
+    }
     if (!Array.isArray(content)) return { events: [] };
     const events: DriverEvent[] = [];
     for (const block of content) {

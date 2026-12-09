@@ -1,6 +1,6 @@
 // セッションの状態管理（純粋関数）。保存や配信からは切り離して単体テストする。
 import type { AgentKind, EffortLevel, PermissionMode, SessionEvent, SessionStatus } from '@agentpwa/shared';
-import type { ApprovalRequest, QuestionRequest, Rank, SessionSummary } from './api.ts';
+import type { ApprovalRequest, CompactInfo, QuestionRequest, Rank, SessionSummary } from './api.ts';
 
 export interface SessionRecord {
   id: string;
@@ -41,6 +41,8 @@ export interface SessionRecord {
   parentSessionId?: string;
   /** コンテキストの使用量（Driver が送った最新の context） */
   context?: { usedTokens: number; windowTokens?: number };
+  /** 最新の会話の圧縮（ユーザーが次に送るまで残す。古い記録には無い） */
+  compact?: CompactInfo;
   activity?: string;
   lastError?: string;
   pendingApprovals: ApprovalRequest[];
@@ -101,6 +103,8 @@ export function applyEvent(rec: SessionRecord, ev: SessionEvent): SessionRecord 
         r.pendingQuestions = [];
       }
       if (ev.status === 'running') r.lastError = undefined;
+      // プロセスが止まったのに圧縮中のままのもの（Hub の再起動など）は、途中で終わったことにする
+      if ((ev.status === 'stopped' || ev.status === 'error') && rec.compact?.state === 'running') r.compact = { ...rec.compact, state: 'failed' };
       break;
     }
     case 'approval_request': {
@@ -139,6 +143,20 @@ export function applyEvent(rec: SessionRecord, ev: SessionEvent): SessionRecord 
       // 上限が届かなかったとき（プロセスを起動し直した直後など）は、前の上限を使う
       r.context = { usedTokens: ev.usedTokens, windowTokens: ev.windowTokens ?? rec.context?.windowTokens };
       break;
+    case 'compact': {
+      const prev = rec.compact?.compactId === ev.compactId ? rec.compact : undefined;
+      r.compact = {
+        compactId: ev.compactId,
+        state: prev && prev.state !== 'running' && ev.state === 'running' ? prev.state : ev.state,
+        at: prev?.at ?? ev.at,
+        trigger: ev.trigger ?? prev?.trigger,
+        preTokens: ev.preTokens ?? prev?.preTokens,
+        postTokens: ev.postTokens ?? prev?.postTokens,
+      };
+      if (r.compact.state === 'running') r.activity = '会話を圧縮しています…';
+      else if (!prev || prev.state === 'running') r.activity = r.compact.state === 'done' ? '会話を圧縮しました' : '会話を圧縮できませんでした';
+      break;
+    }
     case 'tool':
       r.activity = oneLine(`${ev.name} ${ev.summary}`);
       break;
@@ -147,6 +165,8 @@ export function applyEvent(rec: SessionRecord, ev: SessionEvent): SessionRecord 
       // 最初の指示なしで始めたセッションは、最初のユーザー発言を名前にする
       else {
         r.started = true;
+        // ユーザーが次に送ったら、前の圧縮の印は外す（圧縮中のものは残す）
+        if (rec.compact && rec.compact.state !== 'running') r.compact = undefined;
         if (rec.title === DEFAULT_TITLE) r.title = titleFromPrompt(ev.text);
       }
       break;
@@ -303,6 +323,7 @@ export function toSummary(rec: SessionRecord, extra: { machine: string; live: bo
     empty: isEmptySession(rec),
     parentSessionId: rec.parentSessionId,
     context: rec.context,
+    compact: rec.compact,
     activity: rec.activity,
     lastError: rec.lastError,
     pendingApprovals: rec.pendingApprovals,

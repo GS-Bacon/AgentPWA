@@ -244,3 +244,25 @@ describe('titleFromPrompt', () => {
     expect(titleFromPrompt('あ'.repeat(50))).toHaveLength(40);
   });
 });
+
+describe('会話の圧縮', () => {
+  it('圧縮中・圧縮後を覚え、ユーザーが次に送ると外す', () => {
+    let r = play(rec(), [{ type: 'status', status: 'running' }, { type: 'compact', compactId: 'c1', state: 'running' }]);
+    expect(r.compact).toMatchObject({ compactId: 'c1', state: 'running', at: '2026-11-24T00:02:00.000Z' });
+    expect(r.activity).toBe('会話を圧縮しています…');
+    r = play(r, [{ type: 'compact', compactId: 'c1', state: 'done', trigger: 'auto', preTokens: 200100, postTokens: 15000 }], 3);
+    expect(r.compact).toEqual({ compactId: 'c1', state: 'done', at: '2026-11-24T00:02:00.000Z', trigger: 'auto', preTokens: 200100, postTokens: 15000 });
+    expect(r.activity).toBe('会話を圧縮しました');
+    // 要約だけの続きのイベントでは、前の値を残す
+    r = play(r, [{ type: 'compact', compactId: 'c1', state: 'done', summary: '要約' }], 4);
+    expect(r.compact).toMatchObject({ state: 'done', trigger: 'auto', preTokens: 200100 });
+    r = play(r, [{ type: 'status', status: 'idle' }, { type: 'message', messageId: 'u1', role: 'user', text: '次' }], 5);
+    expect(r.compact).toBeUndefined();
+  });
+
+  it('圧縮中にセッションが止まったら、途中で終わったことにする', () => {
+    let r = play(rec(), [{ type: 'status', status: 'running' }, { type: 'compact', compactId: 'c1', state: 'running' }]);
+    r = play(r, [{ type: 'status', status: 'stopped', reason: 'Hub の再起動で中断されました' }], 3);
+    expect(r.compact?.state).toBe('failed');
+  });
+});

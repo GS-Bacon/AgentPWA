@@ -54,6 +54,9 @@ const DEFERRED_SAVE = new Set<DriverEvent['type']>(['tool', 'subagent', 'context
 /** 遅らせた保存を書き出すまでの時間 */
 const DEFERRED_SAVE_MS = 1000;
 
+/** 会話の圧縮の要約（compact の summary）の上限（文字数）。Claude の要約はふつう 1〜2 万文字 */
+const COMPACT_SUMMARY_MAX = 40_000;
+
 /** 長すぎる出力を切る（driver-claude の truncate と同じ書き方） */
 function capText(s: string | undefined, n = TOOL_OUTPUT_MAX): string | undefined {
   return s !== undefined && s.length > n ? s.slice(0, n) + `\n…（${s.length - n} 文字省略）` : s;
@@ -63,6 +66,7 @@ function capText(s: string | undefined, n = TOOL_OUTPUT_MAX): string | undefined
 function capEvent(ev: DriverEvent): DriverEvent {
   if (ev.type === 'tool' && ev.output !== undefined && ev.output.length > TOOL_OUTPUT_MAX) return { ...ev, output: capText(ev.output) };
   if (ev.type === 'subagent' && ev.result !== undefined && ev.result.length > TOOL_OUTPUT_MAX) return { ...ev, result: capText(ev.result) };
+  if (ev.type === 'compact' && ev.summary !== undefined && ev.summary.length > COMPACT_SUMMARY_MAX) return { ...ev, summary: capText(ev.summary, COMPACT_SUMMARY_MAX) };
   return ev;
 }
 /** スラッシュコマンドの一覧を覚えておく時間（スキルを足したときなどは、この時間で反映される） */
