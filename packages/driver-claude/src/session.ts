@@ -671,6 +671,7 @@ export class ClaudeSession implements DriverSession {
     this.failOutgoing('claude CLI が終了しました');
     // CLI と一緒に終わったサブエージェントを、止まったことにする
     for (const e of this.mapper.stopSubagents()) this.emit(e);
+    for (const e of this.mapper.stopCompact('claude CLI が終了したため、圧縮は途中で終わりました')) this.emit(e);
     if (this.stopping) return;
     this.denyAllPending('claude CLI が終了しました');
     if (this.killedOnPurpose) return;

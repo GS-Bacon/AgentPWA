@@ -6,6 +6,16 @@ export type ApprovalRequest = Extract<DriverEvent, { type: 'approval_request' }>
 export type QuestionRequest = Extract<DriverEvent, { type: 'question' }> & { at: string };
 export type UsageInfo = Extract<DriverEvent, { type: 'usage' }>;
 
+/** 会話の圧縮（compact イベントをまとめたもの）。at は圧縮が始まった（最初のイベントの）時刻 */
+export interface CompactInfo {
+  compactId: string;
+  state: 'running' | 'done' | 'failed';
+  at: string;
+  trigger?: 'auto' | 'manual';
+  preTokens?: number;
+  postTokens?: number;
+}
+
 /**
  * 表示の優先順位（docs/architecture.md「表示の優先順位」）。
  * 1 許可待ち / 2 質問待ち / 3 完了・未読 / 4 実行中 / 5 あとで返信 / 6 アイドル・停止
@@ -57,6 +67,11 @@ export interface SessionSummary {
   parentSessionId?: string;
   /** コンテキストの使用量（Driver が送る context の値）。windowTokens は上限が分かったときだけ */
   context?: { usedTokens: number; windowTokens?: number };
+  /**
+   * 最新の会話の圧縮（Driver が送る compact の値。要約の本文は持たない）。ユーザーが次に送ると外れる。
+   * 一覧と会話の下に「圧縮中」「圧縮しました」を出すのに使う
+   */
+  compact?: CompactInfo;
   /** 一覧に出す直近の動き（例: 'Edit src/api.ts'） */
   activity?: string;
   lastError?: string;

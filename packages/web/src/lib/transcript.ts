@@ -34,6 +34,19 @@ export type Item =
   | { kind: 'question'; key: string; req: QuestionEv; at: string; resolved: boolean }
   /** サブエージェントを起動した行（中身はサブペインに出す。状態は SubagentInfo を見る） */
   | { kind: 'subagent'; key: string; toolId: string }
+  /** 会話の圧縮（自動の圧縮・/compact）の区切り。at は圧縮が始まった時刻 */
+  | {
+      kind: 'compact';
+      key: string;
+      compactId: string;
+      state: 'running' | 'done' | 'failed';
+      at: string;
+      trigger?: 'auto' | 'manual';
+      preTokens?: number;
+      postTokens?: number;
+      summary?: string;
+      error?: string;
+    }
   | { kind: 'note'; key: string; text: string }
   | { kind: 'error'; key: string; text: string };
 
@@ -109,6 +122,7 @@ export function buildItems(events: SessionEvent[], opts: { inner?: boolean; suba
   const toolIndex = new Map<string, { item: number; tool: number }>();
   const approvalIndex = new Map<string, number>();
   const questionIndex = new Map<string, number>();
+  const compactIndex = new Map<string, number>();
   let mode: PermissionMode | undefined;
   /** 直前のモデルとエフォート（'model|effort'） */
   let model: string | undefined;
@@ -200,13 +214,43 @@ export function buildItems(events: SessionEvent[], opts: { inner?: boolean; suba
         const p = userIndex.get(ev.messageId);
         if (p !== undefined) {
           items.length = p;
-          for (const m of [msgIndex, approvalIndex, questionIndex, userIndex]) for (const [k, i] of m) if (i >= p) m.delete(k);
+          for (const m of [msgIndex, approvalIndex, questionIndex, userIndex, compactIndex]) for (const [k, i] of m) if (i >= p) m.delete(k);
           for (const [k, pos] of toolIndex) if (pos.item >= p) toolIndex.delete(k);
         }
         items.push({ kind: 'note', key: `r${ev.seq}`, text: 'ここまで巻き戻しました' });
         break;
       }
+      case 'compact': {
+        const i = compactIndex.get(ev.compactId);
+        const prev = i !== undefined ? (items[i] as Extract<Item, { kind: 'compact' }>) : undefined;
+        const next: Extract<Item, { kind: 'compact' }> = {
+          kind: 'compact',
+          key: prev?.key ?? `c${ev.seq}`,
+          compactId: ev.compactId,
+          // 終わった後に running へは戻さない
+          state: prev && prev.state !== 'running' && ev.state === 'running' ? prev.state : ev.state,
+          at: prev?.at ?? ev.at,
+          trigger: ev.trigger ?? prev?.trigger,
+          preTokens: ev.preTokens ?? prev?.preTokens,
+          postTokens: ev.postTokens ?? prev?.postTokens,
+          summary: ev.summary ?? prev?.summary,
+          error: ev.error ?? prev?.error,
+        };
+        if (i !== undefined) items[i] = next;
+        else {
+          compactIndex.set(ev.compactId, items.length);
+          items.push(next);
+        }
+        break;
+      }
       case 'status':
+        // 圧縮中のままプロセスが止まったもの（Hub の再起動など）は、途中で終わったことにする
+        if (ev.status === 'stopped' || ev.status === 'error') {
+          for (const i of compactIndex.values()) {
+            const it = items[i];
+            if (it?.kind === 'compact' && it.state === 'running') items[i] = { ...it, state: 'failed', error: it.error ?? '圧縮の途中で終わりました' };
+          }
+        }
         if (ev.reason) items.push({ kind: 'note', key: `n${ev.seq}`, text: ev.reason });
         else if (ev.status === 'stopped') items.push({ kind: 'note', key: `n${ev.seq}`, text: 'セッションを停止しました' });
         break;

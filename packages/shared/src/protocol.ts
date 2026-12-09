@@ -8,7 +8,7 @@
  *   Hub と Web はエージェントの違いを知らなくても動くことを目標にする。
  */
 
-export const PROTOCOL_VERSION = 15;
+export const PROTOCOL_VERSION = 16;
 
 /** エージェントの種類。UI ではタブ（Claude / Codex）の切り分けに使う。 */
 export type AgentKind = 'claude' | 'codex';
@@ -361,6 +361,27 @@ export type DriverEvent =
    * Hub と Web はこのイベントの値を「現在の使用量」として扱い、UI は usedTokens / windowTokens の割合を出す。
    */
   | { type: 'context'; usedTokens: number; windowTokens?: number }
+  /**
+   * v16: 会話の圧縮（コンテキストが上限に近づいたときの自動の要約や、ユーザーの /compact）。
+   * 始まったとき（running）と終わったとき（done / failed）に、同じ compactId で送る。後のものが前のものを上書きするが、
+   * 省いた trigger / preTokens / postTokens / summary / error は前の値のまま。state は running → done / failed の一方向。
+   * Hub は最新の圧縮を一覧に出し、Web は会話の中の圧縮した位置に区切りとして出す。
+   */
+  | {
+      type: 'compact';
+      compactId: string;
+      state: 'running' | 'done' | 'failed';
+      /** auto: 上限に近づいて自動で、manual: ユーザーの指示（/compact）で */
+      trigger?: 'auto' | 'manual';
+      /** 圧縮する前のコンテキストのトークン数 */
+      preTokens?: number;
+      /** 圧縮した後のトークン数 */
+      postTokens?: number;
+      /** 要約の本文（以後のエージェントの文脈に入るもの） */
+      summary?: string;
+      /** failed のときの理由 */
+      error?: string;
+    }
   | { type: 'error'; message: string; fatal: boolean };
 
 /** Hub が保存・配信するときの形。 */

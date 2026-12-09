@@ -274,6 +274,31 @@ kbd {
 .note { font-size: 12px; color: var(--fg-faint); }
 .note-error { color: var(--danger); white-space: pre-wrap; }
 .resolved { font: 11.5px var(--mono); color: var(--fg-faint); }
+/* 会話の圧縮の区切り線（左右に線を引き、真ん中に文言）。要約は畳んで下に置く */
+.compact-sep { display: flex; flex-direction: column; gap: 4px; margin: 6px 0; font-size: 12px; color: var(--fg-muted); }
+.compact-line { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.compact-line::before, .compact-line::after { content: ''; flex: 1 1 16px; min-width: 16px; border-top: 1px solid var(--border); }
+.compact-text { flex: 0 1 auto; min-width: 0; text-align: center; overflow-wrap: anywhere; }
+.compact-text svg { vertical-align: -2px; }
+.compact-when { color: var(--fg-faint); }
+.compact-running .compact-text { color: var(--running); }
+.compact-running .compact-line::before, .compact-running .compact-line::after { border-top-color: var(--running); }
+.compact-failed .compact-text { color: var(--danger); }
+.compact-sub { text-align: center; color: var(--fg-faint); }
+.compact-summary { align-self: center; width: 100%; max-width: 760px; }
+.compact-summary > summary { cursor: pointer; text-align: center; color: var(--link); list-style: none; }
+.compact-summary > summary::-webkit-details-marker { display: none; }
+.compact-summary > summary::before { content: '▸ '; }
+.compact-summary[open] > summary::before { content: '▾ '; }
+.compact-summary-body {
+  margin-top: 6px; padding: 8px 10px; max-height: 360px; overflow-y: auto; overscroll-behavior: contain;
+  white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12.5px; line-height: 1.6; color: var(--fg-muted);
+  background: var(--bg-inset); border: 1px solid var(--border); border-radius: var(--radius);
+}
+/* 一覧の行の圧縮の印（文字とアイコンだけ。ラベルの囲みは付けない） */
+.compact-mark { display: inline-flex; align-items: center; gap: 2px; flex: none; font-size: 11px; white-space: nowrap; color: var(--fg-muted); }
+.compact-mark-running { color: var(--running); }
+.compact-mark-failed { color: var(--danger); }
 
 /* ---- サブエージェント（ペインの下側のサブペイン） ---- */
 .sub-icon { color: var(--fg-muted); }

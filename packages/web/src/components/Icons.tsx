@@ -65,6 +65,8 @@ export const IconSidebar = (p: { size?: number }) => <Svg {...p}><rect x="3" y="
 export const IconPin = (p: { size?: number }) => <Svg {...p}><path d="M9 4h6M10 4v6l-3 4h10l-3-4V4M12 14v7" /></Svg>;
 /** あとで返信（時計） */
 export const IconClock = (p: { size?: number }) => <Svg {...p}><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></Svg>;
+/** 会話の圧縮（上下から中央へ寄せる矢印） */
+export const IconCompact = (p: { size?: number }) => <Svg {...p}><path d="M12 3v6M9 6l3 3 3-3M12 21v-6M9 18l3-3 3 3M4 12h16" /></Svg>;
 
 
 /** AI のアイコン（Claude は橙の吹き出し、Codex は青の </>）。プロジェクトに固定された AI を示す */

@@ -11,6 +11,7 @@ import { archivedSessions, buildProjects, findProject, useFolderColor, useProjec
 import { setLater } from '../lib/sessionActions.ts';
 import { ApprovalInline, useNow } from '../components/Requests.tsx';
 import { activateOnKey, ArchiveToggle, AutoWarn, BackButton, ConnState, EmptyState, PinMark, SessionMenu, sessionSwipeItems, ShowMoreButton, StatusDot, StatusLabel, useShowMore } from '../components/common.tsx';
+import { CompactMark } from '../components/Compact.tsx';
 import { SessionControls } from '../components/SessionControls.tsx';
 import { ContextLine } from '../components/ContextMeter.tsx';
 import { SessionView } from '../components/SessionView.tsx';
@@ -94,6 +95,7 @@ function PhoneRow({ s, now, onOpen, showProject }: { s: SessionSummary; now: num
           <span style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
             <PinMark s={s} />
             <AutoWarn s={s} />
+            <CompactMark s={s} />
             <span className="muted">{timeLabel(s, now)}</span>
           </span>
         </div>
@@ -127,6 +129,7 @@ function PhoneRow({ s, now, onOpen, showProject }: { s: SessionSummary; now: num
       </div>
       <PinMark s={s} />
       <AutoWarn s={s} />
+      <CompactMark s={s} />
       <span className="muted" style={{ fontSize: 12, flex: 'none' }}>{s.archived ? elapsed(s.updatedAt, now) : timeLabel(s, now)}</span>
     </div>
   );
