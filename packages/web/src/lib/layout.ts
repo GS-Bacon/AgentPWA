@@ -42,7 +42,22 @@ export interface LayoutState {
    * ユーザーがそのペインを触るか、別の操作でフォーカスを決め直すまで、そのペインのセッションを既読にしない。
    */
   passiveFocus?: string | null;
+  /**
+   * 「新しいタブで開く」で別タブに出して閉じたビュワーのペイン（docs/architecture.md の 5.1）。セッションごとに 1 つ。
+   * そのセッションのペインの入力欄の上に「ペインに戻す」を出し、押すと slot の位置に戻す。
+   */
+  popped?: PoppedView[];
 }
+
+/** 別タブに出して閉じたビュワー。slot は閉じる前の位置（near のペインの zone の側に、weight の大きさで戻す） */
+export interface PoppedView {
+  sessionId: string;
+  path: string;
+  slot?: { near: string; zone: Exclude<DropZone, 'center'>; weight: number };
+}
+
+/** 覚えておく「戻す」の数の上限（古いものから捨てる） */
+const POPPED_MAX = 20;
 
 const KEY = 'agentpwa.layout.v1';
 
@@ -181,7 +196,9 @@ export function resizeWeights<T extends { weight: number }>(items: T[], i: numbe
  * ファイルをビュワーのペインで開く。同じセッションのビュワーのペインがあれば中身を差し替える（ペインを増やし続けない）。
  * なければ、そのセッションのペインの右に列を足して置く。フォーカスはビュワーに移す。
  */
-export function openViewer(s: LayoutState, sessionId: string, path: string): LayoutState {
+export function openViewer(s0: LayoutState, sessionId: string, path: string): LayoutState {
+  // ペインに出すので、別タブに出した印（「ペインに戻す」）は要らなくなる
+  const s = dismissPopped(s0, sessionId);
   const existing = s.panes.find((p) => p.view?.sessionId === sessionId);
   if (existing) {
     return { ...s, panes: s.panes.map((p) => (p.id === existing.id ? { ...p, view: { sessionId, path } } : p)), focused: existing.id };
@@ -190,6 +207,55 @@ export function openViewer(s: LayoutState, sessionId: string, path: string): Lay
   const src = s.panes.find((x) => x.sessionId === sessionId);
   const custom = src ? insertAt(s.custom, p.id, src.id, 'right') : s.custom;
   return { ...s, panes: [...s.panes, p], custom, focused: p.id };
+}
+
+/**
+ * ビュワーのペインを別タブに出したので閉じる。閉じる前の位置を覚え、そのセッションに「ペインに戻す」を出す。
+ * 位置は、同じ列にほかのペインがあれば上（無ければ下）のペイン、列に 1 枚だけなら左（無ければ右）の列を基準にする。
+ */
+export function popOutViewer(s: LayoutState, paneId: string): LayoutState {
+  const pane = s.panes.find((p) => p.id === paneId);
+  if (!pane?.view) return s;
+  let slot: PoppedView['slot'];
+  const ci = s.custom.findIndex((c) => c.rows.some((r) => r.paneId === paneId));
+  const col = s.custom[ci];
+  if (col) {
+    const ri = col.rows.findIndex((r) => r.paneId === paneId);
+    if (col.rows.length > 1) {
+      const up = col.rows[ri - 1];
+      slot = up ? { near: up.paneId, zone: 'bottom', weight: col.rows[ri].weight } : { near: col.rows[ri + 1].paneId, zone: 'top', weight: col.rows[ri].weight };
+    } else {
+      const left = s.custom[ci - 1];
+      const right = s.custom[ci + 1];
+      if (left) slot = { near: left.rows[0].paneId, zone: 'right', weight: col.weight };
+      else if (right) slot = { near: right.rows[0].paneId, zone: 'left', weight: col.weight };
+    }
+  }
+  const { sessionId, path } = pane.view;
+  const closed = closePane(s, paneId);
+  const popped = [...(s.popped ?? []).filter((x) => x.sessionId !== sessionId), { sessionId, path, slot }].slice(-POPPED_MAX);
+  return { ...closed, popped };
+}
+
+/** 別タブに出したビュワーを、閉じる前の位置に戻す（基準のペインが無くなっていれば、そのセッションのペインの右に置く） */
+export function restorePopped(s: LayoutState, sessionId: string): LayoutState {
+  const entry = s.popped?.find((x) => x.sessionId === sessionId);
+  if (!entry) return s;
+  const slot = entry.slot && s.panes.some((p) => p.id === entry.slot?.near) ? entry.slot : undefined;
+  if (!slot || s.panes.some((p) => p.view?.sessionId === sessionId)) return openViewer(s, sessionId, entry.path);
+  const p: Pane = { id: newId(), sessionId: null, view: { sessionId, path: entry.path } };
+  const custom = insertAt(s.custom, p.id, slot.near, slot.zone).map((c) =>
+    slot.zone === 'left' || slot.zone === 'right'
+      ? c.rows.length === 1 && c.rows[0].paneId === p.id ? { ...c, weight: slot.weight } : c
+      : { ...c, rows: c.rows.map((r) => (r.paneId === p.id ? { ...r, weight: slot.weight } : r)) },
+  );
+  return { ...dismissPopped(s, sessionId), panes: [...s.panes, p], custom, focused: p.id };
+}
+
+/** 「ペインに戻す」を消す（ペインには戻さない） */
+export function dismissPopped(s: LayoutState, sessionId: string): LayoutState {
+  if (!s.popped?.some((x) => x.sessionId === sessionId)) return s;
+  return { ...s, popped: s.popped.filter((x) => x.sessionId !== sessionId) };
 }
 
 /**
