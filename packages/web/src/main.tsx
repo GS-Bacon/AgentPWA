@@ -8,6 +8,7 @@ import { installClientLog } from './lib/clientLog.ts';
 import { connect } from './lib/store.ts';
 import { installNotify } from './lib/notify.ts';
 import { installSafeArea } from './lib/safeArea.ts';
+import { installViewport } from './lib/viewport.ts';
 import { standaloneViewerParams } from './lib/viewer.ts';
 import './styles.css';
 
@@ -20,6 +21,7 @@ installClientLog();
 // 通知はアプリの画面に任せる（別のウィンドウのビュワーからも出すと二重になる）
 if (!standalone) installNotify();
 installSafeArea();
+installViewport();
 connect();
 registerSW({ immediate: true });
 

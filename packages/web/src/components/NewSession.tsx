@@ -261,7 +261,7 @@ export function NewSessionForm({
   if (fullscreen) {
     return (
       <>
-        <div style={{ position: 'fixed', inset: 0, background: 'var(--bg)', display: 'flex', flexDirection: 'column', zIndex: 30 }}>
+        <div className="vv-frame" style={{ background: 'var(--bg)', display: 'flex', flexDirection: 'column', zIndex: 30 }}>
           {head}
           <div className="dialog-body">{body}</div>
           {foot}

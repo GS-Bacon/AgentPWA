@@ -66,9 +66,14 @@
   --safe-top: max(env(safe-area-inset-top, 0px), var(--top-floor, 0px));
   --safe-bottom: env(safe-area-inset-bottom, 0px);
 }
+/* 画面のキーボードが出ている間は、ホームバーが隠れるので下の余白を取らない（lib/viewport.ts が付ける） */
+html.kb-open { --safe-bottom: 0px; }
 
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; }
+/* 画面いっぱいの枠。キーボードが出ているときは、見えている範囲（lib/viewport.ts の --vv-*）に合わせて縮む。
+   inset: 0 のままだと、iOS は枠を縮めずに見えている範囲を下へずらすので、見出しが画面の外へ押し出される */
+.vv-frame { position: fixed; left: 0; right: 0; top: var(--vv-top, 0px); height: var(--vv-height, 100%); }
 body {
   margin: 0;
   background: var(--bg);
@@ -471,7 +476,7 @@ kbd {
 .field { display: flex; flex-direction: column; gap: 6px; font-size: 12px; font-weight: 600; color: var(--fg-muted); }
 
 /* ---- ダイアログ（デスクトップ） ---- */
-.overlay { position: fixed; inset: 0; background: color-mix(in srgb, var(--bg-inset) 70%, transparent); display: flex; align-items: center; justify-content: center; z-index: 50; padding: 16px; }
+.overlay { position: fixed; left: 0; right: 0; top: var(--vv-top, 0px); height: var(--vv-height, 100%); background: color-mix(in srgb, var(--bg-inset) 70%, transparent); display: flex; align-items: center; justify-content: center; z-index: 50; padding: 16px; }
 .dialog { width: min(520px, 100%); max-height: 100%; background: var(--bg); border: 1px solid var(--border); display: flex; flex-direction: column; overflow: hidden; }
 .dialog-head { padding: 10px 8px 10px 16px; background: var(--bg-muted); border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; }
 .dialog-head h2 { font-size: 15px; font-weight: 600; }
@@ -505,7 +510,7 @@ kbd {
 
 /* ---- 画面下の通知 ---- */
 .toast {
-  position: fixed; left: 50%; bottom: calc(60px + var(--safe-bottom)); transform: translateX(-50%); z-index: 60;
+  position: fixed; left: 50%; bottom: calc(60px + var(--safe-bottom) + var(--vv-bottom, 0px)); transform: translateX(-50%); z-index: 60;
   background: var(--bg-muted); border: 1px solid var(--border); color: var(--fg); padding: 6px 8px 6px 14px;
   width: max-content; max-width: calc(100% - 32px); font-size: 13px; display: flex; align-items: center; gap: 12px;
 }
@@ -588,7 +593,7 @@ a.btn { text-decoration: none; }
 }
 .viewer-body { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; background: var(--bg); position: relative; }
 .viewer-body:fullscreen { background: var(--bg); }
-.viewer-immersive { position: fixed; inset: 0; z-index: 100; padding: var(--safe-top) 0 var(--safe-bottom); }
+.viewer-immersive { position: fixed; left: 0; right: 0; top: var(--vv-top, 0px); height: var(--vv-height, 100%); z-index: 100; padding: var(--safe-top) 0 var(--safe-bottom); }
 .viewer-exit { position: absolute; top: calc(8px + var(--safe-top)); right: 8px; z-index: 1; background: var(--bg-muted); }
 .viewer-frame { flex: 1 1 auto; width: 100%; min-height: 0; border: none; background: var(--page-bg); }
 .viewer-scroll { flex: 1 1 auto; min-height: 0; overflow: auto; -webkit-overflow-scrolling: touch; }
