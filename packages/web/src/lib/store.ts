@@ -73,6 +73,12 @@ export function getState(): State {
   return state;
 }
 
+/** 状態が変わるたびに呼ぶ（React の外で使う。止めるときは戻り値を呼ぶ） */
+export function subscribeState(cb: () => void): () => void {
+  listeners.add(cb);
+  return () => listeners.delete(cb);
+}
+
 export function useStore<T>(selector: (s: State) => T): T {
   return useSyncExternalStore(
     (cb) => {

@@ -137,6 +137,19 @@ export function stillRelevant(n: Notice, s: SessionSummary, requestId?: string):
 
 // ---- 配る ----
 
+/**
+ * Web Push の TTL（秒）。端末がつながっていない間、Push サービスが通知をためておく時間。
+ * 長いと、閉じていた PC のブラウザや眠っていた端末を開いたときに、ほかの端末で済んだ通知がまとめて届く。
+ * 完了・エラーはすぐに届かなければ意味が薄いので短く、許可待ち・質問・Todo は少し長くする
+ */
+export const PUSH_TTL: Record<NoticeKind, number> = {
+  approval: 3600,
+  question: 3600,
+  todo: 3600,
+  done: 600,
+  error: 600,
+};
+
 export interface NotifierSource {
   list(): SessionSummary[];
   get(id: string): SessionSummary;
@@ -230,7 +243,7 @@ export class Notifier extends EventEmitter<NotifierEvents> {
         if (rec.events && !rec.events.includes(n.kind)) continue;
         // 画面を見ている端末は、画面の中のトーストで知らせる
         if (presence.endpointActive(rec.subscription.endpoint)) continue;
-        tasks.push(push.sendTo(rec, { title: n.title, body: n.body, url: n.url, tag: n.tag }, { urgency: n.kind === 'done' ? 'normal' : 'high' }));
+        tasks.push(push.sendTo(rec, { title: n.title, body: n.body, url: n.url, tag: n.tag, kind: n.kind }, { ttl: PUSH_TTL[n.kind], urgency: n.kind === 'done' ? 'normal' : 'high' }));
       }
     }
     const ds = this.opts.desktopSettings();

@@ -5,10 +5,12 @@
 //   登録していなければ、「ブラウザの通知」を有効にしたときだけ、ここから OS の通知を出す（Windows ではトースト）
 // - 画面を閉じている: Web Push だけが届く
 // presence（画面を見ているか・表示しているセッション・Web Push の endpoint）を Hub に送り、Hub はそれを見て Web Push を止める。
+// 画面が Hub とつながっている間は、出ている OS の通知のうち、ほかの端末で済んだものを閉じる（staleNotice.ts）。
 import { useEffect, useSyncExternalStore } from 'react';
 import type { Notice, NoticeKind } from '@agentpwa/hub/api';
 import { onPushEndpoint, openNoticeUrl, pushEndpoint, pushState, registration, setPushEvents } from './push.ts';
-import { onConnected, onNotice, sendToHub } from './store.ts';
+import { isStaleNotice } from './staleNotice.ts';
+import { getState, onConnected, onNotice, sendToHub, subscribeState } from './store.ts';
 
 export const NOTICE_KINDS: readonly NoticeKind[] = ['approval', 'question', 'done', 'error', 'todo'];
 
@@ -97,8 +99,8 @@ export async function enableSystemNotify(): Promise<void> {
 }
 
 /** OS の通知を出す。Service Worker があればそこから出す（押したときの処理は public/push-sw.js） */
-export async function showSystemNotice(n: Pick<Notice, 'title' | 'body' | 'url' | 'tag'>): Promise<void> {
-  const opts = { body: n.body, tag: n.tag, icon: '/icon-192.png', badge: '/icon-192.png', data: { url: n.url } };
+export async function showSystemNotice(n: Pick<Notice, 'title' | 'body' | 'url' | 'tag'> & { kind?: NoticeKind }): Promise<void> {
+  const opts = { body: n.body, tag: n.tag, icon: '/icon-192.png', badge: '/icon-192.png', data: { url: n.url, kind: n.kind } };
   const reg = await registration().catch(() => null);
   if (reg) {
     await reg.showNotification(n.title, { ...opts, renotify: true } as NotificationOptions);
@@ -188,6 +190,7 @@ export function useViewingSession(id: string | undefined): void {
     if (!id) return;
     viewing.set(id, (viewing.get(id) ?? 0) + 1);
     schedulePresence();
+    scheduleCleanup();
     return () => {
       const n = (viewing.get(id) ?? 1) - 1;
       if (n <= 0) viewing.delete(id);
@@ -195,6 +198,35 @@ export function useViewingSession(id: string | undefined): void {
       schedulePresence();
     };
   }, [id]);
+}
+
+// ---- 済んだ通知を閉じる ----
+// Web Push は送ったあとに取り消せない。閉じていた PC のブラウザや眠っていた端末を開くと、ほかの端末で済んだ通知がまとめて届くので、
+// 画面が Hub とつながったとき・セッションの状態が変わったとき・Service Worker が通知を出したときに、今の状態と比べて閉じる
+
+let cleanTimer: ReturnType<typeof setTimeout> | null = null;
+
+function scheduleCleanup(): void {
+  if (cleanTimer) return;
+  cleanTimer = setTimeout(() => {
+    cleanTimer = null;
+    void closeStaleNotifications().catch(() => {});
+  }, 500);
+}
+
+/** 出ている通知のうち、済んだセッションのものを閉じる（Hub とつながっていて、セッションの状態が新しいときだけ） */
+export async function closeStaleNotifications(): Promise<void> {
+  if (!getState().connected || !getState().ready) return;
+  const reg = await registration();
+  if (!reg || typeof reg.getNotifications !== 'function') return;
+  const list = await reg.getNotifications();
+  if (!getState().connected) return;
+  const active = isActive();
+  const sessions = getState().sessions;
+  for (const n of list) {
+    const kind = (n.data as { kind?: NoticeKind } | null)?.kind;
+    if (isStaleNotice({ tag: n.tag, kind }, sessions, (id) => active && viewing.has(id))) n.close();
+  }
 }
 
 // ---- notice の受け取り ----
@@ -219,9 +251,25 @@ export function installNotify(): void {
   installed = true;
   onNotice(handleNotice);
   onConnected(() => sendPresence(true));
+  // セッションの状態が変わったら（つないだときの一覧も含む）、済んだ通知を閉じる
+  let lastSessions = getState().sessions;
+  subscribeState(() => {
+    const cur = getState().sessions;
+    if (cur === lastSessions) return;
+    lastSessions = cur;
+    scheduleCleanup();
+  });
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.addEventListener('message', (e: MessageEvent) => {
+      if ((e.data as { type?: string } | null)?.type === 'agentpwa:notified') scheduleCleanup();
+    });
+  }
   onPushEndpoint(() => schedulePresence());
   // フォーカスや表示が変わったら、間引かずにすぐ送る（ページを離れるときは、待つ間にページごと消えるため）
-  const now = () => sendPresence();
+  const now = () => {
+    sendPresence();
+    if (isActive()) scheduleCleanup();
+  };
   window.addEventListener('focus', now);
   window.addEventListener('blur', now);
   document.addEventListener('visibilitychange', now);

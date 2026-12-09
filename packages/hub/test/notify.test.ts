@@ -9,7 +9,7 @@ import type { Notice, SessionSummary } from '../src/api.ts';
 import { loadConfig } from '../src/config.ts';
 import { Store } from '../src/db.ts';
 import { DesktopNotifier, toastTag, toastXml } from '../src/desktop-notify.ts';
-import { detectNotices, isLocalClient, Notifier, Presence } from '../src/notifier.ts';
+import { detectNotices, isLocalClient, Notifier, Presence, PUSH_TTL } from '../src/notifier.ts';
 import type { PushService, PushSubRecord } from '../src/push.ts';
 import { buildServer } from '../src/server.ts';
 import { SessionManager } from '../src/sessions.ts';
@@ -137,11 +137,11 @@ describe('配る', () => {
     source.sessions.set('s1', summary());
     source.sessions.set('s2', summary({ id: 's2', title: '別の作業' }));
     const presence = new Presence();
-    const pushed: { endpoint: string; tag?: string }[] = [];
+    const pushed: { endpoint: string; tag?: string; kind?: string; ttl?: number }[] = [];
     const push = {
       list: () => [sub('https://push/a'), sub('https://push/b', ['approval']), sub('https://push/c')],
-      sendTo: async (rec: PushSubRecord, payload: { tag?: string }) => {
-        pushed.push({ endpoint: rec.subscription.endpoint, tag: payload.tag });
+      sendTo: async (rec: PushSubRecord, payload: { tag?: string; kind?: string }, o: { ttl?: number } = {}) => {
+        pushed.push({ endpoint: rec.subscription.endpoint, tag: payload.tag, kind: payload.kind, ttl: o.ttl });
         return { ok: true, status: 201 };
       },
     } as unknown as PushService;
@@ -177,6 +177,9 @@ describe('配る', () => {
     expect(t.notices.map((n) => n.kind)).toEqual(['done']);
     expect(t.notices[0].body).toBe('demo · できました');
     expect(t.pushed.map((p) => p.endpoint)).toEqual(['https://push/a']);
+    // 完了は TTL を短くして、つながっていない端末に後からまとめて届かないようにする。種類も添える（画面を開いたときに済んだ通知を閉じる）
+    expect(t.pushed[0]).toMatchObject({ kind: 'done', ttl: PUSH_TTL.done });
+    expect(PUSH_TTL.done).toBeLessThan(PUSH_TTL.approval);
     expect(t.toasts).toHaveLength(1);
     expect(t.toasts[0]).toContain('launch="https://pc.example.ts.net/#/s/s1"');
   });

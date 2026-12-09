@@ -36,6 +36,8 @@ export interface PushPayload {
   url?: string;
   /** 同じ tag の通知は置き換える */
   tag?: string;
+  /** 通知の種類。画面を開いたときに、ほかの端末で済んだ通知を閉じるのに使う（packages/web/src/lib/notify.ts） */
+  kind?: NoticeKind;
 }
 
 const b64u = (b: Buffer | Uint8Array) => Buffer.from(b).toString('base64url');
