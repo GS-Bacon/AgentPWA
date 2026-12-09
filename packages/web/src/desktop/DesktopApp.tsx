@@ -53,6 +53,7 @@ import { expectLanding, paneRect, playLandings } from './paneMotion.ts';
 import { getPaneDrag, setPaneDrag, usePaneDrag } from './paneDrag.ts';
 import { setLater, setUnread } from '../lib/sessionActions.ts';
 import { actionOf, comboLabel, useShortcuts, type ShortcutAction } from '../lib/shortcuts.ts';
+import { ShortcutList } from '../components/ShortcutList.tsx';
 import { AgentIcon, IconClock, IconClose, IconMaximize, IconPlus, IconSidebar } from '../components/Icons.tsx';
 
 /** ペインを動かすドラッグのデータの種類 */
@@ -618,6 +619,33 @@ function CustomPanes({ layout, update, renderPane }: { layout: LayoutState; upda
 
 // ---- 全体 ----
 
+/** キーボードショートカットの一覧の画面（Alt+/ でも開閉する。Esc・外側のクリックでも閉じる） */
+function ShortcutDialog({ onClose }: { onClose: () => void }) {
+  useEffect(() => {
+    // 割り当ての変更でキーを待っている間の Esc は、一覧（ShortcutList）が先に受け取って取りやめにする
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !e.isComposing && !e.defaultPrevented && !document.querySelector('[role="menu"]')) onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+  return (
+    <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="dialog" role="dialog" aria-modal="true" aria-label="キーボードショートカット" data-shortcut-dialog style={{ width: 'min(640px, 100%)' }}>
+        <div className="dialog-head">
+          <h2>キーボードショートカット</h2>
+          <button className="btn btn-ghost btn-icon" aria-label="閉じる" onClick={onClose}>
+            <IconClose size={18} />
+          </button>
+        </div>
+        <div className="dialog-body" style={{ paddingBottom: 16 }}>
+          <ShortcutList />
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function DesktopApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProps) {
   const [layout, update] = useLayout();
   const layoutRef = useRef(layout);
@@ -626,6 +654,8 @@ export function DesktopApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProp
   // 新しいセッションの画面。project は初めに選んでおくプロジェクト
   const [newSession, setNewSession] = useState<{ project?: ProjectRef } | null>(null);
   const [settings, setSettings] = useState(false);
+  // キーボードショートカットの一覧（Alt+/ か、左の一覧の下のボタンで開く）
+  const [shortcutList, setShortcutList] = useState(false);
   const [maximized, setMaximized] = useState<string | null>(null);
   // ドロップで並びが変わったら、着地の動きを見せる
   useLayoutEffect(() => playLandings(layout), [layout, maximized]);
@@ -846,6 +876,9 @@ export function DesktopApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProp
         case 'focusInput':
           if (l.focused) focusPaneInput(l.focused, true);
           return;
+        case 'showShortcuts':
+          setShortcutList((v) => !v);
+          return;
       }
     },
     [nextUnread, nextAsking, keyUpdate, closePaneBy],
@@ -891,7 +924,8 @@ export function DesktopApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProp
       }
       const action = actionOf(e);
       if (action) {
-        if (dialogOpen) return;
+        // ほかの画面が開いている間は効かせない（ショートカット一覧を閉じるのだけは、一覧が開いていても効かせる）
+        if (dialogOpen && !(action === 'showShortcuts' && document.querySelector('[data-shortcut-dialog]'))) return;
         e.preventDefault();
         runShortcut(action);
         return;
@@ -1019,9 +1053,9 @@ export function DesktopApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProp
               const sid = layout.panes.find((p) => p.id === layout.focused)?.sessionId;
               const s = sid ? sessions[sid] : undefined;
               setNewSession({ project: project ?? (s ? { path: s.cwd, agent: s.agent } : undefined) });
-            }} onStartIn={(project) => void startIn(project)} onViewer={(project, url) => void openProjectViewer(project, url)} archivedOpen={archivedOpen} setArchivedOpen={setArchivedOpen} onSettings={() => setSettings(true)} />
+            }} onStartIn={(project) => void startIn(project)} onViewer={(project, url) => void openProjectViewer(project, url)} archivedOpen={archivedOpen} setArchivedOpen={setArchivedOpen} onSettings={() => setSettings(true)} onShortcuts={() => setShortcutList(true)} />
         ) : (
-          <Rail layout={layout} update={sideUpdate} onSettings={() => setSettings(true)} />
+          <Rail layout={layout} update={sideUpdate} onSettings={() => setSettings(true)} onShortcuts={() => setShortcutList(true)} />
         )}
         <main style={{ flex: '1 1 auto', minWidth: 0, minHeight: 0, display: 'flex' }}>
           {maxPane ? (
@@ -1056,6 +1090,7 @@ export function DesktopApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProp
           </div>
         </div>
       )}
+      {shortcutList && <ShortcutDialog onClose={() => setShortcutList(false)} />}
     </div>
   );
 }

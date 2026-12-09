@@ -1,6 +1,11 @@
 // iPad / Web のキーボードショートカット。割り当ては端末ごとに localStorage へ保存し、設定画面で変えられる。
 // キーは押したキーの位置（KeyboardEvent.code）で持つ。日本語配列でも英語配列でも同じ位置のキーになり、
 // macOS の Option+文字のように、修飾キーで入る文字が変わっても同じ組み合わせとして扱える。
+//
+// ショートカットの一覧はこのファイルだけで持つ（設定画面と、Alt+/ で開く「キーボードショートカット」の画面に、ここから並べる）。
+// 足すときは:
+// - 割り当てを変えられるもの（ふつうはこちら）: ShortcutAction と SHORTCUTS に足し、desktop/DesktopApp.tsx の runShortcut に動きを書く
+// - キーが決まっているもの（入力欄の Enter など、その場所の部品で受け取るもの）: 受け取る部品に書き、FIXED_SHORTCUTS にも足す
 import { useSyncExternalStore } from 'react';
 
 export type ShortcutAction =
@@ -12,7 +17,8 @@ export type ShortcutAction =
   | 'movePaneNext'
   | 'closeKeepUnread'
   | 'closePane'
-  | 'focusInput';
+  | 'focusInput'
+  | 'showShortcuts';
 
 export interface ShortcutDef {
   id: ShortcutAction;
@@ -32,13 +38,34 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   { id: 'closeKeepUnread', label: '未読のまま閉じる', desc: 'フォーカス中のペインを閉じ、そのセッションを未読にする', default: 'Alt+KeyU' },
   { id: 'closePane', label: 'ペインを閉じる', desc: 'フォーカス中のペインを閉じる', default: 'Alt+KeyW' },
   { id: 'focusInput', label: '入力欄へ', desc: 'フォーカス中のペインの入力欄にカーソルを移す', default: 'Alt+KeyI' },
+  { id: 'showShortcuts', label: 'ショートカット一覧', desc: 'この一覧を開く・閉じる（ここで割り当ても変えられる）', default: 'Alt+Slash' },
 ];
 
-/** 変えられないショートカット（設定画面に一覧で出す。割り当てようとすると断る） */
-export const FIXED_SHORTCUTS: readonly { keys: string; label: string }[] = [
-  { keys: 'Alt+1〜9', label: 'その番号のペインへ' },
-  { keys: 'Enter', label: 'フォーカス中のペインの許可（入力欄の外で）' },
-  { keys: 'Esc', label: 'フォーカス中のペインのセッションを中断' },
+export interface FixedShortcut {
+  keys: string;
+  label: string;
+  /** 効く場所（一覧ではこの単位でまとめて出す） */
+  scope: string;
+}
+
+/** 変えられないショートカット（一覧に出す。割り当てようとすると断るものは rejectReason にも書く） */
+export const FIXED_SHORTCUTS: readonly FixedShortcut[] = [
+  { scope: 'ペイン', keys: 'Alt+1〜9', label: 'その番号のペインへ' },
+  { scope: 'ペイン', keys: 'Enter', label: 'フォーカス中のペインの許可（入力欄の外で）' },
+  { scope: 'ペイン', keys: 'Esc', label: 'フォーカス中のペインのセッションを中断' },
+  { scope: '入力欄', keys: 'Enter', label: '送信（画面のキーボードでは改行。末尾でもう一度 Enter で送信）' },
+  { scope: '入力欄', keys: 'Shift+Enter', label: '改行' },
+  { scope: '入力欄', keys: 'Ctrl/⌘+Enter', label: '送信（候補の一覧が出ていても補完せずに送る）' },
+  { scope: '入力欄', keys: '↑ / ↓', label: '前に送った発言を呼び出す（空のときか、カーソルが先頭のときに ↑ で始める）' },
+  { scope: '入力欄', keys: 'Tab', label: '/ のコマンド・# の候補などを補完する' },
+  { scope: '入力欄', keys: 'Shift+Tab', label: '権限モードを順に切り替える（「すべて自動」は除く）' },
+  { scope: '入力欄', keys: 'Esc', label: '候補の一覧を閉じる' },
+  { scope: '発言の編集', keys: 'Ctrl/⌘+Enter', label: '書き直した発言を送る' },
+  { scope: '発言の編集', keys: 'Esc', label: '書き直しをやめる' },
+  { scope: '新しいセッション', keys: 'Ctrl/⌘+Enter', label: '始める' },
+  { scope: 'Todo', keys: 'Ctrl/⌘+クリック', label: '行を入力欄に入れる' },
+  { scope: 'Todo', keys: 'Ctrl/⌘+Enter', label: '編集中のマスを保存する（Esc で取りやめ）' },
+  { scope: 'メニュー・ダイアログ', keys: 'Esc', label: '閉じる' },
 ];
 
 const KEY = 'agentpwa:shortcuts';
