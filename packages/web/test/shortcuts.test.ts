@@ -1,6 +1,6 @@
 // キーボードショートカット（lib/shortcuts.ts）と、ショートカットで使うペインの操作（lib/layout.ts）
 import { beforeEach, describe, expect, it } from 'vitest';
-import { actionOf, comboLabel, comboOf, getShortcuts, rejectReason, resetShortcuts, setShortcut } from '../src/lib/shortcuts.ts';
+import { actionOf, comboLabel, comboOf, getShortcuts, rejectReason, resetShortcuts, setShortcut, SHORTCUTS } from '../src/lib/shortcuts.ts';
 import { focusPaneStep, movePaneStep, type LayoutState } from '../src/lib/layout.ts';
 
 const key = (code: string, mods: { ctrl?: boolean; alt?: boolean; shift?: boolean; meta?: boolean } = {}, k = 'x') =>
@@ -15,6 +15,18 @@ describe('shortcuts', () => {
     expect(comboOf(key('AltLeft', { alt: true }, 'Alt'))).toBeNull();
     expect(comboLabel('Alt+Shift+KeyH')).toBe('Alt+Shift+H');
     expect(comboLabel('Ctrl+ArrowLeft')).toBe('Ctrl+←');
+  });
+
+  it('一覧に足したショートカットの既定は、重複せず、割り当てられる組み合わせになっている', () => {
+    const defaults = SHORTCUTS.map((d) => d.default).filter((c): c is string => !!c);
+    expect(new Set(defaults).size).toBe(defaults.length);
+    expect(new Set(SHORTCUTS.map((d) => d.id)).size).toBe(SHORTCUTS.length);
+    for (const c of defaults) expect(rejectReason(c), c).toBeNull();
+  });
+
+  it('Alt+/ でショートカット一覧', () => {
+    expect(actionOf(key('Slash', { alt: true }))).toBe('showShortcuts');
+    expect(comboLabel('Alt+Slash')).toBe('Alt+/');
   });
 
   it('既定の割り当てで操作が決まる', () => {

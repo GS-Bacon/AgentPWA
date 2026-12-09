@@ -13,7 +13,8 @@ import { archivedSessions, buildProjects, projectKey, type Project, type Project
 import { useNow } from '../components/Requests.tsx';
 import { ArchiveToggle, AutoWarn, ConnState, ContextMenu, EmptyState, PinMark, sessionMenuItems, ShowMoreButton, StatusLabel, UsageCompact, useLongPress, useShowMore } from '../components/common.tsx';
 import { CompactMark } from '../components/Compact.tsx';
-import { AgentIcon, IconGear, IconGlobe, IconPlus, IconTodo, ProjectSwatch } from '../components/Icons.tsx';
+import { AgentIcon, IconGear, IconGlobe, IconKeyboard, IconPlus, IconTodo, ProjectSwatch } from '../components/Icons.tsx';
+import { comboLabel, useShortcuts } from '../lib/shortcuts.ts';
 
 export const DRAG_TYPE = 'application/x-agentpwa-session';
 /** プロジェクトの並べ替え用（ペインへのドロップとは別の種類にする） */
@@ -238,6 +239,7 @@ export function Sidebar({
   archivedOpen,
   setArchivedOpen,
   onSettings,
+  onShortcuts,
 }: {
   layout: LayoutState;
   update: Update;
@@ -250,6 +252,8 @@ export function Sidebar({
   archivedOpen: boolean;
   setArchivedOpen: (v: boolean) => void;
   onSettings: () => void;
+  /** キーボードショートカットの一覧を開く */
+  onShortcuts: () => void;
 }) {
   const sessions = useStore((s) => s.sessions);
   const info = useStore((s) => s.info);
@@ -337,7 +341,8 @@ export function Sidebar({
       {menu && menuSession && <ContextMenu x={menu.x} y={menu.y} items={sessionMenuItems(menuSession)} onClose={closeMenu} />}
       <div style={{ borderTop: '1px solid var(--border)', padding: '6px 10px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flex: 'none' }}>
         <ConnState />
-        <span />
+        <span style={{ flex: 1 }} />
+        <ShortcutsButton size={30} onClick={onShortcuts} />
         <button className="btn btn-ghost" style={{ height: 30 }} onClick={onSettings}>
           <IconGear /> 設定
         </button>
@@ -347,7 +352,23 @@ export function Sidebar({
 }
 
 /** 一覧を畳んだときの細い帯（iPad 向け） */
-export function Rail({ layout, update, onSettings }: { layout: LayoutState; update: Update; onSettings: () => void }) {
+/** キーボードショートカットの一覧を開くボタン（割り当てたキーを枠で出す） */
+function ShortcutsButton({ size, onClick }: { size: number; onClick: () => void }) {
+  const key = useShortcuts().showShortcuts;
+  return (
+    <button
+      className="btn btn-ghost"
+      aria-label="キーボードショートカット"
+      data-hover={`キーボードショートカット${key ? `（${comboLabel(key)}）` : ''}`}
+      style={{ width: size, height: size, padding: 0 }}
+      onClick={onClick}
+    >
+      <IconKeyboard size={size > 36 ? 20 : 16} />
+    </button>
+  );
+}
+
+export function Rail({ layout, update, onSettings, onShortcuts }: { layout: LayoutState; update: Update; onSettings: () => void; onShortcuts: () => void }) {
   const sessions = useStore((s) => s.sessions);
   const n = waitingCount(sessions);
   return (
@@ -381,6 +402,7 @@ export function Rail({ layout, update, onSettings }: { layout: LayoutState; upda
         );
       })}
       <span style={{ flex: 1 }} />
+      <ShortcutsButton size={44} onClick={onShortcuts} />
       <button className="btn btn-ghost" aria-label="設定" style={{ width: 44, height: 44, padding: 0 }} onClick={onSettings}>
         <IconGear size={20} />
       </button>
