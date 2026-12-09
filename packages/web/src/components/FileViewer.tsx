@@ -108,16 +108,17 @@ function TextBody({ url, markdown, sessionId }: { url: string; markdown: boolean
   );
 }
 
-function Body({ sessionId, info, nonce }: { sessionId: string; info: FileInfo; nonce: number }) {
+function Body({ sessionId, info, nonce, onPopOut }: { sessionId: string; info: FileInfo; nonce: number; onPopOut?: () => void }) {
   const url = fileUrl(sessionId, info.path);
   const frame = useRef<HTMLIFrameElement>(null);
+  const popOut = useLatest(onPopOut);
   // HTML から入力欄への添付の受け口（lib/viewerBridge.ts）。このビュワーの iframe から届いたものだけを扱う
   useEffect(() => {
     if (info.kind !== 'html') return;
     const onMessage = (e: MessageEvent) => {
       const win = frame.current?.contentWindow;
       if (!win || e.source !== win) return;
-      handleViewerMessage(sessionId, info.path, e.data, win);
+      handleViewerMessage(sessionId, info.path, e.data, win, { onPopOut: popOut.current });
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
@@ -170,6 +171,13 @@ function Body({ sessionId, info, nonce }: { sessionId: string; info: FileInfo; n
   }
 }
 
+/** いちばん新しい値を持つ ref（受け口を付け直さずに、毎回作り直されるコールバックを呼ぶため） */
+function useLatest<T>(value: T): { readonly current: T } {
+  const ref = useRef(value);
+  ref.current = value;
+  return ref;
+}
+
 /** http でもこの画面（https）の中に出せるホスト（ブラウザが信頼できるとみなす、この端末の中のもの） */
 function isLoopback(host: string): boolean {
   return host === 'localhost' || host === '127.0.0.1' || host === '[::1]';
@@ -182,6 +190,7 @@ function isLoopback(host: string): boolean {
  */
 function UrlBody({ sessionId, url, nonce, onPopOut }: { sessionId: string; url: string; nonce: number; onPopOut?: () => void }) {
   const frame = useRef<HTMLIFrameElement>(null);
+  const popOut = useLatest(onPopOut);
   const target = useMemo(() => {
     try {
       return new URL(url);
@@ -194,7 +203,7 @@ function UrlBody({ sessionId, url, nonce, onPopOut }: { sessionId: string; url: 
     const onMessage = (e: MessageEvent) => {
       const win = frame.current?.contentWindow;
       if (!win || e.source !== win) return;
-      handleViewerMessage(sessionId, url, e.data, win, { url: true });
+      handleViewerMessage(sessionId, url, e.data, win, { url: true, onPopOut: popOut.current });
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
@@ -371,7 +380,7 @@ export function FileViewer({
         {trail}
       </header>
       <div ref={box} className={immersive ? 'viewer-body viewer-immersive' : 'viewer-body'}>
-        {isUrl ? <UrlBody sessionId={sessionId} url={path} nonce={nonce} onPopOut={onPopOut} /> : error ? <div className="empty">ファイルを開けません: {error}</div> : info ? <Body sessionId={sessionId} info={info} nonce={nonce} /> : <div className="empty">読み込み中…</div>}
+        {isUrl ? <UrlBody sessionId={sessionId} url={path} nonce={nonce} onPopOut={onPopOut} /> : error ? <div className="empty">ファイルを開けません: {error}</div> : info ? <Body sessionId={sessionId} info={info} nonce={nonce} onPopOut={onPopOut} /> : <div className="empty">読み込み中…</div>}
         {immersive && (
           <button className="btn btn-icon viewer-exit" aria-label="全画面を終了" onClick={() => setImmersive(false)}>
             <IconClose size={18} />

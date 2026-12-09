@@ -4,6 +4,7 @@
 // 代わりに postMessage で「この絵を入力欄に添付して」「この HTML のデータを残して」とだけ頼める。
 // 送信・許可の操作・ほかの API の呼び出しはできない（送信はユーザーが入力欄で押す）。
 //   HTML → 画面: agentpwa:hello / agentpwa:attach / agentpwa:detach / agentpwa:insert / agentpwa:store-get / agentpwa:store-set
+//               / agentpwa:popout（ページが自分で別タブに開いたので、ペインを閉じてほしい）
 //   画面 → HTML: agentpwa:ready / agentpwa:store-ready / agentpwa:attached / agentpwa:rejected / agentpwa:sent / agentpwa:detached
 //               / agentpwa:inserted / agentpwa:insert-rejected / agentpwa:store-value / agentpwa:store-saved
 // ビュワーで URL（AI が POST /api/sessions/:id/view で開かせたページ）を開いたときも同じ受け口を使う。
@@ -100,8 +101,15 @@ function reqOf(m: Msg): string | undefined {
  * ビュワーの iframe から届いたメッセージを扱う。
  * source はその iframe の contentWindow（呼ぶ側で event.source と照らし合わせ済みのもの）。html はビュワーで開いているファイル（URL のときは URL）。
  * url はビュワーで URL を開いているとき（HTML の保存は使わない）。
+ * onPopOut は agentpwa:popout が来たときに呼ぶもの（ペインを閉じて、チャットに「ペインに戻す」を出す）。ないときは何もしない。
  */
-export function handleViewerMessage(sessionId: string, html: string, data: unknown, source: MessageEventSource, opts: { url?: boolean } = {}): void {
+export function handleViewerMessage(
+  sessionId: string,
+  html: string,
+  data: unknown,
+  source: MessageEventSource,
+  opts: { url?: boolean; onPopOut?: () => void } = {},
+): void {
   if (!data || typeof data !== 'object') return;
   const m = data as Msg;
   if (typeof m.type !== 'string' || !m.type.startsWith('agentpwa:')) return;
@@ -162,6 +170,11 @@ export function handleViewerMessage(sessionId: string, html: string, data: unkno
     }
     case 'agentpwa:detach':
       if (typeof m.id === 'string') dropViewerFile(sessionId, html, m.id);
+      return;
+    case 'agentpwa:popout':
+      // ページの中のボタンで別タブに開いたとき（ヘッダーの「新しいタブで開く」と同じ扱い）。
+      // 閉じるのはこのペインだけで、ページは開いたタブで続きを見られる。ペインはチャットの「ペインに戻す」で戻せる
+      if (session && opts.onPopOut) setTimeout(opts.onPopOut, 0);
       return;
   }
 }
