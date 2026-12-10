@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { AgentDriver, AgentKind } from '@agentpwa/shared';
 import { createClaudeDriver } from '@agentpwa/driver-claude';
-import { AidbHub, type AidbNotice } from './aidb.ts';
+import { AidbHub, startAidbServer, type AidbNotice } from './aidb.ts';
 import { AidbRefs } from './aidb-refs.ts';
 import { PushService } from './push.ts';
 import { DesktopNotifier } from './desktop-notify.ts';
@@ -133,7 +133,8 @@ async function main(): Promise<void> {
   };
 
   // aidb の Todo（docs/architecture.md の 5.2）。設定ファイルに aidb のトークンがあるときだけ、結び付いた DB の変更の通知を受ける
-  const aidb = new AidbHub(config);
+  // aidb サーバーが止まっていれば（PC の再起動のあとなど）、つなぐときに `aidb start` で起動する
+  const aidb = new AidbHub(config, { startServer: startAidbServer });
   aidb.on('links', () => manager.emit('config'));
   // 変更の通知の種類を数える（画面の読み直しの引き金になるので、多すぎないかを夜の集計で見る）
   aidb.on('change', (_db: string, change: { type: string }) => hubLog.count(`aidb change ${change.type}`));

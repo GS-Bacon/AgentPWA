@@ -8,7 +8,7 @@ import type { AddressInfo } from 'node:net';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import type { AgentDriver } from '@agentpwa/shared';
-import { AidbHub, defaultCollection, isPersonName, readSse, sameSchema, type AidbNotice } from '../src/aidb.ts';
+import { AidbHub, defaultCollection, isPersonName, isRefused, readSse, sameSchema, type AidbNotice } from '../src/aidb.ts';
 import type { AidbChange, AidbDbStatus, AidbDescribe } from '../src/api.ts';
 import { loadConfig, type HubConfig } from '../src/config.ts';
 import { Store } from '../src/db.ts';
@@ -74,8 +74,8 @@ class FakeAidb {
     });
   }
 
-  listen(): Promise<string> {
-    return new Promise((r) => this.server.listen(0, '127.0.0.1', () => r(`http://127.0.0.1:${(this.server.address() as AddressInfo).port}`)));
+  listen(port = 0): Promise<string> {
+    return new Promise((r) => this.server.listen(port, '127.0.0.1', () => r(`http://127.0.0.1:${(this.server.address() as AddressInfo).port}`)));
   }
 
   close(): Promise<void> {
@@ -267,6 +267,71 @@ describe('中継', () => {
     config.aidb = { token: TOKEN, url: 'http://127.0.0.1:1' };
     const r = await hub.relay('alpha', 'GET', 'describe', {});
     expect(r.status).toBe(502);
+  });
+});
+
+describe('aidb サーバーの起動', () => {
+  /** 偽の aidb を止め、startServer で同じポートに立て直す Hub に差し替える */
+  async function stopped(start: () => Promise<void>) {
+    const port = Number(new URL(base).port);
+    await fake.close();
+    hub.close();
+    hub = new AidbHub(config, { registryPath, retryMs: [20, 50], rescanMs: 0, startServer: start });
+    return port;
+  }
+
+  it('止まっていれば 1 回だけ起動して送り直す（同時に来た分もまとめる）', async () => {
+    let starts = 0;
+    const port = await stopped(async () => {
+      starts++;
+      await fake.listen(port);
+    });
+    hub.sync();
+    const rs = await Promise.all([hub.relay('alpha', 'GET', 'describe', {}), hub.relay('alpha', 'GET', 'c/todo', {}), hub.relay('beta', 'GET', 'describe', {})]);
+    expect(rs.map((r) => r.status)).toEqual([200, 200, 200]);
+    expect(starts).toBe(1);
+    await until(() => hub.statuses().every((s) => s.state === 'ok'));
+    expect(starts).toBe(1);
+  });
+
+  it('起動できなければ 502 のままで、間を空けずには試し直さない', async () => {
+    let starts = 0;
+    await stopped(async () => {
+      starts++;
+      throw new Error('aidb が見つかりません');
+    });
+    hub.sync();
+    expect((await hub.relay('alpha', 'GET', 'describe', {})).status).toBe(502);
+    expect((await hub.relay('alpha', 'GET', 'describe', {})).status).toBe(502);
+    expect(starts).toBe(1);
+  });
+
+  it('通知を受けている途中で止まったら、起動してつなぎ直す', async () => {
+    let starts = 0;
+    const port = Number(new URL(base).port);
+    hub.close();
+    hub = new AidbHub(config, {
+      registryPath,
+      retryMs: [20, 50],
+      rescanMs: 0,
+      startServer: async () => {
+        starts++;
+        await fake.listen(port);
+      },
+    });
+    hub.sync();
+    await until(() => hub.statuses().every((s) => s.state === 'ok'));
+    await fake.close();
+    await until(() => starts === 1 && hub.statuses().every((s) => s.state === 'ok') && fake.streams.length >= 2);
+    expect(starts).toBe(1);
+  });
+
+  it('接続を断られたかの見分け（fetch の cause、localhost の AggregateError）', () => {
+    const refused = Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' });
+    expect(isRefused(new TypeError('fetch failed', { cause: refused }))).toBe(true);
+    expect(isRefused(new TypeError('fetch failed', { cause: new AggregateError([refused]) }))).toBe(true);
+    expect(isRefused(new TypeError('fetch failed', { cause: Object.assign(new Error('reset'), { code: 'ECONNRESET' }) }))).toBe(false);
+    expect(isRefused(new Error('The operation was aborted due to timeout'))).toBe(false);
   });
 });
 

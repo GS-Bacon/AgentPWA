@@ -2,7 +2,9 @@
 // - プロジェクトのフォルダと aidb の DB を結び付ける（設定ファイルの folders の aidb、無ければフォルダの .aidb を aidb の登録から探す）
 // - ブラウザからの読み書きを aidb サーバーへ中継する（トークンは Hub だけが持つ。結び付いた DB と決まったパスだけ）
 // - DB ごとに変更の通知（SSE）を受け、WebSocket で画面へ流す。そのたびに一覧の件数（残り・人に聞くもの）を数え直す
+// - aidb サーバーが止まっていれば（PC の再起動のあとなど）、`aidb start` で起動する
 // SSH のマシンのプロジェクトは、いまは扱わない（aidb サーバーがそのマシンで動くため）。
+import { spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -43,6 +45,52 @@ export interface AidbHubOptions {
   retryMs?: [number, number];
   /** 登録を読み直す間隔（ミリ秒。0 なら読み直さない） */
   rescanMs?: number;
+  /** つながらない（待ち受けが無い）ときに aidb サーバーを起動する（main.ts が startAidbServer を渡す。省略時は起動しない） */
+  startServer?: () => Promise<void>;
+  /** 起動を試す間隔の最小（ミリ秒。起動できないときに何度も試さないため） */
+  startIntervalMs?: number;
+}
+
+/**
+ * このPCの aidb サーバーを `aidb start` で起動する（aidb は起動したサーバーが答えるまで待ってから終わる）。
+ * サーバーは aidb が切り離して起動するので、Hub が終わっても残る
+ */
+export function startAidbServer(timeoutMs = 30_000): Promise<void> {
+  return new Promise((resolve, reject) => {
+    // aidb は npm の全体に入れたコマンド（Windows では aidb.cmd）なので、シェルを通して探す。引数は固定
+    const child = spawn('aidb start', { shell: true, windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
+    let stderr = '';
+    child.stderr?.setEncoding('utf8');
+    child.stderr?.on('data', (d: string) => {
+      if (stderr.length < 2000) stderr += d;
+    });
+    const timer = setTimeout(() => child.kill(), timeoutMs);
+    child.on('error', (e) => {
+      clearTimeout(timer);
+      reject(e);
+    });
+    // close ではなく exit で終わりとみなす（起動したサーバーが出力の口を持ち続けても待たないように）
+    child.on('exit', (code, signal) => {
+      clearTimeout(timer);
+      child.stderr?.destroy();
+      if (code === 0) resolve();
+      else reject(new Error(stderr.trim().split(/\r?\n/).slice(-3).join(' ') || `aidb start が終了コード ${code ?? signal} で終わりました`));
+    });
+  });
+}
+
+/** 接続を断られた（待ち受けが無い＝aidb サーバーが止まっている）か。fetch の誤りは cause に入る（localhost なら複数の宛先の AggregateError） */
+export function isRefused(e: unknown): boolean {
+  const seen = new Set<unknown>();
+  const walk = (x: unknown): boolean => {
+    if (!x || typeof x !== 'object' || seen.has(x)) return false;
+    seen.add(x);
+    const o = x as { code?: unknown; cause?: unknown; errors?: unknown };
+    if (o.code === 'ECONNREFUSED') return true;
+    if (walk(o.cause)) return true;
+    return Array.isArray(o.errors) && o.errors.some(walk);
+  };
+  return walk(e);
 }
 
 function defaultRegistryPath(): string {
@@ -210,6 +258,12 @@ class DbWatcher {
       } catch (e) {
         this.live = false;
         if (this.stopped) break;
+        // 通知を受けている途中で aidb サーバーが止まったとき（チケットはあるので call を通らない）。起動できたらすぐつなぎ直す
+        if (isRefused(e) && (await this.hub.ensureServer())) {
+          if (this.stopped) break;
+          this.retry = this.hub.retryMs[0];
+          continue;
+        }
         const msg = (e as Error).name === 'AbortError' ? '' : (e as Error).message;
         if (msg) this.setStatus({ state: 'error', error: friendly(msg) });
         await new Promise<void>((r) => {
@@ -459,6 +513,14 @@ export class AidbHub extends EventEmitter {
   private lastToken: string | undefined;
   private rescan: NodeJS.Timeout | null = null;
   private statusTimer: NodeJS.Timeout | null = null;
+  private startServer: (() => Promise<void>) | undefined;
+  private startIntervalMs: number;
+  /** 起動中（同時に来た分はこれを待つ） */
+  private starting: Promise<boolean> | null = null;
+  /** 前に起動を試した時刻 */
+  private lastStart = 0;
+  /** 前に試した起動ができたか */
+  private lastStartOk = false;
 
   constructor(
     private config: HubConfig,
@@ -470,6 +532,8 @@ export class AidbHub extends EventEmitter {
     this.fetchImpl = opts.fetch ?? fetch;
     this.retryMs = opts.retryMs ?? [1000, 30_000];
     this.registryPath = opts.registryPath ?? defaultRegistryPath();
+    this.startServer = opts.startServer;
+    this.startIntervalMs = opts.startIntervalMs ?? 60_000;
     const rescanMs = opts.rescanMs ?? 30_000;
     // DB があとから aidb に登録されたときにも気付けるよう、登録をときどき読み直す
     if (rescanMs > 0) {
@@ -592,13 +656,40 @@ export class AidbHub extends EventEmitter {
     return this.linkList.find((l) => normPath(l.path) === key)?.db;
   }
 
+  /**
+   * aidb サーバーが止まっているとき（PC の再起動のあとなど。aidb は自分では常駐しない）に起動する。起動できたら true。
+   * 同時に何本来ても 1 回にまとめ、startIntervalMs より短い間隔では起動し直さない
+   * （その間は前の結果を返す。起動の直前に断られた分が、起動のあとで送り直せるように）
+   */
+  ensureServer(): Promise<boolean> {
+    if (this.starting) return this.starting;
+    if (!this.startServer || !this.settings) return Promise.resolve(false);
+    if (Date.now() - this.lastStart < this.startIntervalMs) return Promise.resolve(this.lastStartOk);
+    this.lastStart = Date.now();
+    console.log('[hub] aidb サーバーにつながらないので起動します');
+    const p = this.startServer().then(
+      () => {
+        console.log('[hub] aidb サーバーを起動しました');
+        return (this.lastStartOk = true);
+      },
+      (e: Error) => {
+        console.warn(`[hub] aidb サーバーを起動できませんでした: ${e.message}`);
+        return (this.lastStartOk = false);
+      },
+    );
+    this.starting = p;
+    void p.then(() => {
+      if (this.starting === p) this.starting = null;
+    });
+    return p;
+  }
+
   /** aidb サーバーを呼ぶ（Hub の中で使う。sub は DB の下のパスとクエリ） */
   async call(db: string, method: string, sub: string, body?: unknown): Promise<AidbRelayResult> {
     const s = this.settings;
     if (!s) return { status: 503, body: aidbError('aidb_disabled', 'Hub の設定ファイルに aidb のトークンがありません') };
-    let res: Response;
-    try {
-      res = await this.fetchImpl(`${s.url}/api/db/${encodeURIComponent(db)}/${sub}`, {
+    const send = () =>
+      this.fetchImpl(`${s.url}/api/db/${encodeURIComponent(db)}/${sub}`, {
         method,
         headers: {
           authorization: `Bearer ${s.token}`,
@@ -608,8 +699,17 @@ export class AidbHub extends EventEmitter {
         body: body !== undefined ? JSON.stringify(body) : undefined,
         signal: AbortSignal.timeout(15_000),
       });
+    let res: Response;
+    try {
+      res = await send();
     } catch (e) {
-      return { status: 502, body: aidbError('aidb_unreachable', friendly((e as Error).message)) };
+      // 断られた（何も届いていない）ときだけ、起動して 1 回送り直す（書き込みが二重にならないように）
+      if (!isRefused(e) || !(await this.ensureServer())) return { status: 502, body: aidbError('aidb_unreachable', friendly((e as Error).message)) };
+      try {
+        res = await send();
+      } catch (e2) {
+        return { status: 502, body: aidbError('aidb_unreachable', friendly((e2 as Error).message)) };
+      }
     }
     const text = await res.text();
     let parsed: unknown = null;
