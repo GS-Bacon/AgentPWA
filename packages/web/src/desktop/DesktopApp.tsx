@@ -10,6 +10,8 @@ import { isRunning, projectHeadStyle } from '../lib/format.ts';
 import { isFolder, projectKey, useProjectColor, type ProjectRef } from '../lib/projects.ts';
 import type { ArchiveSectionProps } from '../App.tsx';
 import { DRAG_TYPE, Rail, Sidebar } from './Sidebar.tsx';
+import { ViewerBridges } from '../components/ViewerBridges.tsx';
+import { setFocusedSessionGetter } from '../lib/viewerDirect.ts';
 import {
   addPane,
   closePane,
@@ -661,6 +663,15 @@ export function DesktopApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProp
   const [layout, update] = useLayout();
   const layoutRef = useRef(layout);
   layoutRef.current = layout;
+  // 直接開いたビュワーのタブの「& チャットへ」は、フォーカス中のペインのセッションに入れる（lib/viewerDirect.ts）
+  useEffect(() => {
+    setFocusedSessionGetter(() => {
+      const l = layoutRef.current;
+      const p = l.panes.find((x) => x.id === l.focused) ?? (l.panes.length === 1 ? l.panes[0] : undefined);
+      return p ? paneSession(p) : null;
+    });
+    return () => setFocusedSessionGetter(() => null);
+  }, []);
   const sessions = useStore((s) => s.sessions);
   // 新しいセッションの画面。project は初めに選んでおくプロジェクト
   const [newSession, setNewSession] = useState<{ project?: ProjectRef } | null>(null);
@@ -1035,6 +1046,7 @@ export function DesktopApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProp
 
   return (
     <div className="vv-frame" style={{ display: 'flex', flexDirection: 'column', background: 'var(--border)', gap: 1, paddingBottom: 'var(--safe-bottom)' }}>
+      <ViewerBridges />
       {/* アプリの見出し（36px）。ペインの数と操作の説明は、題名の title に回す */}
       <header style={{ flex: 'none', minHeight: 36, padding: 'var(--safe-top) 8px 0 4px', background: 'var(--bg-muted)', display: 'flex', alignItems: 'center', gap: 6 }}>
         <button className="btn btn-ghost btn-icon-sm" aria-label={sidebarShown ? '一覧を畳む' : '一覧を広げる'} aria-pressed={sidebarShown} onClick={() => update((l) => ({ ...l, sidebarOpen: !l.sidebarOpen }))}>

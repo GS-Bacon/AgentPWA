@@ -233,7 +233,7 @@ export function handleViewerMessage(
       if ('error' in p) return reject(p.error);
       if (session.archived) return reject('アーカイブしたセッションには入れられません');
       insertDraftText(sessionId, p.text);
-      postTo(source, { type: 'agentpwa:inserted', v: 1, req, text: p.text });
+      postTo(source, { type: 'agentpwa:inserted', v: 1, req, text: p.text, session: session.title });
       showInfo(`${p.text.length > 40 ? `${p.text.slice(0, 40)}…` : p.text} を「${session.title}」の入力欄に入れました（送信はまだです）`);
       return;
     }
@@ -257,7 +257,7 @@ export function handleViewerMessage(
         postTo(source, { type: 'agentpwa:rejected', v: 1, id: p.id, reason: r.reason });
         return;
       }
-      postTo(source, { type: 'agentpwa:attached', v: 1, id: p.id, replaced: r.replaced, count: getPending(sessionId).length });
+      postTo(source, { type: 'agentpwa:attached', v: 1, id: p.id, replaced: r.replaced, count: getPending(sessionId).length, session: session.title });
       showInfo(`${p.name} を「${session.title}」の入力欄に${r.replaced ? '差し替えました' : '添付しました'}（送信はまだです）`);
       return;
     }
