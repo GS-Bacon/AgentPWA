@@ -4,6 +4,7 @@
 //   （ソフトキーボードには Shift+Enter が無いため。送信ボタンでも送れる）
 // 以前は (pointer: coarse) と「window.innerHeight より見えている範囲が縮んでいるか」で決めていたが、
 // iPhone はキーボードを出すと innerHeight も縮むので物理キーボードと見誤り、Enter で送信されていた。
+// iPad は、見えている範囲の高さ（下の「タブレットのソフトキーボードの検出」）と、タッチの後のキー（フローティングキーボード）で決める。
 import type { KeyboardEvent } from 'react';
 
 /** タッチできる端末か */
@@ -53,11 +54,49 @@ if (typeof window !== 'undefined' && isTouchDevice()) {
   window.addEventListener('resize', noteHeight);
 }
 
+// ---- タッチの後のキー（iPad のフローティングキーボード） ----
+// フローティングキーボード（小さく浮かせたソフトキーボード）は画面の下をふさがないので、見えている範囲が縮まない。
+// Enter の keydown も物理キーボードと同じ（code "Enter"、keyCode 13）で、上の高さでは見分けられない。
+// そこで、画面をタッチしてから物理キーボードにしか無いキー（矢印・Tab・Esc・Cmd などの修飾キー・F キー）を
+// 1 度も押していない間は、ソフトキーボードで打っているとみなす（見分けられないときは、改行2回で送る安全な側に倒す）。
+// 物理キーボードの人も、矢印や Cmd を 1 度押すか Cmd+Enter で送れば、それ以降は Enter で送信に戻る。
+// トラックパッド・マウスのクリック（pointerType が mouse）はタッチに数えない。
+
+/** 物理キーボードにしか無いキーか（iPad のソフトキーボードはこれらの keydown を出さない） */
+export function isHardwareOnlyKey(e: { key: string; metaKey?: boolean; ctrlKey?: boolean; altKey?: boolean }): boolean {
+  if (e.metaKey || e.ctrlKey || e.altKey) return true;
+  return /^(Arrow(Up|Down|Left|Right)|Tab|Escape|Meta|Control|Alt|Home|End|PageUp|PageDown|F\d{1,2})$/.test(e.key);
+}
+
+/** タッチと物理キーボードのキーの、どちらが後だったかを覚える */
+export function createTouchTracker() {
+  let touchedLast = false;
+  return {
+    pointerDown(e: { pointerType: string }) {
+      if (e.pointerType === 'touch' || e.pointerType === 'pen') touchedLast = true;
+    },
+    keyDown(e: { key: string; metaKey?: boolean; ctrlKey?: boolean; altKey?: boolean }) {
+      if (isHardwareOnlyKey(e)) touchedLast = false;
+    },
+    /** タッチの後に、物理キーボードにしか無いキーをまだ押していない */
+    touchedLast: () => touchedLast,
+  };
+}
+
+const touchTracker = createTouchTracker();
+
+if (typeof window !== 'undefined' && isTouchDevice() && !isPhone()) {
+  // 入力欄の keydown（React）より先に見るため、window の capture で受ける（Cmd+Enter はその場で物理キーボードとして扱う）
+  window.addEventListener('pointerdown', (e) => touchTracker.pointerDown(e), { capture: true, passive: true });
+  window.addEventListener('keydown', (e) => touchTracker.keyDown(e), { capture: true, passive: true });
+}
+
 /** いまソフトキーボードで打っているか（Enter を押したときに調べる） */
 export function typingOnSoftKeyboard(): boolean {
   if (!isTouchDevice()) return false;
   if (isPhone()) return true;
   if (!window.visualViewport) return true;
+  if (touchTracker.touchedLast()) return true;
   noteHeight();
   const base = Math.max(tallest.get(widthKey()) ?? 0, window.innerHeight);
   return base - visibleHeight() > KEYBOARD_MIN_HEIGHT;
