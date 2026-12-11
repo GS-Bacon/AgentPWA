@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { ApprovalDecision, DriverEvent, DriverSession, EffortLevel, PermissionMode, StartOptions, UserAction } from '@agentpwa/shared';
 import { assertPlanQuota, environmentAuth, inspectAuth } from './auth.ts';
-import { emitUsage, fileChanges, isEffort, permissions, toolEvent } from './mapping.ts';
+import { contextEvent, emitUsage, fileChanges, isEffort, permissions, toolEvent } from './mapping.ts';
 import { RpcClient, type RpcId, type Wire } from './rpc.ts';
 import { buildUserInput, type AttachmentStore } from './attachments.ts';
 
@@ -9,6 +9,7 @@ type Pending = { id: RpcId; params: Wire; kind: 'approval' | 'question'; method:
 
 export class CodexSession implements DriverSession {
   private threadId?: string;
+  private initialContext = new Map<string, Extract<DriverEvent, { type: 'context' }>>();
   private activeTurn?: string;
   private completedTurns = new Set<string>();
   private turnReady?: () => void;
@@ -89,6 +90,10 @@ export class CodexSession implements DriverSession {
       this.threadId = result.thread?.id;
       if (!this.threadId) throw new Error('thread.id が返されませんでした');
       this.emit({ type: 'resume_token', token: this.threadId });
+      // 再開時は応答より先に使用量が届くことがある。確定した本流の値だけを返す。
+      const context = this.initialContext.get(this.threadId);
+      this.initialContext.clear();
+      if (context) this.emit(context);
       // 自動レビューが反映されないサーバーでは、人が確認する設定に戻す。
       if (this.mode === 'auto' && result.approvalsReviewer !== 'auto_review') {
         this.mode = 'ask';
@@ -305,6 +310,14 @@ export class CodexSession implements DriverSession {
     }
     if (msg.id !== undefined) { this.request(msg.id, msg.method, p); return; }
     switch (msg.method) {
+      case 'thread/tokenUsage/updated': {
+        if (typeof p.threadId !== 'string' || !p.threadId) break;
+        const context = contextEvent(p.tokenUsage);
+        if (!context) break;
+        if (!this.threadId) this.initialContext.set(p.threadId, context);
+        else this.emit(context);
+        break;
+      }
       case 'account/updated':
         if (p.authMode !== 'chatgpt') {
           this.emit({ type: 'error', message: '認証方式が変わりました。従量課金を避けるため停止します', fatal: true });
@@ -422,6 +435,7 @@ export class CodexSession implements DriverSession {
   stop(): Promise<void> {
     if (this.stopPromise) return this.stopPromise;
     this.stopped = true;
+    this.initialContext.clear();
     this.turnReady?.();
     this.stopPromise = (async () => {
       await this.rpc.close();

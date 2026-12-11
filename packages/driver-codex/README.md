@@ -50,8 +50,15 @@ await session.stop();
 | ツールのパス | ファイル変更、画像表示、`commandActions` の `read.path`。シェル文字列からパスを推測しない |
 | 返答 | `item/agentMessage/delta` → 同じ ID の `message`。中断・停止で残った断片も確定する |
 | 使用量 | `account/rateLimits/read` と `account/rateLimits/updated`。使用率、リセット時刻、`windowDurationMins` を通知する |
+| コンテキストの使用量（v12） | 本流の `thread/tokenUsage/updated` の `tokenUsage.last.totalTokens` → `context.usedTokens`、`tokenUsage.modelContextWindow` → `windowTokens`。累計の `total` は使わず、キャッシュ入力・推論出力を加算しない。使用量が不明・不正なら送らず、上限が不明・不正なら省く |
 
 承認の選択肢はサーバーの `availableDecisions` に限定します。`allow` は `accept`、`allow_session` は `acceptForSession`、`deny` は `decline`（なければ `cancel`）です。ファイル承認に選択肢指定がない場合は3種類とも使えます。補足文 `note` を返す欄はないため、理由を通知し、追加指示として送るよう案内します。別クライアント等で解決された要求は、決定が通知に含まれないため、承認カードを保守的に `deny` として閉じます。
+
+### コンテキスト使用量の確認版
+
+**codex-cli 0.176.0-alpha.10.1 / Windows** の `app-server generate-ts --experimental` で、`ThreadTokenUsageUpdatedNotification`、`ThreadTokenUsage`、`TokenUsageBreakdown` を照合しました（2026-12-12）。確認した `ThreadResumeResponse` と `Thread` には使用量の項目がないため、再開時も同じ通知を受けて送ります。開始・再開の応答より先に届いた通知は、応答の `thread.id` と一致する最新値だけを `resume_token` の後に送ります。通知がなければ値を推測せず、追加の履歴取得も行いません。
+
+使用量は 0 以上の安全な整数、上限は正の安全な整数だけを扱います。ターン完了後に届く通知や、圧縮で減った値も現在値として送り直します。通常の検証はモックで行い、推論や本番セッションの再開は実行していません。夜間のネットワーク制限のため、公式オンライン文書の再取得は行わず、既存の仕様書と手元の CLI の生成型で確認しました。
 
 ## ファイル・スクリーンショットの添付
 
