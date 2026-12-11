@@ -51,6 +51,9 @@ export class FakeServer {
   }
   emit(message: Wire) { this.child.stdout.write(JSON.stringify(message) + '\n'); }
   notify(method: string, params: Wire) { this.emit({ method, params }); }
+  tokenUsage(threadId: string, turnId: string, last: Wire, modelContextWindow: number | null = 200_000, total: Wire = last) {
+    this.notify('thread/tokenUsage/updated', { threadId, turnId, tokenUsage: { total, last, modelContextWindow } });
+  }
   request(id: number | string, method: string, params: Wire) { this.emit({ id, method, params }); }
   close() {
     if (this.child.exitCode !== null) return;

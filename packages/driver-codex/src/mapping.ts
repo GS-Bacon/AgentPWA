@@ -22,6 +22,17 @@ export function isEffort(value: unknown): value is EffortLevel {
   return typeof value === 'string' && ['low', 'medium', 'high', 'xhigh', 'max'].includes(value);
 }
 
+/** last の合計はキャッシュ入力・推論出力も含む。累計や内訳を加算しない。 */
+export function contextEvent(usage: Wire | null | undefined): Extract<DriverEvent, { type: 'context' }> | undefined {
+  const usedTokens = usage?.last?.totalTokens;
+  if (!Number.isSafeInteger(usedTokens) || usedTokens < 0) return;
+  const windowTokens = usage?.modelContextWindow;
+  return {
+    type: 'context', usedTokens,
+    ...(Number.isSafeInteger(windowTokens) && windowTokens > 0 ? { windowTokens } : {}),
+  };
+}
+
 export function fileChanges(item: Wire): FileChange[] {
   return (item.changes ?? []).map((change: Wire) => {
     const type = change.kind?.type;
