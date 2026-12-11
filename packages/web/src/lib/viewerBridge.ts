@@ -4,11 +4,12 @@
 // 代わりに postMessage で「この絵を入力欄に添付して」「この HTML のデータを残して」とだけ頼める。
 // 送信・許可の操作・ほかの API の呼び出しはできない（送信はユーザーが入力欄で押す）。
 //   HTML → 画面: agentpwa:hello / agentpwa:attach / agentpwa:detach / agentpwa:insert / agentpwa:store-get / agentpwa:store-set
-//               / agentpwa:popout（ページが自分で別タブに開いたので、ペインを閉じてほしい）
+//               / agentpwa:popout（別タブに出したので、ペインを閉じてほしい。url があれば画面がタブを開く）
 //   画面 → HTML: agentpwa:ready / agentpwa:store-ready / agentpwa:attached / agentpwa:rejected / agentpwa:sent / agentpwa:detached
-//               / agentpwa:inserted / agentpwa:insert-rejected / agentpwa:store-value / agentpwa:store-saved
+//               / agentpwa:inserted / agentpwa:insert-rejected / agentpwa:store-value / agentpwa:store-saved / agentpwa:popped
 // ビュワーで URL（AI が POST /api/sessions/:id/view で開かせたページ）を開いたときも同じ受け口を使う。
 // ただし HTML の保存（store）は使えない（ページは自分のオリジンの localStorage を使える）。
+// 画面が window.open で開いた別タブ（openViewerTab）も、開いたセッションのペインと同じ受け口を使う（store は使わない）。
 import { getPending, dropViewerFile, postTo, putViewerFile } from './pendingFiles.ts';
 import { storeGet, storeSet } from './viewerStore.ts';
 import { getState, showInfo } from './store.ts';
@@ -98,17 +99,108 @@ function reqOf(m: Msg): string | undefined {
 }
 
 /**
- * ビュワーの iframe から届いたメッセージを扱う。
+ * agentpwa:popout の url を確かめる。http(s) で、送り元（event.origin）と同じオリジンのものだけ受け付ける。
+ * 送り元のオリジンが null（サンドボックスのファイルの HTML）なら、どの URL も受け付けない。
+ */
+export function parsePopoutUrl(url: unknown, origin: string | undefined): { url: string } | { error: string } {
+  if (typeof url !== 'string' || url.length > 8192) return { error: 'url は http(s) の URL の文字列にしてください' };
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return { error: 'url を URL として読めません' };
+  }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') return { error: 'url は http(s) の URL にしてください' };
+  if (!origin || origin === 'null' || u.origin !== origin) return { error: 'url はこのページと同じオリジンの URL にしてください' };
+  return { url: u.href };
+}
+
+// ---- 画面が開いた別タブ（docs/architecture.md の 5.1「別タブとのやり取り」） ----
+// ペインの「新しいタブで開く」と agentpwa:popout の url で、画面が window.open（noopener にしない）で開いたタブを覚えておき、
+// そのタブから届いたメッセージを、開いたセッションのペインから来たのと同じに扱う。画面を読み直すと忘れる（タブはクリップボードに戻る）。
+
+type ViewerTab = { win: Window; sessionId: string; url: string; origins: string[] };
+const tabs: ViewerTab[] = [];
+let listening = false;
+
+/** 閉じたタブを忘れる */
+function pruneTabs(): void {
+  for (let i = tabs.length - 1; i >= 0; i--) {
+    let closed = true;
+    try {
+      closed = tabs[i].win.closed;
+    } catch {
+      // 読めないものは閉じたとみなす
+    }
+    if (closed) tabs.splice(i, 1);
+  }
+}
+
+/**
+ * そのタブから受け付けるオリジン。この画面と同じオリジンの URL は、/files/ の HTML が CSP のサンドボックスでオリジンが null になるので null も入れる
+ * （ビュワーだけの画面からファイルの URL へ移ったときも同じタブとして扱う）
+ */
+export function tabOrigins(url: string, here: string): string[] {
+  let origin: string;
+  try {
+    origin = new URL(url, here).origin;
+  } catch {
+    return [];
+  }
+  return origin === new URL(here).origin ? [origin, 'null'] : [origin];
+}
+
+/** 覚えている別タブから届いたメッセージなら扱う（扱ったら true） */
+export function handleTabMessage(e: Pick<MessageEvent, 'data' | 'origin' | 'source'>): boolean {
+  if (!e.source || tabs.length === 0) return false;
+  pruneTabs();
+  const tab = tabs.find((t) => t.win === e.source);
+  if (!tab || !tab.origins.includes(e.origin)) return false;
+  handleViewerMessage(tab.sessionId, tab.url, e.data, tab.win, { url: true, origin: e.origin });
+  return true;
+}
+
+/**
+ * url を別タブで開き、開いたセッションのものとして覚える（noopener にしないので、タブは window.opener に postMessage できる）。
+ * 開けなかった（ポップアップを止められた）ときは null。
+ */
+export function openViewerTab(sessionId: string, url: string): Window | null {
+  let win: Window | null = null;
+  try {
+    win = window.open(url, '_blank');
+  } catch {
+    win = null;
+  }
+  if (!win) return null;
+  pruneTabs();
+  tabs.push({ win, sessionId, url, origins: tabOrigins(url, location.href) });
+  if (!listening) {
+    listening = true;
+    window.addEventListener('message', (e) => void handleTabMessage(e));
+  }
+  return win;
+}
+
+/** テスト用: 覚えている別タブを入れる・忘れる */
+export function _rememberTabForTest(win: Window, sessionId: string, url: string, origins: string[]): void {
+  tabs.push({ win, sessionId, url, origins });
+}
+export function _forgetTabsForTest(): void {
+  tabs.length = 0;
+}
+
+/**
+ * ビュワーの iframe（か、覚えている別タブ）から届いたメッセージを扱う。
  * source はその iframe の contentWindow（呼ぶ側で event.source と照らし合わせ済みのもの）。html はビュワーで開いているファイル（URL のときは URL）。
- * url はビュワーで URL を開いているとき（HTML の保存は使わない）。
- * onPopOut は agentpwa:popout が来たときに呼ぶもの（ペインを閉じて、チャットに「ペインに戻す」を出す）。ないときは何もしない。
+ * url はビュワーで URL を開いているとき（HTML の保存は使わない）。origin は送り元の event.origin（agentpwa:popout の url の確認に使う）。
+ * onPopOut は agentpwa:popout が来たときに呼ぶもの（ペインを閉じて、チャットに「ペインに戻す」を出す）。ないとき（別タブ）は閉じない。
  */
 export function handleViewerMessage(
   sessionId: string,
   html: string,
   data: unknown,
   source: MessageEventSource,
-  opts: { url?: boolean; onPopOut?: () => void } = {},
+  opts: { url?: boolean; origin?: string; onPopOut?: () => void } = {},
 ): void {
   if (!data || typeof data !== 'object') return;
   const m = data as Msg;
@@ -123,7 +215,8 @@ export function handleViewerMessage(
       // 保存（HTML のファイルごと）は、どの AI のセッションでも使える。URL のページには返さない（自分の localStorage を使う）
       if (!opts.url) postTo(source, { type: 'agentpwa:store-ready', v: 1 });
       // 添付できない AI のときは ready を返さない。HTML は「未対応」と出す。insert（文字を入れる）は ready が来たら使える
-      if (canAttach) postTo(source, { type: 'agentpwa:ready', v: 1, session: session.title, insert: true });
+      // popout: true は「agentpwa:popout に url を付ければ画面がタブを開き、そのタブとも話せる」の印
+      if (canAttach) postTo(source, { type: 'agentpwa:ready', v: 1, session: session.title, insert: true, popout: true });
       return;
     case 'agentpwa:store-get':
       if (session && !opts.url) storeGet(sessionId, html, m, source);
@@ -171,10 +264,23 @@ export function handleViewerMessage(
     case 'agentpwa:detach':
       if (typeof m.id === 'string') dropViewerFile(sessionId, html, m.id);
       return;
-    case 'agentpwa:popout':
-      // ページの中のボタンで別タブに開いたとき（ヘッダーの「新しいタブで開く」と同じ扱い）。
+    case 'agentpwa:popout': {
+      if (!session) return;
+      // url なし: ページが自分で別タブに開いたとき（ヘッダーの「新しいタブで開く」と同じ扱い）。
       // 閉じるのはこのペインだけで、ページは開いたタブで続きを見られる。ペインはチャットの「ペインに戻す」で戻せる
-      if (session && opts.onPopOut) setTimeout(opts.onPopOut, 0);
+      if (m.url === undefined) {
+        if (opts.onPopOut) setTimeout(opts.onPopOut, 0);
+        return;
+      }
+      // url あり: 画面がタブを開いて覚える（iframe の中のクリックの直後なので、ユーザーの操作として開ける）
+      const req = reqOf(m);
+      const reply = (ok: boolean, reason?: string) => postTo(source, { type: 'agentpwa:popped', v: 1, req, ok, ...(reason ? { reason } : {}) });
+      const p = parsePopoutUrl(m.url, opts.origin);
+      if ('error' in p) return reply(false, p.error);
+      if (!openViewerTab(sessionId, p.url)) return reply(false, 'ブラウザがタブを開くのを止めました（ポップアップのブロック）。もう一度押すか、このサイトのポップアップを許可してください');
+      reply(true);
+      if (opts.onPopOut) setTimeout(opts.onPopOut, 0);
       return;
+    }
   }
 }
