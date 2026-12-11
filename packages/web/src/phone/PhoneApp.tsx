@@ -7,7 +7,7 @@ import type { AgentKind } from '@agentpwa/shared';
 import { discardIfEmpty, onSessionCreatedByAgent, onSessionsClosed, onViewRequest, sortedSessions, useStore, waitingCount } from '../lib/store.ts';
 import type { ArchiveSectionProps } from '../App.tsx';
 import { elapsed, projectHeadStyle, shortPath, timeLabel } from '../lib/format.ts';
-import { archivedSessions, buildProjects, findProject, useFolderColor, useProjectColor, type Project, type ProjectRef } from '../lib/projects.ts';
+import { archivedSessions, buildProjects, findProject, hiddenSession, listedProjects, useFolderColor, useProjectColor, type Project, type ProjectRef } from '../lib/projects.ts';
 import { setLater } from '../lib/sessionActions.ts';
 import { ApprovalInline, useNow } from '../components/Requests.tsx';
 import { activateOnKey, ArchiveToggle, AutoWarn, BackButton, ConnState, EmptyState, PinMark, SessionMenu, sessionSwipeItems, ShowMoreButton, StatusDot, StatusLabel, useShowMore } from '../components/common.tsx';
@@ -280,7 +280,11 @@ function ListScreen({ projectKey, archivedOpen, setArchivedOpen, go }: ArchiveSe
   const [openId, setOpenId] = useState<string | null>(null);
   const projects = buildProjects(info, sessions);
   const project = projectKey ? findProject(projects, projectKey) : undefined;
-  const list = project ? project.sessions : sortedSessions(sessions);
+  // 非表示のプロジェクトはタブに出さない（開いているときと、あなたの番・実行中のセッションがあるときは出す）。
+  // 「すべて」にも、そのプロジェクトのセッションはあなたの番・実行中のものだけを出す
+  const tabs = listedProjects(projects).shown;
+  if (project?.hidden && !tabs.some((p) => p.key === project.key)) tabs.push(project);
+  const list = project ? project.sessions : sortedSessions(sessions).filter((s) => !hiddenSession(info, s));
   const archived = archivedSessions(sessions, project?.key);
   const row = (s: SessionSummary) => (
     <SwipeRow
@@ -342,7 +346,7 @@ function ListScreen({ projectKey, archivedOpen, setArchivedOpen, go }: ArchiveSe
           </button>
         )}
       </header>
-      <ProjectTabs projects={projects} current={project ? project.key : null} total={total} go={go} />
+      <ProjectTabs projects={tabs} current={project ? project.key : null} total={total} go={go} />
       <main style={{ flex: '1 1 auto', overflowY: 'auto', minHeight: 0 }}>
         {project && todoDb && (
           <button

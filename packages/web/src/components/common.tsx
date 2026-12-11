@@ -530,13 +530,13 @@ export function EmptyState({ text, action, inline, large }: { text: string; acti
 }
 
 /** 「アーカイブ（件数）」の開け閉め。large は iPhone 向けに行の高さを 44px にする */
-export function ArchiveToggle({ open, count, onToggle, large }: { open: boolean; count: number; onToggle: () => void; large?: boolean }) {
+export function ArchiveToggle({ open, count, onToggle, large, label = 'アーカイブ済み' }: { open: boolean; count: number; onToggle: () => void; large?: boolean; label?: string }) {
   return (
     <button className={`archive-head${large ? ' archive-head-lg' : ''}`} aria-expanded={open} onClick={onToggle}>
       <span className={`disclosure${open ? ' open' : ''}`} aria-hidden="true">
         ▸
       </span>
-      アーカイブ済み（{count}）
+      {label}（{count}）
     </button>
   );
 }

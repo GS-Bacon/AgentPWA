@@ -5,7 +5,7 @@ import { enableSystemNotify, NOTICE_KINDS, NOTICE_LABEL, setNotifyPrefs, showSys
 import { DEFAULT_PERMISSION_MODE, type AgentKind, type EffortLevel } from '@agentpwa/shared';
 import type { FolderEntry, MachineOsName, MachineStatus, NoticeKind, ProjectColor, ProjectTag } from '@agentpwa/hub/api';
 import { api } from '../lib/api.ts';
-import { askConfirm, changeAccess, moveProject, setAgentDefaults, setProjectColor, setProjectTags, setProjectViewerUrl, showInfo, showToast, useStore } from '../lib/store.ts';
+import { askConfirm, changeAccess, moveProject, setAgentDefaults, setProjectColor, setProjectHidden, setProjectTags, setProjectViewerUrl, showInfo, showToast, useStore } from '../lib/store.ts';
 import { EFFORTS, EFFORT_LABEL, MODELS, knownDefault, modelLabel, resolvedModelLabel } from '../lib/models.ts';
 import { resetLayout } from '../lib/layout.ts';
 import { AGENT_COLOR, AGENT_LABEL, elapsed, MODE_LABEL, PROJECT_COLOR_VAR, PROJECT_COLOR_LABEL, PROJECT_COLORS } from '../lib/format.ts';
@@ -725,6 +725,10 @@ export function Settings({ fullscreen }: { fullscreen?: boolean } = {}) {
               {f.allowFullAuto ? <span style={{ color: 'var(--attention)' }}>「すべて自動」を許可</span> : '「すべて自動」は不可'}
             </span>
             <ColorPalette name={f.name} value={f.color} onChange={(c) => setProjectColor(f, c)} />
+            <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, marginTop: 8 }}>
+              <input type="checkbox" checked={f.hidden === true} onChange={(e) => void setProjectHidden(f, e.target.checked)} />
+              一覧に出さない（もう使わないプロジェクト）
+            </label>
             <TagsEditor folder={f} />
             <ViewerUrlEditor folder={f} />
           </Row>
@@ -738,7 +742,7 @@ export function Settings({ fullscreen }: { fullscreen?: boolean } = {}) {
           ) : (
             '（未設定のため、いまは画面から作れません）'
           )}
-          。作ったプロジェクトは設定ファイルの folders に書き足されます。並び順は ↑↓（iPad / Web では一覧のプロジェクト名のドラッグでも）で変えられ、全端末で共有されます。色はパレットから選べます（ペインの上部と一覧が、その色で塗られます）。# の候補は、入力欄で # を打ったときに出ます（そのプロジェクトの AI に頼んで書き換えてもらうこともできます）。そのほかの変更・削除は、設定ファイルの folders を編集して保存します（Hub が自動で読み直します）。
+          。作ったプロジェクトは設定ファイルの folders に書き足されます。並び順は ↑↓（iPad / Web では一覧のプロジェクト名のドラッグでも）で変えられ、全端末で共有されます。色はパレットから選べます（ペインの上部と一覧が、その色で塗られます）。「一覧に出さない」にしたプロジェクトは、一覧と新しいセッションの候補から外れます（セッションは消えません。あなたの番・実行中のセッションと検索には出ます。iPad / Web では一覧の末尾の「非表示のプロジェクト」から開け、見出しの右クリック・長押しでも切り替えられます）。# の候補は、入力欄で # を打ったときに出ます（そのプロジェクトの AI に頼んで書き換えてもらうこともできます）。そのほかの変更・削除は、設定ファイルの folders を編集して保存します（Hub が自動で読み直します）。
         </p>
       </Section>
       <MachinesSection />

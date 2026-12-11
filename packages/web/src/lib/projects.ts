@@ -3,6 +3,7 @@
 // 同じフォルダを Claude と Codex の両方のプロジェクトとして登録できるので、プロジェクトはフォルダと AI の組で見分ける。
 // 設定から外れたフォルダのセッションは、最後に「登録外」としてまとめる。
 // アーカイブしたセッションはプロジェクトに入れず、一覧の末尾の「アーカイブ済み」にまとめる（archivedSessions）。
+// 非表示にしたプロジェクト（folders の hidden）は一覧に出さない。ただし、あなたの番・実行中のセッションがあれば、それだけを出す（listedProjects）。
 import type { AgentKind } from '@agentpwa/shared';
 import type { FolderEntry, HubInfo, ProjectColor, ProjectTag, SessionSummary } from '@agentpwa/hub/api';
 import { sortedSessions, useStore } from './store.ts';
@@ -18,6 +19,8 @@ export interface Project {
   color?: ProjectColor;
   /** プロジェクトのビュワーの URL（設定ファイルの folders の viewerUrl）。あれば一覧の行にビュワーのボタンを出す */
   viewerUrl?: string;
+  /** 一覧に出さない（設定ファイルの folders の hidden）。もう使わないプロジェクト */
+  hidden?: boolean;
   /** 設定ファイルの folders に入っているか（入っていなければ新しいセッションは始められない） */
   registered: boolean;
   /** 優先順位で並べ替え済み */
@@ -48,7 +51,7 @@ export function buildProjects(info: HubInfo | null, sessions: Record<string, Ses
   const map = new Map<string, Project>();
   for (const f of info?.folders ?? []) {
     const key = projectKey(f.path, f.agent);
-    map.set(key, { key, name: f.name, path: f.path, agent: f.agent, color: f.color, viewerUrl: f.viewerUrl, registered: true, sessions: [], waiting: 0 });
+    map.set(key, { key, name: f.name, path: f.path, agent: f.agent, color: f.color, viewerUrl: f.viewerUrl, hidden: f.hidden, registered: true, sessions: [], waiting: 0 });
   }
   const extra: Project[] = [];
   for (const s of sortedSessions(sessions)) {
@@ -66,6 +69,35 @@ export function buildProjects(info: HubInfo | null, sessions: Record<string, Ses
   const registered = [...map.values()].filter((p) => p.registered);
   extra.sort((a, b) => a.name.localeCompare(b.name));
   return [...registered, ...extra];
+}
+
+/** 非表示のプロジェクトでも一覧に出すセッション（あなたの番・実行中）。見落とすと困るので隠さない */
+export function shownWhenHidden(s: SessionSummary): boolean {
+  return s.rank <= 4;
+}
+
+/**
+ * 一覧に出すプロジェクト。非表示のプロジェクトは、あなたの番・実行中のセッションがあるときだけ、そのセッションだけで出す。
+ * hiddenOnly: 逆に、出さなかった非表示のプロジェクト（セッションはすべて）
+ */
+export function listedProjects(projects: Project[]): { shown: Project[]; hiddenOnly: Project[] } {
+  const shown: Project[] = [];
+  const hiddenOnly: Project[] = [];
+  for (const p of projects) {
+    if (!p.hidden) {
+      shown.push(p);
+      continue;
+    }
+    const sessions = p.sessions.filter(shownWhenHidden);
+    if (sessions.length) shown.push({ ...p, sessions });
+    else hiddenOnly.push(p);
+  }
+  return { shown, hiddenOnly };
+}
+
+/** セッションが非表示のプロジェクトのもので、一覧に出さないものか（iPhone の「すべて」の一覧用） */
+export function hiddenSession(info: HubInfo | null, s: SessionSummary): boolean {
+  return !shownWhenHidden(s) && folderOf(info, s.cwd, s.agent)?.hidden === true;
 }
 
 /** アーカイブ済みのセッション（最近動いた順）。projectKey を渡すとそのプロジェクトのものだけ */

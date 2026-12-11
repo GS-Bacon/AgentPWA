@@ -252,7 +252,7 @@ describe('プロジェクトの色', () => {
   it('知らない色や未登録のプロジェクトは断る', async () => {
     const a = path.join(root, 'alpha');
     await expect(updateProject(deps(), { path: a, color: '#ff0000' })).rejects.toThrow('色は');
-    await expect(updateProject(deps(), { path: a })).rejects.toThrow('color・tags・viewerUrl');
+    await expect(updateProject(deps(), { path: a })).rejects.toThrow('color・tags・viewerUrl・hidden');
     await expect(updateProject(deps(), { path: path.join(root, 'beta'), color: 'red' })).rejects.toThrow('登録されていない');
     await expect(updateProject(deps(), { path: 'rel', color: 'red' })).rejects.toThrow('絶対パス');
   });
@@ -338,6 +338,41 @@ describe('プロジェクトのビュワーの URL', () => {
   it('設定ファイルの viewerUrl が不正なら読み込みで断る', () => {
     fs.writeFileSync(configPath, JSON.stringify({ folders: [{ path: path.join(root, 'alpha'), viewerUrl: 'javascript:alert(1)' }] }));
     expect(() => loadConfig(configPath)).toThrow('viewerUrl');
+  });
+});
+
+describe('プロジェクトの非表示', () => {
+  it('設定ファイルに hidden: true を書き、ほかの項目は残す。false で消す', async () => {
+    const a = path.join(root, 'alpha');
+    await updateProject(deps(), { path: a, color: 'red' });
+    const e = await updateProject(deps(), { path: a, agent: 'claude', hidden: true });
+    expect(e.hidden).toBe(true);
+    expect(e.color).toBe('red');
+    expect(config.folders[0].hidden).toBe(true);
+    let raw = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+    expect(raw.folders).toEqual([{ path: a, color: 'red', hidden: true }]);
+    expect(loadConfig(configPath).config.folders[0].hidden).toBe(true);
+
+    // 色だけ変えても hidden は残る
+    const e2 = await updateProject(deps(), { path: a, color: 'teal' });
+    expect(e2.hidden).toBe(true);
+
+    await updateProject(deps(), { path: a, hidden: false });
+    expect(config.folders[0].hidden).toBeUndefined();
+    raw = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+    expect(raw.folders).toEqual([{ path: a, color: 'teal' }]);
+    expect(loadConfig(configPath).config.folders[0].hidden).toBeUndefined();
+  });
+
+  it('true / false / null 以外は断る', async () => {
+    const a = path.join(root, 'alpha');
+    await expect(updateProject(deps(), { path: a, hidden: 'yes' })).rejects.toThrow('hidden');
+    await expect(updateProject(deps(), { path: a, hidden: 1 })).rejects.toThrow('hidden');
+  });
+
+  it('設定ファイルの hidden が不正なら読み込みで断る', () => {
+    fs.writeFileSync(configPath, JSON.stringify({ folders: [{ path: path.join(root, 'alpha'), hidden: 'yes' }] }));
+    expect(() => loadConfig(configPath)).toThrow('hidden');
   });
 });
 
