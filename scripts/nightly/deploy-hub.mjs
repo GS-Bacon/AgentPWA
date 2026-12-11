@@ -75,10 +75,26 @@ function stopHub() {
   }
 }
 
-/** ~/.agentpwa/start-hub.ps1（ログオン時の起動と同じ）を、このプロセスの木の外（WMI）で動かす */
+const HUB_TASK = 'AgentPWA Hub';
+
+/**
+ * ~/.agentpwa/start-hub.ps1 を、このプロセスの木の外で動かす。
+ * ログオン時のタスク（HUB_TASK）があればそれを動かす。start-hub.ps1 は Hub が終わるまで待つので、
+ * タスク スケジューラ → start-hub.ps1 → Hub と祖先が生きたままになり、Hub の親 PID が空き番号にならない。
+ * 親 PID が空くと、その番号を再利用したプロセスへの Git Bash の kill（親 PID だけで子孫をたどる）に
+ * Hub と CLI が巻き込まれる（2026-12-11 に実際に起きた）。タスクが無いときだけ WMI で起動する
+ */
 function startHub() {
   const script = path.join(DATA_DIR, 'start-hub.ps1');
   if (!fs.existsSync(script)) throw new Error(`起動用のスクリプトが無い: ${script}`);
+  const task = run('powershell.exe', [
+    '-NoProfile',
+    '-NonInteractive',
+    '-Command',
+    `if (Get-ScheduledTask -TaskName '${HUB_TASK}' -ErrorAction SilentlyContinue) { Start-ScheduledTask -TaskName '${HUB_TASK}'; 'task' } else { 'none' }`,
+  ]);
+  if (task.code === 0 && task.out.trim() === 'task') return;
+  log(`タスク「${HUB_TASK}」で起動できないので WMI で起動する（Hub の親 PID は空き番号になる）: ${(task.out + task.err).trim()}`);
   const cmd = `powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "${script}"`;
   const r = run('powershell.exe', [
     '-NoProfile',
