@@ -12,7 +12,19 @@ export const MODELS: Record<AgentKind, { value: string; label: string }[]> = {
     { value: 'fable', label: 'Fable' },
     { value: 'haiku', label: 'Haiku' },
   ],
-  codex: [{ value: '', label: '既定' }],
+  // codex app-server の model/list で一覧に出す（visibility が list の）モデル。並びは priority の順。
+  // 2026-12-12 に codex-cli 0.176.0 のモデル一覧で確かめた。増えたら足す（一覧にないモデルも、正式名なら Driver は受け付ける）
+  codex: [
+    { value: '', label: '既定' },
+    { value: 'gpt-6.2-sol', label: 'GPT-6.2-Sol' },
+    { value: 'gpt-6.2-astra', label: 'GPT-6.2-Astra' },
+    { value: 'gpt-6.1-terra', label: 'GPT-6.1 Terra' },
+    { value: 'gpt-6.1-sol', label: 'GPT-6.1-Sol' },
+    { value: 'gpt-6-astra', label: 'GPT-6-Astra' },
+    { value: 'gpt-6-sol', label: 'GPT-6-Sol' },
+    { value: 'gpt-6-luna', label: 'GPT-6-Luna' },
+    { value: 'gpt-5.6-luna', label: 'GPT-5.6-Luna' },
+  ],
 };
 
 /** 解決済みの正式名を短い名前にする（一覧にないものは正式名のまま） */
@@ -25,12 +37,25 @@ const RESOLVED_LABEL: Record<string, string> = {
   'claude-fable-5-1': 'Fable 5.1',
   'claude-fable-5': 'Fable 5',
   'claude-haiku-5-5': 'Haiku 5.5',
+  // Codex（model/list の displayName）
+  'gpt-6.2-sol': 'GPT-6.2-Sol',
+  'gpt-6.2-astra': 'GPT-6.2-Astra',
+  'gpt-6.1-terra': 'GPT-6.1 Terra',
+  'gpt-6.1-sol': 'GPT-6.1-Sol',
+  'gpt-6-astra': 'GPT-6-Astra',
+  'gpt-6-sol': 'GPT-6-Sol',
+  'gpt-6-luna': 'GPT-6-Luna',
+  'gpt-5.6-luna': 'GPT-5.6-Luna',
 };
 
-/** エージェントごとに選べるエフォート（低い順）。Codex の対応は Codex 担当の対応表に合わせて直す */
+/**
+ * エージェントごとに選べるエフォート（低い順）。
+ * Codex は、上の一覧のどのモデルも low〜max に対応している（model/list の supportedReasoningEfforts。
+ * ultra もあるが共有型に無いので出さない）。モデルが対応しない組を選んだときは、Driver が error で知らせて元の組を保つ
+ */
 export const EFFORTS: Record<AgentKind, readonly EffortLevel[]> = {
   claude: ['low', 'medium', 'high', 'xhigh', 'max'],
-  codex: ['low', 'medium', 'high', 'xhigh'],
+  codex: ['low', 'medium', 'high', 'xhigh', 'max'],
 };
 
 export const EFFORT_LABEL: Record<EffortLevel, string> = {
