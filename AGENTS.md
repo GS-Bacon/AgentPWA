@@ -14,9 +14,11 @@
 - [docs/protocol.md](docs/protocol.md) の「Codex」の対応表
 
 変更しない場所（必要なら依頼として書く）:
-- `packages/shared/**` — 変更が必要なら、`protocol/*` ブランチで共有型だけを変える PR を別に出す
 - `packages/hub/**`、`packages/web/**`（上の例外を除く）、`packages/driver-claude/**`
+- `packages/runner/**`（Claude 担当）
 - `CLAUDE.md`
+
+`packages/shared/**` は共同管理です。変更は直接入れてよいですが、そのたびに docs/protocol.md の変更履歴に追記し、Claude 側の対応が要るものは docs/protocol.md の「Claude への依頼」か Todo（`agent` を `claude` にする）に書きます。
 
 ## 作るもの: `packages/driver-codex`
 
@@ -47,7 +49,7 @@ app-server のメソッド名や形は版によって変わる可能性があり
 
 - 文書とコメントは日本語で書く。
 - Node.js（現行 LTS）+ TypeScript、ESM。パッケージ管理は npm workspaces。
-- コミットとプッシュはユーザーに頼まれたときだけ行う。ブランチ名は `codex/*`。
+- コミットとプッシュはユーザーに頼まれたときだけ行う。
 - API キー、トークン、`.env` はコミットしない。
 
 ## Todo（aidb。2026-12-01 から）
