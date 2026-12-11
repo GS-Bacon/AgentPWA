@@ -174,23 +174,28 @@ Hub ができる前でも、各 Driver を単独で開発・確認できるよ�
 | サブエージェント | `Agent`（古い版は `Task`）ツールの `tool_use` で `subagent`（running。`subagent_type` / `description` / `prompt`）を送る。`system/task_started` / `task_progress`（`description` を `progress` に）/ `task_updated`（`patch.status`）/ `task_notification`（`status` と `summary` を `result` に）を、`tool_use_id`（無いものは `task_id` から引く）で対応付けて送る。`task_type` が `local_agent` 以外（裏で動くシェルなど）は扱わない。既定では裏で動くので、`Agent` の `tool_result`（`tool_use_result.isAsync`）では終わりにしない。前面で動いたものは `tool_result` で `done` / `failed` にする。`parent_tool_use_id` の付いた assistant / user メッセージを、`parentToolId` 付きの `message` / `tool` にする（途中経過の stream_event は CLI が送らないので、`message_delta` は出さない）。CLI のプロセスが終わったら、動いたままのものを `stopped` にする |
 | 会話の圧縮（v16） | `system/status` の `status: "compacting"` で `compact`（running。`compactId` は `compact-<その uuid>`）を送る。`system/compact_boundary` の `compact_metadata`（`trigger` / `pre_tokens` / `post_tokens`）で `done` にし、`post_tokens` を `context` の `usedTokens` にする。その直後の `isSynthetic` な user メッセージ（`This session is being continued…` で始まる要約。会話の記録では `isCompactSummary: true`）の本文から `<system-reminder>` を除いて、同じ `compactId` の `summary` で送る。`system/status` の `compact_result` が `success` 以外なら `failed`（`compact_error` を `error` に）。自動の圧縮は始まりの通知なしに `compact_boundary` だけ届くことがある。ターンやプロセスが途中で終わったら `failed` にする（確認した版: 2.1.337） |
 
-### Codex への依頼の状況（2026-11-27 時点、main の driver-codex で確認）
+### Codex への依頼の状況（2026-12-12 時点、main の driver-codex で確認）
+
+残っている依頼は、非公開の Todo（aidb の `agentpwa`。docs/night-work.md）の ID を書いている。
 
 | 依頼 | 状況 |
 |---|---|
 | 権限モード | 済み（Codex の対応表） |
-| モデルとエフォート（v4・v6） | 済み。Web の選択肢（`MODELS.codex` / `EFFORTS.codex`）を `model/list` に合わせる作業が残っている |
+| モデルとエフォート（v4・v6） | 済み。Web の選択肢（`MODELS.codex` / `EFFORTS.codex`）を `model/list` に合わせる作業が Claude 側に残っている（AP-VD82） |
 | ツールの対象ファイル（v5） | 済み |
-| 運用ルールの変更 | 未対応（AGENTS.md にまだ `protocol/*` ブランチと `codex/*` の決まりが残っている） |
-| 添付ファイル（v7） | main では未対応（Codex が対応中）。スラッシュコマンドは未対応 |
+| 運用ルールの変更 | 未対応（AGENTS.md にまだ `protocol/*` ブランチと `codex/*` の決まりが残っている。AP-WGMR） |
+| 添付ファイル（v7） | 済み（`supportsAttachments: true`。Codex の対応表の「添付ファイル」） |
+| スラッシュコマンド（v7） | 未対応（`listCommands` なし。AP-E46F） |
 | 質問の選択肢（v8） | 済み |
-| 巻き戻しとフォーク（v11） | 未対応（任意） |
+| 巻き戻しとフォーク（v11） | 未対応（任意。AP-263A） |
 | セッションの削除 | 実装しないと決定（対応表の「履歴削除」） |
 | 使用量の枠の長さ（v9） | 済み |
-| サブエージェント（v10） | 未対応（任意） |
-| コンテキストの使用量（v12） | 未対応（任意） |
-| Hub の説明（v13） | 済み |
-| 会話の圧縮（v16） | 未対応（任意） |
+| サブエージェント（v10） | 未対応（任意。AP-PJWD） |
+| コンテキストの使用量（v12） | 未対応（任意。AP-T6GK） |
+| Hub の説明（v13） | 済み（対応表の「Hub の説明（v13）」） |
+| 会話の圧縮（v16） | 未対応（任意。AP-5SAM） |
+| SSH 先のマシンと Runner（フェーズ3） | 済み（`createCodexDriver({ codexPath, launcher, attachments })`・`SUPPORTS_LAUNCHER = true`。対応表の「起動役」「SSH 先の添付保存」）。AGENTS.md の担当範囲に `packages/runner/**` を書き足すのは運用ルールの変更と一緒に残っている（AP-WGMR） |
+| resume の失敗理由 | 未対応（AP-7C4B） |
 
 ### Codex への依頼（権限モード）
 
@@ -215,9 +220,13 @@ Codex 担当で、次を対応してください（プロトコル v5。3章6を
 
 ### Codex への依頼（運用ルールの変更）
 
+未対応（AP-WGMR）。
+
 `packages/shared` の変更に専用のブランチと PR を作る決まりと、ブランチ名の決まり（`claude/*` / `codex/*` / `protocol/*`）をなくしました（CLAUDE.md と docs/architecture.md は変更済み）。`packages/shared` は直接変えてよく、変えたらこの文書の変更履歴に追記し、相手側の対応が要るものは依頼の節に書きます。AGENTS.md の該当箇所（`packages/shared/**` の項と、ブランチ名の項）を同じ内容に直してください。
 
 ### Codex への依頼（添付ファイルとスラッシュコマンド、v7）
+
+添付ファイルは済み。スラッシュコマンドは未対応（AP-E46F）。
 
 Codex 担当で、できるものから対応してください（3.3 を参照。どちらも任意で、対応するまで Web は添付ボタンと補完を出しません）。
 - 添付ファイル: app-server が画像（やファイル）の入力を受け付けるなら、`send` の `attachments` を渡し、`supportsAttachments: true` にする。ユーザーの発言の `message` イベントに `attachments`（中身なし）を付ける
@@ -229,6 +238,8 @@ Codex 担当で、できるものから対応してください（3.3 を参照�
 - Codex 側に、1回に複数の問いや選択肢つきの問いを出す仕組みがあれば、`question` の `questions` に入れ、`answer` の `answers`（問いごとの回答）で返してください（3.4 を参照）。無ければ対応は不要です（`prompt` / `options` と `text` は今までどおり使えます）。
 
 ### Codex への依頼（巻き戻しとフォーク、v11）
+
+未対応（AP-263A）。
 
 - 任意です。app-server にスレッドを途中まで巻き戻す・分岐させる仕組み（例: ターン単位のロールバックやフォーク）があれば、`rewindable` / `rewind` / `rewound` / `supportsRewind` / `forkToken` を実装して対応表に書いてください（3.7 を参照）。無ければ対応は不要です（Web はコピーだけ出します）。
 
@@ -242,18 +253,26 @@ Codex 担当で、できるものから対応してください（3.3 を参照�
 
 ### Codex への依頼（サブエージェント、v10）
 
+未対応（AP-PJWD）。
+
 - Codex 側に、作業を子のエージェントに任せる仕組みがあれば、3.6 のとおり `subagent` イベントと `parentToolId` を送り、対応表に書いてください。無ければ対応は不要です（今までどおり本流だけが出ます）。
 
 ### Codex への依頼（コンテキストの使用量、v12）
+
+未対応（AP-T6GK）。
 
 - （任意）`context` イベント（`usedTokens`: 直近の呼び出しで文脈に入っているトークン数、`windowTokens`: モデルのコンテキストの上限）を送ってください。app-server のトークン使用量の通知（`thread/tokenUsage/updated` の `last` と `modelContextWindow` など）がそのまま使えるはずです。送れば、ペインのモデルとエフォートのボタンの横に使用率が出ます。
 
 ### Codex への依頼（Hub の説明、v13）
 
+済み（Codex の対応表の「Hub の説明（v13）」）。以下は依頼したときの文。
+
 - `StartOptions.hubGuide` があれば、Codex の開発者向けの指示（`thread/start` / `thread/resume` の `developerInstructions` など、スレッドに付く指示）に足してください（3.8）。再開のたびに渡るので、同じ文が重ならないようにしてください。これで Codex のセッションも、新しいセッションの作成と、ほかのセッションへのメッセージができるようになります（説明は PowerShell の `Invoke-RestMethod` の例。ID は文中に書いてあるので、環境変数は要りません）。
 - ほかのセッションからのメッセージは、ふつうの `send` として届きます。特別な対応は要りません。
 
 ### Codex への依頼（会話の圧縮、v16）
+
+未対応（AP-5SAM）。
 
 - （任意）Codex 側で会話の圧縮（コンテキストの要約）が起きたら、3.10 のとおり `compact` イベントを送ってください。app-server の圧縮の通知（`thread/compacted` / `ContextCompactedNotification` や、圧縮の項目の開始・完了など）が使えるはずです。トークン数や要約が分からなければ省いて構いません。送れば、会話の区切り線と一覧の行の印が Codex のセッションにも出ます。
 
@@ -261,9 +280,9 @@ Codex 担当で、できるものから対応してください（3.3 を参照�
 
 SSH 先のマシンは、そのマシンで常駐する Runner（`packages/runner`、Claude 担当）を通して CLI を起動する方針にしました（docs/architecture.md の 6.4、6.6）。共通の起動役の型を `packages/shared` に入れたら知らせます。それまでは急ぎません。
 
-2026-11-30 時点: SSH のマシン（設定ファイルの `machines`、プロジェクトの `machine`）は Claude だけで動いています。Hub は、SSH 先のマシンの Codex のプロジェクトを作らせず、セッションも起動しません（「マシン「…」では codex をまだ使えません」）。起動役の形は、いまは `packages/driver-claude/src/launcher.ts` の `ProcessLauncher` / `LaunchedProcess` で、SSH 先の起動役は `packages/runner/src/launcher.ts` の `createRemoteRunnerLauncher`（環境変数は差分だけ渡し、添付ファイルは SSH 先の一時フォルダに書く）です。対応するときの参考にしてください。
+2026-11-30 時点（当時の状況。いまは下の追記のとおり Codex も動く）: SSH のマシン（設定ファイルの `machines`、プロジェクトの `machine`）は Claude だけで動いています。Hub は、SSH 先のマシンの Codex のプロジェクトを作らせず、セッションも起動しません（「マシン「…」では codex をまだ使えません」）。起動役の形は、いまは `packages/driver-claude/src/launcher.ts` の `ProcessLauncher` / `LaunchedProcess` で、SSH 先の起動役は `packages/runner/src/launcher.ts` の `createRemoteRunnerLauncher`（環境変数は差分だけ渡し、添付ファイルは SSH 先の一時フォルダに書く）です。対応するときの参考にしてください。
 
-2026-11-30 追記（依頼済み・対応中）: `createCodexDriver({ codexPath, launcher, attachments })` と `export const SUPPORTS_LAUNCHER = true`。Hub（packages/hub/src/machines.ts）は、`SUPPORTS_LAUNCHER` が true のときだけ、SSH のマシンごとに起動役と添付ファイルの置き場所を渡して Codex の Driver を作ります。起動役を使うときは `taskkill` / `process.kill(-pid)` を使わず `proc.kill()` だけで止めてください（pid は SSH 先のプロセス番号。子のプロセスごと止めるのは Runner がやる）。Runner のプロセスは `exit` に続けて `close` も出します。
+2026-11-30 追記（2026-12-12 に済みを確認。Codex の対応表の「起動役」「SSH 先の添付保存」。AGENTS.md の担当範囲の書き足しだけ残っている（AP-WGMR））: `createCodexDriver({ codexPath, launcher, attachments })` と `export const SUPPORTS_LAUNCHER = true`。Hub（packages/hub/src/machines.ts）は、`SUPPORTS_LAUNCHER` が true のときだけ、SSH のマシンごとに起動役と添付ファイルの置き場所を渡して Codex の Driver を作ります。起動役を使うときは `taskkill` / `process.kill(-pid)` を使わず `proc.kill()` だけで止めてください（pid は SSH 先のプロセス番号。子のプロセスごと止めるのは Runner がやる）。Runner のプロセスは `exit` に続けて `close` も出します。
 - AGENTS.md の担当範囲に、`packages/runner/**` は Claude 担当（変更しない場所）と書き足してください。
 - 共通の起動役が入ったら、`driver-codex` の子プロセスの起動（いまは `rpc.ts` の `spawn`）を起動役に置き換えてください。起動役の `spawn` は本物の子プロセスではなく、`stdin` / `stdout` / `stderr` / `kill()` / `exit` などだけを持つものを返します。添付ファイルの一時フォルダへの保存も、起動役の `writeTemp` を使ってください（SSH 先のマシンでは、Hub のPCではなくそのマシンに保存する必要があるため）。
 - SSH 先の CLI では、`AGENTPWA_HUB_URL` が Runner の中継を指し、リクエストに `X-AgentPWA-Token: $AGENTPWA_HUB_TOKEN` が要ります。Hub の説明（`hubGuide`）の例は Hub 側で直すので、Driver 側の対応は要りません。
