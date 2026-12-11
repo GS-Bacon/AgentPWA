@@ -5,7 +5,7 @@ import type { FileInfo } from '@agentpwa/hub/api';
 import { api } from '../lib/api.ts';
 import { loadEvents, retainEvents, useStore } from '../lib/store.ts';
 import { displayPath, fileUrl, isViewUrl, samePath, standaloneViewerUrl } from '../lib/viewer.ts';
-import { handleViewerMessage } from '../lib/viewerBridge.ts';
+import { handleViewerMessage, openViewerTab } from '../lib/viewerBridge.ts';
 import { typingElement } from '../lib/focus.ts';
 import { IconClose } from './Icons.tsx';
 import { PathMarkdown } from './PathMarkdown.tsx';
@@ -118,7 +118,7 @@ function Body({ sessionId, info, nonce, onPopOut }: { sessionId: string; info: F
     const onMessage = (e: MessageEvent) => {
       const win = frame.current?.contentWindow;
       if (!win || e.source !== win) return;
-      handleViewerMessage(sessionId, info.path, e.data, win, { onPopOut: popOut.current });
+      handleViewerMessage(sessionId, info.path, e.data, win, { origin: e.origin, onPopOut: popOut.current });
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
@@ -203,7 +203,7 @@ function UrlBody({ sessionId, url, nonce, onPopOut }: { sessionId: string; url: 
     const onMessage = (e: MessageEvent) => {
       const win = frame.current?.contentWindow;
       if (!win || e.source !== win) return;
-      handleViewerMessage(sessionId, url, e.data, win, { url: true, onPopOut: popOut.current });
+      handleViewerMessage(sessionId, url, e.data, win, { url: true, origin: e.origin, onPopOut: popOut.current });
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
@@ -214,7 +214,7 @@ function UrlBody({ sessionId, url, nonce, onPopOut }: { sessionId: string; url: 
     return (
       <div className="empty">
         <span>この画面（https）の中には http のページを出せません（ブラウザが止めます）。ページを https で公開する（tailscale serve など）か、新しいタブで開いてください。</span>
-        <a className="btn" href={url} target="_blank" rel="noopener noreferrer" onClick={() => afterOpen(onPopOut)}>新しいタブで開く</a>
+        <a className="btn" href={url} target="_blank" rel="noopener noreferrer" onClick={(e) => openTab(e, sessionId, url, onPopOut)}>新しいタブで開く</a>
       </div>
     );
   }
@@ -240,6 +240,16 @@ function UrlBody({ sessionId, url, nonce, onPopOut }: { sessionId: string; url: 
  */
 function afterOpen(cb: (() => void) | undefined): void {
   if (cb) setTimeout(cb, 0);
+}
+
+/**
+ * 「新しいタブで開く」のリンクを押したとき。window.open（noopener にしない）で開いて、開いたセッションのタブとして覚える
+ * （タブのページも agentpwa:insert などで入力欄に入れられる。lib/viewerBridge.ts の openViewerTab）。
+ * Ctrl / Shift などを押しながらのクリックと、開けなかったときは、リンクのまま（noopener）で開く。
+ */
+function openTab(e: React.MouseEvent<HTMLAnchorElement>, sessionId: string, url: string, onPopOut: (() => void) | undefined): void {
+  if (e.button === 0 && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey && openViewerTab(sessionId, url)) e.preventDefault();
+  afterOpen(onPopOut);
 }
 
 type FsElement = HTMLElement & { webkitRequestFullscreen?: () => void };
@@ -371,7 +381,7 @@ export function FileViewer({
         )}
         {/* URL のページは、iPad でも新しいタブで開けるようにする（http のページは、この画面の中に出せないことがある） */}
         {!standalone && tabUrl && (isUrl || !isTouch) && (
-          <a className="btn btn-ghost btn-icon-sm" href={tabUrl} target="_blank" rel="noopener noreferrer" aria-label="新しいタブで開く" data-hover={onPopOut ? '新しいタブで開く（このペインは閉じる）' : '新しいタブで開く'} onClick={() => afterOpen(onPopOut)}>
+          <a className="btn btn-ghost btn-icon-sm" href={tabUrl} target="_blank" rel="noopener noreferrer" aria-label="新しいタブで開く" data-hover={onPopOut ? '新しいタブで開く（このペインは閉じる）' : '新しいタブで開く'} onClick={(e) => openTab(e, sessionId, tabUrl, onPopOut)}>
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
               <path d="M14 4h6v6M20 4l-9 9M18 14v6H4V6h6" />
             </svg>
