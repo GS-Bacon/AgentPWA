@@ -206,10 +206,10 @@ iPhone / iPad / Web から、Claude と Codex の複数セッションを同時�
 | HTML → 画面 | `agentpwa:popout` | ページの中のボタンで別タブに出す。ヘッダーの「新しいタブで開く」と同じく、そのビュワーのペインを閉じて「ペインに戻す」の行を出す（iPad / Web のペインのときだけ）。`url`（http(s) で、送り元の `event.origin` と同じオリジンのもの）があれば、画面がそのタブを開いて覚え（下の「別タブとのやり取り」）、`agentpwa:popped` を返す。`req`（返事に付け返す任意の文字列。200 文字まで）は省略できる。`url` が無いときは、ページが自分で開いたものとして、ペインを閉じるだけ |
 | 画面 → HTML | `agentpwa:ready` | `hello` への返事（`session` にセッション名、`insert: true`、`popout: true`。`popout` は「`agentpwa:popout` に `url` を付ければ画面がタブを開き、そのタブとも話せる」の印） |
 | 画面 → HTML | `agentpwa:popped` | `url` 付きの `popout` への返事。`req`、`ok`（開けたら `true` で、ペインを閉じる。ブラウザに止められた・`url` が受け付けられないときは `false` と `reason` で、ペインは閉じない） |
-| 画面 → HTML | `agentpwa:attached` / `agentpwa:rejected` | 添付した（`replaced`、`count`）/ 受け付けなかった（`reason`） |
+| 画面 → HTML | `agentpwa:attached` / `agentpwa:rejected` | 添付した（`replaced`、`count`、`session` に入れた先のセッション名）/ 受け付けなかった（`reason`。直接開いたタブで入れる先が無いときは `noTarget: true`） |
 | 画面 → HTML | `agentpwa:sent` | その添付を含むメッセージを送信した（`ids`） |
 | 画面 → HTML | `agentpwa:detached` | 入力欄の × で外した（`id`） |
-| 画面 → HTML | `agentpwa:inserted` / `agentpwa:insert-rejected` | 文字を入れた（`req`、`text` は実際に入れた文字）/ 入れなかった（`req`、`reason`） |
+| 画面 → HTML | `agentpwa:inserted` / `agentpwa:insert-rejected` | 文字を入れた（`req`、`text` は実際に入れた文字、`session` に入れた先のセッション名）/ 入れなかった（`req`、`reason`。直接開いたタブで入れる先が無いときは `noTarget: true`） |
 
 - 添付の数は入力欄の上限（10 件）に含めます。書き込みの絵があるときは、送信時に下の `.json` が1つ増えるので、その分も数えます。
 - 入力欄の添付は、セッションごとに画面のメモリに持ちます（`lib/pendingFiles.ts`）。iPhone でビュワーから会話に戻っても消えず、同じセッションを2枚のペインで開けば同じ一覧を見ます。ページを読み直すと消えます。
@@ -236,6 +236,27 @@ iPhone / iPad / Web から、Claude と Codex の複数セッションを同時�
 - 閉じたタブ（`closed`）は忘れます。画面を読み直すと全部忘れます（タブは `ready` が来ないので、クリップボードなど自分の代わりの手に戻る）。
 - タブのページは `window.opener` に `agentpwa:hello` を送り、`agentpwa:ready` が来たら `insert` / `attach` をそこへ送ります。届かなければクリップボードを使います。
 - iPad では今までどおり（タブを開けても、ページはクリップボードを使ってよい）。
+
+**直接開いたタブ**（PC のブラウザの中だけ。端末はまたがない）
+
+アドレスバーやブックマークから直接開いたビュワーのタブ（親も `window.opener` も無い）からも、`agentpwa:insert` と `agentpwa:attach` で入力欄に入れられます。入れる先は「**最後に触った AgentPWA の画面**の、**フォーカス中のペイン**のセッション」です。無ければタブはクリップボードに戻ります。
+
+- 中継のページ: AgentPWA の画面（マウスの端末だけ）は、プロジェクトのビュワーの URL（`viewerUrl`）ごとに、同じ場所の `agentpwa-bridge.html`（`new URL('agentpwa-bridge.html', viewerUrl)`）を見えない iframe（`sandbox="allow-scripts allow-same-origin"`）で読み込んでおきます（`components/ViewerBridges.tsx`、`lib/viewerDirect.ts`）。中継のページはビュワー側が用意します。https の画面からは http の中継のページを読めないので（混在コンテンツ）、ループバック以外は読み込みません。
+- タブと中継のページは同じオリジンなので、`BroadcastChannel('agentpwa')` で話します（AgentPWA と 8443 のビュワーのように同じサイトなら、iframe の中でもブラウザの保存の仕切りを受けない）。
+
+| 向き | 中身 |
+|---|---|
+| タブ → 中継（BroadcastChannel） | `{ dir: 'up', tab, msg }`。`tab` はタブが作るランダムな文字列（100 文字まで）、`msg` は `agentpwa:hello` / `insert` / `attach` / `detach`（ペインのときと同じ形） |
+| 中継 → 画面（postMessage） | `{ type: 'agentpwa:relay', v: 1, tab, data: msg }` |
+| 画面 → 中継（postMessage。送り先は中継のページのオリジン） | `{ type: 'agentpwa:relay', v: 1, tab, data: <返事> }` |
+| 中継 → タブ（BroadcastChannel） | `{ dir: 'down', tab, msg: <返事> }`。タブは自分の `tab` のものだけを受け取る |
+
+- 画面は、`event.source` が中継のページの iframe で、`event.origin` がそのオリジンのものだけを受け付けます。
+- 画面が複数あっても、受け取るのは最後に触った画面だけです（同じオリジンの画面どうしで `localStorage` の `agentpwa:activeScreen` に印を持つ。フォーカス・クリック・キーで付け、閉じるときに消す）。ほかの画面は黙ります。
+- フォーカス中のペイン: 青い枠のペイン（ペインが 1 枚ならそれ）に出ているセッションです。ビュワーのペインならそれを開いたセッション、Todo の項目のペインならその元のセッションです。Todo の一覧のペインや空のペインのときは「入れる先が無い」です。
+- `hello` → `ready`（`insert: true`、`direct: true`、`session` はいまのフォーカス先のセッション名か `null`。`popout` は付けない）。AgentPWA の画面が開いていなければ返事は来ません。
+- `insert` / `attach` は、届いたときにフォーカス中のペインのセッションに入れます（毎回そのときの先）。入れる先が無いときは `insert-rejected` / `rejected` に `noTarget: true` を付けて返すので、タブはすぐクリップボードに戻ります。
+- `detach` は、そのタブが添付した先から外します。`sent` / `detached` もそのタブへ返します。HTML の保存（`store`）と `popout` は使いません。添付の「どの HTML で書き込んだか」は `<viewerUrl>#tab=<tab>` です。
 
 **HTML の保存（書き込みを残す）**
 
@@ -598,7 +619,7 @@ SSH 先の CLI から見ると、`127.0.0.1` は自分のマシンです。そ�
   - AI が開かせた URL のページ（5.1「URL を開く」）は PWA と別のオリジンなので、`allow-same-origin` を付けても PWA の画面には触れません（PWA と同じオリジンの URL には付けない）。トップの画面を動かす `allow-top-navigation` はどちらにも付けません。
   - Hub は、`/api/` の GET 以外のリクエストと `/ws` への接続で `Origin` ヘッダーを確かめ、PWA 自身のオリジン（serve のホスト名）以外は 403 にします。`Origin` が `null`（サンドボックスの iframe から）のものも拒否します。本文のある `/api/` のリクエストは `application/json` だけを受け付けます。
   - `/api/` の GET の応答には CORS のヘッダーを付けません（別のオリジンからは読めない）。
-  - HTML から PWA の画面へは、`postMessage` で「入力欄に絵を添付して」「入力欄に文字を入れて」「この HTML のデータを残して」と頼むことだけができます（5.1「HTML からの添付」「HTML の保存」）。画面は、そのビュワーの iframe から届いた `image/png` だけを、大きさと数の上限付きで入力欄に足し、ユーザーが押すまで送信しません。データを残すときは、そのビュワーで開いている HTML 自身の分だけを読み書きし、ほかのファイルのデータには触れさせません。iframe の中で別のページへ移ったものも同じ iframe からとして扱いますが、できるのは送信前の添付を足すことだけです。画面が開いた別タブ（5.1「別タブとのやり取り」）も、そのタブの `Window` と開いた URL のオリジンが合うものだけを同じに扱います。別タブは `noopener` にしないので、URL のページは `window.opener` で画面を別のページへ移せます（リバースタブナビング）。開くのは AI が開かせたページか、そのページが同じオリジンで頼んだものだけなので受け入れます。`/files/` の HTML は CSP のサンドボックスで、画面を移せません。
+  - HTML から PWA の画面へは、`postMessage` で「入力欄に絵を添付して」「入力欄に文字を入れて」「この HTML のデータを残して」と頼むことだけができます（5.1「HTML からの添付」「HTML の保存」）。画面は、そのビュワーの iframe から届いた `image/png` だけを、大きさと数の上限付きで入力欄に足し、ユーザーが押すまで送信しません。データを残すときは、そのビュワーで開いている HTML 自身の分だけを読み書きし、ほかのファイルのデータには触れさせません。iframe の中で別のページへ移ったものも同じ iframe からとして扱いますが、できるのは送信前の添付を足すことだけです。画面が開いた別タブ（5.1「別タブとのやり取り」）も、そのタブの `Window` と開いた URL のオリジンが合うものだけを同じに扱います。別タブは `noopener` にしないので、URL のページは `window.opener` で画面を別のページへ移せます（リバースタブナビング）。開くのは AI が開かせたページか、そのページが同じオリジンで頼んだものだけなので受け入れます。`/files/` の HTML は CSP のサンドボックスで、画面を移せません。直接開いたタブ（5.1「直接開いたタブ」）は、プロジェクトのビュワーの URL と同じ場所の中継のページを通るので、そのオリジンのページなら、最後に触った画面のフォーカス中のセッションの入力欄に文字と絵を足せます（送信はしない）。中継のページは `allow-same-origin` 付きで読み込みますが、PWA とは別のオリジン（ポートが違う）なので、PWA の画面には触れません。
 - **Web Push**（5.3）: 通知の宛先は Push サービスの https の URL だけを受け付け（Hub から任意の宛先へ送らせないため）、登録と解除は PWA 自身のページからだけ（Origin の確認）です。VAPID の秘密鍵は `dataDir/vapid.json` に置きます。Push サービスに渡る本文は端末の鍵で暗号化され、Push サービスからは読めません。Hub のPCの Windows の通知は、Hub の設定ファイルで有効にしたときだけ出し、押したときに開くのは PWA の URL だけです。
 - **aidb の Todo**（5.2）: aidb のトークンは Hub だけが持ち、ブラウザには出しません。Hub は結び付いた DB の決まった操作だけを中継し、送り先はこのPCの aidb サーバーに限ります。人が書ける項目かどうかは aidb の API が判定します。
 - オリジンを完全に分けたい場合は、ファイルの配信だけを別のポートで待ち受け、`tailscale serve` で別に公開する方法もあります。設定が1つ増えるので、MVP では上の3つで足りるものとし、必要になったら移します。
