@@ -671,6 +671,25 @@ export async function setProjectColor(project: { path: string; agent: AgentKind 
   }
 }
 
+/** プロジェクトを一覧に出さない（hidden: true）か、出す（false）。全端末で共有する。画面にはすぐ反映し、Hub が断ったら元に戻す */
+export async function setProjectHidden(project: { path: string; agent: AgentKind }, hidden: boolean): Promise<void> {
+  const { path, agent } = project;
+  const info = state.info;
+  if (!info) return;
+  const folders = info.folders.map((f) => {
+    if (f.path !== path || f.agent !== agent) return f;
+    const { hidden: _old, ...rest } = f;
+    return hidden ? { ...rest, hidden: true } : rest;
+  });
+  set({ info: { ...info, folders } });
+  try {
+    await api.updateProject({ path, agent, hidden });
+  } catch (e) {
+    if (state.info?.folders === folders) set({ info: { ...state.info, folders: info.folders } });
+    showToast((e as Error).message);
+  }
+}
+
 /** プロジェクトの入力欄の # の候補を置き換える（空で外す）。全端末で共有する。成功したら true */
 export async function setProjectTags(project: { path: string; agent: AgentKind }, tags: ProjectTag[]): Promise<boolean> {
   const { path, agent } = project;

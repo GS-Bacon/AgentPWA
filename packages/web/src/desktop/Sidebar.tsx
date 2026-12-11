@@ -3,13 +3,13 @@
 import { useCallback, useState } from 'react';
 import type { AgentKind } from '@agentpwa/shared';
 import type { SessionSummary } from '@agentpwa/hub/api';
-import { getState, moveProject, needsAnswer, useStore, waitingCount } from '../lib/store.ts';
+import { getState, moveProject, needsAnswer, setProjectHidden, useStore, waitingCount } from '../lib/store.ts';
 import { isViewUrl } from '../lib/viewer.ts';
 import { AGENT_LABEL, elapsed, timeLabel } from '../lib/format.ts';
 import { openSessionInNewPane, openTodo, type LayoutState } from '../lib/layout.ts';
 import { aidbDbFor } from '../lib/aidb.ts';
 import { TodoCounts } from '../components/todo/TodoCounts.tsx';
-import { archivedSessions, buildProjects, projectKey, type Project, type ProjectRef } from '../lib/projects.ts';
+import { archivedSessions, buildProjects, listedProjects, projectKey, type Project, type ProjectRef } from '../lib/projects.ts';
 import { useNow } from '../components/Requests.tsx';
 import { ArchiveToggle, AutoWarn, ConnState, ContextMenu, EmptyState, PinMark, sessionMenuItems, ShowMoreButton, StatusLabel, UsageCompact, useLongPress, useShowMore } from '../components/common.tsx';
 import { CompactMark } from '../components/Compact.tsx';
@@ -36,6 +36,8 @@ function dropProject(from: string, target: string, after: boolean): void {
 type Update = (fn: (s: LayoutState) => LayoutState) => void;
 /** 行の右クリック・長押しでメニューを開く */
 type OnMenu = (id: string, x: number, y: number) => void;
+/** プロジェクトの見出しの右クリック・長押しでメニューを開く */
+type OnProjectMenu = (p: Project, x: number, y: number) => void;
 
 function SideRow({ s, paneNo, selected, now, onOpen, onMenu }: { s: SessionSummary; paneNo?: number; selected: boolean; now: number; onOpen: () => void; onMenu: OnMenu }) {
   const longPress = useLongPress((x, y) => onMenu(s.id, x, y));
@@ -120,6 +122,7 @@ function ProjectGroup({
   update,
   now,
   onMenu,
+  onProjectMenu,
 }: {
   p: Project;
   collapsed: boolean;
@@ -130,7 +133,9 @@ function ProjectGroup({
   update: Update;
   now: number;
   onMenu: OnMenu;
+  onProjectMenu: OnProjectMenu;
 }) {
+  const headLongPress = useLongPress((x, y) => p.registered && onProjectMenu(p, x, y));
   const paneNo = new Map(layout.panes.map((x, i) => [x.sessionId, i + 1]));
   const focusedSession = layout.panes.find((x) => x.id === layout.focused)?.sessionId;
   // 並べ替えでドラッグ中のプロジェクトが、この見出しの上半分（before）か下半分（after）にあるか
@@ -168,7 +173,21 @@ function ProjectGroup({
           if (from) dropProject(from, p.key, e.clientY >= r.top + r.height / 2);
         }}
         onDragEnd={() => setDropAt(null)}
-        data-hover={p.registered ? 'ドラッグで並べ替え' : undefined}
+        onContextMenu={(e) => {
+          if (!p.registered) return;
+          e.preventDefault();
+          onProjectMenu(p, e.clientX, e.clientY);
+        }}
+        onKeyDown={(e) => {
+          // キーボードでもメニューを開ける（Shift+F10 / コンテキストメニューキー）
+          if (p.registered && (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey))) {
+            e.preventDefault();
+            const r = e.currentTarget.getBoundingClientRect();
+            onProjectMenu(p, r.left + 24, r.bottom);
+          }
+        }}
+        {...headLongPress}
+        data-hover={p.registered ? 'ドラッグで並べ替え・右クリックでメニュー' : undefined}
         style={{
           display: 'flex', alignItems: 'center', gap: 6, padding: '0 6px 0 8px', minHeight: 36, borderBottom: '1px solid var(--border)',
           background: 'var(--bg-muted)', position: 'sticky', top: 0, zIndex: 1,
@@ -185,6 +204,7 @@ function ProjectGroup({
           <span className="ellipsis" style={{ fontSize: 13, fontWeight: 600 }}>{p.name}</span>
           <ProjectSwatch color={p.color} />
           {!p.registered && <span className="muted" style={{ fontSize: 11, flex: 'none' }}>登録外</span>}
+          {p.hidden && <span className="muted" style={{ fontSize: 11, flex: 'none' }}>非表示</span>}
           <span className="muted" style={{ fontSize: 11, flex: 'none' }}>{p.sessions.length}</span>
         </button>
         {p.waiting > 0 && <span className="count">{p.waiting}</span>}
@@ -265,19 +285,43 @@ export function Sidebar({
   const onMenu = useCallback<OnMenu>((id, x, y) => setMenu({ id, x, y }), []);
   const closeMenu = useCallback(() => setMenu(null), []);
   const menuSession = menu ? sessions[menu.id] : undefined;
-  let projects = buildProjects(info, sessions);
+  const collapsed = new Set(layout.collapsed);
+  const [projectMenu, setProjectMenu] = useState<{ p: Project; x: number; y: number } | null>(null);
+  const onProjectMenu = useCallback<OnProjectMenu>((p, x, y) => setProjectMenu({ p, x, y }), []);
+  const closeProjectMenu = useCallback(() => setProjectMenu(null), []);
+  // 非表示のプロジェクト（一覧の末尾に畳んでまとめる。開いたかどうかは画面を開いている間だけ覚える）
+  const [hiddenOpen, setHiddenOpen] = useState(false);
+  const all = buildProjects(info, sessions);
   let archived = archivedSessions(sessions);
+  // 検索するときは、非表示のプロジェクトも探す
+  const listed = query ? { shown: all, hiddenOnly: [] as Project[] } : listedProjects(all);
+  const hiddenOnly = listed.hiddenOnly;
+  let projects = listed.shown;
   if (query) {
     projects = projects
       .map((p) => ({ ...p, sessions: p.sessions.filter((s) => s.title.toLowerCase().includes(query)) }))
       .filter((p) => p.sessions.length > 0 || p.name.toLowerCase().includes(query));
     archived = archived.filter((s) => s.title.toLowerCase().includes(query));
   }
+  const group = (p: Project) => (
+    <ProjectGroup
+      key={p.key}
+      p={p}
+      collapsed={!query && collapsed.has(p.key)}
+      toggle={() => update((l) => ({ ...l, collapsed: l.collapsed.includes(p.key) ? l.collapsed.filter((k) => k !== p.key) : [...l.collapsed, p.key] }))}
+      onNew={onStartIn}
+      onViewer={onViewer}
+      layout={layout}
+      update={update}
+      now={now}
+      onMenu={onMenu}
+      onProjectMenu={onProjectMenu}
+    />
+  );
   const paneNo = new Map(layout.panes.map((x, i) => [x.sessionId, i + 1]));
   const focusedSession = layout.panes.find((x) => x.id === layout.focused)?.sessionId;
   const archivedPage = useShowMore(archived, (s) => paneNo.has(s.id));
   const usageAgents = (['claude', 'codex'] as AgentKind[]).filter((a) => usage[a].length > 0);
-  const collapsed = new Set(layout.collapsed);
   const total = waitingCount(sessions);
   return (
     <aside style={{ width: 300, flex: 'none', background: 'var(--bg-muted)', display: 'flex', flexDirection: 'column', minHeight: 0 }}>
@@ -305,25 +349,19 @@ export function Sidebar({
       </div>
       <div style={{ flex: '1 1 auto', overflowY: 'auto', minHeight: 0 }}>
         {projects.length === 0 &&
+          hiddenOnly.length === 0 &&
           (query ? (
             <EmptyState text={`「${q.trim()}」に合うセッションはありません`} />
           ) : (
             <EmptyState text="プロジェクトがまだありません" action={{ label: '新しいセッションを始める', onClick: () => onNew() }} />
           ))}
-        {projects.map((p) => (
-          <ProjectGroup
-            key={p.key}
-            p={p}
-            collapsed={!query && collapsed.has(p.key)}
-            toggle={() => update((l) => ({ ...l, collapsed: l.collapsed.includes(p.key) ? l.collapsed.filter((k) => k !== p.key) : [...l.collapsed, p.key] }))}
-            onNew={onStartIn}
-            onViewer={onViewer}
-            layout={layout}
-            update={update}
-            now={now}
-            onMenu={onMenu}
-          />
-        ))}
+        {projects.map(group)}
+        {hiddenOnly.length > 0 && (
+          <div>
+            <ArchiveToggle label="非表示のプロジェクト" open={hiddenOpen} count={hiddenOnly.length} onToggle={() => setHiddenOpen(!hiddenOpen)} />
+            {hiddenOpen && hiddenOnly.map(group)}
+          </div>
+        )}
         {archived.length > 0 && (
           <div>
             <ArchiveToggle open={archivedOpen || Boolean(query)} count={archived.length} onToggle={() => setArchivedOpen(!archivedOpen)} />
@@ -339,6 +377,18 @@ export function Sidebar({
         )}
       </div>
       {menu && menuSession && <ContextMenu x={menu.x} y={menu.y} items={sessionMenuItems(menuSession)} onClose={closeMenu} />}
+      {projectMenu && (
+        <ContextMenu
+          x={projectMenu.x}
+          y={projectMenu.y}
+          items={[
+            projectMenu.p.hidden
+              ? { label: '一覧に出す', onClick: () => void setProjectHidden(projectMenu.p, false) }
+              : { label: '一覧から隠す', onClick: () => void setProjectHidden(projectMenu.p, true) },
+          ]}
+          onClose={closeProjectMenu}
+        />
+      )}
       <div style={{ borderTop: '1px solid var(--border)', padding: '6px 10px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flex: 'none' }}>
         <ConnState />
         <span style={{ flex: 1 }} />

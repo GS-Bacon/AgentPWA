@@ -61,14 +61,17 @@ export function NewSessionForm({
   const [addingProject, setAddingProject] = useState(false);
   const base = info?.folders ?? [];
   const keyOf = (f: FolderEntry) => projectKey(f.path, f.agent);
-  const folders = created && !base.some((f) => keyOf(f) === keyOf(created)) ? [...base, created] : base;
-  // 選んでいるプロジェクト（projectKey）
+  const allFolders = created && !base.some((f) => keyOf(f) === keyOf(created)) ? [...base, created] : base;
+  // 選んでいるプロジェクト（projectKey）。前回のプロジェクトでも、非表示にしたものは選ばない（そのプロジェクトの＋から開いたときは選ぶ）
   const [sel, setSel] = useState(() => {
     const want = initial ?? (last.cwd ? { path: last.cwd, agent: last.agent ?? 'claude' } : undefined);
     const k = want ? projectKey(want.path, want.agent) : '';
-    const f = folders.find((x) => keyOf(x) === k) ?? folders[0];
+    const f = allFolders.find((x) => keyOf(x) === k && (initial || !x.hidden)) ?? allFolders.find((x) => !x.hidden) ?? allFolders[0];
     return f ? keyOf(f) : '';
   });
+  // 非表示のプロジェクトは候補に出さない。初めに選んだものだけは、ほかを選んだあとも残す
+  const [firstSel] = useState(sel);
+  const folders = allFolders.filter((f) => !f.hidden || keyOf(f) === firstSel || keyOf(f) === sel);
   // AI はプロジェクトごとに固定（Hub の設定ファイルの folders の agent）
   const folder = folders.find((f) => keyOf(f) === sel);
   const cwd = folder?.path ?? '';

@@ -359,6 +359,7 @@ function validate(c: HubConfig, file: string): HubConfig {
       if (u === null) errors.push(`folders の viewerUrl は http(s) の URL にしてください: ${label}`);
       else f.viewerUrl = u;
     }
+    if (f.hidden !== undefined && typeof f.hidden !== 'boolean') errors.push(`folders の hidden は true か false にしてください: ${label}`);
     if (f.aidb !== undefined && (typeof f.aidb !== 'object' || f.aidb === null || typeof f.aidb.db !== 'string' || !AIDB_DB_NAME.test(f.aidb.db))) {
       errors.push(`folders の aidb は { "db": "<aidb の DB 名>" } の形にしてください: ${label}`);
     }
@@ -385,6 +386,7 @@ function validate(c: HubConfig, file: string): HubConfig {
     ...(f.color ? { color: f.color } : {}),
     ...(f.tags?.length ? { tags: f.tags } : {}),
     ...(f.viewerUrl ? { viewerUrl: f.viewerUrl } : {}),
+    ...(f.hidden === true ? { hidden: true } : {}),
     ...(f.machine && f.machine !== 'local' ? { machine: f.machine } : {}),
     ...(f.aidb ? { aidb: { db: f.aidb.db } } : {}),
   }));

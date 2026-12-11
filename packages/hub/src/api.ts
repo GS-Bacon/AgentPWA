@@ -100,6 +100,11 @@ export interface FolderEntry {
    * 省略時はボタンを出さない
    */
   viewerUrl?: string;
+  /**
+   * 一覧に出さない（もう使わないプロジェクト）。セッションや Todo はそのまま残り、検索とあなたの番・実行中のセッションは出す。
+   * 省略時は false
+   */
+  hidden?: boolean;
   /** フォルダがあるマシン（設定ファイルの machines の id）。省略時は Hub と同じPC（docs/architecture.md の 6.2） */
   machine?: string;
   /**
@@ -200,7 +205,7 @@ export interface UpdateAgentDefaultsRequest {
   chrome?: boolean | null;
 }
 
-/** PATCH /api/projects の本文。path のプロジェクトの設定（色・# の候補・ビュワーの URL）を変える。省いた項目は変えない */
+/** PATCH /api/projects の本文。path のプロジェクトの設定（色・# の候補・ビュワーの URL・非表示）を変える。省いた項目は変えない */
 export interface UpdateProjectRequest {
   path: string;
   /** どの AI のプロジェクトか（同じフォルダを両方の AI で登録しているとき用。省くとそのフォルダの最初のプロジェクト） */
@@ -211,6 +216,8 @@ export interface UpdateProjectRequest {
   tags?: ProjectTag[] | null;
   /** ビュワーの URL（http(s)。null か空文字で外す） */
   viewerUrl?: string | null;
+  /** 一覧に出さない（false か null で出す）。画面からだけ変えられる（AI からは断る） */
+  hidden?: boolean | null;
 }
 
 /** GET /api/sessions/:id/mentions?q= の応答の1件（入力欄の @ の候補） */

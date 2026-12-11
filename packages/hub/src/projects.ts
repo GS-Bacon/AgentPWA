@@ -302,7 +302,7 @@ async function doReorder(deps: ProjectDeps, projects: unknown): Promise<FolderEn
 }
 
 /**
- * プロジェクトの設定（色・# の候補・ビュワーの URL）を変える。設定ファイルの folders の該当項目に color / tags / viewerUrl を書く
+ * プロジェクトの設定（色・# の候補・ビュワーの URL・非表示）を変える。設定ファイルの folders の該当項目に color / tags / viewerUrl / hidden を書く
  * （null や空の配列なら消す。本文で省いた項目は変えない）。ほかの項目は書かれたまま残す。
  */
 export function updateProject(deps: ProjectDeps, body: unknown): Promise<FolderEntry> {
@@ -313,12 +313,15 @@ export function updateProject(deps: ProjectDeps, body: unknown): Promise<FolderE
 
 async function doUpdate(deps: ProjectDeps, body: unknown): Promise<FolderEntry> {
   const { config } = deps;
-  const b = (body ?? {}) as { path?: unknown; agent?: unknown; color?: unknown; tags?: unknown; viewerUrl?: unknown };
+  const b = (body ?? {}) as { path?: unknown; agent?: unknown; color?: unknown; tags?: unknown; viewerUrl?: unknown; hidden?: unknown };
   if (typeof b.path !== 'string' || !path.isAbsolute(b.path)) throw new HttpError(400, 'プロジェクトのフォルダを絶対パスで指定してください');
   if (b.agent !== undefined && !AGENTS.includes(b.agent as AgentKind)) throw new HttpError(400, 'agent が正しくありません');
-  if (b.color === undefined && b.tags === undefined && b.viewerUrl === undefined) {
-    throw new HttpError(400, '変える項目（color・tags・viewerUrl のどれか）を指定してください');
+  if (b.color === undefined && b.tags === undefined && b.viewerUrl === undefined && b.hidden === undefined) {
+    throw new HttpError(400, '変える項目（color・tags・viewerUrl・hidden のどれか）を指定してください');
   }
+  if (b.hidden !== undefined && b.hidden !== null && typeof b.hidden !== 'boolean') throw new HttpError(400, 'hidden は true か false にしてください');
+  // 非表示。false か null で外す
+  const hidden = b.hidden === undefined ? undefined : b.hidden === true;
   if (b.color !== undefined && b.color !== null && !PROJECT_COLORS.includes(b.color as never)) {
     throw new HttpError(400, `色は ${PROJECT_COLORS.join(' / ')} のどれか（外すときは null）にしてください`);
   }
@@ -349,10 +352,11 @@ async function doUpdate(deps: ProjectDeps, body: unknown): Promise<FolderEntry> 
   const items: unknown[] = Array.isArray(raw.folders) ? raw.folders : [];
   const item = items.find((it) => rawKey(it) === key) as Record<string, unknown> | undefined;
   if (!item) throw new HttpError(409, 'プロジェクトの一覧が変わっています。画面を読み直してから、もう一度変えてください');
-  const { color: oldColor, tags: oldTags, viewerUrl: oldViewerUrl, ...rest } = config.folders[index];
+  const { color: oldColor, tags: oldTags, viewerUrl: oldViewerUrl, hidden: oldHidden, ...rest } = config.folders[index];
   const nextColor = color === undefined ? oldColor : (color ?? undefined);
   const nextTags = tags === undefined ? oldTags : tags;
   const nextViewerUrl = viewerUrl === undefined ? oldViewerUrl : viewerUrl;
+  const nextHidden = hidden === undefined ? oldHidden === true : hidden;
   if (color !== undefined) {
     if (color) item.color = color;
     else delete item.color;
@@ -365,6 +369,10 @@ async function doUpdate(deps: ProjectDeps, body: unknown): Promise<FolderEntry> 
     if (viewerUrl) item.viewerUrl = viewerUrl;
     else delete item.viewerUrl;
   }
+  if (hidden !== undefined) {
+    if (hidden) item.hidden = true;
+    else delete item.hidden;
+  }
   await writeConfig(deps.configPath, raw);
   // 監視による読み直しを待たずに反映する
   const entry: FolderEntry = {
@@ -372,6 +380,7 @@ async function doUpdate(deps: ProjectDeps, body: unknown): Promise<FolderEntry> 
     ...(nextColor ? { color: nextColor } : {}),
     ...(nextTags?.length ? { tags: nextTags } : {}),
     ...(nextViewerUrl ? { viewerUrl: nextViewerUrl } : {}),
+    ...(nextHidden ? { hidden: true } : {}),
   };
   config.folders = config.folders.map((f, i) => (i === index ? entry : f));
   deps.onChanged();
