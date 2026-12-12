@@ -102,6 +102,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\nightly\install-task
 ```
 
 - ログと報告: `~/.agentpwa/nightly/<日付>/`（`run.log`・`metrics.md`・`digest.md`・`reflect.log`・`claude.log`・`codex.log`・`report.md`）。反映の記録は `~/.agentpwa/nightly/deploy.log`
+- 夜の Codex の sandbox（`codex exec -s workspace-write`。Windows の制限トークン）の中では、`os.userInfo()` が `ENOMEM` になり（tsx が読み込み時に呼ぶので `node --import tsx` が落ちる）、作業フォルダの外の親フォルダが読めない（esbuild が `Access is denied` になり Vite・vitest が落ちる）。そのため Codex には typecheck と driver-codex の試験だけを流させ、全体の試験とビルドは取り込み（`integrate.mjs`）が sandbox の外で流す。手元で再現するときは `codex sandbox -P :workspace -C <フォルダ> -- node -e "require('os').userInfo()"`（2026-12-13、codex-cli 0.177.0-alpha.2.1）
 - Runner（`packages/runner`）の変更は自動では再起動しない（CLI が全部止まるため）。報告に「手で再起動」と出る
 - `package-lock.json` が変わったときは、Hub を止めているあいだに `npm ci` する
 - Hub の起動は、ログオン時のタスク「AgentPWA Hub」（`~/.agentpwa/start-hub.ps1`）を `Start-ScheduledTask` で動かして行う（タスクが無ければ WMI）。`start-hub.ps1` は Hub が終わるまで待ち続けるので、タスクの実行時間の制限は無し（`PT0S`）・同時実行は `Parallel` にしておく。Hub の親を生かしておくのは、親 PID が空き番号になると、その番号を再利用したプロセスへの Git Bash の `kill`（親 PID だけで子孫をたどって止める）に Hub と CLI が巻き込まれるため（2026-12-11 に実際に起きた）
