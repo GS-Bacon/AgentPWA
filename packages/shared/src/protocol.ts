@@ -8,7 +8,7 @@
  *   Hub と Web はエージェントの違いを知らなくても動くことを目標にする。
  */
 
-export const PROTOCOL_VERSION = 16;
+export const PROTOCOL_VERSION = 17;
 
 /** エージェントの種類。UI ではタブ（Claude / Codex）の切り分けに使う。 */
 export type AgentKind = 'claude' | 'codex';
@@ -197,6 +197,28 @@ export interface SlashCommand {
   description?: string;
   /** 引数の説明（例: '[low|medium|high]'） */
   argumentHint?: string;
+}
+
+/**
+ * 選べるモデル（v17）。Driver の listModels が返し、Web のモデルとエフォートのメニューに使う。
+ * value は StartOptions.model / set_model にそのまま渡せる値（エイリアスか正式名）。「既定」（省略）は含めない。
+ */
+export interface ModelInfo {
+  value: string;
+  /** 表示名（例: 'GPT-6.2-Sol'） */
+  label: string;
+  /** 補足（任意） */
+  description?: string;
+  /** エイリアスが指す正式名（value が正式名なら省く） */
+  resolvedModel?: string;
+  /** このモデルで選べるエフォート。省略は「分からない」（Web は全部出す）、空の配列はエフォートを選べないモデル */
+  efforts?: EffortLevel[];
+  /** エフォートを指定しないときに使われるエフォート */
+  defaultEffort?: EffortLevel;
+  /** モデルを指定しないとき（既定）に使われるモデルか */
+  isDefault?: boolean;
+  /** 古い版など、普段は出さなくてよいモデル（Web は一覧の後ろに回す） */
+  more?: boolean;
 }
 
 export type ApprovalKind = 'command' | 'file_change' | 'permission' | 'other';
@@ -442,6 +464,12 @@ export interface AgentDriver {
    * 実装しない Driver では補完を出さない（入力した /… はそのまま send で届く）。
    */
   listCommands?(cwd: string): Promise<SlashCommand[]>;
+  /**
+   * 任意（v17）。選べるモデルの一覧（3.2）。Web のモデルとエフォートのメニューに使う。
+   * cwd は CLI を起動して聞くときの作業フォルダ（Hub はそのエージェントのプロジェクトのどれかを渡す）。
+   * 実装しない Driver では、Web は自分の持つ固定の一覧を出す。
+   */
+  listModels?(cwd: string): Promise<ModelInfo[]>;
   /** 任意（v7）。添付ファイルを受け付けるか。省略か false なら、Hub は添付つきの send を拒否する */
   readonly supportsAttachments?: boolean;
   /** 任意（v11）。UserAction の rewind を受け付けるか。省略か false なら、Hub は rewind を拒否する */

@@ -5,7 +5,7 @@ import path from 'node:path';
 import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
 import fastifyWebsocket from '@fastify/websocket';
 import fastifyStatic from '@fastify/static';
-import { EFFORT_LEVELS, PERMISSION_MODES, PROTOCOL_VERSION, type AgentKind, type Attachment, type EffortLevel, type PermissionMode, type SessionEvent, type SlashCommand, type UserAction } from '@agentpwa/shared';
+import { EFFORT_LEVELS, PERMISSION_MODES, PROTOCOL_VERSION, type AgentKind, type Attachment, type EffortLevel, type ModelInfo, type PermissionMode, type SessionEvent, type SlashCommand, type UserAction } from '@agentpwa/shared';
 import type { AidbChange, AidbDbStatus, AidbRefSession, AidbViewPrefs, ClientMessage, CreateProjectRequest, ReorderProjectsRequest, CreateSessionRequest, FileInfo, HubInfo, Notice, ViewerStoreValue, ViewResponse, MentionItem, ServerMessage, SessionSummary, UpdateSessionRequest, UsageInfo } from './api.ts';
 import { AccessRequests, accessInfo, allowUser, deniedPage, dismissUser, revokeUser, type AccessDeps } from './access.ts';
 import { checkOrigin, checkRequest, classifyCaller, restrictedMayCall, withFrameAncestors, RESTRICTED_PROJECT_KEYS, type Caller } from './auth.ts';
@@ -471,6 +471,12 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
     const messageId = (req.body as { messageId?: unknown } | undefined)?.messageId;
     if (typeof messageId !== 'string' || !messageId) throw new HttpError(400, 'messageId を指定してください');
     return manager.fork(req.params.id, messageId);
+  });
+  // AI で選べるモデルの一覧（v17）。Driver が対応していなければ null（Web は固定の一覧を出す）
+  app.get<{ Params: { agent: string } }>('/api/agents/:agent/models', async (req): Promise<ModelInfo[] | null> => {
+    const agent = req.params.agent as AgentKind;
+    if (!AGENTS.includes(agent)) throw new HttpError(404, `AI ${req.params.agent} はありません`);
+    return manager.models(agent);
   });
   // 入力欄のスラッシュコマンドの補完
   app.get<{ Params: { id: string } }>('/api/sessions/:id/commands', async (req): Promise<SlashCommand[]> => manager.commands(req.params.id));

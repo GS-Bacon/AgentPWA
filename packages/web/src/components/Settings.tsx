@@ -2,11 +2,12 @@
 import { useEffect, useState } from 'react';
 import { disablePush, enablePush, pushState, testPush, type PushState } from '../lib/push.ts';
 import { enableSystemNotify, NOTICE_KINDS, NOTICE_LABEL, setNotifyPrefs, showSystemNotice, systemNotifyState, useNotifyPrefs, type SystemNotifyState } from '../lib/notify.ts';
-import { DEFAULT_PERMISSION_MODE, type AgentKind, type EffortLevel } from '@agentpwa/shared';
+import { DEFAULT_PERMISSION_MODE, EFFORT_LEVELS, type AgentKind, type EffortLevel } from '@agentpwa/shared';
 import type { FolderEntry, MachineOsName, MachineStatus, NoticeKind, ProjectColor, ProjectTag } from '@agentpwa/hub/api';
 import { api } from '../lib/api.ts';
 import { askConfirm, changeAccess, moveProject, setAgentDefaults, setProjectColor, setProjectHidden, setProjectTags, setProjectViewerUrl, showInfo, showToast, useStore } from '../lib/store.ts';
-import { EFFORTS, EFFORT_LABEL, MODELS, knownDefault, modelLabel, resolvedModelLabel } from '../lib/models.ts';
+import { EFFORT_LABEL, effortChoices, knownDefault, modelChoices, modelLabel, resolvedModelLabel } from '../lib/models.ts';
+import { useModelList } from '../lib/modelList.ts';
 import { resetLayout } from '../lib/layout.ts';
 import { AGENT_COLOR, AGENT_LABEL, elapsed, MODE_LABEL, PROJECT_COLOR_VAR, PROJECT_COLOR_LABEL, PROJECT_COLORS } from '../lib/format.ts';
 import { UsageBars } from './common.tsx';
@@ -273,7 +274,11 @@ function AccessSection() {
 function AgentDefaultsEditor({ agent }: { agent: AgentKind }) {
   const cur = useStore((s) => s.info?.agentDefaults?.[agent]) ?? {};
   const known = knownDefault(agent);
-  const models = MODELS[agent].filter((m) => m.value !== '');
+  const list = useModelList(agent);
+  const models = modelChoices(agent, list).filter((m) => m.value !== '');
+  // 選んだ既定のモデル（CLI の既定なら、分かっていればその正式名）が対応するエフォート。いま選んでいるものは残す
+  const supported = effortChoices(agent, cur.model || known.model, list);
+  const efforts = cur.effort && !supported.includes(cur.effort) ? EFFORT_LEVELS.filter((e) => e === cur.effort || supported.includes(e)) : supported;
   // 一覧にないモデル（設定ファイルに正式名を直接書いたときなど）も選択中として出す
   const items = cur.model && !models.some((m) => m.value === cur.model) ? [...models, { value: cur.model, label: modelLabel(agent, cur.model) }] : models;
   const id = `defaults-${agent}`;
@@ -299,7 +304,7 @@ function AgentDefaultsEditor({ agent }: { agent: AgentKind }) {
           onChange={(e) => void setAgentDefaults(agent, { effort: (e.target.value || null) as EffortLevel | null })}
         >
           <option value="">CLI の既定</option>
-          {EFFORTS[agent].map((e) => (
+          {efforts.map((e) => (
             <option key={e} value={e}>
               {EFFORT_LABEL[e]}
             </option>

@@ -1,5 +1,5 @@
 // モデルとエフォートの選択肢（新規セッションの画面と、ペインの入力欄の上のメニューで共通に使う）。
-import type { AgentKind, EffortLevel } from '@agentpwa/shared';
+import type { AgentKind, EffortLevel, ModelInfo } from '@agentpwa/shared';
 
 /** value が空文字のものは「エージェントの既定」。正式名（claude-…）は版を固定したいとき用 */
 export const MODELS: Record<AgentKind, { value: string; label: string }[]> = {
@@ -26,6 +26,36 @@ export const MODELS: Record<AgentKind, { value: string; label: string }[]> = {
     { value: 'gpt-5.6-luna', label: 'GPT-5.6-Luna' },
   ],
 };
+
+/**
+ * 選べるモデル（v17）。Hub が Driver から一覧（list）をもらえたらそれを、無ければ上の固定の一覧を使う。
+ * 一覧の more（古い版など）は後ろに回す
+ */
+export function modelChoices(agent: AgentKind, list: readonly ModelInfo[] | undefined): { value: string; label: string }[] {
+  if (!list?.length) return MODELS[agent];
+  const ordered = [...list.filter((m) => !m.more), ...list.filter((m) => m.more)];
+  return [{ value: '', label: '既定' }, ...ordered.map((m) => ({ value: m.value, label: m.label }))];
+}
+
+/**
+ * そのモデルで選べるエフォート（低い順）。model を省くと既定のモデル（一覧の isDefault）。
+ * 一覧が無い・一覧にないモデル・対応が分からないモデルは、AI ごとの全部（EFFORTS）
+ */
+export function effortChoices(agent: AgentKind, model: string | undefined, list: readonly ModelInfo[] | undefined): readonly EffortLevel[] {
+  const m = list?.length ? (model ? list.find((x) => x.value === model) ?? list.find((x) => x.resolvedModel === model) : list.find((x) => x.isDefault)) : undefined;
+  return m?.efforts ?? EFFORTS[agent];
+}
+
+/** Driver の一覧の表示名（正式名 → 表示名）。固定の RESOLVED_LABEL に無い名前を引くのに使う */
+const listedLabel = new Map<string, string>();
+
+/** Driver の一覧をもらったら、表示名を覚える（resolvedModelLabel・modelLabel が使う） */
+export function rememberModelLabels(list: readonly ModelInfo[]): void {
+  for (const m of list) {
+    listedLabel.set(m.value, m.label);
+    if (m.resolvedModel && !listedLabel.has(m.resolvedModel)) listedLabel.set(m.resolvedModel, m.label);
+  }
+}
 
 /** 解決済みの正式名を短い名前にする（一覧にないものは正式名のまま） */
 const RESOLVED_LABEL: Record<string, string> = {
@@ -68,12 +98,12 @@ export const EFFORT_LABEL: Record<EffortLevel, string> = {
 
 /** 実際に使われるモデル（Driver が解決した正式名）の表示名 */
 export function resolvedModelLabel(resolved: string): string {
-  return RESOLVED_LABEL[resolved] ?? resolved;
+  return RESOLVED_LABEL[resolved] ?? listedLabel.get(resolved) ?? resolved;
 }
 
 /** モデルの表示名。一覧にない名前（正式名など）はそのまま出す */
 export function modelLabel(agent: AgentKind, model: string | undefined): string {
-  return MODELS[agent].find((m) => m.value === (model ?? ''))?.label ?? (model ? resolvedModelLabel(model) : '既定');
+  return MODELS[agent].find((m) => m.value === (model ?? ''))?.label ?? (model ? listedLabel.get(model) ?? resolvedModelLabel(model) : '既定');
 }
 
 // ---- 既定の覚え書き ----

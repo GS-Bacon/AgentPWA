@@ -240,6 +240,8 @@ export interface AgentInfo {
   attachments: boolean;
   /** スラッシュコマンドの一覧を出せるか（Driver の listCommands） */
   commands: boolean;
+  /** モデルの一覧を出せるか（Driver の listModels。v17）。false なら Web は固定の一覧を出す */
+  models: boolean;
   /** 送った発言まで巻き戻せるか（Driver の supportsRewind。v11） */
   rewind: boolean;
   /** 送った発言からフォークできるか（Driver の forkToken。v11） */

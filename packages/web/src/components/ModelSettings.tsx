@@ -1,11 +1,12 @@
 // モデルとエフォートの切り替え（セッションの見出しのボタンとメニュー）。
 // 実行中・許可待ちのどの状態でも切り替えられる。Driver が model イベントで反映を知らせると表示が確定する。
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { EffortLevel } from '@agentpwa/shared';
+import { EFFORT_LEVELS as EFFORT_ORDER, type EffortLevel } from '@agentpwa/shared';
 import type { SessionSummary } from '@agentpwa/hub/api';
 import { api } from '../lib/api.ts';
 import { run, useStore } from '../lib/store.ts';
-import { EFFORTS, EFFORT_LABEL, MODELS, aliasModelLabel, defaultEffortLabel, defaultModelOptionLabel, knownDefault, modelSummary, rememberDefault } from '../lib/models.ts';
+import { EFFORT_LABEL, aliasModelLabel, defaultEffortLabel, defaultModelOptionLabel, effortChoices, knownDefault, modelChoices, modelSummary, rememberDefault } from '../lib/models.ts';
+import { useModelList } from '../lib/modelList.ts';
 import { useDismiss } from './common.tsx';
 import { ContextDetail } from './ContextMeter.tsx';
 
@@ -28,6 +29,8 @@ export interface ModelSwitch {
   /** 設定の既定（agentDefaults）。「既定」を選ぶと、Hub がこれに切り替える（無ければ CLI の既定） */
   configured: { model?: string; effort?: EffortLevel };
   modelItems: readonly { value: string; label: string }[];
+  /** 選んでいるモデルで選べるエフォート（Driver の一覧で分かるとき。選択中のものは対応していなくても残す） */
+  effortItems: readonly EffortLevel[];
   apply: (patch: { model?: string | null; effort?: EffortLevel | null }) => Promise<void>;
 }
 
@@ -50,9 +53,13 @@ export function useModelSwitch(s: SessionSummary): ModelSwitch {
   const resolved = pending ? undefined : { model: s.resolvedModel, effort: s.resolvedEffort };
   const defModel = !shown.model && resolved?.model ? resolved.model : knownDefault(s.agent).model;
   const configured = useStore((st) => st.info?.agentDefaults?.[s.agent]) ?? {};
-  const models = MODELS[s.agent];
+  const list = useModelList(s.agent);
+  const models = modelChoices(s.agent, list);
   // 一覧にないモデル（正式名で始めたセッションなど）も選択中として出す
   const modelItems = shown.model && !models.some((m) => m.value === shown.model) ? [...models, { value: shown.model, label: shown.model }] : models;
+  // 「既定」のときは、既定のモデル（分かっていれば解決した正式名）のエフォート
+  const efforts = effortChoices(s.agent, shown.model ?? defModel, list);
+  const effortItems = shown.effort && !efforts.includes(shown.effort) ? EFFORT_ORDER.filter((e) => e === shown.effort || efforts.includes(e)) : efforts;
 
   const apply = async (patch: { model?: string | null; effort?: EffortLevel | null }) => {
     // 「既定」（null）は、Hub が設定の既定に置き換える
@@ -66,7 +73,7 @@ export function useModelSwitch(s: SessionSummary): ModelSwitch {
     if (!ok) setPending(null);
   };
 
-  return { shown, resolved, pending: pending !== null, defModel, configured, modelItems, apply };
+  return { shown, resolved, pending: pending !== null, defModel, configured, modelItems, effortItems, apply };
 }
 
 /** エフォートの短い表示（見出しのボタン用。既定なら解決した値、分からなければ「既定」） */
@@ -106,7 +113,7 @@ export function EffortSegment({ s, sw, onPick }: { s: SessionSummary; sw: ModelS
   const defLabel = defaultEffortLabel(sw.configured.effort ?? (sw.shown.effort ? undefined : sw.resolved?.effort));
   return (
     <div className="menu-seg" role="group" aria-label="エフォート">
-      {[undefined, ...EFFORTS[s.agent]].map((e) => {
+      {[undefined, ...sw.effortItems].map((e) => {
         const on = sw.shown.effort === e;
         return (
           <button
