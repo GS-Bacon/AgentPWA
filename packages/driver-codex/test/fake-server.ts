@@ -10,6 +10,8 @@ export class FakeServer {
   config: Wire = { model_provider: 'openai' };
   quota: Wire = { ordinaryUsageAllowed: true, rateLimits: { credits: { hasCredits: false, unlimited: false }, primary: { usedPercent: 10, windowDurationMins: 300, resetsAt: 1800000000 }, secondary: { usedPercent: 20, windowDurationMins: 10080, resetsAt: 1800500000 } } };
   models: Wire[] = [{ id: 'gpt-test', model: 'gpt-test', isDefault: true, defaultReasoningEffort: 'medium', supportedReasoningEfforts: ['low', 'medium', 'high', 'xhigh'].map((reasoningEffort) => ({ reasoningEffort })) }];
+  skills: Wire[] = [];
+  turns: Wire[] = [];
   handler?: (msg: Wire) => Wire | undefined;
   child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), exitCode: null as number | null, signalCode: null as string | null, kill: (_signal?: string) => { this.close(); return true; } });
   launch: Launch = () => this.child as unknown as ChildProcessWithoutNullStreams;
@@ -43,8 +45,12 @@ export class FakeServer {
       case 'account/read': return { account: this.account };
       case 'account/rateLimits/read': return this.quota;
       case 'model/list': return { data: this.models, nextCursor: null };
+      case 'skills/list': return { data: [{ cwd: msg.params.cwds[0], skills: this.skills, errors: [] }] };
+      case 'thread/turns/list': return { data: this.turns, nextCursor: null };
+      case 'thread/fork': return { thread: { id: 'thread-fork' } };
+      case 'thread/revert': return { thread: { id: msg.params.threadId, turns: [] } };
       case 'thread/start':
-      case 'thread/resume': return { thread: { id: msg.params.threadId ?? 'thread-test', turns: [] }, model: 'gpt-test', reasoningEffort: 'medium', approvalsReviewer: msg.params.approvalsReviewer };
+      case 'thread/resume': return { thread: { id: msg.params.threadId ?? 'thread-test', historyMode: 'paginated', turns: [] }, model: 'gpt-test', reasoningEffort: 'medium', approvalsReviewer: msg.params.approvalsReviewer };
       case 'turn/start': return { turn: { id: `turn-${++this.turn}`, status: 'inProgress' } };
       default: return {};
     }
