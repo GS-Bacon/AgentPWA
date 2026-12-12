@@ -19,7 +19,9 @@
 ## 2. 進め方
 
 1. Todo と関係するコードを読み、直す。テストを足せるものは足す
-2. `npm run typecheck` と `npm test -w @agentpwa/driver-codex` を通す（Web を変えたら `npm run build` も）
+2. `npm run typecheck` と `npm test -w @agentpwa/driver-codex` を通す
+   - ほかのパッケージの試験（`npm test` の全体）と Web のビルド・試験は、sandbox の中では動かない。sandbox の制限トークンでは `os.userInfo()` が `uv_os_get_passwd returned ENOMEM` になり（`node --import tsx` で動かす Hub の Runner の接続試験・Runner が、tsx の読み込みで落ちる）、作業フォルダの外の親フォルダが読めない（esbuild が `vite.config.ts` を解決できず、Vite と vitest が `Access is denied` で落ちる）。どちらも sandbox の外では通る（2026-12-13 に確かめた）ので、実装の回帰とは扱わない。流さなくてよい
+   - Web（`packages/web/src/agents/codex/**`）を変えたら、型は `npm run typecheck` で確かめる。ビルドと全体の試験は、取り込み（`integrate.mjs`）が sandbox の外で流す。落ちれば取り込まれずに朝の報告に出る
 3. **git の操作（branch・add・commit）はしない**（sandbox で `.git` に書けない）。変更は作業ツリーに残したまま終える。`run-night.mjs` が `night/<ID>` のブランチを作り、作業ツリーの変更を全部コミットする。だから、試しに作った一時ファイルは消しておく
 4. コミットのメッセージは結果の `commitMessage` に書く（日本語。1 行目に何をしたか、空行の後に理由）。**リポジトリは公開なので、メッセージとコードに、セッションの題・会話の文・プロジェクトの名前やタグ・個人のパス・ホスト名を書かない**（Todo の本文は非公開なので、そうしたことが書いてあることがある。写さない）
 
