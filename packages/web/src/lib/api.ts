@@ -1,5 +1,5 @@
 // Hub の REST API
-import type { SessionEvent, SlashCommand, UserAction } from '@agentpwa/shared';
+import type { AgentKind, ModelInfo, SessionEvent, SlashCommand, UserAction } from '@agentpwa/shared';
 import type {
   AccessInfo,
   AidbRefSession,
@@ -60,6 +60,8 @@ export const api = {
   fork: (id: string, messageId: string) => req<SessionSummary>('POST', `/api/sessions/${id}/fork`, { messageId }),
   /** 入力欄のスラッシュコマンドの補完（Hub が CLI に聞くので、初回は数秒かかる） */
   commands: (id: string) => req<SlashCommand[]>('GET', `/api/sessions/${id}/commands`),
+  /** AI で選べるモデルの一覧（v17）。Driver が対応していなければ null（Hub が CLI に聞くので、初回は数秒かかる） */
+  models: (agent: AgentKind) => req<ModelInfo[] | null>('GET', `/api/agents/${agent}/models`),
   mentions: (id: string, q: string) => req<MentionItem[]>('GET', `/api/sessions/${id}/mentions?q=${encodeURIComponent(q)}`),
   /** aidb のレコードを入力欄の @ID で参照したセッション */
   aidbRefs: (db: string, id: string) => req<{ sessions: AidbRefSession[] }>('GET', `/api/aidb-refs/${encodeURIComponent(db)}/${encodeURIComponent(id)}`),

@@ -57,6 +57,9 @@ starting ──► running ──► idle ──(send)──► running
 - どの状態（`running` / `idle` / `waiting_*`）でも受け付ける。実行中のターンにすぐ効かないエージェントは、次のターンから反映し、そのことを `model` の送信時点で反映済みとみなしてよい（対応表に書く）。
 - エージェントに無いエフォート（例: `max`）は、`error`（`fatal: false`）で知らせて元の値のままにする。
 - 動いていないセッションへの `set_model` は Hub が覚えておき（`model` イベントを Hub が記録する）、次に起動・再開するときに `StartOptions` で渡す。
+- **選べるモデルの一覧（v17）**: Driver は任意で `listModels(cwd)` を実装し、`ModelInfo` の配列（`value`: `model` に渡す値、`label`: 表示名、`efforts`: そのモデルで選べるエフォート、`defaultEffort`、`isDefault`: モデルを省いたときに使われるか、`resolvedModel`: エイリアスが指す正式名、`more`: 古い版など普段は出さないもの）を返す。「既定」（省略）は含めない。エフォートは共有型（`low`〜`max`）に無いものを除く（例: Codex の `none` / `minimal` / `ultra`）。
+  - Hub は `GET /api/agents/:agent/models` で返す（このPCの Driver に、その AI のこのPCのプロジェクトのどれかを `cwd` にして聞く。AI ごとに 1 時間覚えておき、設定ファイルを読み直したら聞き直す）。実装しない Driver では `null`。Hub は名前（`model` と同じ確かめ）とエフォートを確かめてそろえる。
+  - Web は `GET /api/info` の `agents.<AI>.models` が `true` のときだけ聞き、一覧があればモデルの選択肢をそれにし、エフォートの選択肢を選んだモデルの `efforts` に絞る。一覧が無い・取れないときは、Web が持つ固定の一覧（`packages/web/src/lib/models.ts`）を出す。
 
 ### 3.3 添付ファイルとスラッシュコマンド（v7）
 
@@ -194,6 +197,7 @@ Hub ができる前でも、各 Driver を単独で開発・確認できるよ�
 | コンテキストの使用量（v12） | 済み（Codex の対応表の「コンテキストの使用量（v12）」） |
 | Hub の説明（v13） | 済み（対応表の「Hub の説明（v13）」） |
 | 会話の圧縮（v16） | 未対応（任意。AP-5SAM） |
+| モデルの一覧（v17） | 未対応（`listModels` なし。Codex への依頼（モデルの一覧、v17）） |
 | SSH 先のマシンと Runner（フェーズ3） | 済み（`createCodexDriver({ codexPath, launcher, attachments })`・`SUPPORTS_LAUNCHER = true`。対応表の「起動役」「SSH 先の添付保存」）。AGENTS.md の担当範囲に `packages/runner/**` を書き足すのは運用ルールの変更と一緒に残っている（AP-WGMR） |
 | resume の失敗理由 | 未対応（AP-7C4B） |
 
@@ -276,6 +280,13 @@ Codex 担当で、できるものから対応してください（3.3 を参照�
 
 - （任意）Codex 側で会話の圧縮（コンテキストの要約）が起きたら、3.10 のとおり `compact` イベントを送ってください。app-server の圧縮の通知（`thread/compacted` / `ContextCompactedNotification` や、圧縮の項目の開始・完了など）が使えるはずです。トークン数や要約が分からなければ省いて構いません。送れば、会話の区切り線と一覧の行の印が Codex のセッションにも出ます。
 
+### Codex への依頼（モデルの一覧、v17）
+
+未対応。
+
+- `listModels(cwd)` を実装してください（3.2）。いまの `start` と同じく `model/list` の全ページを取り、一覧に出すもの（`visibility` が list のもの。Web の固定の一覧と同じ）を `priority` の順に、`model` → `value`、`displayName` → `label`、`description` → `description`、`supportedReasoningEfforts` のうち共有型の `low`〜`max` にあるもの → `efforts`、`defaultReasoningEffort` → `defaultEffort`（共有型にあるときだけ）、`isDefault` → `isDefault` にしてください。CLI は短く起動して、聞いたら止めてください（認証・課金の確かめは `start` と同じ考え方で、推論は呼ばない）。起動役（SSH / Runner）でも動けば足りますが、Hub はこのPCの Driver にしか聞きません。
+- 実装すると、Web はモデルのメニューを `packages/web/src/lib/models.ts` の固定の一覧（2026-12-12 の codex-cli 0.176.0 の 8 件）からこの一覧に切り替え、エフォートを選んだモデルが対応するものに絞ります。対応表に書いてください。
+
 ### Codex への依頼（SSH 先のマシンと Runner、フェーズ3）
 
 SSH 先のマシンは、そのマシンで常駐する Runner（`packages/runner`、Claude 担当）を通して CLI を起動する方針にしました（docs/architecture.md の 6.4、6.6）。共通の起動役の型を `packages/shared` に入れたら知らせます。それまでは急ぎません。
@@ -336,3 +347,4 @@ SSH 先のマシンは、そのマシンで常駐する Runner（`packages/runne
 | 2026-12-02 | 14 | aidb のレコードの参照（3.9）。`findAidbRefIds` / `aidbRefRanges` / `formatAidbRefs` / `splitAidbRefs` を追加。Hub が `@ID` の読み方の段落を本文に足すだけで、Driver の型は変えない。Codex 側の対応は不要 | Claude |
 | 2026-12-03 | 15 | `StartOptions.defaultPermissionMode`（プロジェクトの既定の権限モード。省略可）を追加。プランを承認したあと、プランモードに入る前のモードが分からないときに戻すモードとして使う。足しただけで、Codex 側の対応は任意 | Claude |
 | 2026-12-09 | 16 | 会話の圧縮（3.10）。`DriverEvent` に `compact`（`compactId` / `state` / `trigger` / `preTokens` / `postTokens` / `summary` / `error`）を追加し、Hub の `SessionSummary` に `compact` を載せる。足しただけで、Codex 側の対応は任意 | Claude |
+| 2026-12-13 | 17 | 選べるモデルの一覧（3.2）。`ModelInfo` と `AgentDriver.listModels`（任意）を追加。Hub は `GET /api/agents/:agent/models` で Web に渡し、Web はモデルの選択肢とモデルごとのエフォートの選択肢に使う。足しただけで、Codex 側は `model/list` から一覧を返す対応をお願いしたい（Codex への依頼） | Claude |

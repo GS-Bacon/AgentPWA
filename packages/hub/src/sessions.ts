@@ -1,7 +1,8 @@
 // セッション管理: Driver の起動・停止・再開、イベントの採番・保存・配信。
 import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
-import { DEFAULT_PERMISSION_MODE, EFFORT_LEVELS, PERMISSION_MODES, formatPeerMessage, type AgentDriver, type AgentKind, type AuthCheck, type DriverEvent, type DriverSession, type PermissionMode, type SessionEvent, type SlashCommand, type UserAction } from '@agentpwa/shared';
+import os from 'node:os';
+import { DEFAULT_PERMISSION_MODE, EFFORT_LEVELS, PERMISSION_MODES, formatPeerMessage, type AgentDriver, type AgentKind, type AuthCheck, type DriverEvent, type DriverSession, type EffortLevel, type ModelInfo, type PermissionMode, type SessionEvent, type SlashCommand, type UserAction } from '@agentpwa/shared';
 import type { CreateSessionRequest, DeleteSessionResult, SessionSummary, UpdateSessionRequest, UsageInfo } from './api.ts';
 import { findAllowedFolder, isModeAllowed, isModelName, projectDefaultMode, MODEL_INVALID, type HubConfig } from './config.ts';
 import { buildHubGuide } from './hub-guide.ts';
@@ -71,6 +72,8 @@ function capEvent(ev: DriverEvent): DriverEvent {
 }
 /** スラッシュコマンドの一覧を覚えておく時間（スキルを足したときなどは、この時間で反映される） */
 const COMMANDS_CACHE_MS = 5 * 60_000;
+/** モデルの一覧を覚えておく時間（CLI の更新でしか変わらないので長め） */
+const MODELS_CACHE_MS = 60 * 60_000;
 
 const FULL_AUTO_DENIED ='「すべて自動」は、このプロジェクトでは許可されていません（設定ファイルの folders で allowFullAuto: true にしたプロジェクトだけで使えます）';
 
@@ -95,6 +98,9 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
   /** `${agent}|${cwd}` → スラッシュコマンドの一覧 */
   private commandCache = new Map<string, { at: number; value: SlashCommand[] }>();
   private commandLoads = new Map<string, Promise<SlashCommand[]>>();
+  /** AI ごとのモデルの一覧（Driver の listModels） */
+  private modelCache = new Map<AgentKind, { at: number; value: ModelInfo[] }>();
+  private modelLoads = new Map<AgentKind, Promise<ModelInfo[] | null>>();
   private shuttingDown = false;
   /** 本体の保存を遅らせているセッション（DEFERRED_SAVE） */
   private dirty = new Set<string>();
@@ -183,12 +189,44 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
     return p;
   }
 
+  /**
+   * AI で選べるモデルの一覧（v17。Web のモデルとエフォートのメニュー用）。
+   * CLI を起動して聞くので、AI ごとに 1 時間覚えておき、同時の問い合わせは 1 回にまとめる。
+   * Driver が対応していなければ null（Web は固定の一覧を出す）。このPCの Driver に聞く（SSH 先のマシンには聞かない）
+   */
+  async models(agent: AgentKind): Promise<ModelInfo[] | null> {
+    const driver = this.drivers.get(agent);
+    if (!driver?.listModels) return null;
+    const cached = this.modelCache.get(agent);
+    if (cached && Date.now() - cached.at < MODELS_CACHE_MS) return cached.value;
+    const inflight = this.modelLoads.get(agent);
+    if (inflight) return inflight;
+    // CLI を起動する作業フォルダ: その AI のこのPCのプロジェクトのどれか（無ければホームフォルダ）
+    const cwd = this.config.folders.find((f) => f.agent === agent && !f.machine)?.path ?? os.homedir();
+    const p = driver
+      .listModels(cwd)
+      .then((list) => {
+        const value = cleanModels(list);
+        this.modelCache.set(agent, { at: Date.now(), value });
+        return value;
+      })
+      .catch((e: unknown) => {
+        // 前に取れた一覧があれば、古くてもそれを使う
+        if (cached) return cached.value;
+        throw new HttpError(502, `モデルの一覧を取得できませんでした: ${(e as Error).message}`);
+      })
+      .finally(() => this.modelLoads.delete(agent));
+    this.modelLoads.set(agent, p);
+    return p;
+  }
+
   /** Driver が対応している機能（Web が添付ボタンやコマンドの補完を出すかに使う） */
-  features(agent: AgentKind): { attachments: boolean; commands: boolean; rewind: boolean; fork: boolean } {
+  features(agent: AgentKind): { attachments: boolean; commands: boolean; models: boolean; rewind: boolean; fork: boolean } {
     const d = this.drivers.get(agent);
     return {
       attachments: d?.supportsAttachments === true,
       commands: typeof d?.listCommands === 'function',
+      models: typeof d?.listModels === 'function',
       rewind: d?.supportsRewind === true,
       fork: typeof d?.forkToken === 'function',
     };
@@ -339,6 +377,7 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
     this.authLoads.clear();
     this.authTokens.clear();
     this.commandCache.clear();
+    this.modelCache.clear();
     // full_auto の許可を外されたプロジェクトで動いているセッションは「毎回確認」に戻す
     for (const [id, s] of this.live) {
       const rec = this.records.get(id);
@@ -866,4 +905,28 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
     this.emit('event', full);
     if (ev.type !== 'message_delta' || rec.status !== next.status) this.emit('session', this.summary(next));
   }
+}
+
+/**
+ * Driver が返したモデルの一覧を確かめてそろえる。Hub が使える名前（isModelName）でないもの・重なるものを除き、
+ * エフォートは共有型のもの（EFFORT_LEVELS の順）だけにする
+ */
+export function cleanModels(list: unknown): ModelInfo[] {
+  if (!Array.isArray(list)) return [];
+  const isEffort = (e: unknown): e is EffortLevel => typeof e === 'string' && (EFFORT_LEVELS as readonly string[]).includes(e);
+  const seen = new Set<string>();
+  const out: ModelInfo[] = [];
+  for (const m of list as Partial<ModelInfo>[]) {
+    if (!m || typeof m.value !== 'string' || !isModelName(m.value) || seen.has(m.value)) continue;
+    seen.add(m.value);
+    const item: ModelInfo = { value: m.value, label: typeof m.label === 'string' && m.label.trim() ? m.label.trim() : m.value };
+    if (typeof m.description === 'string' && m.description) item.description = m.description;
+    if (typeof m.resolvedModel === 'string' && m.resolvedModel && m.resolvedModel !== m.value) item.resolvedModel = m.resolvedModel;
+    if (Array.isArray(m.efforts)) item.efforts = EFFORT_LEVELS.filter((e) => m.efforts!.includes(e));
+    if (isEffort(m.defaultEffort)) item.defaultEffort = m.defaultEffort;
+    if (m.isDefault === true) item.isDefault = true;
+    if (m.more === true) item.more = true;
+    out.push(item);
+  }
+  return out;
 }

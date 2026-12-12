@@ -7,7 +7,8 @@ import { api } from '../lib/api.ts';
 import { showToast, useStore } from '../lib/store.ts';
 import { AGENT_COLOR, AGENT_LABEL, MODE_LABEL, MODE_NOTE } from '../lib/format.ts';
 import { confirmFullAuto } from '../lib/sessionActions.ts';
-import { EFFORTS, EFFORT_LABEL, MODELS, defaultEffortLabel, defaultModelOptionLabel, knownDefault } from '../lib/models.ts';
+import { EFFORT_LABEL, defaultEffortLabel, defaultModelOptionLabel, effortChoices, knownDefault, modelChoices } from '../lib/models.ts';
+import { useModelList } from '../lib/modelList.ts';
 import { projectKey, type ProjectRef } from '../lib/projects.ts';
 import { AgentIcon, IconClose, IconPlus } from './Icons.tsx';
 import { NewProjectForm } from './NewProject.tsx';
@@ -113,6 +114,14 @@ export function NewSessionForm({
   const known = knownDefault(agent);
   // エフォートの既定はモデルごとに違うので、CLI の既定のエフォートは、モデルも CLI の既定のときだけ添える
   const defaultEffort = configured.effort ?? (model === '' && !configured.model ? known.effort : undefined);
+  // 選べるモデルとエフォート（Driver の一覧があればそれ。エフォートは選んだモデル（既定なら既定のモデル）が対応するものだけ）
+  const modelList = useModelList(agent);
+  const efforts = effortChoices(agent, model || configured.model || known.model, modelList);
+  const pickModel = (m: string) => {
+    setModel(m);
+    // 新しいモデルが対応しないエフォートを選んでいたら、既定に戻す
+    if (effort && !effortChoices(agent, m || configured.model || known.model, modelList).includes(effort)) setEffort('');
+  };
   const auth = info?.agents[agent]?.auth;
   const blocked = auth && !auth.ok;
 
@@ -185,8 +194,8 @@ export function NewSessionForm({
       <div style={{ padding: '16px 16px 0', display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 10 }}>
         <label className="field">
           モデル
-          <select className="select" value={model} onChange={(e) => setModel(e.target.value)}>
-            {MODELS[agent].map((m) => (
+          <select className="select" value={model} onChange={(e) => pickModel(e.target.value)}>
+            {modelChoices(agent, modelList).map((m) => (
               <option key={m.value} value={m.value}>
                 {m.value === '' ? defaultModelOptionLabel(agent, configured.model, known.model) : m.label}
               </option>
@@ -197,7 +206,7 @@ export function NewSessionForm({
           エフォート
           <select className="select" value={effort} onChange={(e) => setEffort(e.target.value as EffortLevel | '')}>
             <option value="">{defaultEffortLabel(defaultEffort)}</option>
-            {EFFORTS[agent].map((e) => (
+            {efforts.map((e) => (
               <option key={e} value={e}>
                 {EFFORT_LABEL[e]}
               </option>
