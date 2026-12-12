@@ -9,7 +9,9 @@ const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp
 const MAX_ATTACHMENTS = 10;
 const MAX_BYTES = 20 * 1024 * 1024;
 
-export type CodexInput = { type: 'text'; text: string; text_elements: [] } | { type: 'localImage'; path: string };
+export type CodexInput = { type: 'text'; text: string; text_elements: [] }
+  | { type: 'localImage'; path: string }
+  | { type: 'skill'; name: string; path: string };
 
 export interface AttachmentStore {
   /** 同期の Runner 用保存先と互換にする。Driver は save の返したパスを使う。 */

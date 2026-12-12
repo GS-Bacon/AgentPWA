@@ -60,6 +60,38 @@ await session.stop();
 
 使用量は 0 以上の安全な整数、上限は正の安全な整数だけを扱います。ターン完了後に届く通知や、圧縮で減った値も現在値として送り直します。通常の検証はモックで行い、推論や本番セッションの再開は実行していません。夜間のネットワーク制限のため、公式オンライン文書の再取得は行わず、既存の仕様書と手元の CLI の生成型で確認しました。
 
+## スラッシュ補完
+
+`listCommands(cwd)` は同じ起動役で app-server を短く起動し、認証検査後に `skills/list`（`cwds` と `forceReload: true`）を呼び、接続を閉じます。推論やスレッド作成は行いません。有効なスキルの名前と短い説明、`model` / `effort` を返します。無効なスキル、重複、空白や `/`・`#` を含む名前は除きます。
+
+`/スキル名 引数` は送信時に一覧を再検査し、通常の本文に `{ type: 'skill', name, path }` を添えて `turn/start` / `turn/steer` へ渡します。`/model <名前>` と `/effort <段階>` は `set_model` と同じ処理を行い、`default` / `auto` は既定へ戻します。設定の変更だけでは推論しません。未知の `/…` は通常の本文として送ります。カスタムプロンプトと CLI 画面専用コマンドの実行・補完は未対応です。
+
+## サブエージェント
+
+`collabAgentToolCall` の `receiverThreadIds` / `agentsStates`、`subAgentActivity`、親を持つ `thread/started` から子を識別します。子ごとの `subagent:<threadId>` を `subagent.toolId` と対応する `tool.toolId` に使います。最初に動いている子を見つけたら `thread/resume`（`excludeTurns: true`、設定上書きなし）で通知を購読します。
+
+子の発話・ツールを `parentToolId` で分けます。子のターン完了や使用量は本流のターン・コンテキストを上書きしません。子の承認・質問も共通の確認カードへ変換し、本流が終わっても未解決のまま残します。終了時に発話の断片を確定し、動いていた子を `stopped` にします。接続前の子の発話は再配信しません。遅れて届いた開始・進捗通知では終了状態を戻さず、後から届く報告は反映します。
+
+## 会話の巻き戻しとフォーク
+
+新しいスレッドは `historyMode: paginated` で開始します。応答でこの方式を確認できた場合、新しいターンのユーザー発言に `rewindable: true` を付けます。`clientUserMessageId` は履歴の `userMessage.clientId` に保存されるため、再開後も `thread/turns/list`（全ページ、`itemsView: full`）で対象のターンを探せます。実行中の追加指示（`turn/steer`）はターンの途中なので対象にしません。既存の legacy 方式のスレッドには `rewindable` を付けません。
+
+- `rewind` の `conversation` は `thread/revert` の `beforeTurnId` で、対象のターンと以降を会話から外し、成功後に `rewound` を送ります。作業中・未解決の確認・動いている子があれば拒否します。
+- **ファイルの復元は未対応です。** `code` / `both` は会話を変更する前に例外を返します。Web の巻き戻しダイアログでは「会話だけ」を選んでください。
+- `forkToken` は `thread/fork` の `lastTurnId` で、対象ターンの終わりまでを新しいスレッドへ写します。`deferGoalContinuation: true` で自動継続を始めず、新しい ID を返します。元のスレッドは変更しません。Hub が写す表示と範囲を合わせるため、追加指示を含む同一ターンからのフォークは拒否します。
+
+### 補完・サブエージェント・履歴操作の確認版
+
+移植元は **codex-cli 0.174.0-alpha.17 / Windows / Node.js 26.13.1** の生成型と[公式仕様](https://developers.openai.com/codex/app-server/)を照合した実装です（2026-12-11）。移植元の記録では、補完一覧・発言 ID の永続化・指定ターンまでのフォーク・会話の巻き戻し・コンテキスト通知を実 CLI で確認し、サブエージェントの変換はモックで確認しています。
+
+2026-12-13 に **codex-cli 0.177.0-alpha.2.1 / Windows** の `app-server generate-ts --experimental` で、`skills/list`、`UserInput.skill`、`Thread.historyMode`、`ThreadItem.userMessage.clientId`、`thread/turns/list`、`thread/revert`、`thread/fork` と子スレッド通知の形を再確認しました。既存の Hub の説明・添付保存・コンテキスト通知を維持して移植しています。今回の検証は型チェックとモックテストで行い、実 CLI での推論や本番履歴の操作、公式オンライン文書の再取得は行っていません。
+
+```powershell
+# 手動確認専用。隔離した .local/scenarios/features で最小の2ターンを実行する
+# ChatGPT プランの利用枠を消費する。必要なら末尾に codex.exe のパスを指定する
+npx tsx packages/driver-codex/scripts/try-features.ts
+```
+
 ## ファイル・スクリーンショットの添付
 
 ローカル起動、または添付保存先を指定した起動役では `supportsAttachments: true` を返すため、既存の共通 UI でファイル選択・画像の貼り付け・ドロップを使えます。Hub の再起動後、画面を再読み込みして機能情報を取得してください。
@@ -114,10 +146,9 @@ npx tsx packages/driver-codex/scripts/try-attachments.ts
 
 ## 未対応と担当外への依頼
 
-- スラッシュコマンドの一覧・実行は未実装です。`/…` は通常の指示としてモデルへ届きます。
 - `deleteHistory` は未実装です。この版の `thread/delete` / `thread/archive` は子スレッドにも及び、共通契約の「そのセッションだけ」を保証できないためです。Hub の削除では Codex 側の履歴が残ります。
 - MCP の elicitation 等、共有型に安全に変換できない未知のサーバー要求は JSON-RPC エラーで拒否し、UI に理由を出します。
-- Hub / Web / 共有型 / ルートの設定は担当範囲外として変更していません。Claude 担当へ、ルートの `test` / `typecheck` への本パッケージ追加、Hub の依存への `@agentpwa/driver-codex` 追加、`npm install` による lockfile 更新を依頼します。Web のモデル・エフォート候補は `model/list` と整合させる必要があります。
+- Hub / Web / 共有型 / ルートの設定は担当範囲外として変更していません。Claude 担当へ、Codex の巻き戻しダイアログで `conversation` だけを選べるようにし、Claude 固有のファイル復元の説明を分けることを依頼します。現行の共通 UI では既定の `both` はエラーになります。Web のモデル・エフォート候補は `model/list` と整合させてください。
 
 ## 起動と検証
 

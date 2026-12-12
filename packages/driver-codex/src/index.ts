@@ -6,6 +6,8 @@ import { localLaunch, RpcClient, type Launch } from './rpc.ts';
 import { CodexSession } from './session.ts';
 import { createLocalAttachmentStore, type AttachmentStore } from './attachments.ts';
 import type { ProcessLauncher } from './launcher.ts';
+import { listCommands } from './commands.ts';
+import { findMessageTurn } from './history.ts';
 
 export type { ProcessLauncher, LaunchedProcess, LaunchSpec, RunResult, MachineOs } from './launcher.ts';
 export type { AttachmentStore } from './attachments.ts';
@@ -56,9 +58,36 @@ export function createDriver(runtime: {
   resolveCwd?: (cwd: string) => string;
 }): AgentDriver {
   const attachments = runtime.attachments ?? (runtime.allowLocalAttachments === false ? undefined : createLocalAttachmentStore());
+  // 補完・フォークでは推論を始めず、毎回接続を閉じる。SSH も通常の起動役を通す。
+  async function withRpc<T>(cwd: string, run: (rpc: RpcClient, cwd: string) => Promise<T>): Promise<T> {
+    const blocked = environmentAuth(process.env);
+    if (blocked) throw new Error(blocked.detail);
+    const resolved = (runtime.resolveCwd ?? path.resolve)(cwd);
+    const rpc = new RpcClient(runtime.launch(resolved), 20_000, runtime.killProcessTree);
+    rpc.onMessage = (msg) => { if (msg.id !== undefined) rpc.unsupported(msg.id); };
+    try {
+      await rpc.initialize();
+      const auth = await inspectAuth(rpc, resolved);
+      if (!auth.ok) throw new Error(auth.detail);
+      return await run(rpc, resolved);
+    } finally { await rpc.close(); }
+  }
   return {
     kind: 'codex',
     supportsAttachments: !!attachments,
+    supportsRewind: true,
+    listCommands: (cwd) => withRpc(cwd, listCommands),
+    forkToken: (target) => withRpc(target.cwd, async (rpc, cwd) => {
+      const turn = await findMessageTurn(rpc, target.resumeToken, target.messageId);
+      // 同一ターンの steer まで含めると、Hub が写す会話の範囲と一致しない。
+      if (turn.items.filter((item: { type: string }) => item.type === 'userMessage').length !== 1) {
+        throw new Error('追加指示を含むターンからはフォークできません');
+      }
+      const result = await rpc.request('thread/fork', { threadId: target.resumeToken, lastTurnId: turn.id,
+        cwd, modelProvider: 'openai', serviceTier: 'default', excludeTurns: true, deferGoalContinuation: true });
+      if (!result.thread?.id || result.thread.id === target.resumeToken) throw new Error('フォーク先の thread.id を確認できません');
+      return result.thread.id;
+    }),
     async checkAuth(): Promise<AuthCheck> {
       const blocked = environmentAuth(process.env);
       if (blocked) return blocked;
