@@ -191,7 +191,7 @@ Hub ができる前でも、各 Driver を単独で開発・確認できるよ�
 | セッションの削除 | 実装しないと決定（対応表の「履歴削除」） |
 | 使用量の枠の長さ（v9） | 済み |
 | サブエージェント（v10） | 未対応（任意。AP-PJWD） |
-| コンテキストの使用量（v12） | 未対応（任意。AP-T6GK） |
+| コンテキストの使用量（v12） | 済み（Codex の対応表の「コンテキストの使用量（v12）」） |
 | Hub の説明（v13） | 済み（対応表の「Hub の説明（v13）」） |
 | 会話の圧縮（v16） | 未対応（任意。AP-5SAM） |
 | SSH 先のマシンと Runner（フェーズ3） | 済み（`createCodexDriver({ codexPath, launcher, attachments })`・`SUPPORTS_LAUNCHER = true`。対応表の「起動役」「SSH 先の添付保存」）。AGENTS.md の担当範囲に `packages/runner/**` を書き足すのは運用ルールの変更と一緒に残っている（AP-WGMR） |
@@ -259,7 +259,7 @@ Codex 担当で、できるものから対応してください（3.3 を参照�
 
 ### Codex への依頼（コンテキストの使用量、v12）
 
-未対応（AP-T6GK）。
+済み（Codex の対応表の「コンテキストの使用量（v12）」）。以下は依頼したときの文。
 
 - （任意）`context` イベント（`usedTokens`: 直近の呼び出しで文脈に入っているトークン数、`windowTokens`: モデルのコンテキストの上限）を送ってください。app-server のトークン使用量の通知（`thread/tokenUsage/updated` の `last` と `modelContextWindow` など）がそのまま使えるはずです。送れば、ペインのモデルとエフォートのボタンの横に使用率が出ます。
 
@@ -308,6 +308,7 @@ SSH 先のマシンは、そのマシンで常駐する Runner（`packages/runne
 | 権限モード（切り替え） | 次の `turn/start` から反映。現在のターンと未解決の承認には適用しない。`permission_mode` は次のターン用の設定として通知 |
 | モデル・エフォート | `model/list` の全ページを取得し、有効な設定・モデルごとの対応範囲を確認。`turn/start` の `model` / `effort` へ指定。共有型の `low` / `medium` / `high` / `xhigh` / `max` のうち選択モデルが対応する値だけを許可。`set_model` は次のターンから反映し、無効な組は元の組を維持。`null` は既定へ戻す。`model` に指定値と解決できた実際の値を通知 |
 | 使用量 | `account/rateLimits/read` / `account/rateLimits/updated` の primary / secondary を `usage` に変換。`usedPercent` → `percent`、Unix 秒の `resetsAt` → ISO、`windowDurationMins` → `windowMinutes`。通知は部分更新として扱い、明示的な枠切れ・クレジット残高追加の通知時は停止 |
+| コンテキストの使用量（v12） | 本流の `threadId` の `thread/tokenUsage/updated` だけを扱い、`tokenUsage.last.totalTokens` → `context.usedTokens`、`tokenUsage.modelContextWindow` → `windowTokens`。累計の `total` やキャッシュ入力・推論出力の内訳は加算しない。使用量が不明・不正なら送らず、上限が不明・不正なら省く。開始・再開の応答より先に届いた通知は、本流の ID が確定してから最新値を送る。`ThreadResumeResponse` / `Thread` に使用量の項目が無いため、再開時も通知が来たときだけ送る。確認した版: codex-cli 0.176.0-alpha.10.1（2026-12-12）。詳細は Driver README |
 | 添付ファイル | `supportsAttachments: true`。PNG / JPEG / GIF / WebP を同じマシンの一時フォルダへ保存して `localImage` へ変換。それ以外は保存パスを本文へ追記し、Codex のツールで読ませる（権限設定により読み取り承認あり）。本文なし送信・`turn/steer` での追加添付にも対応。`message.attachments` には名前・MIME・サイズだけを返す。1 回 10 件・20MB。停止後も保存し、再開時に参照可能とするが、OS が一時ファイルを削除した場合は再添付が必要。入力型は 0.171.0-alpha.13.2 で照合（2026-11-26）。詳細は Driver README |
 | スラッシュコマンド | 未対応（`listCommands` なし）。`/…` は通常の指示として届く |
 | SSH 先の添付保存 | `attachments` の同期・非同期 `save` の返したパスを `localImage` と本文に使い、保存完了後に CLI へ指示する。`dir` つきの同期保存先は Claude Driver と構造互換。`launcher.local !== true` で保存先が無い場合は `supportsAttachments: false` とし、手元には保存しない |
