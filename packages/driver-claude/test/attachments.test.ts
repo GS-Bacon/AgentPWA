@@ -8,7 +8,7 @@ import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import { describe, expect, it } from 'vitest';
 import type { DriverEvent } from '@agentpwa/shared';
 import { buildUserContent, createLocalAttachmentStore, safeFileName } from '../src/attachments.ts';
-import { createClaudeDriver, parseCommands } from '../src/index.ts';
+import { createClaudeDriver, parseCommands, parseModels } from '../src/index.ts';
 import type { ProcessLauncher } from '../src/launcher.ts';
 import { ClaudeSession, parseLocalCommand } from '../src/session.ts';
 
@@ -148,6 +148,59 @@ describe('添付ファイル', () => {
     await s2.send({ type: 'send', text: 'a' });
     await new Promise((r) => setTimeout(r, 10));
     expect(plain.specs[0].args.some((a: string) => a.includes('chrome'))).toBe(false);
+  });
+});
+
+describe('モデルの一覧（v17）', () => {
+  // claude CLI 2.1.337 の initialize の models の形（説明などは短くした）
+  const ALL = ['low', 'medium', 'high', 'xhigh', 'max'];
+  const CLI_MODELS = [
+    { value: 'default', resolvedModel: 'claude-opus-5-5', displayName: 'Default (recommended)', description: 'Opus 5.5 · 既定', supportsEffort: true, supportedEffortLevels: ALL },
+    { value: 'opus', resolvedModel: 'claude-opus-5-5', displayName: 'Opus 5.5', description: '複雑な作業', supportsEffort: true, supportedEffortLevels: ALL },
+    { value: 'haiku', resolvedModel: 'claude-haiku-5-5', displayName: 'Haiku 5.5', supportsEffort: true, supportedEffortLevels: [...ALL, 'ultra'] },
+    { value: 'claude-haiku-4-5-20251001', resolvedModel: 'claude-haiku-4-5-20251001', displayName: 'Haiku 4.5', overflow: true },
+    { value: 'claude-opus-4-6', resolvedModel: 'claude-opus-4-6', displayName: 'Opus 4.6', overflow: true, supportsEffort: true, supportedEffortLevels: ['low', 'medium', 'high', 'max'] },
+    { value: 'claude-opus-5', resolvedModel: 'claude-opus-5', displayName: 'Opus 5', overflow: true, supportsEffort: true, supportedEffortLevels: ALL },
+    { displayName: '値なし' },
+  ];
+
+  it('エイリアスは「（最新）」にして解決先の版をすぐ後ろに足し、default は出さず、overflow は more にする', () => {
+    expect(parseModels(CLI_MODELS)).toEqual([
+      { value: 'opus', label: 'Opus（最新）', description: '複雑な作業', efforts: ALL, resolvedModel: 'claude-opus-5-5', isDefault: true },
+      { value: 'claude-opus-5-5', label: 'Opus 5.5', description: '複雑な作業', efforts: ALL },
+      { value: 'haiku', label: 'Haiku（最新）', efforts: ALL, resolvedModel: 'claude-haiku-5-5' },
+      { value: 'claude-haiku-5-5', label: 'Haiku 5.5', efforts: ALL },
+      { value: 'claude-haiku-4-5-20251001', label: 'Haiku 4.5', efforts: [], more: true },
+      { value: 'claude-opus-4-6', label: 'Opus 4.6', efforts: ['low', 'medium', 'high', 'max'], more: true },
+      { value: 'claude-opus-5', label: 'Opus 5', efforts: ALL, more: true },
+    ]);
+    expect(parseModels(undefined)).toEqual([]);
+  });
+
+  it('解決先の版が一覧にあれば足さず、既定が正式名ならその項目に isDefault を付ける', () => {
+    const list = parseModels([
+      { value: 'default', resolvedModel: 'claude-sonnet-5' },
+      { value: 'sonnet', resolvedModel: 'claude-sonnet-5', displayName: 'Sonnet 5' },
+      { value: 'claude-sonnet-5', resolvedModel: 'claude-sonnet-5', displayName: 'Sonnet 5', overflow: true },
+    ]);
+    expect(list.map((m) => [m.value, m.label, m.isDefault ?? false])).toEqual([
+      ['sonnet', 'Sonnet（最新）', true],
+      ['claude-sonnet-5', 'Sonnet 5', false],
+    ]);
+  });
+
+  it('listModels は CLI を短く起動して initialize の models を聞く', async () => {
+    const { launcher, specs } = launcherWith((msg, cli) => {
+      if (msg.type === 'control_request' && msg.request.subtype === 'initialize') {
+        cli.out({ type: 'control_response', response: { subtype: 'success', request_id: msg.request_id, response: { models: CLI_MODELS.slice(0, 2) } } });
+      }
+    });
+    const driver = createClaudeDriver({ launcher, claudePath: 'claude', env: {} });
+    await expect(driver.listModels!('/w')).resolves.toEqual([
+      expect.objectContaining({ value: 'opus', label: 'Opus（最新）', isDefault: true }),
+      expect.objectContaining({ value: 'claude-opus-5-5', label: 'Opus 5.5' }),
+    ]);
+    expect(specs[0].cwd).toBe('/w');
   });
 });
 
