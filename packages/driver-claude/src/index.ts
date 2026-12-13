@@ -3,7 +3,7 @@
 import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs';
-import type { AgentDriver, AuthCheck, DriverEvent, DriverSession, SlashCommand, StartOptions } from '@agentpwa/shared';
+import { EFFORT_LEVELS, type AgentDriver, type AuthCheck, type DriverEvent, type DriverSession, type EffortLevel, type ModelInfo, type SlashCommand, type StartOptions } from '@agentpwa/shared';
 import { createLocalAttachmentStore, type AttachmentStore } from './attachments.ts';
 import { checkClaudeAuth, detectApiKeyEnv } from './auth.ts';
 import { createLocalLauncher, pathFor, type ProcessLauncher } from './launcher.ts';
@@ -69,6 +69,62 @@ export function parseCommands(v: unknown): SlashCommand[] {
   return out;
 }
 
+/**
+ * initialize の応答の models を ModelInfo にする（v17）。
+ * - default（CLI の既定）は出さない（Web が「既定」を自分で足す）。指す正式名と同じものを指すエイリアスに isDefault を付ける
+ * - エイリアス（opus など）は版が変わるので「Opus（最新）」のような名前にし、解決先の正式名（claude-opus-5-5 など）が
+ *   一覧に無ければ、版を固定する選択肢としてエイリアスのすぐ後ろに足す（表示名は CLI の displayName「Opus 5.5」）
+ * - overflow（古い版など）は more にする（Web は後ろに回す）
+ * - supportsEffort が無いものはエフォートを選べない（空の配列）。共有型に無い段階は捨てる
+ */
+export function parseModels(v: unknown): ModelInfo[] {
+  if (!Array.isArray(v)) return [];
+  const items = (v as Record<string, unknown>[]).filter((m) => m && typeof m.value === 'string' && m.value);
+  const str = (x: unknown) => (typeof x === 'string' && x.trim() ? x.trim() : undefined);
+  const efforts = (m: Record<string, unknown>): EffortLevel[] => {
+    if (m.supportsEffort !== true) return [];
+    const levels = Array.isArray(m.supportedEffortLevels) ? m.supportedEffortLevels : [];
+    return EFFORT_LEVELS.filter((e) => levels.includes(e));
+  };
+  const def = items.find((m) => m.value === 'default');
+  const defaultModel = def ? str(def.resolvedModel) : undefined;
+  const values = new Set(items.map((m) => m.value as string));
+  const out: ModelInfo[] = [];
+  const seen = new Set<string>();
+  const push = (info: ModelInfo) => {
+    if (seen.has(info.value)) return;
+    seen.add(info.value);
+    out.push(info);
+  };
+  for (const m of items) {
+    const value = m.value as string;
+    if (value === 'default') continue;
+    const display = str(m.displayName) ?? value;
+    const resolved = str(m.resolvedModel);
+    const alias = !value.startsWith('claude-') && !!resolved && resolved !== value;
+    const info: ModelInfo = { value, label: display };
+    const description = str(m.description);
+    if (description) info.description = description;
+    info.efforts = efforts(m);
+    if (m.overflow === true) info.more = true;
+    if (alias) {
+      // 「Opus 5.5」→「Opus（最新）」。形が違う名前はそのまま
+      const family = /^(.+?)\s+\d+(?:\.\d+)*$/.exec(display)?.[1];
+      info.label = family ? `${family}（最新）` : display;
+      info.resolvedModel = resolved;
+    }
+    if (defaultModel && !out.some((x) => x.isDefault) && (alias ? resolved === defaultModel : value === defaultModel)) info.isDefault = true;
+    push(info);
+    if (alias && !values.has(resolved!)) {
+      const pinned: ModelInfo = { value: resolved!, label: display, efforts: info.efforts };
+      if (description) pinned.description = description;
+      if (info.more) pinned.more = true;
+      push(pinned);
+    }
+  }
+  return out;
+}
+
 export function createClaudeDriver(options: ClaudeDriverOptions = {}): AgentDriver {
   const env = options.env ?? process.env;
   const launcher = options.launcher ?? createLocalLauncher();
@@ -103,6 +159,11 @@ export function createClaudeDriver(options: ClaudeDriverOptions = {}): AgentDriv
       // initialize の応答に、その作業フォルダで使えるコマンド（組み込み・スキル・.claude/commands）が入っている
       const res = await probeControl({ launcher, claudePath, env }, cwd, [], { subtype: 'initialize' });
       return parseCommands(res.commands);
+    },
+    async listModels(cwd: string): Promise<ModelInfo[]> {
+      // initialize の応答に、CLI の /model と同じモデルの一覧（エイリアス・古い版・モデルごとのエフォート）が入っている
+      const res = await probeControl({ launcher, claudePath, env }, cwd, [], { subtype: 'initialize' });
+      return parseModels(res.models);
     },
     async deleteHistory(target: { cwd: string; resumeToken: string }): Promise<void> {
       const ref = parseResumeToken(target.resumeToken);
