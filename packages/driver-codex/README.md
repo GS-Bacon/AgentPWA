@@ -77,9 +77,20 @@ await session.stop();
 
 ## サブエージェント
 
-`collabAgentToolCall` の `receiverThreadIds` / `agentsStates`、`subAgentActivity`、親を持つ `thread/started` から子を識別します。子ごとの `subagent:<threadId>` を `subagent.toolId` と対応する `tool.toolId` に使います。最初に動いている子を見つけたら `thread/resume`（`excludeTurns: true`、設定上書きなし）で通知を購読します。
+`collabAgentToolCall` の `receiverThreadIds` / `agentsStates`、`subAgentActivity`、親を持つ `thread/started` から子を識別します。子ごとの `subagent:<threadId>` を `subagent.toolId` と対応する表示用の `tool.toolId` に使います。子を初めて見つけたら `thread/resume`（`excludeTurns: true`、設定上書きなし）で通知を購読します。子への `turn/start` は送りません。
 
-子の発話・ツールを `parentToolId` で分けます。子のターン完了や使用量は本流のターン・コンテキストを上書きしません。子の承認・質問も共通の確認カードへ変換し、本流が終わっても未解決のまま残します。終了時に発話の断片を確定し、動いていた子を `stopped` にします。接続前の子の発話は再配信しません。遅れて届いた開始・進捗通知では終了状態を戻さず、後から届く報告は反映します。
+| 対応 | app-server 側と変換 |
+|---|---|
+| 状態・報告 | `collabAgentToolCall.agentsStates`、`subAgentActivity`、子の `turn/started` / `turn/completed` → `subagent`。中断は `stopped`、失敗は `failed`。終了・停止・再試行しないエラーで残りの返答断片を確定 |
+| 子・孫の中身 | 子の `message` / `message_delta` / `tool` に、その依頼の `parentToolId`。孫の表示用の起動ツールにも親の `parentToolId` を付ける。子のターン・使用量は本流を上書きしない |
+| 終了後の追加依頼 | `sendInput` / `followupTask` / `resumeAgent` または新しい子のターンで別の表示を作り、`subagent:<threadId>:<依頼またはターンID>` を使う。同じ ID の終了状態を `running` に戻さない。古い起動・ターン・待機結果の再送は新しい依頼に適用しない |
+| 承認・質問 | 本流と同じ確認カードで回答。差分はスレッドと項目の組で照合。本流が完了・失敗しても子の要求を残し、子のターン完了・失敗でそのターンの要求を閉じる。別スレッドの解決通知は適用しない |
+| 再開・履歴 | 本流の再開時に子を履歴から発見。paginated は `thread/turns/list`（`itemsView: full`、古い順、全ページ）、legacy の子は必要に応じ `thread/read`。子の履歴から孫も発見し、子の最新ターンの本文・ツールを復元。本流の過去の本文は再配信しない |
+| 到着順 | 開始応答や親の起動通知より先着した通知・要求を最大256件保持。履歴取得中の新しい通知を優先し、確定済みのメッセージ・ツール・解決済み要求を再配信しない |
+
+履歴だけで復元した子の本文は、その子の最新ターンを復元時の最新依頼に表示します。購読中に子の通知が届いた場合はその通知を優先し、取得中だった履歴の本文は再配信しません。過去の全依頼と本文の厳密な対応付けは行いません。履歴や購読の取得失敗は非致命エラーとして通知し、本流の操作は継続できます。
+
+2026-12-14 に **codex-cli 0.177.0-alpha.2.1 / Windows** の `app-server generate-ts --experimental` で `CollabAgentTool`（`followupTask` / `interruptAgent` を含む）、`CollabAgentState` / `Status`、`SubAgentActivityKind`、`Thread.parentThreadId`、`ThreadResumeParams` / `Response`、`Turn`、`ThreadTurnsListParams` を照合しました。[公式 app-server 仕様](https://developers.openai.com/codex/app-server/)でも再開によるイベント購読と履歴のページ取得を確認しました。変換・状態遷移・到着順は `test/subagents.test.ts` のモックで検証しています。今回、推論を使う実 CLI と Web 上の表示確認は行っていません。
 
 ## 会話の巻き戻しとフォーク
 
