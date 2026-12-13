@@ -823,15 +823,66 @@ describe('認証の確かめのキャッシュ', () => {
     driver.pending.shift()!({ ok: true, auth: 'subscription', detail: 'ok2' });
     await new Promise((r) => setTimeout(r, 0));
 
-    // 古いときは取り直しを待つ
+    // 60 秒を過ぎていても 10 分以内の ok なら待たない（作成はたいてい 60 秒以上あけて行うため）。裏で 1 本取り直す
     now += 61_000;
+    await manager.create({ cwd, permissionMode: 'ask' });
+    expect(driver.calls).toBe(3);
+    driver.pending.shift()!({ ok: true, auth: 'subscription', detail: 'ok3' });
+    await new Promise((r) => setTimeout(r, 0));
+
+    // 10 分より古いときは取り直しを待つ
+    now += 10 * 60_000 + 1;
     created = false;
     const stale = manager.create({ cwd, permissionMode: 'ask' }).then((v) => ((created = true), v));
     await new Promise((r) => setTimeout(r, 0));
     expect(created).toBe(false);
-    expect(driver.calls).toBe(3);
-    driver.pending.shift()!({ ok: true, auth: 'subscription', detail: 'ok3' });
+    expect(driver.calls).toBe(4);
+    driver.pending.shift()!({ ok: true, auth: 'subscription', detail: 'ok4' });
     await stale;
+    store.close();
+  });
+
+  it('設定を読み直した後のセッションの作成は、ok の結果があっても取り直しを待つ', async () => {
+    const driver = new SlowAuthDriver();
+    const { manager, store } = setup(driver);
+    let now = 1_000_000;
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+    const cwd = config.folders[0].path;
+    const p0 = manager.checkAuth('claude');
+    driver.pending.shift()!({ ok: true, auth: 'subscription' });
+    await p0;
+    now += 1_000;
+    manager.notifyConfigChanged();
+    let created = false;
+    const p = manager.create({ cwd, permissionMode: 'ask' }).then((v) => ((created = true), v));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(created).toBe(false);
+    expect(driver.calls).toBe(2);
+    driver.pending.shift()!({ ok: true, auth: 'subscription' });
+    await p;
+    store.close();
+  });
+
+  it('止まっているセッションの再開も、10 分以内の ok なら認証の確かめを待たない', async () => {
+    const driver = new SlowAuthDriver();
+    const { manager, store } = setup(driver);
+    let now = 1_000_000;
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+    const cwd = config.folders[0].path;
+    const first = manager.create({ cwd, permissionMode: 'ask', prompt: 'こんにちは' });
+    driver.pending.shift()!({ ok: true, auth: 'subscription' });
+    const s = await first;
+    driver.emit({ type: 'message', role: 'assistant', messageId: 'a1', text: 'はい' });
+    await manager.stop(s.id);
+    // 片付け: 裏の取り直しを返す
+    while (driver.pending.length) driver.pending.shift()!({ ok: true, auth: 'subscription' });
+
+    now += 5 * 60_000;
+    const calls = driver.calls;
+    await manager.resume(s.id);
+    // 待たずに起動し、裏で 1 本取り直している
+    expect(driver.calls).toBe(calls + 1);
+    while (driver.pending.length) driver.pending.shift()!({ ok: true, auth: 'subscription' });
     store.close();
   });
 

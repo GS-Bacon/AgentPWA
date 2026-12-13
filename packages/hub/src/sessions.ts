@@ -6,6 +6,7 @@ import { DEFAULT_PERMISSION_MODE, EFFORT_LEVELS, PERMISSION_MODES, formatPeerMes
 import type { CreateSessionRequest, DeleteSessionResult, SessionSummary, UpdateSessionRequest, UsageInfo } from './api.ts';
 import { findAllowedFolder, isModeAllowed, isModelName, projectDefaultMode, MODEL_INVALID, type HubConfig } from './config.ts';
 import { buildHubGuide } from './hub-guide.ts';
+import { StepTimer } from './hub-log.ts';
 import { SessionTokens } from './session-token.ts';
 import { EVENTS_PAGE, type Store } from './db.ts';
 import { applyEvent, clearLater, effectiveEvents, isEmptySession, markLater, markRead, markUnread, newRecord, normalizeRecord, recoverAfterRestart, sortRecords, titleFromPrompt, toSummary, type SessionRecord } from './state.ts';
@@ -41,6 +42,8 @@ export interface AidbRefsHook {
 }
 
 const AUTH_CACHE_MS = 60_000;
+/** セッションの起動前は、ok の結果ならこれまで古くても待たずに使う（裏で取り直す）。超えたら取り直しを待つ */
+const AUTH_START_STALE_MS = 10 * 60_000;
 /**
  * ツールの出力（tool の output）とサブエージェントの報告（subagent の result）の上限（文字数）。
  * どの Driver から来ても、これを超える分は保存・配信の前に切る（driver-claude は自分で 4000 文字に切っている）
@@ -320,18 +323,19 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
   }
 
   /**
-   * セッションを作る前の認証の確かめ。直前（AUTH_CACHE_MS 以内）に ok（API キー方式でない）と確かめていれば、
-   * それを使って claude CLI の起動を待たず、裏で取り直しておく（次の作成のため）。
-   * 結果が無い・古い・ok でないときは、今までどおり取り直しを待つ。
+   * セッションを起動する前（作成・止まっているセッションの再開）の認証の確かめ。
+   * AUTH_START_STALE_MS 以内に ok（API キー方式でない）と確かめていれば、AUTH_CACHE_MS を過ぎていても
+   * それを使って claude CLI の起動（1〜2 秒）を待たず、裏で取り直しておく（次の起動のため）。
+   * 結果が無い・それより古い・ok でないときは、今までどおり取り直しを待つ（設定の読み直しの後は期限切れにしてあるので待つ）。
    * API キーの環境変数は、Driver の start が CLI を起動せずに毎回確かめて断る（driver-claude の createClaudeDriver）。
    */
-  private authForCreate(agent: AgentKind, cwd: string): Promise<AuthCheck> {
+  private authBeforeStart(agent: AgentKind, cwd: string): Promise<AuthCheck> {
     // SSH 先のマシンのプロジェクトなら、そのマシンの Driver とキャッシュ（agent@machine）を使う（checkAuth と同じ選び方）
     const remote = this.remoteResolver?.(agent, cwd);
     const driver = remote ? remote.driver : this.drivers.get(agent);
     const cacheKey = remote ? `${agent}@${remote.machine}` : agent;
     const cached = this.authCache.get(cacheKey);
-    if (driver && cached && Date.now() - cached.at < AUTH_CACHE_MS && cached.value.ok && cached.value.auth !== 'api_key') {
+    if (driver && cached && Date.now() - cached.at < AUTH_START_STALE_MS && cached.value.ok && cached.value.auth !== 'api_key') {
       this.loadAuth(cacheKey, driver, false).catch(() => {});
       return Promise.resolve(cached.value);
     }
@@ -431,7 +435,9 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
     if (model !== undefined && !isModelName(model)) throw new HttpError(400, MODEL_INVALID);
     if (req.effort !== undefined && !EFFORT_LEVELS.includes(req.effort)) throw new HttpError(400, 'エフォートが正しくありません');
     const effort = req.effort ?? defaults.effort;
-    const auth = await this.authForCreate(agent, folder.path);
+    const timing = new StepTimer();
+    const auth = await this.authBeforeStart(agent, folder.path);
+    timing.lap('認証');
     if (!auth.ok || auth.auth === 'api_key') {
       throw new HttpError(409, auth.detail ?? '認証を確認できないため起動しません');
     }
@@ -455,7 +461,13 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
     this.emit('session', this.summary(rec));
     // 最初の指示の @ID（aidb のレコードの参照）には読み方の段落を足し、「ここから始めた」として覚える
     const refs = req.prompt?.trim() ? await this.expandRefs(folder.path, req.prompt.trim()) : undefined;
-    await this.startDriver(rec.id, refs?.text);
+    if (refs) timing.lap('参照');
+    try {
+      await this.startDriver(rec.id, refs?.text);
+    } finally {
+      timing.lap('Driver の起動');
+      timing.warnIfSlow(`セッションの作成（${agent}）`);
+    }
     if (refs?.db) this.refs?.record(refs.db, refs.ids, rec.id, true, now);
     return this.get(rec.id);
   }
@@ -511,7 +523,9 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
     }
     // @ID（aidb のレコードの参照）があれば読み方の段落を足す。最初の発言で参照したら「ここから始めた」
     const first = isEmptySession(rec);
+    const timing = new StepTimer();
     const refs = action.type === 'send' && action.text ? await this.expandRefs(rec.cwd, action.text) : undefined;
+    if (refs) timing.lap('参照');
     if (refs && action.type === 'send') action = { ...action, text: refs.text };
     if (action.type === 'set_permission_mode') return this.setPermissionMode(id, action.mode);
     if (action.type === 'set_model') return this.setModel(id, action);
@@ -528,12 +542,22 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
       if (action.type === 'interrupt') return;
       if (action.type !== 'send' && action.type !== 'rewind') throw new HttpError(409, 'セッションが動いていません。再開してから操作してください');
       if (rec.archived) throw new HttpError(409, 'アーカイブ済みのセッションです。アーカイブを解除してから操作してください');
-      s = await this.ensureLive(id);
+      try {
+        s = await this.ensureLive(id);
+      } catch (e) {
+        timing.lap('Driver の起動');
+        timing.warnIfSlow(`操作（${rec.agent} の ${action.type}）`);
+        throw e;
+      }
+      timing.lap('Driver の起動');
     }
     try {
       await s.send(action);
     } catch (e) {
       throw new HttpError(409, (e as Error).message);
+    } finally {
+      timing.lap('Driver への受け渡し');
+      timing.warnIfSlow(`操作（${rec.agent} の ${action.type}）`);
     }
     if (refs?.db) this.refs?.record(refs.db, refs.ids, id, first, this.now());
     // ユーザーが送信・回答したら「あとで返信」の印を外す（ほかのセッションの AI から届いたものでは外さない）
@@ -804,7 +828,7 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
     if (!driver) throw new HttpError(400, remote ? `マシン「${remote.name}」では ${rec.agent} をまだ使えません` : `${rec.agent} の Driver がありません`);
     const p = (async () => {
       if (rec.lastSeq > 0) {
-        const auth = await this.checkAuth(rec.agent, false, rec.cwd);
+        const auth = await this.authBeforeStart(rec.agent, rec.cwd);
         if (!auth.ok || auth.auth === 'api_key') throw new HttpError(409, auth.detail ?? '認証を確認できないため起動しません');
       }
       // 設定の変更で full_auto の許可が外れたプロジェクトでは、Driver に full_auto を渡さない

@@ -2,12 +2,12 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import type { AgentDriver, DriverSession } from '@agentpwa/shared';
 import type { HubConfig } from '../src/config.ts';
 import { Store } from '../src/db.ts';
-import { aidbPathShape, HubLog, parseClientLog } from '../src/hub-log.ts';
+import { aidbPathShape, HubLog, parseClientLog, StepTimer } from '../src/hub-log.ts';
 import { buildServer } from '../src/server.ts';
 import { SessionManager } from '../src/sessions.ts';
 
@@ -166,5 +166,33 @@ describe('出どころを調べる数（count）', () => {
     expect(aidbPathShape('r/AP-1A2B')).toBe('r/:id');
     expect(aidbPathShape('r/AP-1A2B/history?x=1')).toBe('r/:id/history');
     expect(aidbPathShape('')).toBe('/');
+  });
+});
+
+describe('StepTimer', () => {
+  it('段ごとの時間を記録し、合計が 1 秒以上のときだけ内訳を 1 回書く', () => {
+    let t = 0;
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const fast = new StepTimer(() => t);
+      t += 300;
+      fast.lap('認証');
+      fast.warnIfSlow('作成');
+      expect(warn).not.toHaveBeenCalled();
+
+      const slow = new StepTimer(() => t);
+      t += 20;
+      slow.lap('認証');
+      t += 1500;
+      slow.lap('Driver の起動');
+      expect(slow.total()).toBe(1520);
+      expect(slow.describe()).toBe('認証 20ms・Driver の起動 1500ms');
+      slow.warnIfSlow('セッションの作成（claude）');
+      slow.warnIfSlow('セッションの作成（claude）');
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(String(warn.mock.calls[0]![0])).toBe('[hub] 遅い処理の内訳: セッションの作成（claude） 1520ms（認証 20ms・Driver の起動 1500ms）');
+    } finally {
+      warn.mockRestore();
+    }
   });
 });
