@@ -66,6 +66,18 @@ function setup(options: { local?: boolean; os?: ProcessLauncher['os']; attachmen
 }
 
 describe('Runner 経由の起動', () => {
+  it('モデルの一覧も起動役で取得し、推論せず exit だけで接続を閉じる', async () => {
+    const { driver, spawn, command, servers, processes } = setup();
+    const result = await driver.listModels!('/workspace/project/../work');
+    expect(result).toContainEqual(expect.objectContaining({ value: 'gpt-test', efforts: ['low', 'medium', 'high', 'xhigh'] }));
+    expect(spawn.mock.calls[0][0]).toMatchObject({ command, cwd: '/workspace/work' });
+    expect(servers[0].messages.find((m) => m.method === 'config/read')?.params.cwd).toBe('/workspace/work');
+    expect(servers[0].messages.some((m) => m.method === 'thread/start' || m.method === 'turn/start')).toBe(false);
+    expect(processes[0].exitCode).toBe(0);
+    expect(childProcess.spawn).not.toHaveBeenCalled();
+    expect(childProcess.execFile).not.toHaveBeenCalled();
+  });
+
   it('起動役を省略した場合は従来のローカル起動と終了処理を使う', async () => {
     const server = new FakeServer();
     vi.mocked(childProcess.spawn).mockReturnValue(server.child as unknown as ReturnType<typeof childProcess.spawn>);

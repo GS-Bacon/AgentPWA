@@ -7,6 +7,7 @@ import { buildUserInput, type AttachmentStore } from './attachments.ts';
 import { loadSkills, slashCommand } from './commands.ts';
 import { findMessageTurn } from './history.ts';
 import { Subagents } from './subagents.ts';
+import { loadModels } from './models.ts';
 
 type Pending = { id: RpcId; params: Wire; kind: 'approval' | 'question'; method: string; choices?: ApprovalDecision[] };
 
@@ -57,12 +58,7 @@ export class CodexSession implements DriverSession {
       await this.rpc.initialize();
       await this.guard(false);
       const { config } = await this.rpc.request('config/read', { cwd: this.opts.cwd, includeLayers: false });
-      let cursor: string | undefined;
-      do {
-        const result = await this.rpc.request('model/list', { ...(cursor ? { cursor } : {}) });
-        this.models.push(...(result.data ?? []));
-        cursor = result.nextCursor ?? undefined;
-      } while (cursor);
+      this.models = await loadModels(this.rpc);
       const defaultModel = this.models.find((m) => m.isDefault);
       this.defaultModel = config.model ?? defaultModel?.model;
       this.configuredEffort = config.model_reasoning_effort ?? undefined;

@@ -50,6 +50,7 @@ await session.stop();
 | ツールのパス | ファイル変更、画像表示、`commandActions` の `read.path`。シェル文字列からパスを推測しない |
 | 返答 | `item/agentMessage/delta` → 同じ ID の `message`。中断・停止で残った断片も確定する |
 | 使用量 | `account/rateLimits/read` と `account/rateLimits/updated`。使用率、リセット時刻、`windowDurationMins` を通知する |
+| モデルの一覧（v17） | `listModels(cwd)` で認証検査後に `model/list` の全ページを取得し、表示対象を `ModelInfo[]` に変換。推論せず接続を閉じる。起動役経由にも対応 |
 | コンテキストの使用量（v12） | 本流の `thread/tokenUsage/updated` の `tokenUsage.last.totalTokens` → `context.usedTokens`、`tokenUsage.modelContextWindow` → `windowTokens`。累計の `total` は使わず、キャッシュ入力・推論出力を加算しない。使用量が不明・不正なら送らず、上限が不明・不正なら省く |
 
 承認の選択肢はサーバーの `availableDecisions` に限定します。`allow` は `accept`、`allow_session` は `acceptForSession`、`deny` は `decline`（なければ `cancel`）です。ファイル承認に選択肢指定がない場合は3種類とも使えます。補足文 `note` を返す欄はないため、理由を通知し、追加指示として送るよう案内します。別クライアント等で解決された要求は、決定が通知に含まれないため、承認カードを保守的に `deny` として閉じます。
@@ -59,6 +60,14 @@ await session.stop();
 **codex-cli 0.176.0-alpha.10.1 / Windows** の `app-server generate-ts --experimental` で、`ThreadTokenUsageUpdatedNotification`、`ThreadTokenUsage`、`TokenUsageBreakdown` を照合しました（2026-12-12）。確認した `ThreadResumeResponse` と `Thread` には使用量の項目がないため、再開時も同じ通知を受けて送ります。開始・再開の応答より先に届いた通知は、応答の `thread.id` と一致する最新値だけを `resume_token` の後に送ります。通知がなければ値を推測せず、追加の履歴取得も行いません。
 
 使用量は 0 以上の安全な整数、上限は正の安全な整数だけを扱います。ターン完了後に届く通知や、圧縮で減った値も現在値として送り直します。通常の検証はモックで行い、推論や本番セッションの再開は実行していません。夜間のネットワーク制限のため、公式オンライン文書の再取得は行わず、既存の仕様書と手元の CLI の生成型で確認しました。
+
+## モデルの一覧（v17）
+
+`listModels(cwd)` は同じ起動役で app-server を短く起動し、環境変数、有効な `config/read`（作業フォルダの設定を含む）、`account/read` を通常の開始と同じ認証検査に通します。推論やスレッド作成は行わないため、推論を継続するときの利用枠検査は呼びません。成功・失敗のどちらでも接続を閉じます。
+
+`model/list` の `nextCursor` がなくなるまで取得し、`model` → `value`、`displayName` → `label`、`description`、`isDefault` を返します。`supportedReasoningEfforts` と `defaultReasoningEffort` は共有型の `low` / `medium` / `high` / `xhigh` / `max` だけを使い、対応するエフォートがなければ `efforts: []` にします。共有型にない既定エフォートは省きます。「既定」の選択肢は一覧に加えません。
+
+**codex-cli 0.177.0-alpha.2.1 / Windows** の `app-server generate-ts --experimental` で `Model` / `ModelListParams` / `ModelListResponse` を照合しました（2026-12-14）。[公式仕様](https://learn.chatgpt.com/docs/app-server#list-models-modellist) とこの版では、既定の `model/list` は表示対象だけを返し、生成型の表示制御は `hidden` です。`visibility` / `priority` は生成型にないため、届かない版では `hidden: true` を除いて返却順を保ちます。これらの項目が届く版では `visibility: list` だけを `priority` の昇順に並べ、同順位では返却順を保ちます。ページの欠損やカーソルの重複は例外にして部分的な一覧を返さず、Hub / Web 側の固定一覧への切り替えに任せます。検証は生成型とモックで行い、実 CLI の推論や本番設定の変更は行っていません。
 
 ## スラッシュ補完
 
