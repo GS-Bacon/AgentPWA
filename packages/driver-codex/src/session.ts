@@ -5,7 +5,7 @@ import { contextEvent, emitUsage, fileChanges, isEffort, permissions, toolEvent 
 import { RpcClient, type RpcId, type Wire } from './rpc.ts';
 import { buildUserInput, type AttachmentStore } from './attachments.ts';
 import { loadSkills, slashCommand } from './commands.ts';
-import { findMessageTurn } from './history.ts';
+import { findMessageTurn, loadTurns } from './history.ts';
 import { Subagents } from './subagents.ts';
 import { loadModels } from './models.ts';
 
@@ -32,6 +32,11 @@ export class CodexSession implements DriverSession {
   private queue: Promise<void> = Promise.resolve();
   private subagents: Subagents;
   private rewindable = false;
+  private early: Wire[] = [];
+  private draining = false;
+  private restorations = new Set<Promise<void>>();
+  private resolvedRequests = new Set<string>();
+  private turnRevision = 0;
 
   constructor(private rpc: RpcClient, private opts: StartOptions, private emit: (event: DriverEvent) => void, private attachments: AttachmentStore | undefined) {
     this.mode = opts.permissionMode;
@@ -39,9 +44,17 @@ export class CodexSession implements DriverSession {
     this.effort = opts.effort;
     this.subagents = new Subagents(emit, (threadId) => {
       // 子の通知も購読する。実行中の子には設定の上書きや新しい指示を送らない。
-      void rpc.request('thread/resume', { threadId, excludeTurns: true }).catch(() => {
+      const restore = rpc.request('thread/resume', { threadId, excludeTurns: true }).then(async (result) => {
+        // legacy の excludeTurns 応答には本文がない。購読を変えずに保存済み履歴を読む。
+        if (!this.stopped && result.thread?.historyMode === 'legacy' && !result.thread.turns?.length) {
+          result = await rpc.request('thread/read', { threadId, includeTurns: true });
+        }
+        if (!this.stopped) await this.restoreSubagents(threadId, result.thread ?? {});
+      }).catch(() => {
         if (!this.stopped) emit({ type: 'error', message: 'サブエージェントの詳細を購読できませんでした', fatal: false });
       });
+      this.restorations.add(restore);
+      void restore.finally(() => this.restorations.delete(restore));
     });
     rpc.onMessage = (msg) => this.receive(msg);
     rpc.onFailure = (error) => {
@@ -102,6 +115,7 @@ export class CodexSession implements DriverSession {
       const context = this.initialContext.get(this.threadId);
       this.initialContext.clear();
       if (context) this.emit(context);
+      this.drainEarly();
       // 自動レビューが反映されないサーバーでは、人が確認する設定に戻す。
       if (this.mode === 'auto' && result.approvalsReviewer !== 'auto_review') {
         this.mode = 'ask';
@@ -113,11 +127,20 @@ export class CodexSession implements DriverSession {
       this.emitModel(result.model, result.reasoningEffort);
       this.applied = { mode: this.mode, model: this.model, effort: this.effort };
       const active = result.thread.turns?.findLast((turn: Wire) => turn.status === 'inProgress');
-      if (active) {
+      if (active && !this.completedTurns.has(active.id) && !this.activeTurn) {
         this.activeTurn = active.id;
-        for (const item of active.items ?? []) this.items.set(item.id, item);
+        for (const item of active.items ?? []) this.items.set(this.itemKey(this.threadId, item.id), item);
       }
-      this.emit({ type: 'status', status: this.activeTurn ? 'running' : 'idle' });
+      if (this.opts.resumeToken) {
+        try { await this.restoreSubagents(this.threadId, result.thread); }
+        catch {
+          if (!this.stopped) this.emit({ type: 'error', message: 'サブエージェントの履歴を復元できませんでした', fatal: false });
+        }
+      }
+      // 孫の購読が増える場合も、起動時の復元が終わってから操作を受け付ける。
+      while (this.restorations.size && !this.stopped) await Promise.all([...this.restorations]);
+      if (this.stopped) throw new Error('セッションは停止しています');
+      this.waitStatus();
       if (this.opts.initialPrompt) await this.send({ type: 'send', text: this.opts.initialPrompt });
     } catch (error) {
       if (!this.stopped) {
@@ -330,30 +353,91 @@ export class CodexSession implements DriverSession {
     const pending = this.pending.get(key);
     if (!pending) return;
     this.pending.delete(key);
+    this.resolvedRequests.add(JSON.stringify([pending.params.threadId ?? this.threadId, key]));
     this.emit(pending.kind === 'question' ? { type: 'question_resolved', requestId: key } : { type: 'approval_resolved', requestId: key, decision });
     if (status) this.waitStatus();
+  }
+
+  private itemKey(threadId: string | undefined, itemId: string) { return JSON.stringify([threadId, itemId]); }
+
+  private async restoreSubagents(threadId: string, thread: Wire) {
+    const revision = this.turnRevision;
+    const turns = await loadTurns(this.rpc, threadId, thread);
+    if (this.stopped || !this.threadId) return;
+    const newest = [...turns].reverse();
+    if (threadId === this.threadId && revision === this.turnRevision) {
+      const active = newest.find((turn) => turn.status === 'inProgress');
+      this.activeTurn = active && !this.completedTurns.has(active.id) ? active.id : undefined;
+    }
+    // 履歴取得の間に届いた項目を、過去の差分で上書きしない。
+    const cached = threadId === this.threadId ? newest.find((turn) => turn.id === this.activeTurn) : turns.at(-1);
+    for (const item of cached?.items ?? []) {
+      const key = this.itemKey(threadId, item.id);
+      if (!this.items.has(key)) this.items.set(key, item);
+    }
+    this.subagents.restore(threadId, turns, this.threadId);
+    this.drainEarly();
+  }
+
+  private bufferEarly(msg: Wire) {
+    // 別スレッドの通知で無制限にメモリを使わない。要求を捨てる場合は明示的に拒否する。
+    if (this.early.length === 256) {
+      const old = this.early.shift()!;
+      if (old.id !== undefined) this.rpc.unsupported(old.id);
+    }
+    this.early.push(msg);
+  }
+
+  private drainEarly() {
+    if (this.draining || !this.threadId || this.stopped) return;
+    this.draining = true;
+    try {
+      let ready: Wire[];
+      do {
+        ready = [];
+        this.early = this.early.filter((msg) => {
+          const p = msg.params ?? {};
+          const parent = p.thread?.parentThreadId;
+          if (p.threadId === this.threadId || p.thread?.id === this.threadId || this.subagents.has(p.threadId) ||
+            msg.method === 'thread/started' && (parent === this.threadId || this.subagents.has(parent))) {
+            ready.push(msg); return false;
+          }
+          return true;
+        });
+        for (const msg of ready) this.receive(msg);
+      } while (ready.length);
+    } finally { this.draining = false; }
   }
 
   private receive(msg: Wire) {
     if (this.stopped || !msg.method) return;
     const p: Wire = msg.params ?? {};
+    // 開始応答や親の起動項目よりも、子の通知・要求が先着することがある。
+    if (!this.threadId && (p.threadId || msg.method === 'thread/started') && msg.method !== 'thread/tokenUsage/updated') {
+      this.bufferEarly(msg); return;
+    }
     this.subagents.observe(msg.method, p, this.threadId);
+    this.drainEarly();
+    if (msg.method === 'thread/started' && p.thread?.parentThreadId && !this.subagents.has(p.thread.id)) {
+      this.bufferEarly(msg); return;
+    }
     if (p.threadId && this.threadId && p.threadId !== this.threadId) {
       if (this.subagents.has(p.threadId)) {
         if (msg.id !== undefined) this.request(msg.id, msg.method, p);
         else {
-          if (['item/started', 'item/completed'].includes(msg.method)) this.items.set(p.item.id, p.item);
+          if (['item/started', 'item/completed'].includes(msg.method)) this.items.set(this.itemKey(p.threadId, p.item.id), p.item);
           this.subagents.receive(msg.method, p);
-          if (msg.method === 'turn/completed') {
+          if (msg.method === 'turn/completed' || msg.method === 'error' && !p.willRetry) {
+            const finishedTurnId = p.turn?.id ?? p.turnId;
             for (const [key, pending] of this.pending) {
-              if (pending.params.threadId === p.threadId) this.resolvePending(key, 'deny', false);
+              if (pending.params.threadId === p.threadId && (!finishedTurnId || !pending.params.turnId || pending.params.turnId === finishedTurnId)) this.resolvePending(key, 'deny', false);
             }
             this.waitStatus();
-          } else if (msg.method === 'serverRequest/resolved') this.resolvePending(this.requestKey(p.requestId));
+          } else if (msg.method === 'serverRequest/resolved') this.resolveForThread(p);
         }
         return;
       }
-      if (msg.id !== undefined) this.rpc.unsupported(msg.id);
+      this.bufferEarly(msg);
       return;
     }
     if (msg.id !== undefined) { this.request(msg.id, msg.method, p); return; }
@@ -382,12 +466,14 @@ export class CodexSession implements DriverSession {
         break;
       }
       case 'turn/started':
+        this.turnRevision++;
         this.turnReady?.();
         if (this.completedTurns.has(p.turn.id)) return;
         this.activeTurn = p.turn.id;
         this.waitStatus();
         break;
       case 'turn/completed':
+        this.turnRevision++;
         this.turnReady?.();
         this.completedTurns.add(p.turn.id);
         if (this.completedTurns.size > 128) this.completedTurns.delete(this.completedTurns.values().next().value!);
@@ -399,10 +485,11 @@ export class CodexSession implements DriverSession {
         for (const [messageId, text] of this.messages) this.emit({ type: 'message', role: 'assistant', messageId, text });
         this.messages.clear();
         // 子スレッドの承認差分は、本流のターン完了後も使うことがある。
-        if (!this.subagents.running) this.items.clear();
+        for (const [key] of this.items) if (JSON.parse(key)[0] === this.threadId) this.items.delete(key);
         if (p.turn.status === 'failed') {
           this.emit({ type: 'error', message: 'Codex のターンが失敗しました', fatal: false });
-          this.emit({ type: 'status', status: 'error' });
+          if (this.pending.size) this.waitStatus();
+          else this.emit({ type: 'status', status: 'error' });
         } else if (this.pending.size) this.waitStatus();
         else this.emit({ type: 'status', status: 'idle', ...(p.turn.status === 'interrupted' ? { reason: '中断しました' } : {}) });
         break;
@@ -413,7 +500,7 @@ export class CodexSession implements DriverSession {
       case 'item/started':
       case 'item/completed': {
         const item: Wire = p.item;
-        this.items.set(item.id, item);
+        this.items.set(this.itemKey(p.threadId ?? this.threadId, item.id), item);
         const done = msg.method === 'item/completed';
         if (done && item.type === 'agentMessage') {
           this.messages.delete(item.id);
@@ -425,8 +512,7 @@ export class CodexSession implements DriverSession {
         break;
       }
       case 'serverRequest/resolved': {
-        const key = this.requestKey(p.requestId);
-        this.resolvePending(key);
+        this.resolveForThread(p);
         break;
       }
       case 'error':
@@ -438,8 +524,16 @@ export class CodexSession implements DriverSession {
 
   private requestKey(id: RpcId) { return `rpc:${typeof id}:${id}`; }
 
+  private resolveForThread(p: Wire) {
+    const key = this.requestKey(p.requestId);
+    this.resolvedRequests.add(JSON.stringify([p.threadId ?? this.threadId, key]));
+    const pending = this.pending.get(key);
+    if (pending && (!p.threadId || (pending.params.threadId ?? this.threadId) === p.threadId)) this.resolvePending(key);
+  }
+
   private request(id: RpcId, method: string, p: Wire) {
     const key = this.requestKey(id);
+    if (this.resolvedRequests.has(JSON.stringify([p.threadId ?? this.threadId, key])) || this.pending.has(key)) return;
     if (['item/tool/requestUserInput', 'tool/requestUserInput'].includes(method)) {
       const questions: Wire[] = p.questions ?? [];
       if (!questions.length || questions.some((q) => q.isSecret)) {
@@ -456,7 +550,7 @@ export class CodexSession implements DriverSession {
       return;
     }
     if (['item/commandExecution/requestApproval', 'item/fileChange/requestApproval', 'item/permissions/requestApproval'].includes(method)) {
-      const item = this.items.get(p.itemId) ?? {};
+      const item = this.items.get(this.itemKey(p.threadId ?? this.threadId, p.itemId)) ?? {};
       const changes = method === 'item/fileChange/requestApproval' ? fileChanges(item) : undefined;
       // 差分不明のファイル変更は承認できない。要求自体は拒否してターンを止めない。
       if (changes && !changes.length) {
@@ -488,6 +582,8 @@ export class CodexSession implements DriverSession {
     if (this.stopPromise) return this.stopPromise;
     this.stopped = true;
     this.initialContext.clear();
+    this.early = [];
+    this.resolvedRequests.clear();
     this.turnReady?.();
     this.stopPromise = (async () => {
       await this.rpc.close();
