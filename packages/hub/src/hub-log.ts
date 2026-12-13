@@ -17,6 +17,45 @@ const MAX_TEXT = 2000;
 /** count() の種類の上限（1 時間あたり。超えた分は「(その他)」にまとめる） */
 const MAX_COUNT_KEYS = 100;
 
+/**
+ * 1 つの API の中の段ごとの時間を計る。合計が SLOW_MS 以上なら、内訳を 1 行書く
+ * （遅い応答の WARN だけでは、どの段が遅いのか分からないため）。段の名前には ID や本文を入れない。
+ */
+export class StepTimer {
+  private readonly start: number;
+  private last: number;
+  private readonly steps: [string, number][] = [];
+  private warned = false;
+
+  constructor(private readonly clock: () => number = () => performance.now()) {
+    this.start = this.last = clock();
+  }
+
+  /** 前の lap（または作ったとき）からの時間を、name の段として記録する */
+  lap(name: string): void {
+    const now = this.clock();
+    this.steps.push([name, now - this.last]);
+    this.last = now;
+  }
+
+  /** ここまでの合計（ミリ秒） */
+  total(): number {
+    return this.last - this.start;
+  }
+
+  /** 内訳の文（例: 「認証 12ms・Driver の起動 1500ms」） */
+  describe(): string {
+    return this.steps.map(([n, ms]) => `${n} ${Math.round(ms)}ms`).join('・');
+  }
+
+  /** 合計が SLOW_MS 以上なら、内訳を WARN で 1 行書く（1 回だけ） */
+  warnIfSlow(label: string): void {
+    if (this.warned || this.total() < SLOW_MS) return;
+    this.warned = true;
+    console.warn(`[hub] 遅い処理の内訳: ${label} ${Math.round(this.total())}ms（${this.describe()}）`);
+  }
+}
+
 function localDate(d = new Date()): string {
   const p = (n: number) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
