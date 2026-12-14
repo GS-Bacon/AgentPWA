@@ -13,7 +13,7 @@
 // Todo は aidb の DB agentpwa（非公開）。Todo の更新と GitHub への push はこのスクリプトだけが行い、夜の AI には書かせない。
 // push の前に、コミットに公開できない語が無いかを確かめる（integrate.mjs）。
 //
-//   node scripts/nightly/run-night.mjs [--dry-run] [--force] [--skip-reflect] [--skip-work] [--skip-deploy] [--no-report]
+//   node scripts/nightly/run-night.mjs [--dry-run] [--force] [--skip-reflect] [--skip-work] [--skip-deploy] [--skip-prune] [--no-report]
 //                                       [--deadline HH:MM] [--wait-sw-until HH:MM]
 import fs from 'node:fs';
 import path from 'node:path';
@@ -42,6 +42,7 @@ import {
   writeUtf8,
 } from './lib.mjs';
 import { integrate } from './integrate.mjs';
+import { prune, pruneSummary } from './prune-worktrees.mjs';
 import { addComment, cmdImportIssues, cmdWake, createTodo, ensureServer, nightActor, nightTodos, query, updateTodo } from './todo.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -564,6 +565,18 @@ async function main() {
     R.other.push(`**Todo の用意に失敗**: ${e.message.slice(0, 300)}${todoOk ? '' : '（今夜の振り返りと作業はしなかった）'}`);
   }
   prepareTrees();
+
+  // 取り込みが済んで使われていない作業の worktree を片付ける（prune-worktrees.mjs。--dry-run では一覧だけ）
+  if (!flag('skip-prune')) {
+    try {
+      const pr = await prune({ apply: !dryRun, log });
+      log(`prune: ${pr.result} removed=${pr.removed.length} freed=${Math.round(pr.freedBytes / 1e6)}MB kept=${pr.kept.length}${pr.errors.length ? ` errors=${pr.errors.length}` : ''}`);
+      R.other.push(...pruneSummary(pr));
+    } catch (e) {
+      log(`prune に失敗: ${e.message}`);
+      R.other.push(`worktree の片付けに失敗: ${e.message.slice(0, 300)}`);
+    }
+  }
 
   if (todoOk && !flag('skip-reflect')) {
     const digestFile = path.join(dir, 'digest.md');
