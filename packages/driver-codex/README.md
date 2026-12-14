@@ -50,6 +50,7 @@ await session.stop();
 | ツールのパス | ファイル変更、画像表示、`commandActions` の `read.path`。シェル文字列からパスを推測しない |
 | 返答 | `item/agentMessage/delta` → 同じ ID の `message`。中断・停止で残った断片も確定する |
 | 使用量 | `account/rateLimits/read` と `account/rateLimits/updated`。使用率、リセット時刻、`windowDurationMins` を通知する |
+| 会話の圧縮（v16） | `contextCompaction` の `item/started` / `item/completed` → 同じ項目 ID の `compact`（running / done）。旧 `thread/compacted` だけの場合は ID を発行して done を送る。両方が届いた場合は同じ圧縮にまとめる。圧縮は `tool` にしない |
 | モデルの一覧（v17） | `listModels(cwd)` で認証検査後に `model/list` の全ページを取得し、表示対象を `ModelInfo[]` に変換。推論せず接続を閉じる。起動役経由にも対応 |
 | コンテキストの使用量（v12） | 本流の `thread/tokenUsage/updated` の `tokenUsage.last.totalTokens` → `context.usedTokens`、`tokenUsage.modelContextWindow` → `windowTokens`。累計の `total` は使わず、キャッシュ入力・推論出力を加算しない。使用量が不明・不正なら送らず、上限が不明・不正なら省く |
 
@@ -60,6 +61,12 @@ await session.stop();
 **codex-cli 0.176.0-alpha.10.1 / Windows** の `app-server generate-ts --experimental` で、`ThreadTokenUsageUpdatedNotification`、`ThreadTokenUsage`、`TokenUsageBreakdown` を照合しました（2026-12-12）。確認した `ThreadResumeResponse` と `Thread` には使用量の項目がないため、再開時も同じ通知を受けて送ります。開始・再開の応答より先に届いた通知は、応答の `thread.id` と一致する最新値だけを `resume_token` の後に送ります。通知がなければ値を推測せず、追加の履歴取得も行いません。
 
 使用量は 0 以上の安全な整数、上限は正の安全な整数だけを扱います。ターン完了後に届く通知や、圧縮で減った値も現在値として送り直します。通常の検証はモックで行い、推論や本番セッションの再開は実行していません。夜間のネットワーク制限のため、公式オンライン文書の再取得は行わず、既存の仕様書と手元の CLI の生成型で確認しました。
+
+### 会話の圧縮の確認（2026-12-12）
+
+**codex-cli 0.176.0-alpha.10.1 / Windows** の `app-server generate-ts --experimental` と、[公式 app-server 仕様](https://developers.openai.com/codex/app-server/)で照合しました。生成型の `ThreadItem` にある `contextCompaction` は `id` だけを持ち、旧 `ContextCompactedNotification`（`thread/compacted`）は `threadId` / `turnId` だけを持ちます。`trigger` / `preTokens` / `postTokens` / `summary` は推測せず省略します。
+
+項目の開始・完了を優先し、旧通知が前後に届いても区切りを重複させません。開始通知が無い場合は完了だけを送ります。圧縮中にターンが終わる、中断される、セッションが停止する、またはプロセスが終了する場合は、同じ ID で `failed` と理由を送り、完了・失敗から running へ戻しません。子エージェントのスレッドの圧縮は本流の区切りにしません。app-server のモックで開始・完了・旧通知との混在・中断・停止・プロセス終了を検証しました。実推論で圧縮を発生させる確認は行っていません。
 
 ## モデルの一覧（v17）
 

@@ -73,7 +73,7 @@ export function toolEvent(item: Wire, done: boolean): DriverEvent | undefined {
     paths: (item.commandActions ?? []).filter((a: Wire) => a.type === 'read' && typeof a.path === 'string').map((a: Wire) => a.path),
   };
   if (item.type === 'imageView') return { ...base, name: 'imageView', summary: item.path, paths: [item.path] };
-  if (['mcpToolCall', 'dynamicToolCall', 'webSearch', 'collabAgentToolCall', 'contextCompaction', 'imageGeneration'].includes(item.type)) {
+  if (['mcpToolCall', 'dynamicToolCall', 'webSearch', 'collabAgentToolCall', 'imageGeneration'].includes(item.type)) {
     return { ...base, name: item.tool ?? item.type, summary: item.tool ?? item.type };
   }
 }
