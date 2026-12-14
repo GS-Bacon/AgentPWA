@@ -246,10 +246,78 @@ export async function hubGet(p) {
   return r.json();
 }
 
-/** 作業中（返事待ちを含む）のセッションがあるか */
+/**
+ * 返答待ち（waiting_input・waiting_approval）のまま、これより長く状態が変わっていないセッションは、
+ * 置かれたままとみなして Hub の再起動を待たない（2026-12 に、32 時間置かれた返答待ちで反映が 2 日止まった）。
+ * 再起動すると、そのセッションは stopped になり、待っていた問い・承認は取り消される（返信すれば続けられる）
+ */
+export const STALE_WAIT_MS = 30 * 60 * 1000;
+
+/**
+ * Hub の再起動を待つべきセッション。running・starting は常に、返答待ちは今の状態になってから staleMs 以内のものだけ。
+ * 時刻が読めない返答待ちは、待つ側に倒す
+ */
+export function blockingSessions(list, now = Date.now(), staleMs = STALE_WAIT_MS) {
+  return list.filter((s) => {
+    if (s.archived) return false;
+    if (s.status === 'running' || s.status === 'starting') return true;
+    if (s.status !== 'waiting_approval' && s.status !== 'waiting_input') return false;
+    const since = Date.parse(s.statusSince ?? s.updatedAt ?? '');
+    return !Number.isFinite(since) || now - since < staleMs;
+  });
+}
+
+/** Hub の再起動を待つべきセッション（blockingSessions） */
 export async function busySessions() {
-  const list = await hubGet('/api/sessions');
-  return list.filter((s) => !s.archived && ['running', 'starting', 'waiting_approval', 'waiting_input'].includes(s.status));
+  return blockingSessions(await hubGet('/api/sessions'));
+}
+
+/** 動いている Hub の版（/api/info の hubCommit）。分からなければ undefined */
+export async function runningHubCommit() {
+  try {
+    const info = await hubGet('/api/info');
+    return typeof info?.hubCommit === 'string' ? info.hubCommit : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * 動いている Hub が origin/main より何コミット遅れているか（tree は本番の Hub の worktree。fetch は済んでいるものとする）。
+ * 版が分からない・origin/main の祖先でないときは null
+ */
+export async function hubLag(tree) {
+  const running = await runningHubCommit();
+  if (!running) return null;
+  if (gitTry(tree, 'merge-base', '--is-ancestor', running, 'origin/main').code !== 0) return null;
+  const n = Number(gitTry(tree, 'rev-list', '--count', `${running}..origin/main`).out.trim());
+  return Number.isInteger(n) ? n : null;
+}
+
+/**
+ * 反映の待ちの持ち主（deploy-hub.mjs）。新しく流した反映が書き、古い待ちは持ち主が自分でなくなったら降りる。
+ * 古い待ちが後から古い版で再起動して、新しい版を戻してしまうのを防ぐ
+ */
+export const DEPLOY_OWNER_FILE = path.join(NIGHT_ROOT, 'deploy-owner.json');
+
+export function claimDeploy(file, info) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify({ ...info, at: new Date().toISOString() }));
+}
+
+/** 持ち主の pid（ファイルが無い・読めなければ null） */
+export function deployOwner(file) {
+  try {
+    const pid = JSON.parse(fs.readFileSync(file, 'utf8'))?.pid;
+    return Number.isInteger(pid) ? pid : null;
+  } catch {
+    return null;
+  }
+}
+
+/** 自分が持ち主のときだけ消す */
+export function releaseDeploy(file, pid) {
+  if (deployOwner(file) === pid) fs.rmSync(file, { force: true });
 }
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

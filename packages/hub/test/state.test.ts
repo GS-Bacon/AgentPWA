@@ -220,6 +220,14 @@ describe('Hub 再起動', () => {
     }
   });
 
+  it('返答待ちだったセッションは、問い・承認が取り消されたことを理由に書く', () => {
+    const q = recoverAfterRestart(play(rec(), [{ type: 'status', status: 'waiting_input' }]));
+    expect(q?.reason).toContain('問いは取り消された');
+    const a = recoverAfterRestart(play(rec(), [{ type: 'status', status: 'waiting_approval' }]));
+    expect(a?.reason).toContain('承認の要求は取り消された');
+    expect(recoverAfterRestart(play(rec(), [{ type: 'status', status: 'running' }]))?.reason).toBe('Hub の再起動で中断されました');
+  });
+
   it('idle / stopped / error はそのまま', () => {
     for (const status of ['idle', 'stopped', 'error'] as const) {
       const r = play(rec(), [{ type: 'status', status }]);
