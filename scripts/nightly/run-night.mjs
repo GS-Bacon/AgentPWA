@@ -30,6 +30,7 @@ import {
   findCodex,
   git,
   gitTry,
+  hubLag,
   localDate,
   makeLogger,
   nightDir,
@@ -459,10 +460,12 @@ function report(metrics) {
     web: '本番に反映（Web を build。Hub は再起動していない）',
     restarted: '本番に反映（Hub を再起動した）',
     rolled_back: '**反映に失敗して前の版に戻した**',
-    waiting: '**作業中のセッションがあり、Hub を再起動できなかった**（朝に反映が要る）',
+    waiting: '**作業中のセッションがあり、Hub を再起動できなかった**（作業中のセッションが無くなれば、残した待ちが反映する）',
+    superseded: '後から流した反映に任せた',
     failed: '**反映に失敗**',
   };
   if (R.deploy) L.push(`反映: ${deployText[R.deploy.result] ?? R.deploy.result}${R.deploy.notes?.length ? `（${R.deploy.notes.join(' / ')}）` : ''}`, '');
+  if (R.hubLag) L.push(`**本番の Hub は main より ${R.hubLag} コミット遅れている**（作業中のセッションが無くなれば、待っている反映が入れる。急ぐなら手で再起動）`, '');
   const item = (t, extra = '') => `- ${t.id} ${t.title}${extra}`;
   if (R.merged.length) {
     L.push('## 取り込んで反映した', '');
@@ -593,10 +596,25 @@ async function main() {
     }
   }
 
-  if (!dryRun && !flag('skip-deploy') && R.merged.length) {
+  // 今夜取り込んだものが無くても、前の反映が期限切れなどで入っていなければ流し直す
+  let lag = null;
+  if (!dryRun) {
+    gitTry(p.hub, 'fetch', '-q', 'origin');
+    lag = await hubLag(p.hub);
+  }
+  if (!dryRun && !flag('skip-deploy') && (R.merged.length || lag)) {
+    if (!R.merged.length) log(`本番の Hub が main より ${lag} コミット遅れているので、反映を流し直す`);
     R.deploy = deploy();
     log(`deploy: ${R.deploy.result}`);
+    // 期限までに再起動できなければ、この木の外で待ち続ける反映を残す（静かになったら人の操作なしで入る）
+    if (R.deploy.result === 'waiting') {
+      const d = run(process.execPath, [path.join(here, 'deploy-hub.mjs'), '--detach']);
+      log(`deploy: 待ちを残す ${d.out.trim() || d.err.trim()}`);
+    }
+    gitTry(p.hub, 'fetch', '-q', 'origin');
+    lag = await hubLag(p.hub);
   }
+  R.hubLag = lag;
 
   const text = report(metrics);
   writeUtf8(path.join(dir, 'report.md'), text);

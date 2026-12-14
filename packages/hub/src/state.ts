@@ -286,6 +286,12 @@ export function clearLater(rec: SessionRecord): SessionRecord {
  * 状態を変えた場合は、記録すべき status イベント（seq/at なし）を返す。
  */
 export function recoverAfterRestart(rec: SessionRecord): { status: SessionStatus; reason: string } | null {
+  // 返答待ちのまま長く置かれたセッションは、反映（scripts/nightly）が待たずに再起動することがある。
+  // CLI が待っていた問い・承認は CLI と一緒に消えるので、続け方を理由に書く
+  if (rec.status === 'waiting_input' || rec.status === 'waiting_approval') {
+    const what = rec.status === 'waiting_input' ? '問い' : '承認の要求';
+    return { status: 'stopped', reason: `Hub の再起動で中断されました。答えを待っていた${what}は取り消されたので、続けるには返信してください` };
+  }
   if (ACTIVE.includes(rec.status)) {
     return { status: 'stopped', reason: 'Hub の再起動で中断されました' };
   }

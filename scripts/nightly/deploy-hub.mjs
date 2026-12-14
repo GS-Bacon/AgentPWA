@@ -10,12 +10,14 @@
 // - Web（packages/web）だけなら、fast-forward と build だけ（Hub はリクエストのたびに dist を読む）
 // - それ以外は、作業中のセッションが無い状態が 60 秒続くのを待ってから Hub を止め、fast-forward・（package-lock が変われば npm ci）・build して起動する。
 //   起動して /api/info と画面が返らなければ、前の版に戻して起動し直す（切り戻し）
+//   返答待ちのセッションは、今の状態になってから 30 分までは待つ。それより長く置かれたものは待たない（再起動で stopped になる）
+// - 後から別の反映を流すと、待っている古い反映は降りる（result: 'superseded'。~/.agentpwa/nightly/deploy-owner.json）
 // - Runner（packages/runner）が変わったときは、Runner は動かしたままにし、結果に「Runner は手で再起動」と書く（再起動すると CLI が全部止まるため）
-// 結果は 1 行の JSON で標準出力に出す: { result: 'none'|'files'|'web'|'restarted'|'rolled_back'|'waiting'|'failed', from, to, notes[] }
+// 結果は 1 行の JSON で標準出力に出す: { result: 'none'|'files'|'web'|'restarted'|'rolled_back'|'waiting'|'superseded'|'failed', from, to, notes[] }
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DATA_DIR, HUB_URL, busySessions, ensureDeps, git, gitTry, makeLogger, npm, places, run, sleep } from './lib.mjs';
+import { DATA_DIR, DEPLOY_OWNER_FILE, HUB_URL, busySessions, claimDeploy, deployOwner, ensureDeps, git, gitTry, makeLogger, npm, places, releaseDeploy, run, runningHubCommit, sleep } from './lib.mjs';
 
 const argv = process.argv.slice(2);
 const opt = (name) => {
@@ -50,15 +52,6 @@ async function healthy() {
     }
   }
   return false;
-}
-
-async function runningCommit() {
-  try {
-    const info = await (await fetch(`${HUB_URL}/api/info`, { signal: AbortSignal.timeout(10_000) })).json();
-    return typeof info?.hubCommit === 'string' ? info.hubCommit : undefined;
-  } catch {
-    return undefined;
-  }
 }
 
 function hubPid() {
@@ -126,7 +119,7 @@ async function main() {
   if (gitTry(hubTree, 'merge-base', '--is-ancestor', from, to).code !== 0) return { result: 'failed', from, to, notes: ['origin/main が今の版の先にない（fast-forward できない）'] };
   // 動いている Hub の版（/api/info の hubCommit）。worktree は上げたが再起動していない Hub を見逃さないよう、こちらと比べる。
   // 分からない（古い Hub で hubCommit が無い・知らない版）ときは、Hub の再起動が要るものとして扱う
-  const running = await runningCommit();
+  const running = await runningHubCommit();
   const since = running ? (gitTry(hubTree, 'merge-base', '--is-ancestor', running, to).code === 0 ? running : null) : null;
   if (from === to && since === to) return { result: 'none', from, to, notes };
 
@@ -152,10 +145,12 @@ async function main() {
     return { result: 'rolled_back', from, to, notes: [...notes, `Web の build に失敗: ${(b.out + b.err).slice(-500)}`] };
   }
 
-  // Hub の再起動: 作業中のセッションが無い状態が 60 秒続くのを待つ
+  // Hub の再起動: 作業中のセッションが無い状態が 60 秒続くのを待つ（返答待ちのまま長く置かれたものは数えない。lib.mjs の blockingSessions）
   const deadline = waitDeadline();
   let quietSince = null;
   while (true) {
+    // 後から流した反映が持ち主になったら、そちらに任せて降りる（古い版で再起動して新しい版を戻さないため）
+    if (deployOwner(DEPLOY_OWNER_FILE) !== process.pid) return { result: 'superseded', from, to, notes: [...notes, '後から流した反映に任せた'] };
     if (Date.now() > deadline.getTime()) return { result: 'waiting', from, to, notes: [...notes, `作業中のセッションがあり、${deadline.toLocaleTimeString()} までに再起動できなかった`] };
     let busy = [];
     try {
@@ -188,7 +183,8 @@ function detach() {
   const self = fileURLToPath(import.meta.url);
   const rest = argv.filter((a) => a !== '--detach');
   if (!rest.includes('--wait-until')) {
-    const d = new Date(Date.now() + 3 * 60 * 60 * 1000);
+    // 長めに待つ（期限で諦めると、静かになっても反映されないまま残る）。新しい反映が来れば、この待ちは降りる
+    const d = new Date(Date.now() + 12 * 60 * 60 * 1000);
     rest.push('--wait-until', `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`);
   }
   const cmd = `"${node}" "${self}" ${rest.join(' ')}`;
@@ -204,14 +200,21 @@ function detach() {
 }
 
 if (argv.includes('--detach')) detach();
-else main()
-  .then((r) => {
-    log(`deploy: ${r.result}${r.notes.length ? ` / ${r.notes.join(' / ')}` : ''}`);
-    process.stdout.write(JSON.stringify(r) + '\n');
-  })
-  .catch((e) => {
-    log(`deploy ERROR: ${e.message}`);
-    process.stdout.write(JSON.stringify({ result: 'failed', notes: [...notes, e.message] }) + '\n');
-    process.exitCode = 1;
-  });
+else {
+  // 最後に流したものが持ち主（待っている古い反映は降りる）
+  if (!dryRun) claimDeploy(DEPLOY_OWNER_FILE, { pid: process.pid });
+  main()
+    .then((r) => {
+      log(`deploy: ${r.result}${r.notes.length ? ` / ${r.notes.join(' / ')}` : ''}`);
+      process.stdout.write(JSON.stringify(r) + '\n');
+    })
+    .catch((e) => {
+      log(`deploy ERROR: ${e.message}`);
+      process.stdout.write(JSON.stringify({ result: 'failed', notes: [...notes, e.message] }) + '\n');
+      process.exitCode = 1;
+    })
+    .finally(() => {
+      if (!dryRun) releaseDeploy(DEPLOY_OWNER_FILE, process.pid);
+    });
+}
 

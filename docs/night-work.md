@@ -63,7 +63,7 @@
 | ④ 振り返り | ログと、AgentPWA の昼のセッションのまとめ（`digest.md`）から、直すべき点を Todo の案にする（1 晩 5 件まで）。スクリプトが `night` を付けて Todo にする | Claude（`reflect-prompt.md`） |
 | ⑤ 作業 | `night` で `todo`（`blocked_by` が済んだもの）と、前の夜に `doing` のまま残ったものを、Todo ごとのブランチ `night/AP-xxxx` に作る。手を付けるときに `doing`（担当 `claude:夜の作業` / `codex:夜の作業`）にする。Claude は `AgentPWA-night`（worktree）、Codex は `AgentPWA-night-codex`（clone、sandbox）で同時に動く。7:30 で打ち切る | Claude（`night-prompt.md`）・Codex（`codex-night-prompt.md`） |
 | ⑥ 取り込み | `AgentPWA-night-merge` で origin/main の上に cherry-pick し、担当範囲・公開できない語・typecheck・test・build を確かめる。`night_mode=auto` で使い勝手が変わらないものは main に push して `done` にする。`ask` と使い勝手が変わるものは origin の `night/AP-xxxx` に push して `review` にする | `integrate.mjs` |
-| ⑦ 反映 | 本番の `AgentPWA-hub` を origin/main に上げる。Hub の再起動が要るときは、作業中のセッションが無い状態が 60 秒続いてから。起動できなければ前の版に戻す | `deploy-hub.mjs` |
+| ⑦ 反映 | 本番の `AgentPWA-hub` を origin/main に上げる。Hub の再起動が要るときは、作業中のセッションが無い状態が 60 秒続いてから（返答待ちは、今の状態になってから 30 分を過ぎたものは数えない。再起動でそのセッションは stopped になり、待っていた問い・承認は取り消される）。起動できなければ前の版に戻す。今夜取り込んだものが無くても、本番が main より遅れていれば流し直し、期限までに再起動できなければ待ち続ける反映（`--detach`、12 時間）を残す。後から流した反映があれば古い待ちは降りる。本番が遅れたままなら朝の報告に出す | `deploy-hub.mjs` |
 | ⑧ 報告 | `report.md` を書き、PWA に朝の報告のセッションを作る。確認待ち・判断待ちはそのセッションで聞く（画面の Todo で答えてもよい） | スクリプト・Claude（`morning-prompt.md`） |
 
 Todo の状態・コメント、GitHub への push はスクリプトだけが行い、夜の AI には書かせない（`night-settings.json` で断る。aidb は読むだけ許す。Codex は sandbox でネットワークが無い）。push の前に、設定ファイル（プロジェクトの名前・パス・タグ・マシン・許可したユーザー）とセッションの題から作った語の一覧で、コミットに漏れが無いかを確かめる（`lib.mjs` の `forbiddenTerms`）。
