@@ -11,10 +11,12 @@
 // 4. typecheck・test・build が通ること
 // 5. git push origin HEAD:main
 // 6. 本番の Hub の worktree の deploy-hub.mjs --detach で反映を予約する（作業中のセッションが無くなってから再起動する）
+// プッシュしたら、この worktree を片付けの候補に記録する（夜に prune-worktrees.mjs が消す）
 // --dry-run は 1〜4 だけ。結果は 1 行の JSON で標準出力に出す: { result: 'shipped'|'none'|'dry-run'|'failed', from, to, notes[] }
 import fs from 'node:fs';
 import path from 'node:path';
 import { checkTree, forbiddenTerms, git, gitTry, leaksInCommits, run } from './lib.mjs';
+import { recordShipped } from './prune-worktrees.mjs';
 
 const argv = process.argv.slice(2);
 const dryRun = argv.includes('--dry-run');
@@ -56,6 +58,12 @@ function main() {
   const push = run('git', ['-C', tree, 'push', 'origin', 'HEAD:main']);
   if (push.code !== 0) return { result: 'failed', from, to, notes: [`git push に失敗: ${(push.err || push.out).slice(-1000)}`] };
   log(`origin/main を ${from.slice(0, 7)} → ${to.slice(0, 7)} に上げた`);
+  // この worktree を片付けの候補にする（作業中のセッション自身の作業フォルダなので、ここでは消さない。夜に prune-worktrees.mjs が消す）
+  try {
+    recordShipped(tree, to);
+  } catch (e) {
+    log(`片付けの候補に記録できない: ${e.message}`);
+  }
 
   const hub = hubTree(tree);
   const deploy = hub ? path.join(hub, 'scripts', 'nightly', 'deploy-hub.mjs') : undefined;
