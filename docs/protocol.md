@@ -197,7 +197,7 @@ Hub ができる前でも、各 Driver を単独で開発・確認できるよ�
 | サブエージェント（v10） | 済み（モックの試験で確認。実 CLI での推論と Web の表示は未確認。Codex の対応表の「サブエージェント（v10）」） |
 | コンテキストの使用量（v12） | 済み（Codex の対応表の「コンテキストの使用量（v12）」） |
 | Hub の説明（v13） | 済み（対応表の「Hub の説明（v13）」） |
-| 会話の圧縮（v16） | 未対応（任意。AP-5SAM） |
+| 会話の圧縮（v16） | 済み（モックの試験で確認。実 CLI で圧縮を起こす確認と Web の表示は未確認。Codex の対応表の「会話の圧縮（v16）」） |
 | モデルの一覧（v17） | 未対応（`listModels` なし。Codex への依頼（モデルの一覧、v17）） |
 | SSH 先のマシンと Runner（フェーズ3） | 済み（`createCodexDriver({ codexPath, launcher, attachments })`・`SUPPORTS_LAUNCHER = true`。対応表の「起動役」「SSH 先の添付保存」）。AGENTS.md の担当範囲に `packages/runner/**` を書き足すのは運用ルールの変更と一緒に残っている（AP-WGMR） |
 | resume の失敗理由 | 未対応（AP-7C4B） |
@@ -277,7 +277,7 @@ Codex 担当で、できるものから対応してください（3.3 を参照�
 
 ### Codex への依頼（会話の圧縮、v16）
 
-未対応（AP-5SAM）。
+済み（Codex の対応表の「会話の圧縮（v16）」）。以下は依頼したときの文。
 
 - （任意）Codex 側で会話の圧縮（コンテキストの要約）が起きたら、3.10 のとおり `compact` イベントを送ってください。app-server の圧縮の通知（`thread/compacted` / `ContextCompactedNotification` や、圧縮の項目の開始・完了など）が使えるはずです。トークン数や要約が分からなければ省いて構いません。送れば、会話の区切り線と一覧の行の印が Codex のセッションにも出ます。
 
@@ -323,6 +323,7 @@ SSH 先のマシンは、そのマシンで常駐する Runner（`packages/runne
 | コンテキストの使用量（v12） | 本流の `threadId` の `thread/tokenUsage/updated` だけを扱い、`tokenUsage.last.totalTokens` → `context.usedTokens`、`tokenUsage.modelContextWindow` → `windowTokens`。累計の `total` やキャッシュ入力・推論出力の内訳は加算しない。使用量が不明・不正なら送らず、上限が不明・不正なら省く。開始・再開の応答より先に届いた通知は、本流の ID が確定してから最新値を送る。`ThreadResumeResponse` / `Thread` に使用量の項目が無いため、再開時も通知が来たときだけ送る。確認した版: codex-cli 0.176.0-alpha.10.1（2026-12-12）。詳細は Driver README |
 | 添付ファイル | `supportsAttachments: true`。PNG / JPEG / GIF / WebP を同じマシンの一時フォルダへ保存して `localImage` へ変換。それ以外は保存パスを本文へ追記し、Codex のツールで読ませる（権限設定により読み取り承認あり）。本文なし送信・`turn/steer` での追加添付にも対応。`message.attachments` には名前・MIME・サイズだけを返す。1 回 10 件・20MB。停止後も保存し、再開時に参照可能とするが、OS が一時ファイルを削除した場合は再添付が必要。入力型は 0.171.0-alpha.13.2 で照合（2026-11-26）。詳細は Driver README |
 | スラッシュコマンド | `listCommands(cwd)` は app-server を短く起動して認証を確かめ、`skills/list`（`cwds`・`forceReload: true`）の有効なスキルと `/model`・`/effort` を返す（推論・スレッド作成はしない）。`/スキル名 引数` は送信時に一覧を確かめ直し、本文に `{ type: 'skill', name, path }` を添えて `turn/start` / `turn/steer` に渡す。`/model <名前>`・`/effort <段階>` は `set_model` と同じ（`default` / `auto` は既定に戻す。推論しない）。未知の `/…` は通常の指示。カスタムプロンプトと CLI 画面専用のコマンドは未対応 |
+| 会話の圧縮（v16） | 本流の `contextCompaction` の項目の `item/started` / `item/completed` → 項目 ID を `compactId` にした `compact`（running / done）。旧 `thread/compacted`（`threadId` / `turnId` だけ）しか届かない版では ID を作って `done` を送り、項目の通知と両方届いたときは同じ圧縮にまとめる。圧縮の途中でターンが終わる・セッションを止めたときは `failed`（理由を `error` に）。`trigger` / `preTokens` / `postTokens` / `summary` は通知に無いので省く。圧縮の項目は `tool` にしない。使用量の減少は「コンテキストの使用量（v12）」の通知でそのまま送る。子エージェントのスレッドの圧縮は扱わない。確認した版: codex-cli 0.176.0-alpha.10.1（2026-12-12、生成型）。試験はモックで、実 CLI で圧縮を起こす確認は未実施。詳細は Driver README |
 | サブエージェント（v10） | `collabAgentToolCall` の `receiverThreadIds` / `agentsStates`、`subAgentActivity`、親を持つ `thread/started` から子のスレッドを見分け、`subagent:<threadId>` を `subagent.toolId` と対応する `tool.toolId` にする。動いている子を最初に見つけたら `thread/resume`（`excludeTurns: true`、設定は上書きしない）で通知を購読する。子の発言・ツールに `parentToolId` を付け、子のターンの終わりと使用量は本流の状態・`context` を上書きしない。孫も同じ形。子の承認・質問も `approval_request` / `question` にし、本流が終わっても未解決のまま残す。停止時に動いていた子を `stopped` にする。購読する前の子の発言は送り直さない。遅れて届いた開始・進捗の通知で終了の状態を戻さない。確認した版: codex-cli 0.177.0-alpha.2.1（2026-12-13、生成型）。試験はモックで、実 CLI での推論と Web の表示は未確認。詳細は Driver README |
 | 巻き戻しとフォーク（v11） | `supportsRewind: true`。新しいスレッドを `historyMode: paginated` で始め、応答でそれを確かめたときだけ新しいターンのユーザーの発言に `rewindable: true` を付ける（`clientUserMessageId` が履歴の `userMessage.clientId` に残るので、再開後も `thread/turns/list` で探せる。`turn/steer` の追加指示と legacy のスレッドには付けない）。`rewind` の `conversation` は `thread/revert` の `beforeTurnId` で、成功後に `rewound`。作業中・未解決の確認・動いている子があれば断る。**ファイルの復元は未対応**で、`code` / `both` は会話を変える前にエラー。`forkToken` は `thread/fork` の `lastTurnId`（`deferGoalContinuation: true`）で新しい ID を返し、元のスレッドは変えない。追加指示を含むターンからのフォークは断る。確認した版: codex-cli 0.177.0-alpha.2.1（2026-12-13、生成型） |
 | SSH 先の添付保存 | `attachments` の同期・非同期 `save` の返したパスを `localImage` と本文に使い、保存完了後に CLI へ指示する。`dir` つきの同期保存先は Claude Driver と構造互換。`launcher.local !== true` で保存先が無い場合は `supportsAttachments: false` とし、手元には保存しない |
