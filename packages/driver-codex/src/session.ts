@@ -8,6 +8,7 @@ import { loadSkills, slashCommand } from './commands.ts';
 import { findMessageTurn, loadTurns } from './history.ts';
 import { Subagents } from './subagents.ts';
 import { loadModels } from './models.ts';
+import { CompactionTracker } from './compaction.ts';
 
 type Pending = { id: RpcId; params: Wire; kind: 'approval' | 'question'; method: string; choices?: ApprovalDecision[] };
 
@@ -37,8 +38,10 @@ export class CodexSession implements DriverSession {
   private restorations = new Set<Promise<void>>();
   private resolvedRequests = new Set<string>();
   private turnRevision = 0;
+  private compactions: CompactionTracker;
 
   constructor(private rpc: RpcClient, private opts: StartOptions, private emit: (event: DriverEvent) => void, private attachments: AttachmentStore | undefined) {
+    this.compactions = new CompactionTracker(emit);
     this.mode = opts.permissionMode;
     this.model = opts.model;
     this.effort = opts.effort;
@@ -478,6 +481,7 @@ export class CodexSession implements DriverSession {
         this.completedTurns.add(p.turn.id);
         if (this.completedTurns.size > 128) this.completedTurns.delete(this.completedTurns.values().next().value!);
         if (this.activeTurn && p.turn.id !== this.activeTurn) return;
+        this.compactions.fail('圧縮の完了通知を受け取る前にターンが終了しました', p.turn.id);
         this.activeTurn = undefined;
         for (const [key, pending] of this.pending) {
           if (!pending.params.threadId || pending.params.threadId === this.threadId) this.resolvePending(key, 'deny', false);
@@ -493,6 +497,9 @@ export class CodexSession implements DriverSession {
         } else if (this.pending.size) this.waitStatus();
         else this.emit({ type: 'status', status: 'idle', ...(p.turn.status === 'interrupted' ? { reason: '中断しました' } : {}) });
         break;
+      case 'thread/compacted':
+        this.compactions.compacted(p.turnId ?? this.activeTurn);
+        break;
       case 'item/agentMessage/delta':
         this.messages.set(p.itemId, (this.messages.get(p.itemId) ?? '') + p.delta);
         this.emit({ type: 'message_delta', messageId: p.itemId, text: p.delta });
@@ -502,7 +509,12 @@ export class CodexSession implements DriverSession {
         const item: Wire = p.item;
         this.items.set(this.itemKey(p.threadId ?? this.threadId, item.id), item);
         const done = msg.method === 'item/completed';
-        if (done && item.type === 'agentMessage') {
+        if (item.type === 'contextCompaction') {
+          const turnId = p.turnId ?? this.activeTurn;
+          if (typeof item.id === 'string' && (done || !this.completedTurns.has(turnId))) {
+            this.compactions.item(item.id, turnId, done);
+          }
+        } else if (done && item.type === 'agentMessage') {
           this.messages.delete(item.id);
           this.emit({ type: 'message', messageId: item.id, role: 'assistant', text: item.text });
         } else {
@@ -584,6 +596,7 @@ export class CodexSession implements DriverSession {
     this.initialContext.clear();
     this.early = [];
     this.resolvedRequests.clear();
+    this.compactions.fail('圧縮の完了通知を受け取る前にセッションが停止しました');
     this.turnReady?.();
     this.stopPromise = (async () => {
       await this.rpc.close();
