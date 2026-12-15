@@ -1,4 +1,3 @@
-#!/usr/bin/env node
 // 作業の worktree（AgentPWA-*）のうち、取り込みが済んで使われていないものを片付ける。
 // CLAUDE.md の決まりで作業ごとに worktree を作るが、取り込み（ship.mjs）の後に消す仕組みが無く、溜まっていた。
 //
