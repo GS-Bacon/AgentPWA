@@ -18,6 +18,7 @@ import { Store } from './db.ts';
 import { HubLog } from './hub-log.ts';
 import { createFakeDriver } from './fake-driver.ts';
 import { setupLocalRunner } from './local-runner.ts';
+import type { LocalRunnerStatus } from './api.ts';
 import { MachineManager } from './machines.ts';
 import { buildServer } from './server.ts';
 import { SessionManager } from './sessions.ts';
@@ -121,6 +122,11 @@ async function main(): Promise<void> {
     const m = findMachine(config, folder?.machine);
     return m ? { machine: m.id, name: m.name, driver: machines.driverFor(m.id, agent) } : null;
   });
+  // このPCの Runner の接続状態（設定タブの「マシン」の「このPC」に出す）。変わったら画面の info を送り直す
+  localRunner?.onChange(() => manager.emit('config'));
+  const localRunnerStatus = config.localRunner
+    ? (): LocalRunnerStatus => localRunner?.status() ?? { state: 'unavailable', error: 'Runner のパッケージを読み込めません' }
+    : undefined;
   await machines.start().catch((e: Error) => console.warn(`[hub] SSH のマシンにつなげません: ${e.message}`));
   manager.init();
   // 最初の画面（info・hello）で claude CLI の起動を待たないよう、認証の確かめを先に始めておく
@@ -164,7 +170,7 @@ async function main(): Promise<void> {
   aidb.on('notify', (n: AidbNotice) => void notifier.dispatch(todoNotice(n, aidb.noticeTarget(n))));
   aidb.sync();
 
-  const app = await buildServer({ manager, machines, aidb, refs, push, notifier, presence, desktop, config, configPath, webDist, log: hubLog, hubCommit: gitCommit(), fakeAgents: codex.fake ? ['codex'] : [] });
+  const app = await buildServer({ manager, machines, ...(localRunnerStatus ? { localRunner: localRunnerStatus } : {}), aidb, refs, push, notifier, presence, desktop, config, configPath, webDist, log: hubLog, hubCommit: gitCommit(), fakeAgents: codex.fake ? ['codex'] : [] });
   await app.listen({ host: HOST, port: config.port });
   console.log(`[hub] http://${HOST}:${config.port} で待ち受けています（設定: ${configPath}）`);
   if (!fs.existsSync(path.join(webDist, 'index.html'))) console.log('[hub] Web は未ビルドです。開発中は npm run dev の Vite（http://127.0.0.1:5173）を開いてください');

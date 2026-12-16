@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { disablePush, enablePush, pushState, testPush, type PushState } from '../lib/push.ts';
 import { enableSystemNotify, NOTICE_KINDS, NOTICE_LABEL, setNotifyPrefs, showSystemNotice, systemNotifyState, useNotifyPrefs, type SystemNotifyState } from '../lib/notify.ts';
 import { DEFAULT_PERMISSION_MODE, EFFORT_LEVELS, type AgentKind, type EffortLevel } from '@agentpwa/shared';
-import type { FolderEntry, MachineOsName, MachineStatus, NoticeKind, ProjectColor, ProjectTag } from '@agentpwa/hub/api';
+import type { FolderEntry, LocalRunnerStatus, MachineOsName, MachineStatus, NoticeKind, ProjectColor, ProjectTag } from '@agentpwa/hub/api';
 import { api } from '../lib/api.ts';
 import { askConfirm, changeAccess, moveProject, setAgentDefaults, setProjectColor, setProjectHidden, setProjectTags, setProjectViewerUrl, showInfo, showToast, useStore } from '../lib/store.ts';
 import { EFFORT_LABEL, effortChoices, knownDefault, modelChoices, modelLabel, resolvedModelLabel } from '../lib/models.ts';
@@ -341,6 +341,36 @@ interface MachineDraft {
 const EMPTY_MACHINE: MachineDraft = { id: '', name: '', host: '', os: 'linux', roots: '', claudePath: '', codexPath: '' };
 
 /**
+ * このPCの Runner の接続状態（設定ファイルの localRunner が true のときだけ出す。docs/architecture.md の 6.4）。
+ * つながらない間は CLI を直接起動しているので、Runner を通しているつもりで気づかないことが無いよう、はっきり出す
+ */
+function LocalRunnerLine({ status }: { status: LocalRunnerStatus }) {
+  if (status.state === 'ready') {
+    return (
+      <span className="muted" style={{ display: 'block', fontSize: 12 }}>
+        Runner: <span className="st-running">● 接続中</span>
+        {status.runnerVersion ? ` · Runner ${status.runnerVersion}` : ''}
+      </span>
+    );
+  }
+  return (
+    <span style={{ display: 'block', fontSize: 12 }}>
+      <span className="muted">Runner: </span>
+      <span className="st-error">● つながっていない（直接起動中）</span>
+      {status.since ? <span className="muted"> · {new Date(status.since).toLocaleString()} から</span> : null}
+      {status.error && (
+        <span className="mono" style={{ display: 'block', color: 'var(--danger)', whiteSpace: 'pre-wrap' }}>
+          {status.error}
+        </span>
+      )}
+      <span className="muted" style={{ display: 'block' }}>
+        設定は localRunner: true です。Runner（agentpwa-runner serve）が動いているか、ログオン時のタスクを確かめてください
+      </span>
+    </span>
+  );
+}
+
+/**
  * SSH でつなぐマシン（設定ファイルの machines。docs/architecture.md の 6.2、6.4）。
  * 追加・変更・削除と、接続状態の表示。つなぐ前に、そのマシンに Runner を入れ、このPCから鍵で ssh できるようにしておく
  */
@@ -393,6 +423,7 @@ function MachinesSection() {
     <Section title="マシン">
       <Row label="このPC">
         <span className="st-running">● オンライン</span> <span className="muted" style={{ fontSize: 12 }}>{info?.machine}</span>
+        {info?.localRunner && <LocalRunnerLine status={info.localRunner} />}
       </Row>
       {machines.map((m) => {
         const st = machineState(m);
