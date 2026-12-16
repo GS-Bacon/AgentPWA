@@ -161,6 +161,20 @@ export interface MachineStatus {
   agents: AgentKind[];
 }
 
+/**
+ * このPCの Runner の接続状態（/api/info の localRunner。設定ファイルの localRunner が true のときだけ。docs/architecture.md の 6.4）。
+ * 'ready'（Runner を通して起動）/ 'fallback'（つながらないため CLI を直接起動中）/ 'unavailable'（Runner のパッケージが無いなど。直接起動）
+ */
+export interface LocalRunnerStatus {
+  state: 'ready' | 'fallback' | 'unavailable';
+  /** Runner の版（つながっているとき） */
+  runnerVersion?: string;
+  /** つながらなくなった時刻（ミリ秒。fallback のとき。Hub の起動時からつながっていなければ起動した時刻） */
+  since?: number;
+  /** 最後に分かった問題（connect ENOENT など） */
+  error?: string;
+}
+
 /** POST /api/machines の本文（マシンの追加・置き換え） */
 export interface SaveMachineRequest {
   id: string;
@@ -265,6 +279,8 @@ export interface HubInfo {
   agentDefaults: Record<AgentKind, AgentDefaults>;
   /** SSH でつなぐマシンと接続状態（docs/architecture.md の 6.2） */
   machines: MachineStatus[];
+  /** このPCの Runner の接続状態。設定ファイルの localRunner が true のときだけ（false なら Runner を使わないので undefined） */
+  localRunner?: LocalRunnerStatus;
   /** Hub が起動したときのリポジトリのコミット（分からなければ undefined）。夜の反映（scripts/nightly/deploy-hub.mjs）が、動いている版を知るのに使う */
   hubCommit?: string;
   /**

@@ -6,7 +6,7 @@ import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
 import fastifyWebsocket from '@fastify/websocket';
 import fastifyStatic from '@fastify/static';
 import { EFFORT_LEVELS, PERMISSION_MODES, PROTOCOL_VERSION, type AgentKind, type Attachment, type EffortLevel, type ModelInfo, type PermissionMode, type SessionEvent, type SlashCommand, type UserAction } from '@agentpwa/shared';
-import type { AidbChange, AidbDbStatus, AidbRefSession, AidbViewPrefs, ClientMessage, CreateProjectRequest, ReorderProjectsRequest, CreateSessionRequest, FileInfo, HubInfo, Notice, ViewerStoreValue, ViewResponse, MentionItem, ServerMessage, SessionSummary, UpdateSessionRequest, UsageInfo } from './api.ts';
+import type { AidbChange, AidbDbStatus, AidbRefSession, AidbViewPrefs, ClientMessage, CreateProjectRequest, ReorderProjectsRequest, CreateSessionRequest, FileInfo, HubInfo, LocalRunnerStatus, Notice, ViewerStoreValue, ViewResponse, MentionItem, ServerMessage, SessionSummary, UpdateSessionRequest, UsageInfo } from './api.ts';
 import { AccessRequests, accessInfo, allowUser, deniedPage, dismissUser, revokeUser, type AccessDeps } from './access.ts';
 import { checkOrigin, checkRequest, classifyCaller, restrictedMayCall, withFrameAncestors, RESTRICTED_PROJECT_KEYS, type Caller } from './auth.ts';
 import { findAllowedFolder, findMachine, normalizeNoticeKinds, NOTICE_KINDS, type HubConfig } from './config.ts';
@@ -48,6 +48,8 @@ export interface ServerOptions {
   accessRequests?: AccessRequests;
   /** SSH のマシン（省略時はこのPCだけ） */
   machines?: MachineManager;
+  /** このPCの Runner の接続状態（設定ファイルの localRunner が true のときだけ。/api/info の localRunner） */
+  localRunner?: () => LocalRunnerStatus;
   /** Hub が起動したときのリポジトリのコミット（/api/info の hubCommit） */
   hubCommit?: string;
   /** 常設ログ（応答時間の集計と、ブラウザからのログ）。省略時は数えない */
@@ -292,6 +294,7 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
       access: accessInfo(accessDeps),
       agentDefaults: config.agentDefaults ?? { claude: {}, codex: {} },
       machines: opts.machines?.status() ?? [],
+      ...(opts.localRunner ? { localRunner: opts.localRunner() } : {}),
       ...(opts.hubCommit ? { hubCommit: opts.hubCommit } : {}),
       ...(webBuild() ? { webBuild: webBuild() } : {}),
       ...(opts.aidb?.info() ? { aidb: opts.aidb.info() } : {}),
