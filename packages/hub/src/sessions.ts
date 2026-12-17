@@ -26,6 +26,18 @@ export function formatLocalProgramMessage(text: string): string {
   return `${LOCAL_PROGRAM_HEAD}\n\n${text}`;
 }
 
+/** Hub の再起動で止まったセッションを自動で再開するときに送る発言 */
+export const AUTO_RESUME_TEXT = [
+  '[AgentPWA] Hub の再起動で、このセッションの作業が途中で止まりました。Hub が起動し直したので、Hub が自動で再開しています（ユーザーの発言ではありません）。',
+  '',
+  '止まる前にしていた作業の続きをしてください。止まったときに実行中だったコマンドやツールの結果は受け取れていないので、必要なら確かめ直してから進めてください。作業がすでに終わっていたなら、そのことを短く伝えて終えてください。',
+].join('\n');
+
+/** Hub の起動から、止まったセッションを自動で再開し始めるまでの時間（Hub が落ち着くのを待つ。反映の切り戻しの確かめより長く） */
+export const AUTO_RESUME_DELAY_MS = 30_000;
+/** 自動で再開するセッションどうしの間（CLI を一度に起動しない） */
+const AUTO_RESUME_GAP_MS = 3_000;
+
 export class HttpError extends Error {
   constructor(
     public readonly status: number,
@@ -116,6 +128,8 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
   /** 本体の保存を遅らせているセッション（DEFERRED_SAVE） */
   private dirty = new Set<string>();
   private saveTimer: NodeJS.Timeout | null = null;
+  /** Hub の再起動で止まったセッションの自動の再開（scheduleAutoResume） */
+  private autoResumeTimer: NodeJS.Timeout | null = null;
 
   constructor(
     private readonly store: Store,
@@ -140,8 +154,83 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
       rec.lastSeq = Math.max(rec.lastSeq, this.store.maxSeq(rec.id));
       this.records.set(rec.id, rec);
       const fix = recoverAfterRestart(rec);
-      if (fix) this.record(rec.id, { type: 'status', status: fix.status, reason: fix.reason });
+      if (fix) {
+        this.record(rec.id, { type: 'status', status: fix.status, reason: fix.reason });
+        // status のイベントで印は外れるので、記録した後に付ける
+        if (fix.autoResume) this.patchRecord(rec.id, { autoResume: true });
+      }
     }
+  }
+
+  /**
+   * Hub の再起動で作業の途中で止まったセッション（印 autoResume）を、delayMs 後（Hub が落ち着いてから）に
+   * 1 件ずつ再開する。main.ts が待ち受けを始めた後に呼ぶ。それまでに人が送信・再開・停止・アーカイブしたものは再開しない
+   */
+  scheduleAutoResume(delayMs = AUTO_RESUME_DELAY_MS, gapMs = AUTO_RESUME_GAP_MS): void {
+    if (this.autoResumeTimer) clearTimeout(this.autoResumeTimer);
+    if (![...this.records.values()].some((r) => r.autoResume)) return;
+    this.autoResumeTimer = setTimeout(() => {
+      this.autoResumeTimer = null;
+      void this.runAutoResume(gapMs);
+    }, delayMs);
+    this.autoResumeTimer.unref?.();
+  }
+
+  /** 印の付いたセッションを古い順に 1 件ずつ再開する（テストから直接呼ぶ） */
+  async runAutoResume(gapMs = AUTO_RESUME_GAP_MS): Promise<string[]> {
+    const ids = [...this.records.values()]
+      .filter((r) => r.autoResume)
+      .sort((a, b) => a.statusSince.localeCompare(b.statusSince))
+      .map((r) => r.id);
+    const done: string[] = [];
+    for (const [i, id] of ids.entries()) {
+      if (this.shuttingDown) break;
+      if (i > 0 && gapMs > 0) await new Promise((r) => setTimeout(r, gapMs).unref?.());
+      if (await this.autoResumeOne(id)) done.push(id);
+    }
+    return done;
+  }
+
+  private async autoResumeOne(id: string): Promise<boolean> {
+    const rec = this.records.get(id);
+    if (!rec?.autoResume) return false;
+    // 待っている間に人が触ったもの（起動・停止で印は外れる。アーカイブは印が残るのでここで見る）は再開しない
+    if (rec.archived || rec.status !== 'stopped' || this.live.has(id) || this.starting.has(id)) {
+      this.patchRecord(id, { autoResume: undefined });
+      return false;
+    }
+    const count = (rec.autoResumeCount ?? 0) + 1;
+    this.patchRecord(id, { autoResume: undefined, autoResumeCount: count });
+    try {
+      const s = await this.ensureLive(id);
+      await s.send({ type: 'send', text: AUTO_RESUME_TEXT });
+      console.log(`[hub] Hub の再起動で止まったセッション ${id} を自動で再開しました（${count} 回目）`);
+      return true;
+    } catch (e) {
+      // 起動の失敗は startDriver が記録している。送れなかったときは理由を残す
+      if (this.live.has(id)) this.record(id, { type: 'error', message: `自動での再開に失敗しました: ${(e as Error).message}`, fatal: false });
+      console.warn(`[hub] セッション ${id} を自動で再開できませんでした: ${(e as Error).message}`);
+      return false;
+    }
+  }
+
+  /** 自動で再開する印を外す（人が止めた・中断した・アーカイブしたとき）。外したら true */
+  private cancelAutoResume(id: string): boolean {
+    const rec = this.records.get(id);
+    if (!rec?.autoResume) return false;
+    this.patchRecord(id, { autoResume: undefined });
+    return true;
+  }
+
+  /** イベントにしないセッション本体の値を書き換えて保存・配信する（undefined の項目は消す） */
+  private patchRecord(id: string, patch: Partial<SessionRecord>): void {
+    const rec = this.records.get(id);
+    if (!rec) return;
+    const next: SessionRecord = { ...rec, ...patch };
+    for (const [k, v] of Object.entries(patch)) if (v === undefined) delete (next as unknown as Record<string, unknown>)[k];
+    this.records.set(id, next);
+    this.store.saveSession(next);
+    this.emit('session', this.summary(next));
   }
 
   // ---- 参照 ----
@@ -491,6 +580,7 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
   /** 止める。空のセッション（何も書き込まれていない）は、止めずにそのまま消す */
   async stop(id: string): Promise<SessionSummary> {
     this.mustGet(id);
+    this.cancelAutoResume(id);
     await this.halt(id);
     const sum = this.get(id);
     await this.discardIfEmpty(id);
@@ -545,6 +635,12 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
       if (isTurnActive(rec)) throw new HttpError(409, '作業中は巻き戻せません。中断してから巻き戻してください');
       if (!this.isRewindable(id, action.messageId)) throw new HttpError(400, 'この発言には巻き戻せません');
     }
+    // 人が中断を押したら、その返事（idle）が届く前に Hub が止まっても自動で再開しない。止まっているなら自動の再開を取り消す
+    if (action.type === 'interrupt' && !fromSessionId) {
+      if (this.cancelAutoResume(id)) return;
+      if (isTurnActive(rec) && !rec.interruptRequested) this.patchRecord(id, { interruptRequested: true });
+    }
+    if (action.type === 'send' && rec.interruptRequested) this.patchRecord(id, { interruptRequested: undefined });
     let s = this.live.get(id);
     if (!s) {
       if (action.type === 'interrupt') return;
@@ -733,6 +829,7 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
    */
   async update(id: string, patch: UpdateSessionRequest): Promise<SessionSummary> {
     const first = this.mustGet(id);
+    if (patch.archived === true) this.cancelAutoResume(id);
     if (patch.archived === true && !first.archived) await this.halt(id);
     const rec = this.mustGet(id);
     let next: SessionRecord = { ...rec };
@@ -786,6 +883,8 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
   /** Hub の終了時: 子プロセスを止める。状態は書き換えない（次の起動時に recoverAfterRestart が整える）。 */
   async shutdown(): Promise<void> {
     this.shuttingDown = true;
+    if (this.autoResumeTimer) clearTimeout(this.autoResumeTimer);
+    this.autoResumeTimer = null;
     this.flushSaves();
     await Promise.allSettled([...this.live.values()].map((s) => s.stop()));
     this.live.clear();

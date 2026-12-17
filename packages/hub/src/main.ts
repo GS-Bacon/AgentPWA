@@ -168,6 +168,8 @@ async function main(): Promise<void> {
   await app.listen({ host: HOST, port: config.port });
   console.log(`[hub] http://${HOST}:${config.port} で待ち受けています（設定: ${configPath}）`);
   if (!fs.existsSync(path.join(webDist, 'index.html'))) console.log('[hub] Web は未ビルドです。開発中は npm run dev の Vite（http://127.0.0.1:5173）を開いてください');
+  // 前回の Hub の再起動で作業の途中で止まったセッションを、Hub が落ち着いてから（AUTO_RESUME_DELAY_MS 後）自動で再開する
+  manager.scheduleAutoResume();
 
   // Hub 自身が書き込んで反映済みのとき（changed が false）は、各端末へ info を送り直さない。
   // マシンの接続と aidb の見張りは、どちらも変わったところだけ作り直すので、念のため毎回合わせる

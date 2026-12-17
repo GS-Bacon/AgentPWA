@@ -47,7 +47,19 @@ export interface SessionRecord {
   lastError?: string;
   pendingApprovals: ApprovalRequest[];
   pendingQuestions: QuestionRequest[];
+  /**
+   * Hub の再起動で作業の途中で止まり、Hub が落ち着いたら自動で再開する印（recoverAfterRestart が付ける）。
+   * status のイベント（人の送信・再開・停止での起動や停止）が届いたら外れる。古い記録には無い
+   */
+  autoResume?: boolean;
+  /** ターンを終えないまま自動で再開した回数（再起動を繰り返す作業で、再開し続けないため）。ターンが終わったら外れる */
+  autoResumeCount?: number;
+  /** 作業中に人が中断を押した印（その返事が届く前に Hub が止まっても、自動で再開しないため）。止まったら外れる */
+  interruptRequested?: boolean;
 }
+
+/** ターンを終えないまま自動で再開する回数の上限 */
+export const AUTO_RESUME_MAX = 2;
 
 const ACTIVE: SessionStatus[] = ['starting', 'running', 'waiting_approval', 'waiting_input'];
 /** ここから idle に戻ったらターン終了とみなす（starting → idle は起動しただけなので含めない） */
@@ -98,6 +110,10 @@ export function applyEvent(rec: SessionRecord, ev: SessionEvent): SessionRecord 
         if (ev.status === 'idle' && WORKING.includes(rec.status)) r.turnEndSeq = ev.seq;
       }
       r.statusReason = ev.reason;
+      // 自動で再開する印は、その後に状態が変わったら（人の操作での起動・停止を含む）外す
+      delete r.autoResume;
+      if (ev.status === 'idle' && WORKING.includes(rec.status)) delete r.autoResumeCount;
+      if (ev.status === 'idle' || ev.status === 'stopped' || ev.status === 'error') delete r.interruptRequested;
       if (ev.status === 'stopped' || ev.status === 'idle') {
         r.pendingApprovals = [];
         r.pendingQuestions = [];
@@ -283,18 +299,27 @@ export function clearLater(rec: SessionRecord): SessionRecord {
  * Hub の起動時に、前回の Hub で動いていたセッションを整える。
  * 子プロセスは Hub と一緒に終わっているので、作業中だったものは stopped にする。
  * idle のものはそのまま（次の送信で resume_token から再開する）。
- * 状態を変えた場合は、記録すべき status イベント（seq/at なし）を返す。
+ * 状態を変えた場合は、記録すべき status イベント（seq/at なし）と、Hub が落ち着いたら自動で再開するか（autoResume）を返す。
+ * 自動で再開するのは、AI が作業していた（running）ものだけ。人が中断を押したもの・人の返答を待っていたもの・
+ * 起動の途中だったもの・ターンを終えずに AUTO_RESUME_MAX 回再開したものは再開しない。
  */
-export function recoverAfterRestart(rec: SessionRecord): { status: SessionStatus; reason: string } | null {
+export function recoverAfterRestart(rec: SessionRecord): { status: SessionStatus; reason: string; autoResume: boolean } | null {
   // 返答待ちのまま長く置かれたセッションは、反映（scripts/nightly）が待たずに再起動することがある。
   // CLI が待っていた問い・承認は CLI と一緒に消えるので、続け方を理由に書く
   if (rec.status === 'waiting_input' || rec.status === 'waiting_approval') {
     const what = rec.status === 'waiting_input' ? '問い' : '承認の要求';
-    return { status: 'stopped', reason: `Hub の再起動で中断されました。答えを待っていた${what}は取り消されたので、続けるには返信してください` };
+    return { status: 'stopped', reason: `Hub の再起動で中断されました。答えを待っていた${what}は取り消されたので、続けるには返信してください`, autoResume: false };
+  }
+  if (rec.status === 'running' && !rec.interruptRequested && !rec.archived) {
+    if ((rec.autoResumeCount ?? 0) >= AUTO_RESUME_MAX) {
+      return { status: 'stopped', reason: `Hub の再起動で中断されました。自動での再開が ${AUTO_RESUME_MAX} 回続いたので、自動では再開しません。続けるには返信してください`, autoResume: false };
+    }
+    return { status: 'stopped', reason: 'Hub の再起動で中断されました。Hub が落ち着いたら自動で再開します', autoResume: true };
   }
   if (ACTIVE.includes(rec.status)) {
-    return { status: 'stopped', reason: 'Hub の再起動で中断されました' };
+    return { status: 'stopped', reason: 'Hub の再起動で中断されました', autoResume: false };
   }
+  // 前の Hub で自動で再開する前に、また再起動したもの（印が残っている stopped）は、印のまま次の Hub で再開する
   return null;
 }
 

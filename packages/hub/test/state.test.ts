@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { DriverEvent, SessionEvent } from '@agentpwa/shared';
-import { applyEvent, clearLater, isUnread, markLater, markRead, markUnread, newRecord, rankOf, recoverAfterRestart, sortRecords, titleFromPrompt, type SessionRecord } from '../src/state.ts';
+import { AUTO_RESUME_MAX, applyEvent, clearLater, isUnread, markLater, markRead, markUnread, newRecord, rankOf, recoverAfterRestart, sortRecords, titleFromPrompt, type SessionRecord } from '../src/state.ts';
 
 function rec(id = 's1', now = '2026-11-24T00:00:00.000Z'): SessionRecord {
   return newRecord({ id, agent: 'claude', title: 't', cwd: 'C:\\w', folderName: 'w', permissionMode: 'ask', now, started: true });
@@ -225,7 +225,39 @@ describe('Hub 再起動', () => {
     expect(q?.reason).toContain('問いは取り消された');
     const a = recoverAfterRestart(play(rec(), [{ type: 'status', status: 'waiting_approval' }]));
     expect(a?.reason).toContain('承認の要求は取り消された');
-    expect(recoverAfterRestart(play(rec(), [{ type: 'status', status: 'running' }]))?.reason).toBe('Hub の再起動で中断されました');
+    expect(recoverAfterRestart(play(rec(), [{ type: 'status', status: 'running' }]))?.reason).toContain('自動で再開します');
+  });
+
+  it('自動で再開するのは、AI が作業していた（running）ものだけ', () => {
+    expect(recoverAfterRestart(play(rec(), [{ type: 'status', status: 'running' }]))?.autoResume).toBe(true);
+    for (const status of ['starting', 'waiting_approval', 'waiting_input'] as const) {
+      expect(recoverAfterRestart(play(rec(), [{ type: 'status', status }]))?.autoResume).toBe(false);
+    }
+  });
+
+  it('人が中断を押した後のものは、自動で再開しない', () => {
+    const r = { ...play(rec(), [{ type: 'status', status: 'running' }]), interruptRequested: true };
+    const fix = recoverAfterRestart(r);
+    expect(fix?.status).toBe('stopped');
+    expect(fix?.autoResume).toBe(false);
+  });
+
+  it('ターンを終えずに上限まで自動で再開したものは、もう再開しない', () => {
+    const r = { ...play(rec(), [{ type: 'status', status: 'running' }]), autoResumeCount: AUTO_RESUME_MAX };
+    const fix = recoverAfterRestart(r);
+    expect(fix?.autoResume).toBe(false);
+    expect(fix?.reason).toContain('自動では再開しません');
+  });
+
+  it('状態が変わると自動で再開する印は外れ、ターンが終わると回数と中断の印も外れる', () => {
+    let r: SessionRecord = { ...play(rec(), [{ type: 'status', status: 'stopped' }]), autoResume: true, autoResumeCount: 1 };
+    r = play(r, [{ type: 'status', status: 'starting' }]);
+    expect(r.autoResume).toBeUndefined();
+    expect(r.autoResumeCount).toBe(1);
+    r = { ...play(r, [{ type: 'status', status: 'running' }]), interruptRequested: true };
+    r = play(r, [{ type: 'status', status: 'idle' }]);
+    expect(r.autoResumeCount).toBeUndefined();
+    expect(r.interruptRequested).toBeUndefined();
   });
 
   it('idle / stopped / error はそのまま', () => {
