@@ -8,7 +8,7 @@ import { checkRequest, hostnameOf } from '../src/auth.ts';
 import { findAllowedFolder, isModeAllowed, loadConfig, type HubConfig } from '../src/config.ts';
 import { createFakeDriver } from '../src/fake-driver.ts';
 import { Store } from '../src/db.ts';
-import { SessionManager } from '../src/sessions.ts';
+import { AUTO_RESUME_TEXT, SessionManager } from '../src/sessions.ts';
 
 /** 操作を記録し、テストから任意のイベントを出せる Driver */
 class TestDriver implements AgentDriver {
@@ -208,6 +208,93 @@ describe('SessionManager', () => {
     expect(second.driver.actions).toContainEqual({ type: 'send', text: '続けて' });
     expect(second.manager.get(s.id).live).toBe(true);
     second.store.close();
+  });
+
+  it('Hub の再起動で作業の途中で止まったセッションは、Hub が落ち着いたら自動で再開する', async () => {
+    const first = setup();
+    const s = await first.manager.create({ agent: 'claude', cwd: config.folders[0].path, permissionMode: 'ask', prompt: 'hi' });
+    expect(first.manager.get(s.id).status).toBe('running');
+    first.store.close();
+
+    const second = setup(new TestDriver());
+    expect(second.manager.get(s.id).statusReason).toContain('自動で再開します');
+    expect(await second.manager.runAutoResume(0)).toEqual([s.id]);
+    expect(second.driver.starts[0].resumeToken).toBe(`token-${s.id}`);
+    expect(second.driver.actions).toEqual([{ type: 'send', text: AUTO_RESUME_TEXT }]);
+    expect(second.manager.get(s.id).status).toBe('running');
+    // 2 回目はもう再開しない
+    expect(await second.manager.runAutoResume(0)).toEqual([]);
+    second.store.close();
+  });
+
+  it('自動で再開する前にもう一度再起動しても、次の Hub で再開する', async () => {
+    const first = setup();
+    const s = await first.manager.create({ agent: 'claude', cwd: config.folders[0].path, permissionMode: 'ask', prompt: 'hi' });
+    first.store.close();
+    setup(new TestDriver()).store.close();
+    const third = setup(new TestDriver());
+    expect(await third.manager.runAutoResume(0)).toEqual([s.id]);
+    third.store.close();
+  });
+
+  it('人が中断した・終わった・止めた・アーカイブしたセッションは自動で再開しない', async () => {
+    const first = setup();
+    const cwd = config.folders[0].path;
+    // 中断を押したが、その返事が届く前に Hub が止まった
+    const interrupted = await first.manager.create({ agent: 'claude', cwd, permissionMode: 'ask', prompt: 'a' });
+    await first.manager.action(interrupted.id, { type: 'interrupt' });
+    // 作業を終えた
+    const finished = await first.manager.create({ agent: 'claude', cwd, permissionMode: 'ask', prompt: 'b' });
+    first.driver.emit({ type: 'status', status: 'idle' });
+    // 止まった後、自動の再開の前に止める・アーカイブする・送る
+    const stopped = await first.manager.create({ agent: 'claude', cwd, permissionMode: 'ask', prompt: 'c' });
+    const archived = await first.manager.create({ agent: 'claude', cwd, permissionMode: 'ask', prompt: 'd' });
+    const sent = await first.manager.create({ agent: 'claude', cwd, permissionMode: 'ask', prompt: 'e' });
+    expect(first.manager.get(finished.id).status).toBe('idle');
+    first.store.close();
+
+    const second = setup(new TestDriver());
+    expect(second.manager.get(interrupted.id).statusReason).not.toContain('自動で再開');
+    expect(second.manager.get(finished.id).status).toBe('idle');
+    await second.manager.stop(stopped.id);
+    await second.manager.update(archived.id, { archived: true });
+    await second.manager.action(sent.id, { type: 'send', text: '自分で続ける' });
+    expect(await second.manager.runAutoResume(0)).toEqual([]);
+    expect(second.driver.actions).toEqual([{ type: 'send', text: '自分で続ける' }]);
+    second.store.close();
+  });
+
+  it('止まっているときに中断を押すと、自動の再開を取り消す', async () => {
+    const first = setup();
+    const s = await first.manager.create({ agent: 'claude', cwd: config.folders[0].path, permissionMode: 'ask', prompt: 'hi' });
+    first.store.close();
+    const second = setup(new TestDriver());
+    await second.manager.action(s.id, { type: 'interrupt' });
+    expect(await second.manager.runAutoResume(0)).toEqual([]);
+    expect(second.driver.starts).toHaveLength(0);
+    second.store.close();
+  });
+
+  it('ターンを終えないまま再起動が続くと、上限で自動の再開をやめる', async () => {
+    const first = setup();
+    const s = await first.manager.create({ agent: 'claude', cwd: config.folders[0].path, permissionMode: 'ask', prompt: 'hi' });
+    first.store.close();
+    for (let i = 0; i < 2; i++) {
+      const h = setup(new TestDriver());
+      expect(await h.manager.runAutoResume(0)).toEqual([s.id]);
+      h.store.close();
+    }
+    const last = setup(new TestDriver());
+    expect(last.manager.get(s.id).statusReason).toContain('自動では再開しません');
+    expect(await last.manager.runAutoResume(0)).toEqual([]);
+    // ターンを終えれば、また自動で再開できる
+    await last.manager.action(s.id, { type: 'send', text: '続けて' });
+    last.driver.emit({ type: 'status', status: 'idle' });
+    await last.manager.action(s.id, { type: 'send', text: '次' });
+    last.store.close();
+    const again = setup(new TestDriver());
+    expect(await again.manager.runAutoResume(0)).toEqual([s.id]);
+    again.store.close();
   });
 
   it('再開に失敗したとき、Driver が伝えたエラーは二重に記録せず、伝えなかったときは Hub が記録する', async () => {
