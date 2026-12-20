@@ -104,6 +104,10 @@ export function TodoDetail({
           <span {...(tKey ? {} : menuProps)}>{record.id}</span>
           <span style={{ color: 'var(--fg-faint)' }}> · 版 {record.rev}</span>
         </span>
+        {titleMenu && <button className="btn btn-sm tap-44" onClick={e => {
+          const rect = e.currentTarget.getBoundingClientRect();
+          openMenu(rect.left, rect.bottom);
+        }}>会話に渡す</button>}
         {onClose && (
           <button className="btn btn-ghost btn-icon-sm" aria-label="詳細を閉じる" data-hover="閉じる" onClick={onClose}>
             <IconClose size={14} />

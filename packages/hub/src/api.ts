@@ -4,7 +4,7 @@ import type { AgentKind, AuthCheck, DriverEvent, EffortLevel, PermissionMode, Se
 
 export type ApprovalRequest = Extract<DriverEvent, { type: 'approval_request' }> & { at: string };
 export type QuestionRequest = Extract<DriverEvent, { type: 'question' }> & { at: string };
-export type UsageInfo = Extract<DriverEvent, { type: 'usage' }>;
+export type UsageInfo = Extract<DriverEvent, { type: 'usage' }> & { receivedAt?: string };
 
 /** 会話の圧縮（compact イベントをまとめたもの）。at は圧縮が始まった（最初のイベントの）時刻 */
 export interface CompactInfo {

@@ -994,7 +994,7 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
       const rec = this.records.get(id);
       if (rec) {
         const m = this.usage.get(rec.agent) ?? new Map<string, UsageInfo>();
-        m.set(ev.label, ev);
+        m.set(ev.label, { ...ev, receivedAt: this.now() });
         this.usage.set(rec.agent, m);
         this.emit('usage', rec.agent, [...m.values()]);
       }

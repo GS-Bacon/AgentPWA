@@ -224,7 +224,7 @@ describe('Hub の説明（v13）', () => {
     server.handler = (m) => {
       if (m.method !== 'thread/start' || m.params.approvalsReviewer !== 'auto_review') return;
       return failure === '拒否'
-        ? { error: { code: -32602 } }
+        ? { error: { code: -32602, message: 'unknown variant `auto_review`' } }
         : { thread: { id: 'thread-test', turns: [] }, approvalsReviewer: 'user' };
     };
     await start({ hubGuide, permissionMode: 'auto' });
@@ -438,9 +438,22 @@ describe('設定とトランスポート', () => {
     expect(events).toContainEqual({ type: 'permission_mode', mode: 'ask' });
     expect(events.filter((e) => e.type === 'model').at(-1)).toMatchObject({ effort: undefined });
   });
+  it.each([
+    [-32600, 'thread SECRET already has an active writer', '別のプロセス'],
+    [-32602, 'invalid cwd SECRET', 'code: -32602'],
+    [-32602, '', 'code: -32602'],
+  ] as const)('再開エラー %s %s の本文を隠し、無関係な再試行をしない', async (code, message, reason) => {
+    const { start, server, events } = setup();
+    server.handler = (m) => m.method === 'thread/resume' ? { error: { code, message } } : undefined;
+    await expect(start({ permissionMode: 'auto', resumeToken: 'saved' })).rejects.toThrow(reason);
+    expect(server.messages.filter(m => m.method === 'thread/resume')).toHaveLength(1);
+    expect(JSON.stringify(events)).toContain('thread/resume');
+    expect(JSON.stringify(events)).not.toMatch(/SECRET|毎回確認/);
+  });
+
   it('auto が拒否されたら ask で開始し直す', async () => {
     const { start, server, events } = setup();
-    server.handler = (m) => m.method === 'thread/start' && m.params.approvalsReviewer === 'auto_review' ? { error: { code: -32602 } } : undefined;
+    server.handler = (m) => m.method === 'thread/start' && m.params.approvalsReviewer === 'auto_review' ? { error: { code: -32602, message: 'approvalsReviewer is not supported' } } : undefined;
     await start({ permissionMode: 'auto' });
     expect(events).toContainEqual({ type: 'permission_mode', mode: 'ask' });
     expect(server.messages.filter((m) => m.method === 'thread/start')).toHaveLength(2);

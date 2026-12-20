@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { ApprovalDecision, DriverEvent, DriverSession, EffortLevel, MessagePhase, PermissionMode, StartOptions, UserAction } from '@agentpwa/shared';
 import { assertPlanQuota, environmentAuth, inspectAuth } from './auth.ts';
 import { contextEvent, emitUsage, fileChanges, isEffort, permissions, toolEvent } from './mapping.ts';
-import { RpcClient, type RpcId, type Wire } from './rpc.ts';
+import { RpcClient, RpcRequestError, type RpcId, type Wire } from './rpc.ts';
 import { buildUserInput, type AttachmentStore } from './attachments.ts';
 import { loadSkills, slashCommand } from './commands.ts';
 import { findMessageTurn, loadTurns } from './history.ts';
@@ -113,7 +113,7 @@ export class CodexSession implements DriverSession {
       try {
         result = await this.rpc.request(this.opts.resumeToken ? 'thread/resume' : 'thread/start', threadParams());
       } catch (error) {
-        if (this.mode !== 'auto') throw error;
+        if (this.mode !== 'auto' || !(error instanceof RpcRequestError && error.reviewerUnsupported)) throw error;
         this.mode = 'ask';
         this.emit({ type: 'error', message: '自動承認に対応していないため、毎回確認で開始します', fatal: false });
         result = await this.rpc.request(this.opts.resumeToken ? 'thread/resume' : 'thread/start', threadParams());

@@ -10,6 +10,7 @@ import { EFFORT_LABEL, effortChoices, knownDefault, modelChoices, modelLabel, re
 import { useModelList } from '../lib/modelList.ts';
 import { resetLayout } from '../lib/layout.ts';
 import { AGENT_COLOR, AGENT_LABEL, elapsed, MODE_LABEL, PROJECT_COLOR_VAR, PROJECT_COLOR_LABEL, PROJECT_COLORS } from '../lib/format.ts';
+import { useNow } from './Requests.tsx';
 import { UsageBars } from './common.tsx';
 import { ShortcutList } from './ShortcutList.tsx';
 import { AgentIcon, IconPlus } from './Icons.tsx';
@@ -698,6 +699,7 @@ export function Settings({ fullscreen }: { fullscreen?: boolean } = {}) {
   const info = useStore((s) => s.info);
   const connected = useStore((s) => s.connected);
   const usage = useStore((s) => s.usage);
+  const now = useNow();
   const [adding, setAdding] = useState(false);
   return (
     <div style={{ paddingBottom: 24 }}>
@@ -711,6 +713,13 @@ export function Settings({ fullscreen }: { fullscreen?: boolean } = {}) {
       </Section>
       <AccessSection />
       <NotificationsSection />
+      <Section title="AI の利用枠">
+        {(['claude', 'codex'] as AgentKind[]).map(a => (
+          <Row key={a} label={AGENT_LABEL[a]}>
+            {usage[a].length ? <UsageBars usage={usage[a]} now={now} /> : '未取得'}
+          </Row>
+        ))}
+      </Section>
       <Section title="エージェント">
         {(['claude', 'codex'] as AgentKind[]).map((a) => {
           const ag = info?.agents[a];
@@ -723,11 +732,6 @@ export function Settings({ fullscreen }: { fullscreen?: boolean } = {}) {
                 {ag?.auth.detail}
               </span>
               <AgentDefaultsEditor agent={a} />
-              {usage[a].length > 0 && (
-                <div style={{ marginTop: 8, maxWidth: 320 }}>
-                  <UsageBars usage={usage[a]} now={Date.now()} />
-                </div>
-              )}
             </Row>
           );
         })}

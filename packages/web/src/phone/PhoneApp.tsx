@@ -17,6 +17,7 @@ import { ContextLine } from '../components/ContextMeter.tsx';
 import { SessionView } from '../components/SessionView.tsx';
 import { NewSessionForm } from '../components/NewSession.tsx';
 import { FileViewer, Settings, TodoPane, TodoRefPane } from '../components/lazy.tsx';
+import { uniqueTodos } from '../lib/overview.ts';
 import { TodoCounts } from '../components/todo/TodoCounts.tsx';
 import { aidbDbFor } from '../lib/aidb.ts';
 import { onPushOpen, parseSessionUrl, parseTodoUrl } from '../lib/push.ts';
@@ -311,6 +312,20 @@ function ListScreen({ projectKey, archivedOpen, setArchivedOpen, go }: ArchiveSe
   // aidb の Todo（docs/architecture.md の 5.2）。DB が結び付いたプロジェクトでは、一覧の先頭に「Todo n・? m」の行を出す
   const todoDb = project?.registered ? aidbDbFor(info, project.path) : undefined;
   const canCreate = !project || project.registered;
+  const dbStatus = useStore(s => s.aidb);
+  const todos = uniqueTodos(tabs.flatMap(p => {
+    const db = p.registered && aidbDbFor(info, p.path);
+    return db ? [{ db, p, questions: dbStatus[db]?.questions ?? 0 }] : [];
+  }));
+  const todoRow = ({ db, p, questions }: typeof todos[number]) => (
+    <button key={db} className="todo-entry" style={{ minHeight: 46, padding: '0 16px', gap: 8 }}
+      onClick={() => go(`#/t/${encodeURIComponent(db)}?path=${encodeURIComponent(p.path)}&agent=${p.agent}`)}>
+      <IconTodo size={16} />
+      <span className="ellipsis">{p.name}</span>
+      {questions > 0 && <span style={{ color: 'var(--question)' }}>質問</span>}
+      <TodoCounts db={db} />
+    </button>
+  );
   return (
     <>
       <header style={{ flex: 'none', padding: 'calc(16px + var(--safe-top)) 16px 12px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, background: 'var(--bg-muted)' }}>
@@ -348,6 +363,18 @@ function ListScreen({ projectKey, archivedOpen, setArchivedOpen, go }: ArchiveSe
       </header>
       <ProjectTabs projects={tabs} current={project ? project.key : null} total={total} go={go} />
       <main style={{ flex: '1 1 auto', overflowY: 'auto', minHeight: 0 }}>
+        {!project && ready && <>
+          {list.length > 0 && <p className="list-heading">
+            会話の確認 {list.filter(s => s.pendingApprovals.length || s.pendingQuestions.length).length}
+            {' · '}実行中 {list.filter(s => s.rank === 4).length}
+            {' · '}完了・未読 {list.filter(s => s.status === 'idle' && s.unread).length}
+          </p>}
+          {todos.filter(t => t.questions > 0).map(todoRow)}
+          {todos.some(t => !t.questions) && <details>
+            <summary className="list-heading" style={{ minHeight: 44 }}>その他の Todo（{todos.filter(t => !t.questions).length}）</summary>
+            {todos.filter(t => !t.questions).map(todoRow)}
+          </details>}
+        </>}
         {project && todoDb && (
           <button
             className="todo-entry"

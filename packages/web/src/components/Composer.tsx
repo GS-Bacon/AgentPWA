@@ -11,6 +11,7 @@ import { applyCompletion, filterTags, findTrigger, useMentions, type Trigger } f
 import { projectTags } from '../lib/projects.ts';
 import { formatBytes, MAX_ATTACHMENTS, MAX_TOTAL_BYTES, nameForPasted, toAttachment, viewerNotes, type PendingFile } from '../lib/attachments.ts';
 import { addFiles, removePending, takeSent, usePending } from '../lib/pendingFiles.ts';
+import { Favorites } from './Favorites.tsx';
 import { getDraftText, onDraftInserted, setDraftCaret, setDraftText, useDraftText } from '../lib/drafts.ts';
 import { historyOf, wantsHistory } from '../lib/inputHistory.ts';
 import { isSendEnter, isTouchDevice } from '../lib/keyboard.ts';
@@ -348,6 +349,7 @@ export function Composer({ session, files }: { session: SessionSummary; files: F
       <FileChips files={files.files} onRemove={files.remove} disabled={busy} />
       {db && <RefChips db={db} ids={refIds} session={session} flash={flashRef} disabled={busy || archived} onRemove={(id) => setText(removeRef(text, id))} />}
       <div className="composer-row">
+        {!archived && !busy && <Favorites key={session.id} session={session} />}
         {canAttach && (
           <>
             <button className="btn btn-ghost btn-icon" style={{ height: 36, width: 28 }} aria-label="ファイルを添付" data-hover="ファイルを添付（貼り付け・ドロップでも添付できます）" disabled={archived || busy} onClick={() => fileInput.current?.click()}>

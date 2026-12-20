@@ -1,5 +1,5 @@
 // 初回セットアップ（npm run setup）。対話しながら、できるところは自動で設定する。
-//   1. 必要なもの（Node.js、claude CLI とログイン、Tailscale）を確かめる
+//   1. 必要なもの（Node.js、選んだ CLI とログイン、Tailscale）を確かめる
 //   2. 設定ファイルを作り、Tailscale のユーザーとホームフォルダを自動で入れる
 //   3. Web をビルドする
 //   4. tailscale serve で tailnet の中に公開する（確認してから）
@@ -12,6 +12,8 @@ import { createInterface } from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { createClaudeDriver } from '@agentpwa/driver-claude';
+import { withCodexPath } from './codex-path.ts';
+import { diagnoseAgents, enableCodex, setupSelection } from './setup-agents.ts';
 import { autoFillConfig } from './autoconfig.ts';
 import { loadConfig } from './config.ts';
 import { findTailscale, tailscaleStatus } from './tailscale.ts';
@@ -93,13 +95,31 @@ async function main(): Promise<void> {
   }
 
   const loaded = loadConfig();
-  const auth = await createClaudeDriver({ claudePath: loaded.config.claudePath }).checkAuth();
-  if (auth.ok) ok(`claude CLI${auth.version ? ` ${auth.version}` : ''}（${auth.detail ?? 'ログイン済み'}）`);
-  else {
-    warn(`claude CLI を使えません: ${auth.detail ?? '見つかりません'}`);
-    info('Claude Code を入れて、ターミナルで claude を起動してログインしてください（Pro / Max / Team のサブスクリプション）。');
-    info('https://docs.claude.com/claude-code');
-    problems++;
+  let explicit = process.argv.find(a => a.startsWith('--ai='))?.slice(5);
+  if (!explicit && interactive) {
+    rl ??= createInterface({ input: process.stdin, output: process.stdout });
+    const def = setupSelection(undefined, loaded.config.codex === 'driver');
+    explicit = (await rl.question(`  ? 使う AI / Choose AI (claude / codex / both) [${def}] `)).trim().toLowerCase();
+  }
+  const choice = setupSelection(explicit, loaded.config.codex === 'driver');
+  const checks = await diagnoseAgents(choice, async agent => {
+    if (agent === 'claude') return createClaudeDriver({ claudePath: loaded.config.claudePath }).checkAuth();
+    const { createCodexDriver } = await import('@agentpwa/driver-codex');
+    const driver = createCodexDriver({ codexPath: loaded.config.codexPath });
+    return (loaded.config.codexPath ? driver : withCodexPath(driver)).checkAuth();
+  });
+  for (const [name, auth] of Object.entries(checks)) {
+    if (auth.ok) ok(name + ' CLI ログイン済み / Signed in');
+    else {
+      problems++;
+      warn(name + ' CLI を使えません / Unavailable: ' + (auth.detail ?? '認証を確認してください'));
+      info(name === 'codex' ? 'Codex CLI を導入し codex login で ChatGPT を選択してください。' : 'Claude Code を導入し claude でログインしてください。');
+      info('API キー設定とログイン先を確認してから再実行してください。 / Check API keys and sign in, then retry setup.');
+    }
+  }
+  if (explicit && checks.codex?.ok && loaded.config.codex !== 'driver') {
+    await enableCodex(loaded.path, checks.codex);
+    ok('Codex を有効にしました。起動済みの場合は作業終了後に Hub を再起動してください。');
   }
 
   const tsBin = findTailscale();
@@ -107,7 +127,7 @@ async function main(): Promise<void> {
   if (ts?.running) ok(`Tailscale（${ts.login ?? 'ユーザー不明'} · ${ts.dnsName ?? '名前不明'}）`);
   else if (ts) {
     warn('Tailscale が tailnet につながっていません。Tailscale を起動してログインしてください。');
-    problems++;
+    info('このPCだけならそのまま利用できます。');
   } else {
     warn('Tailscale が見つかりません。iPhone などから開くには、このPCと端末に Tailscale を入れて同じ tailnet にログインしてください: https://tailscale.com/download');
     info('このPCのブラウザだけで使うなら、Tailscale は無くてもかまいません（http://127.0.0.1:8787）。');
@@ -195,6 +215,7 @@ async function main(): Promise<void> {
     console.log(`  iPhone / iPad: ${url}`);
     console.log('    （Tailscale を入れた端末の Safari で開き、共有メニューの「ホーム画面に追加」でアプリとして使えます）');
   }
+  if (problems) process.exitCode = 1;
   rl?.close();
 }
 

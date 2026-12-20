@@ -72,6 +72,7 @@ export function buildHubGuide(hubUrl: string | undefined, sessionId: string, age
     '',
     ...request(agent, { relayed, token, method: 'GET', url: `${hubUrl}/api/sessions?brief=1`, me }),
     '',
+    'プロセスの一覧だけでは、ターンの合間や Hub 再起動後の会話を判別できません。Hub の ID と status を確認してください。停止中でもアーカイブ前なら送信で再開できます。',
     '送る（`相手のID` を置き換える）:',
     '',
     ...request(agent, { relayed, token,

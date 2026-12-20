@@ -494,6 +494,7 @@ export function Rail({ layout, update, onSettings, onShortcuts }: { layout: Layo
         return (
           <button
             key={p.id}
+            data-hover={s?.title}
             aria-label={`ペイン${i + 1}${s ? ` ${s.title}` : p.todo ? ` Todo ${p.todo.db}` : p.todoRef ? ` Todo ${p.todoRef.id}` : p.view ? ` ${isViewUrl(p.view.path) ? 'ページ' : 'ファイル'} ${p.view.path}` : '（空）'}`}
             onClick={() => update((l) => ({ ...l, focused: p.id }))}
             className={`btn${waiting ? ' btn-attention' : ''}`}

@@ -2,6 +2,8 @@
 
 2026-12-20 に [App Server の仕様](https://developers.openai.com/codex/app-server/) と `codex-cli 0.179.0-alpha.5.1` の `app-server generate-ts` で発話の種類を確認しました。本流の断片には開始時の種類を付け、確定時に更新します。途中経過だけを折りたためるよう、部分回答・最終回答・非同期の連絡や質問は回答として扱います。
 
+再開エラーの確認版は codex-cli 0.179.0-alpha.5.1（[App Server](https://learn.chatgpt.com/docs/app-server) とモックで確認）。同時書き込みの競合では先に開いたアプリ側で会話を閉じて再送してください。ロックの強制解除や認証領域の複製は行いません。[認証の範囲と移行判断](../../docs/codex-auth.md)も参照してください。
+
 `codex app-server` の stdio を使う `@agentpwa/shared` の `AgentDriver` 実装です。文書を確認し、**codex-cli 0.171.0-alpha.13 / Windows / Node.js 24.22.1** で認証、承認、質問、中断を実機確認しました（2026-11-24）。
 
 ```ts

@@ -1,6 +1,7 @@
 // 小さな共通部品
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { AgentKind } from '@agentpwa/shared';
+import { usageSnapshot } from '../lib/overview.ts';
 import type { SessionSummary, UsageInfo } from '@agentpwa/hub/api';
 import { api } from '../lib/api.ts';
 import { dismissToast, run, useStore } from '../lib/store.ts';
@@ -321,7 +322,8 @@ export function UsageCompact({ agent, usage, now }: { agent: AgentKind; usage: U
   if (usage.length === 0) return null;
   return (
     <div className="usage-compact">
-      {usage.map((u, i) => {
+      {usage.map((raw, i) => {
+        const u = usageSnapshot(raw, now ?? Date.now());
         const p = u.percent ?? 0;
         const color = usageColor(p);
         const reset = resetLabel(u.resetsAt, now);
@@ -333,7 +335,7 @@ export function UsageCompact({ agent, usage, now }: { agent: AgentKind; usage: U
               <span style={{ width: `${Math.min(100, p)}%`, background: color }} />
             </span>
             <span className="usage-pct" style={{ color: u.percent !== undefined ? color : 'var(--fg)' }}>{u.percent !== undefined ? `${u.percent}%` : '—'}</span>
-            <span className="usage-reset ellipsis">{reset?.short ?? ''}</span>
+            <span className="usage-reset ellipsis">{u.expired ? '更新待ち' : reset?.short ?? ''}</span>
           </div>
         );
       })}
@@ -345,7 +347,8 @@ export function UsageBars({ usage, now }: { usage: UsageInfo[]; now?: number }) 
   if (usage.length === 0) return null;
   return (
     <div className="usage">
-      {usage.map((u) => {
+      {usage.map((raw) => {
+        const u = usageSnapshot(raw, now ?? Date.now());
         const p = u.percent ?? 0;
         const ticks = usageTicks(u);
         const color = usageColor(p);
@@ -354,7 +357,8 @@ export function UsageBars({ usage, now }: { usage: UsageInfo[]; now?: number }) 
             <div className="usage-row">
               <span>
                 {u.label}
-                {u.resetsAt && <span className="muted"> · {resetLabel(u.resetsAt, now)?.full}</span>}
+                {u.expired ? ' · 更新待ち' : u.resetsAt && <span className="muted"> · {resetLabel(u.resetsAt, now)?.full}</span>}
+                <small className="muted" style={{ display: 'block' }}>{u.receivedAt ? '受信 ' + new Date(u.receivedAt).toLocaleString() : '受信時刻不明'}</small>
               </span>
               <span style={{ color: u.percent !== undefined ? color : 'var(--fg)' }}>{u.percent !== undefined ? `${u.percent}%` : '—'}</span>
             </div>

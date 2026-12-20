@@ -2,6 +2,7 @@
 // - 新しいセッションで扱う: そのプロジェクトでまだ何も送っていないセッションを作って開き、入力欄に @ID を入れる（送らない）
 // - 入力欄に入れる: この DB を使うプロジェクトのセッションのうち、最後に入力欄を触ったものへ @ID を入れる
 import type { FolderEntry, SessionSummary } from '@agentpwa/hub/api';
+import { aidbDbFor } from '../../lib/aidb.ts';
 import { insertRefs, refTargetFor, sessionsForDb } from '../../lib/aidbRefs.ts';
 import { getState, openSession, setDraft, showInfo, showToast } from '../../lib/store.ts';
 import type { MenuItem } from '../common.tsx';
@@ -48,7 +49,12 @@ export function refMenuItems({
   below?: string[];
 }): MenuItem[] {
   const items: MenuItem[] = [];
-  if (folder) items.push({ label: '新しいセッションで扱う', onClick: () => void startWithRefs(folder, [id]) });
+  const info = getState().info;
+  const targets = (info?.folders ?? []).filter(f => aidbDbFor(info, f.path) === db && !f.hidden);
+  if (folder && !targets.some(f => f.agent === folder.agent && f.path === folder.path)) targets.unshift(folder);
+  for (const target of targets) {
+    items.push({ label: '新しいセッションで扱う（' + target.agent + ' · ' + target.name + '）', onClick: () => void startWithRefs(target, [id]) });
+  }
   if (refTarget) items.push({ label: `入力欄に入れる（→ ${refTarget.title}）`, onClick: () => refInto(db, [id]) });
   else {
     for (const s of sessionsForDb(db).slice(0, 3)) {

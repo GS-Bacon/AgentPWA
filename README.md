@@ -6,6 +6,12 @@ iPhone / iPad / Web から、PC で動く Claude Code と Codex の複数セッ�
 - 使うのは、ログイン済みの CLI です。Claude は Pro / Max / Team のサブスクリプション、Codex は ChatGPT のプランの枠で動きます。API キーは使いません（従量課金になりません）。
 - 公開は Tailscale の tailnet の中だけです（`tailscale serve`）。インターネットには公開しません。
 
+[開発への参加](CONTRIBUTING.md) · [Driver の追加](docs/add-driver.md) · [認証と利用範囲](docs/codex-auth.md)
+
+### ビュワーの例
+
+添付対応の会話から [examples/viewer.html](examples/viewer.html) のパスを開き、備品を選び「会話の下書きに入れる」を押します。スマホは戻る、PC はビュワーの閉じるボタンで会話に戻り、本人が確認して送信します。ファイルを別のプロジェクトにコピーしても試せます。外部ページとして置くときは信頼できる HTTPS のページだけを使ってください。例では親フレームへ接続確認だけを送り、返答した親のオリジンへ架空の文字列を渡します。実データには親のオリジンを事前に限定してください。Hub の API や操作の承認は使いません。
+
 ## できること
 
 - **セッションの一覧**: プロジェクト（作業フォルダと AI の組）ごとにまとめ、許可待ち・質問待ち・未読を先頭に出します。ピン止め、「未読にする」、「後で読む」の印を付けられ、全端末で共有します。iPad・Web の左の一覧では、先頭の「後で読む」と「進行中・未読・確認」で全プロジェクトの対象セッションをまとめて確認できます。待ちの件数をアプリアイコンのバッジに出します。
@@ -20,10 +26,16 @@ iPhone / iPad / Web から、PC で動く Claude Code と Codex の複数セッ�
 
 詳しい仕様は [docs/architecture.md](docs/architecture.md) にあります。
 
+### スマホからの引き継ぎ
+
+同じ DB のプロジェクトで AI に架空の備品の課題と確認事項を記録してもらいます。通知から Todo を開き、回答を保存します。詳細の「会話に渡す」から同じ DB の新しいセッションを選びます。別の AI でも同じ AI でも使えます。下書きの `@ID` に「最新の回答を読み、作業結果をこの行に記録して」と追記し、送信します。関連する会話はその行から開けます。
+
+入力欄の ☆ から、このブラウザに指示を保存・検索できます。初期値はそのプロジェクト専用です。音声で下書きするときは OS のキーボードのマイクを使い、改行を続けず内容を確認します。ブラウザが対応していれば回答の「読み上げ」で再生・停止できます。音声の処理先は端末の設定に依存します。
+
 ## 必要なもの
 
 - **Node.js 22.13 以上**（現行の LTS）: https://nodejs.org/
-- **Claude Code**（`claude` CLI）にログインしていること: https://docs.claude.com/claude-code
+- **使う AI を一つ以上** 用意します。Codex は `codex login` で ChatGPT に、Claude Code は `claude` CLI にログインしてください: https://docs.claude.com/claude-code
   - `ANTHROPIC_API_KEY` などの API キーが設定されていると、従量課金を避けるためにセッションを起動しません。
 - **Tailscale**（スマホやタブレットから使うとき）: このPCと端末の両方に入れて、同じ tailnet にログインします。https://tailscale.com/download
   - Tailscale の管理画面で **MagicDNS** と **HTTPS 証明書**を有効にしておきます（無効なら、セットアップの途中で有効にするための URL が出ます）。
@@ -40,13 +52,15 @@ npm run setup
 
 `npm run setup` が、次のことを順に行います。何度実行してもかまいません（済んでいる手順は飛ばします）。
 
-1. 必要なもの（Node.js、`claude` CLI とログイン、Tailscale）を確かめる
+1. 使う AI を `codex`・`claude`・`both` から選び、その CLI とログインを確認する。PC だけなら Tailscale は不要
 2. 設定ファイル（`~/.agentpwa/config.json`）を作り、次の値を自動で入れる
    - 許可するユーザー: このPCにログインしている Tailscale ユーザー
    - プロジェクトを作れる場所: ホームフォルダ
 3. 画面（Web）をビルドする
 4. `tailscale serve` で tailnet の中に公開する（確認してから）
 5. ログオン時に Hub を自動で起動する（Windows。確認してから。スタートアップに登録する）
+
+再実行時も `npm run setup -- --ai=codex` のように指定できます。選択は診断対象です。既存のプロジェクトや他の AI は無効化しません。非対話で無指定なら現在の設定を維持します。
 
 確認にすべて「はい」と答えるときは `npm run setup -- --yes` です。
 
@@ -62,8 +76,8 @@ npm run setup
 Codex のセッションは、初期設定では表示確認用のフェイク（記録したやりとりを流すだけ）になっています。本物の Codex を使うときは次のようにします。
 
 1. Codex（`codex` CLI か Codex のデスクトップアプリ）を入れ、ChatGPT のアカウントでログインしておく（API キーや独自の接続先が設定されていると、課金を避けるためにセッションを起動しません）
-2. 設定ファイル（`~/.agentpwa/config.json`）の `codex` を `"driver"` にして、Hub を再起動する
-3. 画面の「新しいプロジェクト」で、AI に Codex を選んでプロジェクトを作る
+2. セットアップで `codex` か `both` を選択し、ログインの確認後、起動済みなら作業が終わってから Hub を再起動する
+3. 画面の「新しいプロジェクト」で、AI に Codex を選んでプロジェクトを作る。新しい会話で「こんにちは」と送って返信を確認し、スマホでは同じ会話を一覧から開く。Claude だけの場合も同じ手順です
 
 同じフォルダを、Claude と Codex それぞれのプロジェクトとして登録できます。Codex 側の対応状況と制約は [packages/driver-codex/README.md](packages/driver-codex/README.md) にあります。
 

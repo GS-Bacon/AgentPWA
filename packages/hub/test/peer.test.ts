@@ -69,6 +69,20 @@ async function setup() {
 }
 
 describe('セッション間のメッセージ', () => {
+  it('Hub 再起動後も保存した会話に送り元付きで一度だけ届ける', async () => {
+    const { manager, claude, codex, a, b, config } = await setup();
+    await manager.action(a.id, { type: 'send', text: '準備' });
+    await manager.shutdown();
+    const next = new SessionManager(store!, new Map([['claude', claude.driver], ['codex', codex.driver]]), config);
+    next.init();
+    const before = claude.starts.length;
+    await next.action(a.id, { type: 'send', text: '続けて' }, b.id);
+    expect(claude.starts.slice(before)).toMatchObject([{ sessionId: a.id, resumeToken: 't-' + a.id }]);
+    const sent = claude.actions.filter(x => x.action.type === 'send' && x.action.text?.includes('続けて'));
+    expect(sent).toMatchObject([{ sessionId: a.id, action: { text: formatPeerMessage({ sessionId: b.id, title: b.title, agent: 'codex' }, '続けて') } }]);
+    await next.shutdown();
+  });
+
   it('送り元を書いた段落を先頭に付けて、相手の Driver に send で渡す', async () => {
     const { manager, codex, a, b } = await setup();
     await manager.action(b.id, { type: 'send', text: 'テストを足して' }, a.id);

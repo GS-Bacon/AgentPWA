@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>展示会の備品</title>
+<style>
+body {font: 1rem/1.6 system-ui; margin: 1rem; color-scheme: light dark}
+select,button {display:block; font:inherit; min-height:44px; width:100%; margin:1rem 0}
+</style>
+<h1>展示会の備品</h1>
+<label>確認するもの<select id="item"><option>受付の案内板</option><option>机の名札</option></select></label>
+<button id="insert" disabled>会話の下書きに入れる</button>
+<p role="status" id="note">AgentPWA の会話からこのファイルを開いてください。</p>
+<script>
+const button = document.querySelector('#insert');
+const note = document.querySelector('#note');
+let origin;
+let pending;
+window.addEventListener('message', event => {
+  const data = event.data;
+  if (event.source !== parent || parent === window || data?.v !== 1 || (origin && event.origin !== origin)) return;
+  if (data.type === 'agentpwa:ready' && data.insert && event.origin !== 'null' && !origin) {
+    origin = event.origin;
+    note.textContent = '送信先の会話を確認してください。';
+    button.disabled = false;
+  } else if (pending && data.req === pending && ['agentpwa:inserted','agentpwa:insert-rejected'].includes(data.type)) {
+    pending = undefined;
+    button.disabled = false;
+    note.textContent = data.type === 'agentpwa:inserted' ? '下書きに追加しました。会話に戻り、内容を確認してください。' : '追加できません。会話を確認してください。';
+  }
+});
+button.onclick = () => {
+  if (!origin || pending) return;
+  pending = String(Date.now());
+  button.disabled = true;
+  const text = document.querySelector('#item').value + 'の必要数を確認してください。';
+  parent.postMessage({ type: 'agentpwa:insert', v: 1, req: pending, text }, origin);
+};
+if (window !== parent) parent.postMessage({ type: 'agentpwa:hello', v: 1 }, '*');
+</script>
+</html>

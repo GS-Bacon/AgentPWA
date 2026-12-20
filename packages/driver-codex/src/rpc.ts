@@ -14,9 +14,27 @@ export function localLaunch(codexPath: string, env: NodeJS.ProcessEnv): Launch {
   });
 }
 
+// 入力・認証情報を含み得る本文や data をエラーに保持しない。
+export class RpcRequestError extends Error {
+  readonly reviewerUnsupported: boolean;
+
+  constructor(method: string, error: Wire) {
+    const code = Number.isInteger(error.code) ? error.code : 0;
+    const message = typeof error.message === 'string' ? error.message : '';
+    const locked = /already has an active writer/i.test(message);
+    const mismatch = error.data?.type === 'modelProviderMismatch';
+    const reason = locked
+      ? '同じ会話を別のプロセスで開いています。Codex デスクトップアプリなどでその会話を閉じてから、送り直してください。'
+      : mismatch ? '保存時と現在でモデルの接続先が異なります。設定を確認してください。' : '';
+    super(`app-server の ${method} が失敗しました（code: ${code}）${reason}`);
+    this.reviewerUnsupported = !locked && !mismatch && (code === -32602 || code === -32600) &&
+      /(?:unknown (?:variant|field)|unsupported|not supported|invalid value)[: ]+[`'" ]*(?:auto_review|approvalsReviewer|approvals_reviewer)\b|\b(?:auto_review|approvalsReviewer|approvals_reviewer)[`'" ]+(?:is )?(?:not supported|unsupported|not available)/i.test(message);
+  }
+}
+
 export class RpcClient {
   private nextId = 0;
-  private pending = new Map<RpcId, { resolve: (value: Wire) => void; reject: (error: Error) => void; timer: NodeJS.Timeout }>();
+  private pending = new Map<RpcId, { method: string; resolve: (value: Wire) => void; reject: (error: Error) => void; timer: NodeJS.Timeout }>();
   private closed = false;
   private closing?: Promise<void>;
   private exited: Promise<void>;
@@ -39,7 +57,7 @@ export class RpcClient {
           clearTimeout(pending.timer);
           this.pending.delete(msg.id);
           // サーバーのエラー本文にはキーや入力が含まれ得るので、そのまま公開しない。
-          if (msg.error) pending.reject(new Error(`app-server の要求が失敗しました（code: ${Number(msg.error.code) || 0}）`));
+          if (msg.error) pending.reject(new RpcRequestError(pending.method, msg.error));
           else pending.resolve(msg.result ?? {});
         } else {
           this.onMessage(msg);
@@ -88,7 +106,7 @@ export class RpcClient {
       const timer = setTimeout(() => {
         this.fail(new Error(`app-server の応答がタイムアウトしました: ${method}`));
       }, this.timeoutMs);
-      this.pending.set(id, { resolve, reject, timer });
+      this.pending.set(id, { method, resolve, reject, timer });
       try { this.write({ id, method, params }); }
       catch (error) { this.fail(error as Error); }
     });
