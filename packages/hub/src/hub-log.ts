@@ -140,8 +140,11 @@ export class HubLog {
     if (this.onCrash) process.off('uncaughtExceptionMonitor', this.onCrash);
   }
 
-  /** API の応答を 1 件数える。route はパターン（/api/sessions/:id など。ID や本文は残さない） */
-  record(method: string, route: string, status: number, ms: number): void {
+  /**
+   * API の応答を 1 件数える。route はパターン（/api/sessions/:id など。ID や本文は残さない）。
+   * detail は遅い応答の 1 行にだけ添える（aidb の中継の操作の種類など。集計の区分は route のまま）
+   */
+  record(method: string, route: string, status: number, ms: number, detail?: string): void {
     const key = `${method} ${route}`;
     let s = this.routes.get(key);
     if (!s) {
@@ -156,7 +159,7 @@ export class HubLog {
     if (ms >= SLOW_MS) {
       s.slow++;
       // ファイルの配信は大きさしだいで長くかかるので、1 行は書かない（集計には入れる）
-      if (!route.startsWith('/files/')) console.warn(`[hub] 遅い応答: ${method} ${route} ${Math.round(ms)}ms（${status}）`);
+      if (!route.startsWith('/files/')) console.warn(`[hub] 遅い応答: ${method} ${route}${detail ? ` [${detail}]` : ''} ${Math.round(ms)}ms（${status}）`);
     }
   }
 

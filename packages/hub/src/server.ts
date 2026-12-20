@@ -295,7 +295,9 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
     app.addHook('onResponse', async (req, reply) => {
       const route = req.routeOptions?.url;
       if (!route || route === '/ws') return;
-      hubLog.record(req.method, route, reply.statusCode, reply.elapsedTime);
+      // aidb の中継は、どの操作が遅いか分かるよう DB 名を除いた形（c/<collection> など）を添える
+      const detail = route === '/api/aidb/:db/*' ? aidbPathShape((req.params as { '*'?: string })['*'] ?? '') : undefined;
+      hubLog.record(req.method, route, reply.statusCode, reply.elapsedTime, detail);
     });
   }
 

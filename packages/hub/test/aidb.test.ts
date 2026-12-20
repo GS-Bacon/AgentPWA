@@ -8,7 +8,7 @@ import type { AddressInfo } from 'node:net';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import type { AgentDriver } from '@agentpwa/shared';
-import { AidbHub, defaultCollection, isPersonName, isRefused, readSse, sameSchema, type AidbNotice } from '../src/aidb.ts';
+import { AidbHub, defaultCollection, isPersonName, isRefused, isTimeout, readSse, sameSchema, type AidbNotice } from '../src/aidb.ts';
 import type { AidbChange, AidbDbStatus, AidbDescribe } from '../src/api.ts';
 import { loadConfig, type HubConfig } from '../src/config.ts';
 import { Store } from '../src/db.ts';
@@ -332,6 +332,67 @@ describe('aidb サーバーの起動', () => {
     expect(isRefused(new TypeError('fetch failed', { cause: new AggregateError([refused]) }))).toBe(true);
     expect(isRefused(new TypeError('fetch failed', { cause: Object.assign(new Error('reset'), { code: 'ECONNRESET' }) }))).toBe(false);
     expect(isRefused(new Error('The operation was aborted due to timeout'))).toBe(false);
+  });
+});
+
+describe('aidb サーバーが応答しないとき', () => {
+  let hang: boolean;
+  let healthy: boolean;
+  let sent: { method: string; url: string }[];
+
+  beforeEach(() => {
+    hang = true;
+    healthy = false;
+    sent = [];
+    // 受け付けたまま返事をしない aidb サーバーを、fetch の差し替えで再現する（時間切れの合図までは返さない）
+    const f = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith('/api/health')) return new Response('{}', { status: healthy ? 200 : 503 });
+      sent.push({ method: init?.method ?? 'GET', url });
+      if (!hang) return fetch(input, init);
+      return new Promise<Response>((_, reject) => {
+        const signal = init?.signal;
+        signal?.addEventListener('abort', () => reject(signal.reason), { once: true });
+      });
+    }) as typeof fetch;
+    hub.close();
+    hub = new AidbHub(config, { registryPath, rescanMs: 0, fetch: f, timeoutMs: { read: 50, write: 80 }, stallMs: 60_000, probeMs: 20 });
+  });
+
+  it('時間切れが 2 回続いたら、その後は待たずに 503 を返し、回復したら通常に戻す', async () => {
+    const r1 = await hub.call('alpha', 'GET', 'describe');
+    expect(r1).toMatchObject({ status: 503, body: { error: { code: 'aidb_timeout' } } });
+    expect((await hub.call('alpha', 'GET', 'describe')).status).toBe(503);
+    expect(sent).toHaveLength(2);
+    // 「応答なし」の間は aidb サーバーに送らず、すぐ返す
+    const t = Date.now();
+    const rs = await Promise.all([hub.call('alpha', 'GET', 'describe'), hub.call('alpha', 'GET', 'c/todo')]);
+    expect(Date.now() - t).toBeLessThan(40);
+    expect(rs.map((r) => r.status)).toEqual([503, 503]);
+    expect(sent).toHaveLength(2);
+    // 回復の確かめ（/api/health）が通ったら、通常どおり中継する
+    hang = false;
+    healthy = true;
+    expect((await hub.call('alpha', 'GET', 'describe')).status).toBe(503);
+    let ok = await hub.call('alpha', 'GET', 'describe');
+    for (let i = 0; ok.status !== 200 && i < 100; i++) {
+      await new Promise((r) => setTimeout(r, 10));
+      ok = await hub.call('alpha', 'GET', 'describe');
+    }
+    expect(ok.status).toBe(200);
+    expect(ok.body).toMatchObject({ db: 'alpha' });
+  });
+
+  it('書き込みの時間切れは送り直さない', async () => {
+    const r = await hub.call('alpha', 'PATCH', 'r/T-1', { status: 'done' });
+    expect(r.status).toBe(503);
+    expect(sent.filter((q) => q.method === 'PATCH')).toHaveLength(1);
+  });
+
+  it('時間切れの見分け', async () => {
+    const e = await fetch('http://127.0.0.1:1', { signal: AbortSignal.abort(new DOMException('t', 'TimeoutError')) }).catch((x: unknown) => x);
+    expect(isTimeout(e)).toBe(true);
+    expect(isTimeout(new TypeError('fetch failed', { cause: Object.assign(new Error('refused'), { code: 'ECONNREFUSED' }) }))).toBe(false);
   });
 });
 

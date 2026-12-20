@@ -68,6 +68,16 @@ describe('HubLog', () => {
     expect(lines('stats')[1]!.routes).toEqual([]);
   });
 
+  it('遅い応答の 1 行に detail（aidb の操作の種類など）を添え、集計の区分は route のまま', () => {
+    log = new HubLog(logDir).start();
+    log.record('GET', '/api/aidb/:db/*', 200, 2500, 'c/todo');
+    log.stop();
+    const text = fs.readFileSync(path.join(logDir, `hub-${today()}.log`), 'utf8');
+    expect(text).toContain('遅い応答: GET /api/aidb/:db/* [c/todo] 2500ms（200）');
+    log.flush();
+    expect(lines('stats')[0]!.routes).toMatchObject([{ route: '/api/aidb/:db/*', count: 1, slow: 1 }]);
+  });
+
   it('古いログを消す', () => {
     fs.mkdirSync(logDir, { recursive: true });
     fs.writeFileSync(path.join(logDir, 'hub-2000-01-01.log'), 'old');

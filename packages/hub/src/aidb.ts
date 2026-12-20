@@ -50,7 +50,31 @@ export interface AidbHubOptions {
   startServer?: () => Promise<void>;
   /** 起動を試す間隔の最小（ミリ秒。起動できないときに何度も試さないため） */
   startIntervalMs?: number;
+  /** aidb サーバーの返事を待つ時間（ミリ秒）。読み出し（GET）と書き込み */
+  timeoutMs?: { read: number; write: number };
+  /** 時間切れがこの回数続いたら「応答なし」とし、stallMs の間は待たずに 503 を返す */
+  stallAfter?: number;
+  stallMs?: number;
+  /** 「応答なし」の間に回復を確かめる間隔の最小（ミリ秒） */
+  probeMs?: number;
 }
+
+/** 返事を待つ時間の既定。読み出しは短めにする（ふだんは数秒で返る。書き込みは二重にしないよう長めに待つ） */
+const TIMEOUT_MS = { read: 10_000, write: 15_000 };
+
+/** 返事を待ちきれなかった（AbortSignal.timeout の時間切れ）か */
+export function isTimeout(e: unknown): boolean {
+  const seen = new Set<unknown>();
+  const walk = (x: unknown): boolean => {
+    if (!x || typeof x !== 'object' || seen.has(x)) return false;
+    seen.add(x);
+    const o = x as { name?: unknown; cause?: unknown };
+    return o.name === 'TimeoutError' || walk(o.cause);
+  };
+  return walk(e);
+}
+
+const STALLED_MESSAGE = 'aidb サーバーが応答しません。しばらくしてから読み直してください';
 
 /**
  * このPCの aidb サーバーを `aidb start` で起動する（aidb は起動したサーバーが答えるまで待ってから終わる）。
@@ -516,6 +540,17 @@ export class AidbHub extends EventEmitter {
   private lastStart = 0;
   /** 前に試した起動ができたか */
   private lastStartOk = false;
+  private timeoutMs: { read: number; write: number };
+  private stallAfter: number;
+  private stallMs: number;
+  /** 続いた時間切れの回数（返事が来たら 0 に戻す） */
+  private timeouts = 0;
+  /** この時刻までは「応答なし」として、aidb サーバーに送らずに 503 を返す */
+  private stalledUntil = 0;
+  /** 回復の確かめ（同時に 1 本だけ） */
+  private probing: Promise<void> | null = null;
+  private lastProbe = 0;
+  private probeMs: number;
 
   constructor(
     private config: HubConfig,
@@ -529,6 +564,10 @@ export class AidbHub extends EventEmitter {
     this.registryPath = opts.registryPath ?? defaultRegistryPath();
     this.startServer = opts.startServer;
     this.startIntervalMs = opts.startIntervalMs ?? 60_000;
+    this.timeoutMs = opts.timeoutMs ?? TIMEOUT_MS;
+    this.stallAfter = opts.stallAfter ?? 2;
+    this.stallMs = opts.stallMs ?? 30_000;
+    this.probeMs = opts.probeMs ?? 5_000;
     const rescanMs = opts.rescanMs ?? 30_000;
     // DB があとから aidb に登録されたときにも気付けるよう、登録をときどき読み直す
     if (rescanMs > 0) {
@@ -686,6 +725,11 @@ export class AidbHub extends EventEmitter {
     if (!s) return { status: 503, body: aidbError('aidb_disabled', 'Hub の設定ファイルに aidb のトークンがありません') };
     const token = s.token || (s.dbTokens && Object.hasOwn(s.dbTokens, db) ? s.dbTokens[db] : undefined);
     if (!token) return { status: 403, body: aidbError('aidb_no_access', 'DB の権限がありません。設定から接続してください') };
+    // 時間切れが続いている間は待たせない（同時に来た要求がそれぞれ時間切れまで待つのを防ぐ）。裏で回復を確かめる
+    if (Date.now() < this.stalledUntil) {
+      this.probe(s.url);
+      return { status: 503, body: aidbError('aidb_timeout', STALLED_MESSAGE) };
+    }
     const send = () =>
       this.fetchImpl(`${s.url}/api/db/${encodeURIComponent(db)}/${sub}`, {
         method,
@@ -695,12 +739,14 @@ export class AidbHub extends EventEmitter {
           ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
         },
         body: body !== undefined ? JSON.stringify(body) : undefined,
-        signal: AbortSignal.timeout(15_000),
+        signal: AbortSignal.timeout(method === 'GET' ? this.timeoutMs.read : this.timeoutMs.write),
       });
     let res: Response;
     try {
       res = await send();
     } catch (e) {
+      // 時間切れは送り直さない（書き込みが届いているかもしれない）。続いたら「応答なし」にする
+      if (isTimeout(e)) return this.onTimeout();
       // 断られた（何も届いていない）ときだけ、起動して 1 回送り直す（書き込みが二重にならないように）
       if (!isRefused(e) || !(await this.ensureServer())) return { status: 502, body: aidbError('aidb_unreachable', friendly((e as Error).message)) };
       try {
@@ -709,6 +755,7 @@ export class AidbHub extends EventEmitter {
         return { status: 502, body: aidbError('aidb_unreachable', friendly((e2 as Error).message)) };
       }
     }
+    this.recovered();
     const text = await res.text();
     let parsed: unknown = null;
     try {
@@ -717,6 +764,39 @@ export class AidbHub extends EventEmitter {
       parsed = aidbError('bad_response', text.slice(0, 200));
     }
     return { status: res.status, body: parsed };
+  }
+
+  /** 時間切れを 1 回数える。stallAfter 回続いたら stallMs の間「応答なし」にする */
+  private onTimeout(): AidbRelayResult {
+    this.timeouts++;
+    if (this.timeouts >= this.stallAfter && Date.now() >= this.stalledUntil) {
+      this.stalledUntil = Date.now() + this.stallMs;
+      console.warn(`[hub] aidb サーバーの時間切れが ${this.timeouts} 回続いたので、${Math.round(this.stallMs / 1000)} 秒は待たずに断ります`);
+    }
+    return { status: 503, body: aidbError('aidb_timeout', STALLED_MESSAGE) };
+  }
+
+  /** 返事が来た。「応答なし」を解く */
+  private recovered(): void {
+    if (this.stalledUntil) console.log('[hub] aidb サーバーが応答するようになりました');
+    this.timeouts = 0;
+    this.stalledUntil = 0;
+  }
+
+  /** 「応答なし」の間に、軽い要求（/api/health。認証なし）で回復を確かめる */
+  private probe(base: string): void {
+    if (this.probing || Date.now() - this.lastProbe < this.probeMs) return;
+    this.lastProbe = Date.now();
+    const p = this.fetchImpl(`${base}/api/health`, { signal: AbortSignal.timeout(3_000) })
+      .then(async (res) => {
+        await res.body?.cancel().catch(() => {});
+        if (res.ok) this.recovered();
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (this.probing === p) this.probing = null;
+      });
+    this.probing = p;
   }
 
   /** ブラウザからの読み書きを中継する。結び付いた DB と、決まったパス・クエリだけ */
