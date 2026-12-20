@@ -116,7 +116,8 @@ export function Composer({ session, files }: { session: SessionSummary; files: F
   const [busy, setBusy] = useState(false);
   const ref = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
-  const running = isRunning(session);
+  const starting = session.status === 'starting';
+  const running = !starting && isRunning(session);
   const stopped = !session.live && (session.status === 'stopped' || session.status === 'error' || session.status === 'idle');
   const isTouch = isTouchDevice();
   const sw = usePermissionSwitch(session);
@@ -303,7 +304,9 @@ export function Composer({ session, files }: { session: SessionSummary; files: F
   };
   const interrupt = () => run(() => api.action(session.id, { type: 'interrupt' }));
 
-  const placeholder = archived
+  const placeholder = starting && !archived
+    ? '準備中も入力できます。送信すると準備後に届きます'
+    : archived
     ? 'アーカイブを解除すると送信できます'
     : stopped
       ? session.resumable
@@ -345,6 +348,7 @@ export function Composer({ session, files }: { session: SessionSummary; files: F
           ))}
         </div>
       )}
+      {starting && busy && <div className="note" role="status">準備ができ次第、送信します</div>}
       <FileChips files={files.files} onRemove={files.remove} disabled={busy} />
       {db && <RefChips db={db} ids={refIds} session={session} flash={flashRef} disabled={busy || archived} onRemove={(id) => setText(removeRef(text, id))} />}
       <div className="composer-row">

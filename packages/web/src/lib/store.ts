@@ -2,7 +2,7 @@
 // useSyncExternalStore で購読する小さなストア。
 import { useSyncExternalStore } from 'react';
 import type { AgentKind, EffortLevel, SessionEvent } from '@agentpwa/shared';
-import type { AidbChange, AidbDbStatus, AidbViewPrefs, ClientMessage, HubInfo, Notice, ProjectColor, ProjectTag, ServerMessage, SessionSummary, UsageInfo } from '@agentpwa/hub/api';
+import type { AidbChange, AidbDbStatus, AidbViewPrefs, ClientMessage, CreateSessionRequest, HubInfo, Notice, ProjectColor, ProjectTag, ServerMessage, SessionSummary, UsageInfo } from '@agentpwa/hub/api';
 import { api } from './api.ts';
 import { logClientError, logClientPerf, webBuild } from './clientLog.ts';
 
@@ -386,6 +386,15 @@ const openListeners = new Set<(id: string) => void>();
 export function onSessionCreatedByAgent(cb: (id: string) => void): () => void {
   openListeners.add(cb);
   return () => openListeners.delete(cb);
+}
+
+/** 作成の応答だけで入力欄を開けるようにする。先に配信が届いていれば、新しい状態を優先する。 */
+export async function createSession(request: CreateSessionRequest): Promise<SessionSummary> {
+  const session = await api.create({ ...request, background: true });
+  const current = state.sessions[session.id];
+  if (current) return current;
+  set({ sessions: { ...state.sessions, [session.id]: session } });
+  return session;
 }
 
 /** セッションを画面で開く（デスクトップは新しいペイン、iPhone は詳細画面）。フォークしたセッションを開くのに使う */

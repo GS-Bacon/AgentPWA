@@ -1,6 +1,7 @@
 // セッション管理: Driver の起動・停止・再開、イベントの採番・保存・配信。
 import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
+import { setImmediate } from 'node:timers/promises';
 import os from 'node:os';
 import { DEFAULT_PERMISSION_MODE, EFFORT_LEVELS, PERMISSION_MODES, formatPeerMessage, type AgentDriver, type AgentKind, type AuthCheck, type DriverEvent, type DriverSession, type EffortLevel, type ModelInfo, type PermissionMode, type SessionEvent, type SessionEventData, type SlashCommand, type UserAction } from '@agentpwa/shared';
 import type { CreateSessionRequest, DeleteSessionResult, SessionSummary, UpdateSessionRequest, UsageInfo } from './api.ts';
@@ -533,10 +534,10 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
     if (req.effort !== undefined && !EFFORT_LEVELS.includes(req.effort)) throw new HttpError(400, 'エフォートが正しくありません');
     const effort = req.effort ?? defaults.effort;
     const timing = new StepTimer();
-    const auth = await this.authBeforeStart(agent, folder.path);
-    timing.lap('認証');
-    if (!auth.ok || auth.auth === 'api_key') {
-      throw new HttpError(409, auth.detail ?? '認証を確認できないため起動しません');
+    // 起動結果まで待つ呼び出しでは、従来どおり認証失敗時にセッションを残さない。
+    if (!req.background) {
+      await this.requireAuth(agent, folder.path);
+      timing.lap('認証');
     }
     const now = this.now();
     const rec = newRecord({
@@ -555,17 +556,18 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
     });
     this.records.set(rec.id, rec);
     this.store.saveSession(rec);
-    this.emit('session', this.summary(rec));
-    // 最初の指示の @ID（aidb のレコードの参照）には読み方の段落を足し、「ここから始めた」として覚える
-    const refs = req.prompt?.trim() ? await this.expandRefs(folder.path, req.prompt.trim()) : undefined;
-    if (refs) timing.lap('参照');
-    try {
-      await this.startDriver(rec.id, refs?.text);
-    } finally {
+    const initial = this.summary(rec);
+    this.emit('session', initial);
+    const startup = this.startDriver(rec.id, { prompt: req.prompt?.trim(), authChecked: !req.background, timing }).finally(() => {
       timing.lap('Driver の起動');
       timing.warnIfSlow(`セッションの作成（${agent}）`);
+    });
+    if (req.background) {
+      // 起動失敗は startDriver が会話に記録し、画面に配信する。
+      startup.catch(() => {});
+      return initial;
     }
-    if (refs?.db) this.refs?.record(refs.db, refs.ids, rec.id, true, now);
+    await startup;
     return this.get(rec.id);
   }
 
@@ -621,17 +623,24 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
       sentText = action.text;
       action = { type: 'send', text: formatPeerMessage({ sessionId: from.id, title: from.title, agent: from.agent }, action.text) };
     }
-    // @ID（aidb のレコードの参照）があれば読み方の段落を足す。最初の発言で参照したら「ここから始めた」
-    const first = isEmptySession(rec);
-    const timing = new StepTimer();
-    const refs = action.type === 'send' && action.text ? await this.expandRefs(rec.cwd, action.text) : undefined;
-    if (refs) timing.lap('参照');
-    if (refs && action.type === 'send') action = { ...action, text: refs.text };
     if (action.type === 'set_permission_mode') return this.setPermissionMode(id, action.mode);
     if (action.type === 'set_model') return this.setModel(id, action);
     if (action.type === 'send' && action.attachments?.length && !this.driverFor(rec.agent, rec.cwd)?.supportsAttachments) {
       throw new HttpError(400, `${rec.agent} のセッションでは、まだファイルを添付できません`);
     }
+    const first = isEmptySession(rec);
+    const timing = new StepTimer();
+    const pending = this.starting.get(id);
+    if (pending && action.type === 'send') {
+      // 送信後すぐに画面を閉じても、起動待ちの指示を空のセッションと一緒に消さない。
+      if (first) this.patchRecord(id, { started: true });
+      await pending;
+      timing.lap('Driver の起動');
+    }
+    // @ID（aidb のレコードの参照）があれば読み方の段落を足す。最初の発言で参照したら「ここから始めた」
+    const refs = action.type === 'send' && action.text ? await this.expandRefs(rec.cwd, action.text) : undefined;
+    if (refs) timing.lap('参照');
+    if (refs && action.type === 'send') action = { ...action, text: refs.text };
     if (action.type === 'rewind') {
       if (!this.driverFor(rec.agent, rec.cwd)?.supportsRewind) throw new HttpError(400, `${rec.agent} のセッションでは巻き戻せません`);
       if (isTurnActive(rec)) throw new HttpError(409, '作業中は巻き戻せません。中断してから巻き戻してください');
@@ -891,6 +900,7 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
     this.shuttingDown = true;
     if (this.autoResumeTimer) clearTimeout(this.autoResumeTimer);
     this.autoResumeTimer = null;
+    await Promise.allSettled(this.starting.values());
     this.flushSaves();
     await Promise.allSettled([...this.live.values()].map((s) => s.stop()));
     this.live.clear();
@@ -931,19 +941,37 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
     if (s) return s;
     const pending = this.starting.get(id);
     if (pending) return pending;
-    return this.startDriver(id, undefined);
+    return this.startDriver(id);
   }
 
-  private startDriver(id: string, initialPrompt: string | undefined): Promise<DriverSession> {
+  private async requireAuth(agent: AgentKind, cwd: string): Promise<void> {
+    const auth = await this.authBeforeStart(agent, cwd);
+    if (!auth.ok || auth.auth === 'api_key') throw new HttpError(409, auth.detail ?? '認証を確認できないため起動しません');
+  }
+
+  private startDriver(id: string, creation?: { prompt?: string; authChecked: boolean; timing: StepTimer }): Promise<DriverSession> {
     const rec = this.mustGet(id);
     const driver = this.driverFor(rec.agent, rec.cwd);
     const remote = this.remoteMachineOf(rec.agent, rec.cwd);
     if (!driver) throw new HttpError(400, remote ? `マシン「${remote.name}」では ${rec.agent} をまだ使えません` : `${rec.agent} の Driver がありません`);
     const p = (async () => {
-      if (rec.lastSeq > 0) {
-        const auth = await this.authBeforeStart(rec.agent, rec.cwd);
-        if (!auth.ok || auth.auth === 'api_key') throw new HttpError(409, auth.detail ?? '認証を確認できないため起動しません');
+      // 認証・参照の解決から同じ起動処理を共有し、準備中の送信や停止が別の Driver を起動しないようにする。
+      if (!creation?.authChecked) {
+        if (creation) await setImmediate();
+        try {
+          await this.requireAuth(rec.agent, rec.cwd);
+        } catch (e) {
+          if (creation) {
+            this.record(id, { type: 'error', message: (e as Error).message, fatal: true });
+            this.record(id, { type: 'status', status: 'error' });
+          }
+          throw e;
+        }
+        creation?.timing.lap('認証');
       }
+      const refs = creation?.prompt ? await this.expandRefs(rec.cwd, creation.prompt) : undefined;
+      if (refs) creation?.timing.lap('参照');
+      if (this.shuttingDown) throw new HttpError(503, 'Hub を終了しています');
       // 設定の変更で full_auto の許可が外れたプロジェクトでは、Driver に full_auto を渡さない
       let permissionMode = rec.permissionMode;
       if (!isModeAllowed(this.config, rec.cwd, rec.agent, permissionMode)) {
@@ -953,8 +981,9 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
       }
       // 起動中に Driver が致命的なエラーを伝えていれば、同じ失敗をもう一度記録しない
       let fatalReported = false;
+      let session: DriverSession;
       try {
-        const session = await driver.start(
+        session = await driver.start(
           {
             sessionId: id,
             cwd: rec.cwd,
@@ -962,7 +991,7 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
             effort: rec.effort,
             permissionMode,
             defaultPermissionMode: projectDefaultMode(this.config, rec.cwd, rec.agent),
-            initialPrompt,
+            initialPrompt: refs?.text,
             resumeToken: rec.resumeToken,
             // SSH 先では、Hub の API は Runner の中継（AGENTPWA_HUB_URL）を通し、合言葉（AGENTPWA_HUB_TOKEN）を付ける
             hubGuide: remote
@@ -974,13 +1003,16 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
             this.onDriverEvent(id, ev);
           },
         );
-        this.live.set(id, session);
-        return session;
       } catch (e) {
         if (!fatalReported) this.record(id, { type: 'error', message: `起動できませんでした: ${(e as Error).message}`, fatal: true });
         this.record(id, { type: 'status', status: 'error' });
         throw new HttpError(500, (e as Error).message);
       }
+      this.live.set(id, session);
+      // Driver が最後の状態を送った時点ではまだ live が false なので、起動完了も知らせる。
+      this.emit('session', this.get(id));
+      if (refs?.db) this.refs?.record(refs.db, refs.ids, id, true, rec.createdAt);
+      return session;
     })();
     this.starting.set(id, p);
     p.finally(() => this.starting.delete(id)).catch(() => {});

@@ -420,6 +420,7 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
     if (b.permissionMode !== undefined && !isMode(b.permissionMode)) throw new HttpError(400, '権限モードが正しくありません');
     if (b.effort !== undefined && !isEffort(b.effort)) throw new HttpError(400, 'エフォートが正しくありません');
     return manager.create({
+      background: !isRestricted(req) && b.background === true,
       agent: b.agent,
       cwd: b.cwd ?? '',
       model: typeof b.model === 'string' ? b.model : undefined,

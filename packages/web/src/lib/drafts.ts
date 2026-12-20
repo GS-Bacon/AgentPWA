@@ -3,7 +3,7 @@
 // 端末ごとに localStorage へ保存し、ページを読み直しても残す（ペインの並びと同じく端末ごと。端末をまたいでは共有しない）。
 // 同じセッションを2枚のペインで開いていれば、同じ下書きを見る。
 import { useSyncExternalStore } from 'react';
-import { onSessionsClosed } from './store.ts';
+import { getState, onSessionsClosed, subscribeState } from './store.ts';
 
 const KEY = 'agentpwa.drafts.v1';
 /** 書き換えから保存までの待ち（打つたびに localStorage を書かない） */
@@ -70,6 +70,21 @@ if (typeof window !== 'undefined') {
 
 export function getDraftText(sessionId: string): string {
   return bySession.get(sessionId)?.text ?? '';
+}
+
+/** 作成フォームを閉じたあとに起動が失敗したら、最初の指示を編集中の文の前に戻す。自動では再送しない。 */
+export function keepInitialPrompt(id: string, prompt: string): void {
+  const check = () => {
+    const session = getState().sessions[id];
+    if (session && !session.live && session.status !== 'error' && session.status !== 'stopped' && !session.archived) return;
+    unsubscribe();
+    if (session?.status === 'error' && !session.live) {
+      const draft = getDraftText(id);
+      setDraftText(id, draft ? `${prompt}\n\n${draft}` : prompt);
+    }
+  };
+  const unsubscribe = subscribeState(check);
+  check();
 }
 
 export function setDraftText(sessionId: string, text: string): void {
