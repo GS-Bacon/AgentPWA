@@ -310,11 +310,12 @@ kbd {
 .tools { display: flex; flex-direction: column; gap: 2px; font: 11.5px var(--mono); color: var(--fg-faint); }
 .transcript > .tools { margin: -4px 0; }
 .work-details { min-width: 0; margin: -5px 0; }
-.work-details > button { display: flex; align-items: center; gap: 10px; max-width: 100%; min-height: 34px; text-align: left; padding: 0; background: none; border: 0; color: var(--fg-muted); font-size: 12px; cursor: pointer; }
-.work-heading { display: flex; align-items: center; gap: 6px; flex: none; white-space: nowrap; }
-.work-preview { display: flex; align-items: center; gap: 5px; min-width: 0; }
-/* 経過が長くてもツールの状態が見える幅を残す。 */
-.work-preview .work-tool:not(:only-child) { flex: none; max-width: 45%; }
+.work-details > button { display: flex; align-items: flex-start; gap: 6px; min-width: 36px; max-width: 100%; min-height: 34px; text-align: left; padding: 8px 0; background: none; border: 0; color: var(--fg-muted); font-size: 12px; line-height: 1.5; cursor: pointer; }
+.work-heading { display: flex; align-items: center; height: 1.5em; flex: none; }
+.work-preview { display: flex; flex-wrap: wrap; gap: 2px 12px; min-width: 0; }
+.work-text { overflow-wrap: anywhere; min-width: 0; }
+/* 経過は全文を優先し、ツールは状態が収まらなければ次の行に回す。 */
+.work-tool { flex: 1 1 9em; }
 .work-details > button:hover { color: var(--fg); }
 .work-details > button[aria-expanded="true"] svg { transform: rotate(90deg); }
 .work-entries { display: flex; flex-direction: column; gap: 10px; margin: 0 0 6px 6px; padding-left: 12px; border-left: 1px solid var(--border); min-width: 0; }
