@@ -1,7 +1,7 @@
 // 小さな共通部品
 import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import type { AgentKind } from '@agentpwa/shared';
+import { AGENT_LABEL, type AgentKind } from '@agentpwa/shared';
 import type { SessionSummary, UsageInfo } from '@agentpwa/hub/api';
 import { api } from '../lib/api.ts';
 import { dismissToast, run, useStore } from '../lib/store.ts';
@@ -581,5 +581,5 @@ export function activateOnKey(run: () => void) {
 }
 
 export function agentTitle(agent: AgentKind): string {
-  return agent === 'claude' ? 'Claude' : 'Codex';
+  return AGENT_LABEL[agent];
 }

@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AgentDriver, AgentKind, DriverEvent, DriverSession, StartOptions, UserAction } from '@agentpwa/shared';
+import { AGENT_KINDS, type AgentDriver, type AgentKind, type DriverEvent, type DriverSession, type StartOptions, type UserAction } from '@agentpwa/shared';
 import { checkRequest, hostnameOf } from '../src/auth.ts';
 import { findAllowedFolder, isModeAllowed, loadConfig, type HubConfig } from '../src/config.ts';
 import { createFakeDriver } from '../src/fake-driver.ts';
@@ -212,11 +212,12 @@ describe('SessionManager', () => {
     store.close();
   });
 
-  it('許可待ちのセッションが一覧の先頭に来て、許可すると戻る', async () => {
-    const { manager, store, driver } = setup();
-    const a = await manager.create({ agent: 'claude', cwd: config.folders[0].path, permissionMode: 'ask', prompt: 'A' });
+  it.each(AGENT_KINDS)('%s で 許可待ちのセッションが一覧の先頭に来て、許可すると戻る', async (agent) => {
+    config.folders[0].agent = agent;
+    const { manager, store, driver } = setup(new TestDriver(agent));
+    const a = await manager.create({ agent, cwd: config.folders[0].path, permissionMode: 'ask', prompt: 'A' });
     const emitA = driver.emit;
-    const b = await manager.create({ agent: 'claude', cwd: config.folders[0].path, permissionMode: 'ask', prompt: 'B' });
+    const b = await manager.create({ agent, cwd: config.folders[0].path, permissionMode: 'ask', prompt: 'B' });
     expect(manager.list().map((s) => s.status)).toEqual(['running', 'running']);
 
     driver.emit({ type: 'approval_request', requestId: 'p1', kind: 'command', title: 'コマンドの実行許可', command: 'npm i', choices: ['allow', 'deny'] });
@@ -263,15 +264,16 @@ describe('SessionManager', () => {
     store.close();
   });
 
-  it('Hub を再起動しても履歴が残り、送信すると resume_token で再開する', async () => {
-    const first = setup();
-    const s = await first.manager.create({ agent: 'claude', cwd: config.folders[0].path, permissionMode: 'ask', prompt: 'hi' });
+  it.each(AGENT_KINDS)('%s で Hub を再起動しても履歴が残り、送信すると resume_token で再開する', async (agent) => {
+    config.folders[0].agent = agent;
+    const first = setup(new TestDriver(agent));
+    const s = await first.manager.create({ agent, cwd: config.folders[0].path, permissionMode: 'ask', prompt: 'hi' });
     first.driver.emit({ type: 'message', messageId: 'm1', role: 'assistant', text: '途中です' });
     const lastSeq = first.manager.get(s.id).lastSeq;
     first.store.close();
 
     // 2回目の Hub（同じ DB）
-    const second = setup(new TestDriver());
+    const second = setup(new TestDriver(agent));
     const restored = second.manager.get(s.id);
     expect(restored.status).toBe('stopped');
     expect(restored.statusReason).toContain('再起動');

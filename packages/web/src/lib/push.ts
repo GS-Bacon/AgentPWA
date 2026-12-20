@@ -1,3 +1,4 @@
+import { isAgentKind, type AgentKind } from '@agentpwa/shared';
 // Web Push（docs/architecture.md の 5.3）。この端末を Hub の通知の送り先に登録する・外す。
 // iPhone / iPad は、ホーム画面に追加した PWA の中でだけ使える（Safari のタブでは使えない）。
 import type { NoticeKind } from '@agentpwa/hub/api';
@@ -153,7 +154,7 @@ if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
 }
 
 /** 通知の URL（/#/t/<db>?path=&agent=&coll=&id=）を読む。Todo を指していなければ null */
-export function parseTodoUrl(url: string): { db: string; path: string; agent?: 'claude' | 'codex'; coll?: string; id?: string } | null {
+export function parseTodoUrl(url: string): { db: string; path: string; agent?: AgentKind; coll?: string; id?: string } | null {
   const hash = url.includes('#') ? url.slice(url.indexOf('#')) : url;
   const m = /^#\/t\/([^?]+)(?:\?(.*))?$/.exec(hash);
   if (!m) return null;
@@ -162,7 +163,7 @@ export function parseTodoUrl(url: string): { db: string; path: string; agent?: '
   return {
     db: decodeURIComponent(m[1]),
     path: q.get('path') ?? '',
-    agent: agent === 'claude' || agent === 'codex' ? agent : undefined,
+    agent: isAgentKind(agent) ? agent : undefined,
     coll: q.get('coll') ?? undefined,
     id: q.get('id') ?? undefined,
   };

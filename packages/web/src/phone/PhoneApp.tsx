@@ -3,7 +3,7 @@
 // セッションの詳細へは1画面ずつ遷移する。
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { SessionSummary } from '@agentpwa/hub/api';
-import type { AgentKind } from '@agentpwa/shared';
+import { DEFAULT_AGENT, isAgentKind, type AgentKind } from '@agentpwa/shared';
 import { discardIfEmpty, onSessionCreatedByAgent, onSessionsClosed, onViewRequest, sortedSessions, useStore, waitingCount } from '../lib/store.ts';
 import type { ArchiveSectionProps } from '../App.tsx';
 import { elapsed, projectHeadStyle, shortPath, timeLabel } from '../lib/format.ts';
@@ -31,7 +31,7 @@ type Route =
   | { name: 'session'; id: string }
   | { name: 'file'; id: string; path: string }
   /** aidb の Todo（docs/architecture.md の 5.2）。db は DB 名、path はプロジェクトのフォルダ */
-  | { name: 'todo'; db: string; path: string; agent?: 'claude' | 'codex' }
+  | { name: 'todo'; db: string; path: string; agent?: AgentKind }
   /** 会話の中の番号から開いた Todo の詳細（docs/architecture.md の 5.2「会話の中の番号」）。id はセッション、ref はレコード */
   | { name: 'ref'; id: string; ref: string; db?: string }
   | { name: 'new'; project?: ProjectRef };
@@ -50,12 +50,13 @@ function parse(hash: string): Route {
   if (a === 't' && b) {
     const q = new URLSearchParams(query);
     const agent = q.get('agent');
-    return { name: 'todo', db: decodeURIComponent(b), path: q.get('path') ?? '', agent: agent === 'codex' || agent === 'claude' ? agent : undefined };
+    return { name: 'todo', db: decodeURIComponent(b), path: q.get('path') ?? '', agent: isAgentKind(agent) ? agent : undefined };
   }
   if (a === 'new') {
     const q = new URLSearchParams(query);
     const cwd = q.get('cwd');
-    const agent = q.get('agent') === 'codex' ? 'codex' : 'claude';
+    const requested = q.get('agent');
+    const agent = isAgentKind(requested) ? requested : DEFAULT_AGENT;
     return { name: 'new', project: cwd ? { path: cwd, agent } : undefined };
   }
   return { name: 'list', project: null };

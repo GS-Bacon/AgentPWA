@@ -6,7 +6,7 @@
 
 ## 0. 最初に読む
 
-1. `CLAUDE.md`（担当範囲。Codex の担当は `packages/driver-codex/**`・`packages/web/src/agents/codex/**`・`AGENTS.md`）と `docs/night-work.md`
+1. `docs/architecture.md` の担当表と `docs/night-work.md`
 2. `METRICS` と、同じフォルダの `metrics.json`（細かい値）
 3. `DIGEST`（ユーザーの発言は全文。AI の返答は短く切ってある）
 4. `OPEN_TODOS`（同じ話の Todo があれば案にしない。本文は `aidb --db agentpwa get AP-xxxx` で読める。終わった Todo も `aidb --db agentpwa search <語>` で探せる）と `git log --since="2 days ago" --stat`（もう直したものは案にしない）
@@ -44,7 +44,7 @@
 }
 ```
 
-- `agent`: 直す場所が Codex の担当範囲なら `codex`、それ以外は `claude`
+- `agent` は専用の Driver・表示・CLI 連携ならその AI。共通の Web・Hub・Runner・スクリプト・文書は Claude と Codex のどちらも担当できる。関連作業をまとめ、独立した作業は分担する。
 - `area`: `hub` / `web` / `driver-claude` / `driver-codex` / `runner` / `shared` / `nightly` / `docs` / `other`
 - `kind`: `不具合` / `改善` / `作業`
 - `mode`: 次の表で決める。迷ったら `ask`

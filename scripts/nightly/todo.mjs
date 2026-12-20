@@ -125,7 +125,7 @@ export const TODO_SCHEMA = {
       options: ['claude', 'codex'],
       default: 'claude',
       human: 'rw',
-      description: 'codex = packages/driver-codex・packages/web/src/agents/codex・AGENTS.md。それ以外は claude',
+      description: 'Web・Hub・Runner などの共通機能はどちらも担当可能。専用の Driver・表示は各 AI が担当',
     },
     kind: {
       type: 'select',

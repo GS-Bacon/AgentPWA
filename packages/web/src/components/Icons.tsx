@@ -1,7 +1,8 @@
+import { AGENT_LABEL, type AgentKind } from '@agentpwa/shared';
 // 線のアイコン（装飾なので aria-hidden）
 import type { ReactNode } from 'react';
 import type { ProjectColor } from '@agentpwa/hub/api';
-import { PROJECT_COLOR_VAR } from '../lib/format.ts';
+import { AGENT_COLOR, PROJECT_COLOR_VAR } from '../lib/format.ts';
 
 function Svg({ size = 16, children, fill = false, sw = 2 }: { size?: number; children: ReactNode; fill?: boolean; sw?: number }) {
   return (
@@ -82,9 +83,14 @@ export const IconClock = (p: { size?: number }) => <Svg {...p}><circle cx="12" c
 export const IconCompact = (p: { size?: number }) => <Svg {...p}><path d="M12 3v6M9 6l3 3 3-3M12 21v-6M9 18l3-3 3 3M4 12h16" /></Svg>;
 
 
+const AGENT_ICON: Record<AgentKind, string> = {
+  claude: 'M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z',
+  codex: 'M8 7l-5 5 5 5M16 7l5 5-5 5M14 4l-4 16',
+};
+
 /** AI のアイコン（Claude は橙の吹き出し、Codex は青の </>）。プロジェクトに固定された AI を示す */
-export function AgentIcon({ agent, size = 14 }: { agent: 'claude' | 'codex'; size?: number }) {
-  const color = agent === 'claude' ? 'var(--claude)' : 'var(--codex)';
+export function AgentIcon({ agent, size = 14 }: { agent: AgentKind; size?: number }) {
+  const color = AGENT_COLOR[agent];
   return (
     <svg
       width={size}
@@ -96,10 +102,10 @@ export function AgentIcon({ agent, size = 14 }: { agent: 'claude' | 'codex'; siz
       strokeLinecap="round"
       strokeLinejoin="round"
       role="img"
-      aria-label={agent === 'claude' ? 'Claude' : 'Codex'}
+      aria-label={AGENT_LABEL[agent]}
       style={{ flex: 'none', verticalAlign: '-2px' }}
     >
-      {agent === 'claude' ? <path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z" /> : <path d="M8 7l-5 5 5 5M16 7l5 5-5 5M14 4l-4 16" />}
+      <path d={AGENT_ICON[agent]} />
     </svg>
   );
 }

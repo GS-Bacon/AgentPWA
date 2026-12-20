@@ -4,13 +4,11 @@
 // SSH のマシンのフォルダは、Runner に頼んで見る・作る（machine-fs.ts）。
 import fs from 'node:fs';
 import path from 'node:path';
-import { DEFAULT_PERMISSION_MODE, PERMISSION_MODES, type AgentKind } from '@agentpwa/shared';
+import { AGENT_KINDS, DEFAULT_AGENT, agentRecord, isAgentKind, DEFAULT_PERMISSION_MODE, PERMISSION_MODES, type AgentKind } from '@agentpwa/shared';
 import type { AgentDefaults, CreateProjectRequest, DesktopNotifySettings, DirListing, FolderEntry, ProjectTag, UpdateNotifyRequest } from './api.ts';
 import { findAllowedFolder, normalizeAgentDefaults, normalizeNoticeKinds, normalizeTags, normalizeViewerUrl, NOTICE_KINDS, PROJECT_COLORS, type HubConfig } from './config.ts';
 import { localFs, type MachineFs } from './machine-fs.ts';
 import { HttpError } from './sessions.ts';
-
-const AGENTS: AgentKind[] = ['claude', 'codex'];
 
 /** フォルダを見る・作る先（このPCか SSH のマシン） */
 export interface FsTarget {
@@ -85,7 +83,7 @@ export async function resolveInsideRoots(config: HubConfig, p: string, t: FsTarg
 
 /** そのマシンで、そのフォルダをプロジェクトとして登録済みの AI */
 function registeredAgents(config: HubConfig, t: FsTarget, dir: string): AgentKind[] {
-  return AGENTS.filter((a) => {
+  return AGENT_KINDS.filter((a) => {
     const f = findAllowedFolder(config, dir, a);
     return f !== undefined && (f.machine ?? undefined) === t.machine;
   });
@@ -172,7 +170,7 @@ export function createProject(deps: ProjectDeps, body: Partial<CreateProjectRequ
 async function doCreate(deps: ProjectDeps, b: Partial<CreateProjectRequest>): Promise<FolderEntry> {
   const { config } = deps;
   if (b.mode !== 'existing' && b.mode !== 'new' && b.mode !== 'clone') throw new HttpError(400, '作り方（mode）が正しくありません');
-  if (!b.agent || !AGENTS.includes(b.agent)) throw new HttpError(400, '使う AI を選んでください');
+  if (!b.agent || !isAgentKind(b.agent)) throw new HttpError(400, '使う AI を選んでください');
   if (b.defaultPermissionMode !== undefined && !PERMISSION_MODES.includes(b.defaultPermissionMode)) throw new HttpError(400, '既定の権限モードが正しくありません');
   if (b.allowFullAuto !== undefined && typeof b.allowFullAuto !== 'boolean') throw new HttpError(400, 'allowFullAuto が正しくありません');
   if (b.defaultPermissionMode === 'full_auto' && b.allowFullAuto !== true) throw new HttpError(400, '既定を「すべて自動」にするには、「すべて自動」を許可してください');
@@ -263,7 +261,7 @@ export function reorderProjects(deps: ProjectDeps, projects: unknown): Promise<F
 /** パスを突き合わせるときの形（末尾の区切りなどをそろえる） */
 const pathKey = (p: string) => normWith(path.resolve(p), process.platform === 'win32');
 /** プロジェクト（フォルダと AI の組）を突き合わせるときの形。設定ファイルで agent を省いたものは claude */
-const projectKey = (p: string, agent: unknown) => `${agent === 'codex' ? 'codex' : 'claude'}|${pathKey(p)}`;
+const projectKey = (p: string, agent: unknown) => `${agent ?? DEFAULT_AGENT}|${pathKey(p)}`;
 /** 設定ファイルの folders の生の項目のキー（パスが正しくなければ undefined） */
 function rawKey(item: unknown): string | undefined {
   const it = item as { path?: unknown; agent?: unknown } | null;
@@ -274,7 +272,7 @@ async function doReorder(deps: ProjectDeps, projects: unknown): Promise<FolderEn
   const { config } = deps;
   const ok = (x: unknown): x is { path: string; agent: AgentKind } => {
     const o = x as { path?: unknown; agent?: unknown } | null;
-    return typeof o?.path === 'string' && path.isAbsolute(o.path) && AGENTS.includes(o.agent as AgentKind);
+    return typeof o?.path === 'string' && path.isAbsolute(o.path) && isAgentKind(o.agent);
   };
   if (!Array.isArray(projects) || !projects.every(ok)) throw new HttpError(400, 'projects は { path, agent } の配列にしてください');
   const keys = projects.map((p) => projectKey(p.path, p.agent));
@@ -315,7 +313,7 @@ async function doUpdate(deps: ProjectDeps, body: unknown): Promise<FolderEntry> 
   const { config } = deps;
   const b = (body ?? {}) as { path?: unknown; agent?: unknown; color?: unknown; tags?: unknown; viewerUrl?: unknown; hidden?: unknown };
   if (typeof b.path !== 'string' || !path.isAbsolute(b.path)) throw new HttpError(400, 'プロジェクトのフォルダを絶対パスで指定してください');
-  if (b.agent !== undefined && !AGENTS.includes(b.agent as AgentKind)) throw new HttpError(400, 'agent が正しくありません');
+  if (b.agent !== undefined && !isAgentKind(b.agent)) throw new HttpError(400, 'agent が正しくありません');
   if (b.color === undefined && b.tags === undefined && b.viewerUrl === undefined && b.hidden === undefined) {
     throw new HttpError(400, '変える項目（color・tags・viewerUrl・hidden のどれか）を指定してください');
   }
@@ -393,8 +391,8 @@ async function doUpdate(deps: ProjectDeps, body: unknown): Promise<FolderEntry> 
  */
 export async function updateAgentDefaults(deps: ProjectDeps, body: unknown): Promise<Record<AgentKind, AgentDefaults>> {
   const b = (body ?? {}) as { agent?: unknown; model?: unknown; effort?: unknown; chrome?: unknown };
-  if (!AGENTS.includes(b.agent as AgentKind)) throw new HttpError(400, "agent は 'claude' か 'codex' にしてください");
-  const agent = b.agent as AgentKind;
+  if (!isAgentKind(b.agent)) throw new HttpError(400, `agent は ${AGENT_KINDS.join(' / ')} にしてください`);
+  const agent = b.agent;
   if (b.model === undefined && b.effort === undefined && b.chrome === undefined) throw new HttpError(400, '変える項目（model・effort・chrome）を指定してください');
   const cur = deps.config.agentDefaults?.[agent] ?? {};
   const next = { ...cur } as Record<string, unknown>;
@@ -414,7 +412,7 @@ export async function updateAgentDefaults(deps: ProjectDeps, body: unknown): Pro
     return true;
   });
   // 監視による読み直しを待たずに反映する
-  deps.config.agentDefaults = { claude: {}, codex: {}, ...deps.config.agentDefaults, [agent]: value };
+  deps.config.agentDefaults = { ...(deps.config.agentDefaults ?? agentRecord(() => ({}))), [agent]: value };
   deps.onChanged();
   return deps.config.agentDefaults;
 }

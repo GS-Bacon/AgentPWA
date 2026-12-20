@@ -5,7 +5,7 @@ import path from 'node:path';
 import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
 import fastifyWebsocket from '@fastify/websocket';
 import fastifyStatic from '@fastify/static';
-import { EFFORT_LEVELS, PERMISSION_MODES, PROTOCOL_VERSION, type AgentKind, type Attachment, type EffortLevel, type ModelInfo, type PermissionMode, type SessionEvent, type SlashCommand, type UserAction } from '@agentpwa/shared';
+import { AGENT_KINDS, agentRecord, isAgentKind, EFFORT_LEVELS, PERMISSION_MODES, PROTOCOL_VERSION, type AgentKind, type Attachment, type EffortLevel, type ModelInfo, type PermissionMode, type SessionEvent, type SlashCommand, type UserAction } from '@agentpwa/shared';
 import type { AidbChange, AidbDbStatus, AidbRefSession, AidbViewPrefs, ClientMessage, CreateProjectRequest, ReorderProjectsRequest, CreateSessionRequest, FileInfo, HubInfo, LocalRunnerStatus, Notice, ViewerStoreValue, ViewResponse, MentionItem, ServerMessage, SessionSummary, UpdateSessionRequest, UsageInfo } from './api.ts';
 import { AccessRequests, accessInfo, allowUser, deniedPage, dismissUser, revokeUser, type AccessDeps } from './access.ts';
 import { checkOrigin, checkRequest, classifyCaller, restrictedMayCall, withFrameAncestors, RESTRICTED_PROJECT_KEYS, type Caller } from './auth.ts';
@@ -78,8 +78,6 @@ export interface ServerOptions {
 function header(v: string | string[] | undefined): string | undefined {
   return (Array.isArray(v) ? v[0] : v) || undefined;
 }
-
-const AGENTS: AgentKind[] = ['claude', 'codex'];
 
 /** Web の配信で毎回確かめさせるファイル（版が変わっても名前が変わらないもの） */
 const NO_CACHE_FILES = new Set(['index.html', 'sw.js', 'registerSW.js', 'push-sw.js', 'manifest.webmanifest']);
@@ -281,18 +279,18 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
 
   async function info(req: FastifyRequest): Promise<HubInfo> {
     // 画面の表示用なので、期限切れでも前の結果をすぐ返す（裏で取り直す）
-    const auths = await Promise.all(AGENTS.map((a) => manager.checkAuth(a, false, undefined, { allowStale: true })));
+    const auths = await Promise.all(AGENT_KINDS.map((a) => manager.checkAuth(a, false, undefined, { allowStale: true })));
     return {
       machine: config.machineName,
       user: req.tailscaleUser,
       folders: config.folders,
-      agents: Object.fromEntries(AGENTS.map((a, i) => [a, { auth: auths[i], fake: opts.fakeAgents.includes(a), ...manager.features(a) }])) as HubInfo['agents'],
-      usage: Object.fromEntries(AGENTS.map((a) => [a, manager.usageOf(a)])) as HubInfo['usage'],
+      agents: Object.fromEntries(AGENT_KINDS.map((a, i) => [a, { auth: auths[i], fake: opts.fakeAgents.includes(a), ...manager.features(a) }])) as HubInfo['agents'],
+      usage: agentRecord((a) => manager.usageOf(a)),
       configPath: opts.configPath,
       protocolVersion: PROTOCOL_VERSION,
       projectRoots: config.projectRoots,
       access: accessInfo(accessDeps),
-      agentDefaults: config.agentDefaults ?? { claude: {}, codex: {} },
+      agentDefaults: config.agentDefaults ?? agentRecord(() => ({})),
       machines: opts.machines?.status() ?? [],
       ...(opts.localRunner ? { localRunner: opts.localRunner() } : {}),
       ...(opts.hubCommit ? { hubCommit: opts.hubCommit } : {}),
@@ -414,7 +412,7 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
     const b = (req.body ?? {}) as Partial<CreateSessionRequest>;
     // AI がセッションの中から作るときは、作成元のセッションを X-AgentPWA-Session（と合言葉）で渡す（docs/architecture.md の 6.8）
     const parent = callerSession(req);
-    if (b.agent !== undefined && !AGENTS.includes(b.agent)) throw new HttpError(400, 'agent が正しくありません');
+    if (b.agent !== undefined && !isAgentKind(b.agent)) throw new HttpError(400, 'agent が正しくありません');
     if (typeof b.cwd !== 'string' && !(parent && b.cwd === undefined)) throw new HttpError(400, 'フォルダを指定してください');
     // 省略時はプロジェクトの既定のモード。full_auto の可否は SessionManager が確かめる
     if (b.permissionMode !== undefined && !isMode(b.permissionMode)) throw new HttpError(400, '権限モードが正しくありません');
@@ -480,7 +478,7 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
   // AI で選べるモデルの一覧（v17）。Driver が対応していなければ null（Web は固定の一覧を出す）
   app.get<{ Params: { agent: string } }>('/api/agents/:agent/models', async (req): Promise<ModelInfo[] | null> => {
     const agent = req.params.agent as AgentKind;
-    if (!AGENTS.includes(agent)) throw new HttpError(404, `AI ${req.params.agent} はありません`);
+    if (!isAgentKind(agent)) throw new HttpError(404, `AI ${req.params.agent} はありません`);
     return manager.models(agent);
   });
   // 入力欄のスラッシュコマンドの補完

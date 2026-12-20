@@ -2,7 +2,7 @@
 // 設定タブと新規セッションの開始画面から開く（docs/architecture.md の 6.3）。
 // マシンは、このPCと SSH のマシン（設定の machines）。作り方は「既存のフォルダを選ぶ」「新しいフォルダを作る」「git clone」。
 import { useEffect, useRef, useState } from 'react';
-import { DEFAULT_PERMISSION_MODE, PERMISSION_MODES, type AgentKind, type PermissionMode } from '@agentpwa/shared';
+import { AGENT_KINDS, DEFAULT_AGENT, DEFAULT_PERMISSION_MODE, PERMISSION_MODES, type AgentKind, type PermissionMode } from '@agentpwa/shared';
 import type { DirListing, FolderEntry, MachineStatus } from '@agentpwa/hub/api';
 import { api } from '../lib/api.ts';
 import { showInfo, showToast, useStore } from '../lib/store.ts';
@@ -63,7 +63,9 @@ export function NewProjectForm({
   const [name, setName] = useState('');
   // SSH のマシンでは、つながっていて、そのマシンで使える AI だけ（ログインしているかは作るときに Hub が確かめる）
   const usable = (a: AgentKind) => (remote ? remote.state === 'ready' && remote.agents.includes(a) : info?.agents[a]?.auth.ok === true);
-  const [agent, setAgent] = useState<AgentKind>(() => (usable('claude') || !usable('codex') ? 'claude' : 'codex'));
+  const [selectedAgent, setAgent] = useState<AgentKind>(DEFAULT_AGENT);
+  // 接続先や認証の変更後も、選択できる AI を先頭から探す。
+  const agent = usable(selectedAgent) ? selectedAgent : AGENT_KINDS.find(usable) ?? selectedAgent;
   const [allowFullAuto, setAllowFullAuto] = useState(false);
   const [defaultMode, setDefaultMode] = useState<PermissionMode>(DEFAULT_PERMISSION_MODE);
   const [busy, setBusy] = useState(false);
@@ -89,14 +91,6 @@ export function NewProjectForm({
     // マシンやルートの設定が変わったら最初から見直す
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [machine, remoteReady, roots.join('\n')]);
-  // マシンを変えて、そのマシンで使えない AI を選んでいたら、使える方に切り替える
-  useEffect(() => {
-    if (!usable(agent)) {
-      const other: AgentKind = agent === 'claude' ? 'codex' : 'claude';
-      if (usable(other)) setAgent(other);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [machine, remote?.state]);
 
   // いま見ているフォルダ（ルートの一覧を見ているときは未選択）
   const current = listing?.path;
@@ -315,7 +309,7 @@ export function NewProjectForm({
       <fieldset className="form-section" style={fieldset}>
         <Legend>使う AI（プロジェクトごとに固定）</Legend>
         <div style={listBox}>
-          {(['claude', 'codex'] as AgentKind[]).map((a) => (
+          {AGENT_KINDS.map((a) => (
             <label key={a} className={`choice${agent === a ? ' checked' : ''}`} style={usable(a) ? undefined : { opacity: 0.5 }}>
               <input type="radio" name="np-agent" checked={agent === a} disabled={!usable(a)} onChange={() => setAgent(a)} />
               <span style={{ flex: '1 1 auto', display: 'flex', alignItems: 'center', gap: 6, color: AGENT_COLOR[a] }}>

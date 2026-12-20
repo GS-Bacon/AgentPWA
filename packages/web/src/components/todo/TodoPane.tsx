@@ -1,3 +1,4 @@
+import { type AgentKind } from '@agentpwa/shared';
 // aidb の Todo のペイン（docs/architecture.md の 5.2）。表示は aidb の describe のスキーマから作る。
 // - 表で直す（人が書ける項目だけ。保存は1項目ずつ、版 if_rev 付き。409 なら最新に戻して知らせる）
 // - 詳細は、ペインの幅で形を変える: 1100 以上は右に並べる、760〜1100 は右に重ねる、760 未満は下から出す
@@ -119,7 +120,7 @@ export function TodoPane({
   /** 開いたプロジェクトのフォルダ（見出しの名前に使う） */
   path: string;
   /** 開いたプロジェクトの AI（同じフォルダの Claude と Codex のプロジェクトを見分けて、見出しの名前を選ぶ） */
-  agent?: 'claude' | 'codex';
+  agent?: AgentKind;
   lead?: React.ReactNode;
   trail?: React.ReactNode;
   /** 見出しをドラッグしてペインを動かす（iPad / Web） */
