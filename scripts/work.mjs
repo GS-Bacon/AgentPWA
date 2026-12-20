@@ -1,0 +1,176 @@
+#!/usr/bin/env node
+// 昼の共通手順。利用例と結果の読み方は docs/work.md。
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { Worker, isMainThread, workerData } from 'node:worker_threads';
+import { DEPLOY_OWNER_FILE, HUB_URL, NIGHT_ROOT, ensureDeps, git, gitTry, hubTree, must, readJson, run, runningHubCommit } from './nightly/lib.mjs';
+import { verifyDeployment } from './nightly/deploy-guard.mjs';
+
+export function workPath(root, name) {
+  if (!/^[a-z0-9][a-z0-9-]{0,47}$/i.test(name ?? '')) throw new Error('作業名は英数字・ハイフンで48文字以内');
+  const tree = path.join(root, '.work-' + name);
+  if (fs.existsSync(tree)) throw new Error('既存の作業は上書きできません: ' + tree);
+  return tree;
+}
+
+function context(tree, term) {
+  const read = (file) => fs.readFileSync(path.join(tree, file), 'utf8');
+  const prime = process.platform === 'win32'
+    ? run('cmd.exe', ['/d', '/c', 'aidb --db agentpwa prime'], { timeout: 15000 })
+    : run('aidb', ['--db', 'agentpwa', 'prime'], { timeout: 15000 });
+  const result = {
+    tree, head: git(tree, 'rev-parse', 'HEAD'), main: git(tree, 'rev-parse', 'origin/main'),
+    changes: git(tree, 'status', '--short', '--untracked-files=normal').split('\n').filter(Boolean).slice(0, 30),
+    owners: read('docs/architecture.md').match(/^## 2\..*?(?=^###? )/ms)?.[0]?.trim(),
+    protocol: read('docs/protocol.md').split(/\r?\n/).filter(l => /^## /.test(l)),
+    types: read('packages/shared/src/protocol.ts').split(/\r?\n/).flatMap((l, i) =>
+      /^export (type|interface) /.test(l) ? [(i + 1) + ' ' + l.split(/[={]/)[0].trim()] : []),
+    todo: prime.code === 0 ? prime.out.trim().slice(0, 2400) : 'aidb prime を取得できません',
+  };
+  if (term) {
+    const r = gitTry(tree, '-c', 'core.quotePath=false', 'grep', '-Il', '-F', '-e', term, '--', 'docs', 'packages', 'scripts');
+    if (r.code !== 0 && r.code !== 1) throw new Error(r.err);
+    result.files = r.out.trim().split(/\r?\n/).filter(Boolean).slice(0, 40);
+  }
+  return result;
+}
+
+async function start(root, name, term) {
+  const tree = workPath(root, name);
+  git(root, 'fetch', '-q', 'origin', 'main');
+  // 既存ディレクトリと同名の場合、空でも使わない。
+  fs.mkdirSync(tree);
+  git(root, 'worktree', 'add', '-q', '--detach', tree, 'origin/main');
+  console.error('調査可能: ' + tree);
+  const ready = new Promise((resolve, reject) => {
+    const worker = new Worker(new URL(import.meta.url), { workerData: { tree } });
+    worker.on('error', reject);
+    worker.on('exit', code => code ? reject(new Error('依存の準備に失敗')) : resolve());
+  });
+  const [info] = await Promise.all([Promise.resolve().then(() => context(tree, term)), ready]);
+  return { ...info, dependencies: 'ready' };
+}
+
+export function testPlan(tree, files) {
+  if (!files.length) throw new Error('テストファイルを指定してください');
+  const groups = new Map();
+  for (const file of files) {
+    const full = fs.realpathSync(path.resolve(tree, file));
+    const rel = path.relative(fs.realpathSync(tree), full).replaceAll('\\', '/');
+    const pkg = /^packages\/([\w-]+)\/(?:.+\/)?[\w.-]+\.test\.tsx?$/.exec(rel);
+    const dir = pkg ? 'packages/' + pkg[1] : '.';
+    if (!pkg && !/^scripts\/(?:[\w-]+\/)*[\w.-]+\.test\.mjs$/.test(rel)) throw new Error('テスト対象外: ' + file);
+    if (!groups.has(dir)) groups.set(dir, []);
+    groups.get(dir).push(pkg ? rel.slice(dir.length + 1) : rel);
+  }
+  return groups;
+}
+
+function check(tree, files) {
+  const done = [];
+  for (const [dir, tests] of testPlan(tree, files)) {
+    const args = dir === '.' ? ['--test'] : [path.join(tree, 'node_modules/vitest/vitest.mjs'), 'run', '--maxWorkers=3', '--minWorkers=1'];
+    const r = run(process.execPath, [...args, ...tests], { cwd: path.join(tree, dir) });
+    if (r.code !== 0) throw new Error(dir + '\n' + r.out.slice(-2500) + r.err.slice(-2500));
+    done.push({ dir, tests });
+  }
+  return { passed: done };
+}
+
+export function localUrl(input) {
+  const url = new URL(input);
+  if (!['http:', 'https:'].includes(url.protocol) || !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
+      || url.username || url.password) throw new Error('ローカルのプレビューURLを指定してください');
+  return url.href;
+}
+
+export async function preview(input) {
+  const url = localUrl(input);
+  const { chromium } = await import('playwright-core');
+  const browser = await chromium.launch({ channel: 'chrome' }).catch(() => chromium.launch({ channel: 'msedge' }));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'work-preview-'));
+  try {
+    const screens = [];
+    for (const [name, width, height] of [['pc', 1440, 900], ['tablet', 1024, 768], ['phone', 390, 844]]) {
+      const page = await browser.newPage({ viewport: { width, height }, hasTouch: name !== 'pc', isMobile: name !== 'pc' });
+      const errors = [];
+      page.on('pageerror', e => errors.push(e.message));
+      page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+      const response = await page.goto(url, { waitUntil: 'load' });
+      await page.evaluate(async () => {
+        await document.fonts.ready;
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      });
+      // モバイルの自動縮小で innerWidth が内容幅まで広がっても、指定した画面幅を基準にする。
+      const overflow = await page.evaluate(w => Math.max(0, document.documentElement.scrollWidth - w), width);
+      const file = path.join(dir, name + '.png');
+      await page.screenshot({ path: file, animations: 'disabled' });
+      screens.push({ name, file, status: response?.status(), overflow, errors: errors.slice(0, 5),
+        ok: !!response?.ok() && !overflow && !errors.length });
+      await page.close();
+    }
+    return { screens, ok: screens.every(s => s.ok) };
+  } finally { await browser.close(); }
+}
+
+// 予約は担当プロセスが生きており、その開始以降のログで対象を確認できる場合だけ。
+function pendingTarget(tree) {
+  const owner = readJson(DEPLOY_OWNER_FILE);
+  if (!Number.isSafeInteger(owner?.pid) || owner.pid <= 0 || !Date.parse(owner.at)) return;
+  try {
+    process.kill(owner.pid, 0);
+    const lines = fs.readFileSync(path.join(NIGHT_ROOT, 'deploy.log'), 'utf8').trim().split(/\r?\n/);
+    const line = lines.findLast(l => l.slice(0, 24) >= owner.at && / deploy [\da-f?]+ → [\da-f]+（/.test(l));
+    if (line && readJson(DEPLOY_OWNER_FILE)?.pid === owner.pid) {
+      return git(tree, 'rev-parse', '--verify', line.match(/→ ([\da-f]+)（/)[1] + '^{commit}');
+    }
+  } catch { /* 予約を確認できないときは不明にする */ }
+}
+
+export async function status(root, ref) {
+  if (!/^[a-f0-9]{7,64}$/i.test(ref ?? '')) throw new Error('コミットのハッシュを指定してください');
+  const tree = hubTree(root);
+  if (!tree) throw new Error('本番の worktree が見つかりません');
+  const target = git(tree, 'rev-parse', '--verify', ref + '^{commit}');
+  const main = git(tree, 'rev-parse', 'origin/main');
+  const head = git(tree, 'rev-parse', 'HEAD');
+  const includes = (base, tip) => !!tip && gitTry(tree, 'merge-base', '--is-ancestor', base, tip).code === 0;
+  const [running, page] = await Promise.all([runningHubCommit(),
+    fetch(HUB_URL + '/', { headers: { accept: 'text/html' }, signal: AbortSignal.timeout(5000) })
+      .then(r => r.ok ? r.text() : null).catch(() => null)]);
+  const pending = pendingTarget(tree);
+  const info = { target, main, head, running, pending, inMain: includes(target, main) };
+  if (!includes(target, head)) return { ...info, state: includes(target, pending) ? 'scheduled' : 'unconfirmed' };
+  if (!running || !/^[a-f0-9]{40,64}$/i.test(running) || !page?.includes('<div id="root"')) return { ...info, state: 'unhealthy' };
+  if (!includes(running, head)) return { ...info, state: 'unconfirmed' };
+  const restart = git(tree, 'diff', '--name-only', running, head).split('\n').some(f => f && !/^(docs\/|scripts\/|packages\/web\/)|\.md$/.test(f));
+  if (restart) return { ...info, state: includes(target, pending) ? 'scheduled' : 'restart-required' };
+  verifyDeployment(tree, head, undefined, { readOnly: true });
+  if (page !== fs.readFileSync(path.join(tree, 'packages/web/dist/index.html'), 'utf8')) return { ...info, state: 'page-mismatch' };
+  return { ...info, state: 'deployed' };
+}
+
+async function main([action, ...args]) {
+  const root = git(process.cwd(), 'rev-parse', '--show-toplevel');
+  if (action === 'start' && args.length <= 2) return start(root, ...args);
+  if (action === 'context' && args.length <= 1) return context(root, ...args);
+  if (action === 'check') return check(root, args);
+  if (action === 'preview' && args.length === 1) return preview(args[0]);
+  if (action === 'status' && args.length === 1) return status(root, args[0]);
+  throw new Error('使い方: node scripts/work.mjs start|context|check|preview|status（docs/work.md）');
+}
+
+if (!isMainThread && workerData?.tree) {
+  ensureDeps(workerData.tree);
+} else if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  try {
+    const result = await main(process.argv.slice(2));
+    console.log(JSON.stringify(result, null, 2));
+    if (result.ok === false || (result.state && !['deployed', 'scheduled'].includes(result.state))) process.exitCode = 1;
+  } catch (e) {
+    console.error(e.message);
+    process.exitCode = 1;
+  }
+}

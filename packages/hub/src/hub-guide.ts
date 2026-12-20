@@ -4,6 +4,20 @@
 // Claude は bash、Codex（Windows）は PowerShell でコマンドを動かすことが多いので、例はエージェントに合わせる。
 import { AGENT_KINDS, type AgentKind } from '@agentpwa/shared';
 import { createRequire } from 'node:module';
+import { existsSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+/** 起点の作業フォルダが古い版でも、Hub 側の準備手順から最新の専用 worktree に入れる。 */
+function developmentGuide(cwd?: string): string[] {
+  if (!cwd || !existsSync(path.join(cwd, 'packages/hub/src/hub-guide.ts')) ||
+      !existsSync(path.join(cwd, 'scripts/nightly/run-night.mjs'))) return [];
+  const script = existsSync(path.join(cwd, 'scripts/work.mjs')) ? 'scripts/work.mjs'
+    : fileURLToPath(new URL('../../../scripts/work.mjs', import.meta.url));
+  if (!existsSync(path.resolve(cwd, script))) return [];
+  return ['AgentPWA 自体の昼の開発依頼では、起点で node "' + script.replaceAll('\\', '/') +
+    '" start <英数字とハイフンの作業名> を使い、作成した専用 worktree の担当ガイドと docs/work.md に従ってください。調査・提案だけのときや準備済みの作業では新規作成は不要です。'];
+}
 
 /** 作業先の依存や一時フォルダを探さず、Hub と一緒に導入した検証用モジュールを使う。 */
 function browserGuide(): string[] {
@@ -55,13 +69,14 @@ function request(agent: AgentKind, p: { method: 'GET' | 'POST' | 'PATCH'; url: s
  * relayed は SSH 先のセッション（hubUrl は '$AGENTPWA_HUB_URL'。Runner の中継を通し、合言葉を付ける）。
  * token はこのPCのセッションの合言葉（session-token.ts。X-AgentPWA-Token。relayed のときは使わない）
  */
-export function buildHubGuide(hubUrl: string | undefined, sessionId: string, agent: AgentKind, opts: { relayed?: boolean; token?: string } = {}): string | undefined {
+export function buildHubGuide(hubUrl: string | undefined, sessionId: string, agent: AgentKind, opts: { relayed?: boolean; token?: string; cwd?: string } = {}): string | undefined {
   if (!hubUrl) return undefined;
   const me = sessionId;
   const relayed = opts.relayed === true;
   const token = relayed ? undefined : opts.token;
   return [
     '# AgentPWA',
+    ...(!relayed ? developmentGuide(opts.cwd) : []),
     'このセッションは AgentPWA（スマホやブラウザから AI のセッションを操作するアプリ）の Hub から動いています。',
     '作業中は、操作の予告や逐次報告、ツール結果の復唱を省き、必要な経過報告は原則一文にしてください。質問・承認・重要な問題はすぐに伝え、最終回答の内容と詳しさは従来どおりにしてください。',
     relayed

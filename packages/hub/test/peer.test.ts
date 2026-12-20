@@ -161,7 +161,14 @@ describe('Hub の説明（hubGuide）', () => {
       expect(guide).not.toMatch(/playwright-core|Select-Object -First/);
     }
   });
-  it.each(['claude', 'codex'] as const)('%s に途中経過だけを短くする指示を一度渡す', (agent) => {
+    it.each(['claude', 'codex'] as const)('%s のローカルの本体開発に限り準備手順を案内する', (agent) => {
+      const cwd = path.resolve(import.meta.dirname, '../../..');
+      const guide = (dir: string, relayed = false) => buildHubGuide('http://localhost', 'test', agent, { cwd: dir, relayed });
+      expect(guide(cwd)).toContain('scripts/work.mjs');
+      expect(guide(cwd, true)).not.toContain('scripts/work.mjs');
+      expect(guide(os.tmpdir())).not.toContain('scripts/work.mjs');
+    });
+    it.each(['claude', 'codex'] as const)('%s に途中経過だけを短くする指示を一度渡す', (agent) => {
     const guide = buildHubGuide('http://localhost', 'test', agent)!;
     expect(guide.match(/必要な経過報告は原則一文/g)).toHaveLength(1);
     expect(guide).toContain('質問・承認・重要な問題はすぐに伝え');

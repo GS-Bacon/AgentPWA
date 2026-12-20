@@ -23,10 +23,11 @@ export function failureHint({ summary = '', output = '', exitCode }) {
 }
 
 /** 期間内の完了通知だけをセッションとツール ID でまとめる。子の実行も含む。 */
-export function commandMetrics(events) {
+export function commandMetrics(events, agent = 'codex') {
   const commands = new Map();
+  const names = agent === 'claude' ? ['Bash', 'PowerShell'] : ['commandExecution'];
   for (const e of events) {
-    if (e.type !== 'tool' || e.agent !== 'codex' || e.name !== 'commandExecution' || e.state === 'running') continue;
+    if (e.type !== 'tool' || e.agent !== agent || !names.includes(e.name) || e.state === 'running') continue;
     commands.set(JSON.stringify([e.sessionId, e.toolId]), e);
   }
   const failures = new Map();

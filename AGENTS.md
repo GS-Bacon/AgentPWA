@@ -56,6 +56,9 @@ app-server のメソッド名や形は版によって変わる可能性があり
 
 ### Windows での開発
 
+- 昼の通常開発は共通の [作業スクリプト](docs/work.md) を使う。起点で `node scripts/work.mjs start <作業名> [検索語]` を一度実行すると、最新の専用 worktree・依存・担当表・契約の索引・aidb prime がそろう。重ねて取得せず、作成先で関連箇所を読む。調査だけなら `context [検索語]` を使う。
+- 作成先で `node scripts/work.mjs check <テストファイル...>`、画面は `preview <ローカルURL>`。単独の ship 後は `node scripts/work.mjs status <コミット>` で反映済みか予約中かを確かめる。
+
 - Windows PowerShell 5.1 では `Get-Content -Encoding UTF8` を使う。検索は `rg -n 語 packages/hub packages/web -g '*.ts'` のようにパスを列挙する。外部コマンドの出力を途中で切ると終了コードが -1 になるため、`git log -n 5` や `$rows = rg ...` の後で `$rows | Select-Object -First 5` を使う。検索の該当なしと実行エラーを区別する。
 - `git fetch origin main`、worktree の作成、コミット、ship は .git への書き込みや通信を伴う。通常の読み取りとは分け、必要な操作ごとに所定の承認を使う。別の worktree の版はまず `git worktree list --porcelain` で確認する。所有者の検査を無効にしない。
 - 検証は専用 worktree で行う。依存がなければ `npm ci --no-audit --no-fund`。制限下で親フォルダを列挙できない PC の Vite・Web の Vitest・esbuild や、`os.userInfo()` が使えない PC の tsx は、初回から対象を絞って所定の承認を受けて実行する。型検査は制限内でも可能。全体検査は ship に任せ、並行して重ねない。夜の自動作業では夜専用の手順を優先する。

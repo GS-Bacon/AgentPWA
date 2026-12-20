@@ -6,24 +6,12 @@ import { enqueue, shipDirectory, withShipLock } from './ship-queue.mjs';
 import { checkSource, lockDeployment, rememberBuild, verifyDeployment } from './deploy-guard.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
-import { checkTree, ensureDeps, forbiddenTerms, git, gitTry, leaksInCommits, run } from './lib.mjs';
+import { checkTree, ensureDeps, forbiddenTerms, git, gitTry, hubTree, leaksInCommits, run } from './lib.mjs';
 import { recordShipped } from './prune-worktrees.mjs';
 
 const argv = process.argv.slice(2);
 const dryRun = argv.includes('--dry-run');
 const log = (msg) => process.stderr.write(`[ship] ${msg}\n`);
-
-/** 本番の Hub が動いている worktree（同じリポジトリの worktree のうち AgentPWA-hub。環境変数で変えられる） */
-function hubTree(tree) {
-  if (process.env.AGENTPWA_NIGHT_HUB_TREE) return process.env.AGENTPWA_NIGHT_HUB_TREE;
-  const list = gitTry(tree, 'worktree', 'list', '--porcelain').out;
-  for (const line of list.split(/\r?\n/)) {
-    if (!line.startsWith('worktree ')) continue;
-    const p = line.slice('worktree '.length).trim();
-    if (path.basename(p) === 'AgentPWA-hub') return p;
-  }
-  return undefined;
-}
 
 function schedule(tree, from, to) {
   const hub = hubTree(tree);
@@ -168,6 +156,16 @@ function main() {
   const tree = git(process.cwd(), 'rev-parse', '--show-toplevel');
   const head = git(tree, 'rev-parse', 'HEAD');
   checkSource(tree, head);
+  // 最新の main と既に衝突している依頼は検査枠を待たせない。受付後にも必ず再判定する。
+  if (!dryRun) {
+    git(tree, 'fetch', '-q', 'origin', 'main');
+    const base = git(tree, 'rev-parse', 'origin/main');
+    if (gitTry(tree, 'merge-base', '--is-ancestor', base, head).code !== 0) {
+      const preview = gitTry(tree, 'merge-tree', '--write-tree', base, head);
+      if (preview.code === 1) return { result: 'failed', from: base, source: head,
+        notes: ['受付前に競合を検出。自動統合できません。' + preview.out.slice(-800)] };
+    }
+  }
   const dir = shipDirectory(tree);
   const runBatch = (jobs, finish, active) => batch(tree, dir, jobs, finish, active);
   if (!dryRun) return enqueue(dir, tree, head, runBatch, log);

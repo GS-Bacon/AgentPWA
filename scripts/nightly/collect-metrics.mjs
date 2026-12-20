@@ -12,7 +12,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { commandMetrics } from './command-metrics.mjs';
+import { workMetrics, workReport } from './work-metrics.mjs';
 
 const args = Object.fromEntries(
   process.argv.slice(2).reduce((acc, a, i, all) => (a.startsWith('--') ? [...acc, [a.slice(2), all[i + 1]]] : acc), []),
@@ -83,9 +83,10 @@ function fromDb() {
   if (!fs.existsSync(dbFile)) return null;
   const db = new DatabaseSync(dbFile, { readOnly: true });
   try {
-    const agents = new Map(
-      db.prepare('SELECT id, json_extract(data, \'$.agent\') AS agent FROM sessions').all().map((r) => [r.id, r.agent]),
-    );
+    const sessions = db.prepare("SELECT id, json_extract(data, '$.agent') AS agent, json_extract(data, '$.cwd') AS cwd, json_extract(data, '$.folderName') AS folder FROM sessions").all();
+    const agents = new Map(sessions.map(r => [r.id, r.agent]));
+    // 昼の会話のまとめと同じ範囲も分けて出す。他の案件の増減を本体の性能差と取り違えない。
+    const own = new Set(sessions.filter(r => /AgentPWA/i.test(path.basename(r.cwd ?? '')) || /AgentPWA/i.test(r.folder ?? '')).map(r => r.id));
     const rows = db
       .prepare(
         `SELECT session_id, type, data FROM events
@@ -125,9 +126,14 @@ function fromDb() {
     }
     const errors = ev.filter((e) => e.type === 'error');
     const failedTools = ev.filter((e) => e.type === 'tool' && e.state === 'failed');
+    const work = Object.fromEntries(['claude', 'codex'].map(a => [a, workMetrics(ev, a)]));
+    const projectEvents = ev.filter(e => own.has(e.sessionId));
+    const projectWork = Object.fromEntries(['claude', 'codex'].map(a => [a, workMetrics(projectEvents, a)]));
     return {
       userMessages: userMessages.length,
-      commands: commandMetrics(ev),
+      work,
+      projectWork,
+      commands: work.codex.commands,
       sessionsUsed: sessionsUsed.size,
       byAgent: Object.fromEntries(
         ['claude', 'codex'].map((a) => [a, { userMessages: userMessages.filter((e) => e.agent === a).length }]),
@@ -336,13 +342,9 @@ function md() {
   out.push('', '平均の遅い API:', '');
   if (!m.stats.slowest.length) out.push('（集計なし）');
   t(m.stats.slowest.map((r) => `- ${r.route}: ${r.count} 回、平均 ${r.avgMs}ms、最大 ${r.maxMs}ms、1 秒以上 ${r.slow} 回、5xx ${r.errors} 回`));
-  const commands = m.db?.commands;
-  if (commands?.total) {
-    out.push('', '## Codex のコマンド（子の実行を含む、原因は推定）', '',
-      '完了 ' + commands.total + ' 件中、失敗 ' + commands.failed + ' 件（' + (100 * commands.failed / commands.total).toFixed(1) + '%）', '');
-    for (const row of commands.failures) {
-      const codes = Object.entries(row.codes).map(([code, n]) => code + ' が ' + n + ' 件').join('、');
-      out.push('- ' + row.hint + ' ' + row.count + ' 件（' + row.sessions + ' セッション、終了コード ' + codes + '）');
+  for (const [key, scope] of [['projectWork', 'AgentPWA'], ['work', '全体']]) {
+    for (const [agent, data] of Object.entries(m.db?.[key] ?? {})) {
+      out.push(...workReport(scope + ' / ' + agent, data, prev?.db?.[key]?.[agent]));
     }
   }
   if (m.db?.failedTools.length) {
