@@ -47,8 +47,7 @@ function SideRow({ s, project, paneNo, selected, now, onOpen, onMenu }: { s: Ses
   const detail = sessionDetail(s);
   const sub = project ? (
     <span className="srow-sub summary-sub muted">
-      {s.rank === 4 ? <span className="st st-running">● 進行中</span> :
-        s.rank <= 3 ? <StatusLabel s={s} /> :
+      {s.rank <= 4 ? <StatusLabel s={s} /> :
         s.unread && <span className="st st-unread">● 未読</span>}
       <ProjectSwatch color={project.color} />
       <span className="ellipsis">{project.name}</span>
@@ -63,14 +62,16 @@ function SideRow({ s, project, paneNo, selected, now, onOpen, onMenu }: { s: Ses
         <StatusLabel s={s} withTime now={now} />
       </span>
     ) : s.rank === 4 ? (
-      <span className="srow-sub mono muted ellipsis">{s.activity ?? '作業中…'}</span>
+      <span className="srow-sub mono muted ellipsis">{s.activity ?? (s.status === 'starting' ? '起動中…' : '作業中…')}</span>
     ) : s.rank === 5 ? (
       <span className="srow-sub ellipsis">
         <StatusLabel s={s} /> <span className="muted">· {timeLabel(s, now)}</span>
       </span>
+    ) : s.status === 'stopped' ? (
+      <span className="srow-sub ellipsis muted">停止 · {elapsed(s.updatedAt, now)}</span>
     ) : s.status === 'error' ? (
       <span className="srow-sub ellipsis muted">エラー · {elapsed(s.updatedAt, now)}</span>
-    ) : // アイドル・停止は「アイドル · 11分」を出さず1行にする（行の点の色で分かり、時間はマウスを載せたときの枠に出す）
+    ) : // アイドルは「アイドル · 11分」を出さず1行にする（行の点の色で分かり、時間はマウスを載せたときの枠に出す）
     null;
   return (
     <div
@@ -135,7 +136,7 @@ function SummaryGroup({ later, entries, collapsed, toggle, row }: {
   toggle: () => void;
   row: (entry: SidebarEntry) => React.ReactNode;
 }) {
-  const title = later ? '後で読む' : '進行中・未読・確認';
+  const title = later ? '後で読む' : '作業中・対応待ち';
   return (
     <section aria-label={title}>
       <div className="summary-head">
@@ -379,7 +380,7 @@ export function Sidebar({
         <h2 style={{ fontSize: 13, fontWeight: 600, flex: 1 }}>{t("プロジェクト", "Projects")}</h2>
         {total > 0 && (
           <span style={{ fontSize: 12, color: 'var(--attention)', fontWeight: 600 }}>
-            {total} 件があなた待ち
+            対応待ち {total} 件
           </span>
         )}
       </div>
@@ -392,8 +393,8 @@ export function Sidebar({
       )}
       <div style={{ padding: '8px 10px', display: 'flex', gap: 8, borderBottom: '1px solid var(--border)', flex: 'none' }}>
         <label htmlFor="side-search" className="sr-only">セッションを検索</label>
-        <input id="side-search" type="search" className="input" placeholder="検索…" value={q} onChange={(e) => setQ(e.target.value)} style={{ flex: 1, height: 32, padding: '4px 8px' }} />
-        <button className="btn" style={{ height: 32 }} onClick={() => onNew()}>
+        <input id="side-search" type="search" className="input" placeholder={t("検索…", "Search…")} value={q} onChange={(e) => setQ(e.target.value)} style={{ flex: 1, height: 'var(--control)', padding: '4px 8px' }} />
+        <button className="btn" onClick={() => onNew()}>
           <IconPlus size={14} /> {t("新規", "New")}
         </button>
       </div>
@@ -437,8 +438,8 @@ export function Sidebar({
           y={projectMenu.y}
           items={[
             projectMenu.p.hidden
-              ? { label: '一覧に出す', onClick: () => void setProjectHidden(projectMenu.p, false) }
-              : { label: '一覧から隠す', onClick: () => void setProjectHidden(projectMenu.p, true) },
+              ? { label: '再表示する', onClick: () => void setProjectHidden(projectMenu.p, false) }
+              : { label: '非表示にする', onClick: () => void setProjectHidden(projectMenu.p, true) },
           ]}
           onClose={closeProjectMenu}
         />

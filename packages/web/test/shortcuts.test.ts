@@ -37,7 +37,7 @@ describe('shortcuts', () => {
 
   it('割り当てを変えると、同じ組み合わせのほかの操作は外れる', () => {
     const moved = setShortcut('closeKeepUnread', 'Alt+KeyJ');
-    expect(moved).toEqual(['次の未読へ']);
+    expect(moved).toEqual(['対応待ちへ']);
     expect(getShortcuts().closeKeepUnread).toBe('Alt+KeyJ');
     expect(getShortcuts().nextUnread).toBeNull();
     expect(actionOf(key('KeyJ', { alt: true }))).toBe('closeKeepUnread');

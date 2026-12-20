@@ -11,6 +11,7 @@ import { askText, useTextPrompt } from '../lib/textPrompt.ts';
 import { elapsed, resetLabel, statusView } from '../lib/format.ts';
 import { AgentIcon, IconBack, IconClock, IconMore, IconPin } from './Icons.tsx';
 import { HoverCardHost } from './HoverCard.tsx';
+import { useDialog } from './useDialog.ts';
 
 export function StatusLabel({ s, withTime, now }: { s: SessionSummary; withTime?: boolean; now?: number }) {
   const v = statusView(s);
@@ -149,14 +150,11 @@ export function SessionMenu({
   size = 36,
   head,
   top,
-  tap,
 }: {
   ref?: React.Ref<SessionMenuHandle>;
   s: SessionSummary;
   extra?: MenuItem[];
   size?: number;
-  /** iPhone の見出しの小さなボタン: 見た目は変えずに押せる範囲を 44px 四方に広げる */
-  tap?: boolean;
   head?: React.ReactNode;
   /** 項目の上に置く切り替え（ペインでは権限モード・モデル・エフォート）。close で閉じる */
   top?: (close: () => void) => React.ReactNode;
@@ -175,7 +173,7 @@ export function SessionMenu({
   );
   return (
     <div className="menu-wrap" ref={wrap} style={{ flex: 'none' }}>
-      <button className={`btn btn-ghost btn-icon${tap ? ' tap-44' : ''}`} aria-label="メニュー" aria-haspopup="menu" aria-expanded={!!anchor} onClick={() => setAnchor(anchor ? null : 'button')} style={{ width: size, height: size }}>
+      <button className="btn btn-ghost btn-icon" aria-label="メニュー" aria-haspopup="menu" aria-expanded={!!anchor} onClick={() => setAnchor(anchor ? null : 'button')} style={{ width: size, height: size }}>
         <IconMore size={size < 32 ? 16 : undefined} />
       </button>
       {anchor === 'button' ? (
@@ -446,6 +444,7 @@ function TextDialog() {
   const p = useTextPrompt();
   const [value, setValue] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
+  const dialog = useDialog(p ? () => p.resolve(null) : undefined);
   useEffect(() => {
     if (!p) return;
     setValue(p.initial ?? '');
@@ -457,7 +456,7 @@ function TextDialog() {
   }, [p]);
   if (!p) return null;
   return (
-    <div className="overlay" style={{ zIndex: 70 }} onMouseDown={(e) => e.target === e.currentTarget && p.resolve(null)}>
+    <div ref={dialog} className="overlay" style={{ zIndex: 70 }} onMouseDown={(e) => e.target === e.currentTarget && p.resolve(null)}>
       <form
         className="dialog"
         role="dialog"
@@ -467,12 +466,6 @@ function TextDialog() {
         onSubmit={(e) => {
           e.preventDefault();
           p.resolve(value);
-        }}
-        onKeyDown={(e) => {
-          if (e.key === 'Escape') {
-            e.preventDefault();
-            p.resolve(null);
-          }
         }}
       >
         <div className="dialog-head" style={{ padding: '12px 16px' }}>
@@ -500,20 +493,11 @@ function TextDialog() {
 /** 確認ダイアログ（askConfirm で出す）。削除などの確定ボタンはエラー色の文字にする */
 function ConfirmDialog() {
   const c = useStore((s) => s.confirm);
-  const cancelRef = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    if (!c) return;
-    cancelRef.current?.focus();
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') c.resolve(false);
-    };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, [c]);
+  const dialog = useDialog(c ? () => c.resolve(false) : undefined);
   if (!c) return null;
   return (
     <div className="overlay" style={{ zIndex: 70 }} onMouseDown={(e) => e.target === e.currentTarget && c.resolve(false)}>
-      <div className="dialog" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" style={{ width: 'min(420px, 100%)' }}>
+      <div ref={dialog} className="dialog" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" style={{ width: 'min(420px, 100%)' }}>
         <div className="dialog-head" style={{ padding: '12px 16px' }}>
           <h2 id="confirm-title" className="ellipsis">{c.title}</h2>
         </div>
@@ -523,7 +507,7 @@ function ConfirmDialog() {
           ))}
         </div>
         <div className="dialog-foot">
-          <button ref={cancelRef} className="btn" onClick={() => c.resolve(false)}>
+          <button className="btn" onClick={() => c.resolve(false)}>
             キャンセル
           </button>
           <button className={`btn ${c.danger ? 'btn-danger' : 'btn-primary'}`} onClick={() => c.resolve(true)}>
@@ -535,10 +519,10 @@ function ConfirmDialog() {
   );
 }
 
-/** 戻るボタン（iPhone の画面の左上）。ふだんは 30px 角（見出しの高さに合わせる）、large は 44px 角。tap は見た目を変えずに押せる範囲だけ 44px に広げる */
-export function BackButton({ onClick, label = '戻る', large, tap }: { onClick: () => void; label?: string; large?: boolean; tap?: boolean }) {
+/** 戻るボタン（iPhone の画面の左上）。ふだんは 30px 角（見出しの高さに合わせる）、large は 44px 角 */
+export function BackButton({ onClick, label = '戻る', large }: { onClick: () => void; label?: string; large?: boolean }) {
   return (
-    <button className={`btn btn-ghost btn-back${large ? ' btn-back-lg' : ''}${tap ? ' tap-44' : ''}`} onClick={onClick} aria-label={label}>
+    <button className={`btn btn-ghost btn-back${large ? ' btn-back-lg' : ''}`} onClick={onClick} aria-label={label}>
       <IconBack size={large ? 20 : 18} />
     </button>
   );

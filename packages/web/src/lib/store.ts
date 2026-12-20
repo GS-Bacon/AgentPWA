@@ -656,8 +656,8 @@ export function showInfo(msg: string): void {
 }
 
 /** 「元に戻す」付きの知らせ（数秒で消える） */
-export function showUndo(text: string, undo: () => void): void {
-  putToast({ text, tone: 'info', action: { label: '元に戻す', run: undo } }, 6000);
+export function showUndo(text: string, undo: () => void, label = '元に戻す'): void {
+  putToast({ text, tone: 'info', action: { label, run: undo } }, 6000);
 }
 
 export function dismissToast(): void {

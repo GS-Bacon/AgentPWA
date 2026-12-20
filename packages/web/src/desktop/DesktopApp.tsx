@@ -47,6 +47,7 @@ import { MenuControls } from '../components/SessionControls.tsx';
 import { PaneHeadInfo } from './PaneHeadInfo.tsx';
 import { ContextLine } from '../components/ContextMeter.tsx';
 import { SessionView } from '../components/SessionView.tsx';
+import { useDialog } from '../components/useDialog.ts';
 import { NewSessionForm, startSessionIn } from '../components/NewSession.tsx';
 import { FileViewer, Settings, TodoPane, TodoRefPane } from '../components/lazy.tsx';
 import { onOpenRef } from '../lib/aidbRefs.ts';
@@ -572,17 +573,10 @@ function CustomPanes({ layout, update, renderPane }: { layout: LayoutState; upda
 
 /** キーボードショートカットの一覧の画面（Alt+/ でも開閉する。Esc・外側のクリックでも閉じる） */
 function ShortcutDialog({ onClose }: { onClose: () => void }) {
-  useEffect(() => {
-    // 割り当ての変更でキーを待っている間の Esc は、一覧（ShortcutList）が先に受け取って取りやめにする
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !e.isComposing && !e.defaultPrevented && !document.querySelector('[role="menu"]')) onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  const dialog = useDialog(onClose);
   return (
     <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="dialog" role="dialog" aria-modal="true" aria-label="キーボードショートカット" data-shortcut-dialog style={{ width: 'min(640px, 100%)' }}>
+      <div ref={dialog} className="dialog" role="dialog" aria-modal="true" aria-label="キーボードショートカット" data-shortcut-dialog style={{ width: 'min(640px, 100%)' }}>
         <div className="dialog-head">
           <h2>キーボードショートカット</h2>
           <button className="btn btn-ghost btn-icon" aria-label={t("閉じる", "Close")} onClick={onClose}>
@@ -614,6 +608,7 @@ export function DesktopApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProp
   // 新しいセッションの画面。project は初めに選んでおくプロジェクト
   const [newSession, setNewSession] = useState<{ project?: ProjectRef } | null>(null);
   const [settings, setSettings] = useState(false);
+  const settingsDialog = useDialog(settings ? () => setSettings(false) : undefined);
   // キーボードショートカットの一覧（Alt+/ か、左の一覧の下のボタンで開く）
   const [shortcutList, setShortcutList] = useState(false);
   // ドロップで並びが変わったら、着地の動きを見せる
@@ -990,20 +985,20 @@ export function DesktopApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProp
     <div className="vv-frame" style={{ display: 'flex', flexDirection: 'column', background: 'var(--border)', gap: 1, paddingBottom: 'var(--safe-bottom)' }}>
       <ViewerBridges />
       {/* アプリの見出し（36px）。ペインの数と操作の説明は、題名の title に回す */}
-      <header style={{ flex: 'none', minHeight: 36, padding: 'var(--safe-top) 8px 0 4px', background: 'var(--bg-muted)', display: 'flex', alignItems: 'center', gap: 6 }}>
+      <header className="desktop-actions" style={{ flex: 'none', minHeight: 36, padding: 'var(--safe-top) 8px 0 4px', background: 'var(--bg-muted)', display: 'flex', alignItems: 'center', gap: 6 }}>
         <button className="btn btn-ghost btn-icon-sm" aria-label={sidebarShown ? '一覧を畳む' : '一覧を広げる'} aria-pressed={sidebarShown} onClick={() => update((l) => ({ ...l, sidebarOpen: !l.sidebarOpen }))}>
           <IconSidebar size={18} />
         </button>
         <h1 style={{ fontSize: 13, fontWeight: 600 }} data-hover={hint}>AgentPWA</h1>
         <span style={{ flex: '1 1 auto' }} />
         <ConnState />
-        <button className="btn btn-sm" onClick={nextUnread} disabled={unread.length === 0} data-hover={`未読のセッション（確認待ちを含む）へ順に移動${keys.nextUnread ? `（${comboLabel(keys.nextUnread)}）` : ''}`}>
-          次の未読へ
+        <button className="btn btn-sm" onClick={nextUnread} disabled={unread.length === 0} data-hover={`許可待ち・質問・未読のセッションへ順に移動${keys.nextUnread ? `（${comboLabel(keys.nextUnread)}）` : ''}`}>
+          対応待ちへ
           {isFinePointer && keys.nextUnread && <kbd>{comboLabel(keys.nextUnread)}</kbd>}
           {unread.length > 0 && <span className="count">{unread.length}</span>}
         </button>
         <button className={`btn btn-sm${asking.length ? ' btn-attention' : ''}`} onClick={nextAsking} disabled={asking.length === 0} data-hover={`許可・質問が出ているセッションへ順に移動${keys.nextAsking ? `（${comboLabel(keys.nextAsking)}）` : ''}`}>
-          確認待ちへ
+          許可・質問へ
           {isFinePointer && keys.nextAsking && <kbd>{comboLabel(keys.nextAsking)}</kbd>}
           {asking.length > 0 && <span className="count">{asking.length}</span>}
         </button>
@@ -1038,7 +1033,7 @@ export function DesktopApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProp
       )}
       {settings && (
         <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && setSettings(false)}>
-          <div className="dialog" role="dialog" aria-modal="true" aria-label={t("設定", "Settings")} style={{ width: 'min(640px, 100%)' }}>
+          <div ref={settingsDialog} className="dialog" role="dialog" aria-modal="true" aria-label={t("設定", "Settings")} style={{ width: 'min(640px, 100%)' }}>
             <div className="dialog-head">
               <h2>{t("設定", "Settings")}</h2>
               <button className="btn btn-ghost btn-icon" aria-label={t("閉じる", "Close")} onClick={() => setSettings(false)}>

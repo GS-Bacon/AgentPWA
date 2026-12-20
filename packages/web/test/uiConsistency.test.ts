@@ -1,0 +1,75 @@
+import { AGENT_KINDS } from '@agentpwa/shared';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { SessionSummary } from '@agentpwa/hub/api';
+import { api } from '../src/lib/api.ts';
+import { statusView } from '../src/lib/format.ts';
+import { archiveSession } from '../src/lib/sessionActions.ts';
+import { dismissToast, getState, handleServerMessage, isUnreadOrWaiting, needsAnswer } from '../src/lib/store.ts';
+
+function sample(status: SessionSummary['status'], patch: Partial<SessionSummary> = {}) {
+  return {
+    id: 'example', title: 'テスト', agent: 'codex', status, rank: 6,
+    pendingApprovals: [], pendingQuestions: [], ...patch,
+  } as SessionSummary;
+}
+
+describe('一覧・会話・Todo の共通表示', () => {
+  it('AI によらず許可待ちと質問を別の色で示す', () => {
+    for (const agent of AGENT_KINDS) {
+      expect(statusView(sample('waiting_approval', { agent, rank: 1 }))).toEqual({ label: '許可待ち', cls: 'st-approval' });
+      expect(statusView(sample('waiting_input', { agent, rank: 2 }))).toEqual({ label: '質問', cls: 'st-question' });
+    }
+  });
+
+  it('作業中・完了未読・後で読む・停止を区別する', () => {
+    expect(statusView(sample('running')).label).toBe('作業中');
+    expect(statusView(sample('idle', { unread: true })).label).toBe('完了・未読');
+    expect(statusView(sample('waiting_input', { laterSince: '2026-01-01' })).label).toBe('後で読む');
+    expect(statusView(sample('stopped')).label).toBe('停止');
+  });
+
+  it('未読の完了は対応待ちだが許可・質問には入れない', () => {
+    const s = sample('idle', { rank: 3, unread: true });
+    expect(isUnreadOrWaiting(s)).toBe(true);
+    expect(needsAnswer(s)).toBe(false);
+  });
+});
+
+describe('アーカイブ時の作業停止', () => {
+  beforeEach(() => {
+    vi.stubGlobal('document', { title: '' });
+    vi.stubGlobal('navigator', {});
+  });
+  afterEach(() => {
+    getState().confirm?.resolve(false);
+    dismissToast();
+    handleServerMessage({ type: 'session_removed', sessionId: 'example' });
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it.each(['starting', 'running', 'waiting_input', 'waiting_approval'] as const)('%s の確認をキャンセルしても止めない', async (status) => {
+    const session = sample(status);
+    handleServerMessage({ type: 'session', session });
+    const update = vi.spyOn(api, 'update').mockResolvedValue(session);
+    const result = archiveSession(session.id);
+    expect(getState().confirm?.confirmLabel).toBe('停止してアーカイブ');
+    getState().confirm?.resolve(false);
+    await result;
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it.each(['idle', 'running'] as const)('%s で解除しても自動再開を約束しない', async (status) => {
+    const session = sample(status);
+    handleServerMessage({ type: 'session', session });
+    const update = vi.spyOn(api, 'update').mockResolvedValue(session);
+    const result = archiveSession(session.id);
+    if (status === 'running') getState().confirm?.resolve(true);
+    else expect(getState().confirm).toBeNull();
+    await result;
+    expect(update).toHaveBeenCalledWith(session.id, { archived: true });
+    expect(getState().toast?.action?.label).toBe('アーカイブを解除');
+    getState().toast?.action?.run();
+    expect(update).toHaveBeenLastCalledWith(session.id, { archived: false });
+  });
+});

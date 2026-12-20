@@ -29,8 +29,8 @@ export interface ShortcutDef {
 }
 
 export const SHORTCUTS: readonly ShortcutDef[] = [
-  { id: 'nextUnread', label: '次の未読へ', desc: '未読のセッション（確認待ちを含む）へ順に移る', default: 'Alt+KeyJ' },
-  { id: 'nextAsking', label: '確認待ちへ', desc: '許可・質問が出ているセッションへ順に移る', default: 'Alt+KeyK' },
+  { id: 'nextUnread', label: '対応待ちへ', desc: '許可待ち・質問・未読のセッションへ順に移る', default: 'Alt+KeyJ' },
+  { id: 'nextAsking', label: '許可・質問へ', desc: '許可・質問が出ているセッションへ順に移る', default: 'Alt+KeyK' },
   { id: 'prevPane', label: '前のペインへ', desc: 'フォーカスを番号が1つ前のペインへ移す（先頭からは最後へ）', default: 'Alt+KeyH' },
   { id: 'nextPane', label: '次のペインへ', desc: 'フォーカスを番号が1つ後のペインへ移す（最後からは先頭へ）', default: 'Alt+KeyL' },
   { id: 'movePanePrev', label: 'ペインを前へ動かす', desc: 'フォーカス中のペインを、番号が1つ前のペインと入れ替える', default: 'Alt+Shift+KeyH' },
@@ -61,7 +61,7 @@ export const FIXED_SHORTCUTS: readonly FixedShortcut[] = [
   { scope: '入力欄', keys: 'Shift+Tab', label: '権限モードを順に切り替える（「すべて自動」は除く）' },
   { scope: '入力欄', keys: 'Esc', label: '候補の一覧を閉じる' },
   { scope: '発言の編集', keys: 'Ctrl/⌘+Enter', label: '書き直した発言を送る' },
-  { scope: '発言の編集', keys: 'Esc', label: '書き直しをやめる' },
+  { scope: '発言の編集', keys: 'Esc', label: '書き直しをキャンセル' },
   { scope: '新しいセッション', keys: 'Ctrl/⌘+Enter', label: '始める' },
   { scope: 'Todo', keys: 'Ctrl/⌘+クリック', label: '行を入力欄に入れる' },
   { scope: 'Todo', keys: 'Ctrl/⌘+Enter', label: '編集中のマスを保存する（Esc で取りやめ）' },

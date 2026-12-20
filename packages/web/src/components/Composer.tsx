@@ -326,7 +326,7 @@ export function Composer({ session, files }: { session: SessionSummary; files: F
         ? t("送信するとセッションを再開します…", "Send to resume this session…")
         : t("送信すると新しく始めます…", "Send to start a new conversation…")
       : running
-        ? t("実行中も追加の指示を送れます…", "Add instructions while the AI works…")
+        ? t("作業中も追加の指示を送れます…", "Add instructions while the AI works…")
         : isTouch
           ? t("指示を入力（改行2回で送信）…", "Enter a message. Two line breaks send it…")
           : english ? "Message the AI (@ for files)…" : `指示を入力（${[features?.commands ? '/ でコマンド' : '', db && refLabel ? `@ でファイル・${refLabel}など` : '@ でファイル', tags.length > 0 ? '# で候補' : ''].filter(Boolean).join('、')}）…`;
