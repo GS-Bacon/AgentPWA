@@ -367,7 +367,7 @@ kbd {
   white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12.5px; line-height: 1.6; color: var(--fg-muted);
   background: var(--bg-inset); border: 1px solid var(--border); border-radius: var(--radius);
 }
-/* 一覧の行の圧縮の印（文字とアイコンだけ。ラベルの囲みは付けない） */
+/* 一覧では圧縮の印に失敗時だけ文字を添える */
 .compact-mark { display: inline-flex; align-items: center; gap: 2px; flex: none; font-size: 11px; white-space: nowrap; color: var(--fg-muted); }
 .compact-mark-running { color: var(--running); }
 .compact-mark-failed { color: var(--danger); }

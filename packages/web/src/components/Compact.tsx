@@ -47,11 +47,10 @@ export function CompactMark({ s }: { s: Pick<SessionSummary, 'compact'> }) {
       : c.state === 'failed'
         ? '会話を圧縮できませんでした'
         : `${when ? `${when} に` : ''}会話を圧縮しました${detail ? `（${detail}）` : ''}`;
-  const text = c.state === 'running' ? '圧縮中' : c.state === 'failed' ? '圧縮失敗' : '圧縮済';
   return (
     <span className={`compact-mark compact-mark-${c.state}`} role="img" data-hover={hover} aria-label={hover}>
       <IconCompact size={12} />
-      {text}
+      {c.state === 'failed' && '圧縮失敗'}
     </span>
   );
 }
