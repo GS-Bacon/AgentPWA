@@ -210,3 +210,5 @@ Codex の Driver も同じように `npm run try -w @agentpwa/driver-codex` で�
 設定の「プロジェクト横断検索」で、発言・ツールが記録したファイルのパス・接続済みの表を検索できます。アーカイブは選択した場合だけ検索します。発言とファイルは会話ごとに最新30件、全体で100件、表は更新日で絞り100件まで表示します。表の件数や会話が多いときはプロジェクトを絞ってください。
 
 English browsers use English labels for first connection, New project, New session, permissions, sending, approval and recovery. To connect a phone, open Settings → Connect phone on the PC. For a database choose Basic or ask AI, review the draft and send it. Advanced preferences, table fields, some errors, CLI output and notifications can still appear in Japanese. Use Settings → Search across projects to find messages, tool file paths and connected records.
+
+[管理表の構造を共有する](docs/templates.md) · [個人版の実機確認手順](docs/acceptance.md)

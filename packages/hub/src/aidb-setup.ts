@@ -14,7 +14,7 @@ const templates = new Map([
 ]);
 type Cli = (args: string[], input?: string) => Promise<unknown>;
 
-async function cli(args: string[], input?: string) {
+export async function cli(args: string[], input?: string) {
   const win = process.platform === 'win32';
   // npm の Windows 用起動ファイルから実体を特定し、利用者のパスをシェルに渡さない。
   let script = '';

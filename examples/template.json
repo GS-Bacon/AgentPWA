@@ -1,0 +1,27 @@
+{
+  "format": "agentpwa-template-v1",
+  "tables": [
+    {
+      "name": "table1",
+      "prefix": "XA",
+      "fields": {
+        "title": {
+          "type": "text",
+          "required": true
+        },
+        "field2": {
+          "type": "relation",
+          "target": "table1",
+          "human": "rw"
+        }
+      },
+      "ui": {
+        "title": "title",
+        "columns": [
+          "title",
+          "field2"
+        ]
+      }
+    }
+  ]
+}
