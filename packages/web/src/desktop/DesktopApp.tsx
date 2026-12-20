@@ -37,7 +37,7 @@ import {
   type Pane,
 } from '../lib/layout.ts';
 import { decide, useNow } from '../components/Requests.tsx';
-import { AutoWarn, ConnState, SessionMenu, StatusDot, StatusLabel } from '../components/common.tsx';
+import { AutoWarn, ConnState, SessionMenu, type SessionMenuHandle, StatusDot, StatusLabel } from '../components/common.tsx';
 import { MenuControls } from '../components/SessionControls.tsx';
 import { PaneHeadInfo } from './PaneHeadInfo.tsx';
 import { ContextLine } from '../components/ContextMeter.tsx';
@@ -179,6 +179,7 @@ function PaneView({
   const s = useStore((st) => (pane.sessionId ? st.sessions[pane.sessionId] : undefined));
   const sessions = useStore((st) => st.sessions);
   const color = useProjectColor(s);
+  const sessionMenu = useRef<SessionMenuHandle>(null);
   const now = useNow();
   const focused = layout.focused === pane.id;
   // 別タブに出して閉じた、このセッションのビュワー（「ペインに戻す」）
@@ -204,6 +205,16 @@ function PaneView({
     if ((e.target as HTMLElement).closest?.(NO_AUTOFOCUS)) return;
     if (window.getSelection()?.toString()) return;
     focusPaneInput(pane.id);
+  };
+
+  // 選択範囲のコピー、リンクの操作、入力欄の編集、タッチの長押しはブラウザに任せる。
+  const onPaneContextMenu = (e: React.MouseEvent<HTMLElement>) => {
+    if (!sessionMenu.current || e.defaultPrevented || (e.nativeEvent as PointerEvent).pointerType === 'touch') return;
+    const target = e.target as Element;
+    if (!e.currentTarget.contains(target) || target.closest('a, [role="link"], input, textarea, select, [contenteditable], [role="menu"], [role="dialog"]')) return;
+    if (window.getSelection()?.toString()) return;
+    e.preventDefault();
+    sessionMenu.current.openAt(e.clientX, e.clientY);
   };
 
   const onHeadDragStart = (e: React.DragEvent) => startPaneDrag(e, pane.id);
@@ -325,6 +336,7 @@ function PaneView({
       onMouseDownCapture={focusPane}
       onFocusCapture={focusPane}
       onClick={onPaneClick}
+      onContextMenu={onPaneContextMenu}
       style={{ position: 'relative', minWidth: 0, minHeight: 0, background: 'var(--bg)', display: 'flex', flexDirection: 'column', height: '100%' }}
     >
       <header
@@ -348,6 +360,8 @@ function PaneView({
             <AutoWarn s={s} />
             <StatusDot s={s} now={now} />
             <SessionMenu
+              key={s.id}
+              ref={sessionMenu}
               s={s}
               size={24}
               top={(close) => <MenuControls session={s} onPick={close} />}
