@@ -6,10 +6,10 @@ import { getState, loadEvents, loadOlder, retainEvents, run, useStore, useThrott
 import { useViewingSession } from '../lib/notify.ts';
 import { relPath } from '../lib/format.ts';
 import { unarchiveSession } from '../lib/sessionActions.ts';
-import { buildItems, buildSubagents, reuseItems, rewoundEvents, type Item, type SubagentInfo, type ToolItem } from '../lib/transcript.ts';
+import { buildItems, buildSubagents, latestAnswerKey, reuseItems, rewoundEvents, type Item, type SubagentInfo, type ToolItem } from '../lib/transcript.ts';
 import { SubagentLine, SubCtx, SubPane, subLabel, subOfRequest, useSubCtx, type SubLayout, type SubPaneState } from './Subagents.tsx';
 import { ApprovalCard, QuestionCard } from './Requests.tsx';
-import { IconChevron } from './Icons.tsx';
+import { IconChevron, IconSend } from './Icons.tsx';
 import { Composer, useFiles } from './Composer.tsx';
 import { FileLink } from './FileLink.tsx';
 import { PathMarkdown } from './PathMarkdown.tsx';
@@ -100,7 +100,7 @@ function SubOrigin({ requestId }: { requestId: string }) {
   );
 }
 
-type ItemViewProps = { item: Item; session: SessionSummary; focused: boolean; lastUser?: boolean };
+type ItemViewProps = { item: Item; session: SessionSummary; focused: boolean; lastUser?: boolean; answerRef?: React.Ref<HTMLDivElement> };
 
 /** session の中身（状態・許可待ちなど）を見る項目。ほかの項目は id と cwd しか使わない */
 const USES_SESSION = new Set<Item['kind']>(['user', 'approval', 'question']);
@@ -115,10 +115,11 @@ const ItemView = memo(
     a.item === b.item &&
     a.focused === b.focused &&
     a.lastUser === b.lastUser &&
+    a.answerRef === b.answerRef &&
     (a.session === b.session || (!USES_SESSION.has(b.item.kind) && a.session.id === b.session.id && a.session.cwd === b.session.cwd)),
 );
 
-function ItemViewImpl({ item, session, focused, lastUser = false }: ItemViewProps) {
+function ItemViewImpl({ item, session, focused, lastUser = false, answerRef }: ItemViewProps) {
   switch (item.kind) {
     case 'subagent':
       return <SubagentLine toolId={item.toolId} />;
@@ -138,7 +139,7 @@ function ItemViewImpl({ item, session, focused, lastUser = false }: ItemViewProp
         />
       );
     case 'assistant':
-      return <PathMarkdown text={item.text} sessionId={session.id} />;
+      return <PathMarkdown text={item.text} sessionId={session.id} ref={answerRef} />;
     case 'work':
       return (
         <WorkDetails key={session.id} failed={item.failed}>
@@ -188,6 +189,40 @@ function ItemViewImpl({ item, session, focused, lastUser = false }: ItemViewProp
     case 'compact':
       return <CompactDivider item={item} />;
   }
+}
+
+type DivRef = React.RefObject<HTMLDivElement | null>;
+
+/** 会話欄より下に回答が隠れている間だけ表示する。ペインの高さが変わったときも追従する。 */
+function AnswerJump({ scroller, answer }: { scroller: DivRef; answer: DivRef }) {
+  const [visible, setVisible] = useState(false);
+  useEffect(() => {
+    const root = scroller.current;
+    const target = answer.current;
+    if (!root || !target) return;
+    const observer = new IntersectionObserver((entries) => {
+      const entry = entries[entries.length - 1];
+      setVisible(!entry.isIntersecting && !!entry.rootBounds && entry.boundingClientRect.top >= entry.rootBounds.bottom);
+    }, { root });
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [scroller, answer]);
+
+  if (!visible) return null;
+  const jump = () => {
+    const root = scroller.current;
+    const target = answer.current;
+    if (!root || !target) return;
+    // 長文でも冒頭から読める位置へ。この会話の外側はスクロールさせない。
+    root.scrollTop += target.getBoundingClientRect().top - root.getBoundingClientRect().top - 10;
+  };
+  return (
+    <div className="answer-jump">
+      <button type="button" className="btn btn-icon" aria-label="最新の回答へ" data-hover="最新の回答へ" onClick={jump}>
+        <IconSend size={20} />
+      </button>
+    </div>
+  );
 }
 
 /** これより低い領域では、サブペインに分けずに会話へ埋め込む */
@@ -294,6 +329,8 @@ export function SessionView({
     return undefined;
   }, [items]);
   const scroller = useRef<HTMLDivElement>(null);
+  const answer = useRef<HTMLDivElement>(null);
+  const answerKey = latestAnswerKey(items, session.status);
   const older = useStore((s) => s.older[session.id]);
   const anchor = useRef<{ first: number; height: number; id: string } | null>(null);
   const previous = () => {
@@ -409,7 +446,8 @@ export function SessionView({
           {older && <button type="button" className="btn" onClick={previous}>以前の履歴を読み込む</button>}
           {!events && <div className="note">読み込み中…</div>}
           {items.map((it) => (
-            <ItemView key={it.key} item={it} session={session} focused={focused} lastUser={it.key === lastUserKey} />
+            <ItemView key={it.key} item={it} session={session} focused={focused} lastUser={it.key === lastUserKey}
+              answerRef={it.key === answerKey ? answer : undefined} />
           ))}
           {session.pendingApprovals
             .filter((a) => !shownApprovals.has(a.requestId))
@@ -434,6 +472,7 @@ export function SessionView({
           )}
         </div>
       </div>
+      {answerKey && <AnswerJump key={session.id + answerKey} scroller={scroller} answer={answer} />}
       {showPane && <SubPane subs={subs} ui={ui} setUi={setUi} layout={full ? 'full' : 'split'} area={area} />}
       </div>
       </SubCtx.Provider>

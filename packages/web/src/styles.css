@@ -217,6 +217,15 @@ kbd {
 
 /* ---- 会話（トランスクリプト） ---- */
 .transcript { display: flex; flex-direction: column; gap: 10px; padding: 10px 12px; }
+/* 会話の下端を基準に浮かせ、ボタンの出入りで本文の高さを変えない。 */
+.answer-jump { position: relative; height: 0; }
+.answer-jump .btn { position: absolute; bottom: 12px; right: 16px; height: 36px; }
+.answer-jump svg { transform: rotate(180deg); }
+.answer-jump .btn::after {
+  content: ''; position: absolute; right: -4px; top: -4px;
+  width: 10px; height: 10px; border-radius: 50%; background: var(--unread); border: 2px solid var(--bg);
+}
+@media (pointer: coarse) { .answer-jump .btn { width: 44px; height: 44px; } }
 .msg-user {
   background: var(--bg-muted); border: 1px solid var(--border); border-radius: var(--radius);
   padding: 8px 12px; white-space: pre-wrap; word-break: break-word; align-self: stretch;

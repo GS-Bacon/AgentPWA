@@ -1,5 +1,5 @@
 // イベント列から、会話の表示用の項目を組み立てる。
-import { progressMessageIds, type ApprovalDecision, type AttachmentInfo, type DriverEvent, type PeerSession, type PermissionMode, type SessionEvent } from '@agentpwa/shared';
+import { progressMessageIds, type ApprovalDecision, type AttachmentInfo, type DriverEvent, type PeerSession, type PermissionMode, type SessionEvent, type SessionStatus } from '@agentpwa/shared';
 import { MODE_LABEL } from './format.ts';
 import { EFFORT_LABEL } from './models.ts';
 
@@ -56,6 +56,12 @@ export type Item =
   | { kind: 'error'; key: string; text: string };
 
 type SubagentEv = Extract<DriverEvent, { type: 'subagent' }>;
+
+/** 途中経過や中断の注記、次の発言の手前にある古い回答へは飛ばない。 */
+export function latestAnswerKey(items: readonly Item[], status: SessionStatus): string | undefined {
+  const last = items.at(-1);
+  return status === 'idle' && last?.kind === 'assistant' && !last.streaming && last.text.trim() ? last.key : undefined;
+}
 
 export interface SubagentInfo {
   toolId: string;

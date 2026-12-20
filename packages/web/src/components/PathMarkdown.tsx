@@ -58,7 +58,12 @@ export function remarkRefs(prefixes: ReadonlySet<string>) {
 /** 手元のファイルへのリンクと Todo の番号は、そのまま残す（既定の変換はドライブ文字のパスを空にしてしまう） */
 const urlTransform = (url: string) => (url.startsWith(REF_SCHEME) || linkToFilePath(url) !== null ? url : defaultUrlTransform(url));
 
-export const PathMarkdown = memo(function PathMarkdown({ text, sessionId, className = 'msg-assistant' }: { text: string; sessionId: string; className?: string }) {
+export const PathMarkdown = memo(function PathMarkdown({ text, sessionId, className = 'msg-assistant', ref }: {
+  text: string;
+  sessionId: string;
+  className?: string;
+  ref?: React.Ref<HTMLDivElement>;
+}) {
   const prefixes = useRefPrefixes();
   const prefixKey = [...prefixes].sort().join(',');
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -121,7 +126,7 @@ export const PathMarkdown = memo(function PathMarkdown({ text, sessionId, classN
     [sessionId, prefixKey],
   );
   return (
-    <div className={className}>
+    <div className={className} ref={ref}>
       <ReactMarkdown remarkPlugins={plugins} components={components} urlTransform={urlTransform}>{text}</ReactMarkdown>
     </div>
   );
