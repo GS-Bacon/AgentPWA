@@ -5,6 +5,7 @@ import { api } from '../lib/api.ts';
 import { getState, loadEvents, loadOlder, retainEvents, run, useStore, useThrottledStore } from '../lib/store.ts';
 import { useViewingSession } from '../lib/notify.ts';
 import { relPath } from '../lib/format.ts';
+import { captureHistoryPosition, watchHistoryStart } from '../lib/historyScroll.ts';
 import { unarchiveSession } from '../lib/sessionActions.ts';
 import { buildItems, buildSubagents, latestAnswerKey, reuseItems, rewoundEvents, workStartedAt, type Item, type SubagentInfo, type ToolItem } from '../lib/transcript.ts';
 import { SubagentLine, SubCtx, SubPane, subLabel, subOfRequest, useSubCtx, type SubLayout, type SubPaneState } from './Subagents.tsx';
@@ -193,6 +194,33 @@ function ItemViewImpl({ item, session, focused, lastUser = false, answerRef }: I
 
 type DivRef = React.RefObject<HTMLDivElement | null>;
 
+/** 先頭が近づいたら、スクロールできない短い会話でも前のページを読む。 */
+function HistoryStart({ scroller, load }: { scroller: DivRef; load: (target: HTMLElement) => Promise<boolean> }) {
+  const marker = useRef<HTMLDivElement>(null);
+  const [failed, setFailed] = useState(false);
+  const connected = useStore((s) => s.connected);
+  const previous = useCallback(async () => {
+    if (!marker.current) return;
+    setFailed(false);
+    if (!(await load(marker.current))) setFailed(true);
+  }, [load]);
+
+  useEffect(() => {
+    const root = scroller.current;
+    const target = marker.current;
+    if (!root || !target || !connected) return;
+    return watchHistoryStart(root, target, previous);
+  }, [scroller, previous, connected]);
+
+  return (
+    <div ref={marker} className="note" style={{ height: 32, display: 'grid', placeItems: 'center' }}>
+      {!connected ? '再接続を待っています…' : failed
+        ? <button type="button" className="btn" onClick={previous}>以前の履歴を再読み込み</button>
+        : '以前の履歴を読み込み中…'}
+    </div>
+  );
+}
+
 /** 会話欄より下に回答が隠れている間だけ表示する。ペインの高さが変わったときも追従する。 */
 function AnswerJump({ scroller, answer }: { scroller: DivRef; answer: DivRef }) {
   const [visible, setVisible] = useState(false);
@@ -346,15 +374,16 @@ export function SessionView({
   const answer = useRef<HTMLDivElement>(null);
   const answerKey = latestAnswerKey(items, session.status);
   const older = useStore((s) => s.older[session.id]);
-  const anchor = useRef<{ first: number; height: number; id: string } | null>(null);
-  const previous = () => {
+  const first = rawEvents?.[0]?.seq;
+  const anchor = useRef<{ first: number; restore: () => void } | null>(null);
+  const previous = useCallback(async (marker: HTMLElement) => {
     const el = scroller.current;
-    const first = rawEvents?.[0]?.seq;
-    if (!el || !older || !first) return;
-    stick.current = false;
-    anchor.current = { first, height: el.scrollHeight, id: session.id };
-    void loadOlder(session.id);
-  };
+    // ストアの更新から描画までの間に、次のページまで先読みしない。
+    if (!el || first === undefined || getState().events[session.id]?.[0]?.seq !== first) return true;
+    anchor.current = { first, restore: captureHistoryPosition(el, marker) };
+    await loadOlder(session.id);
+    return getState().events[session.id]?.[0]?.seq !== first || !getState().older[session.id];
+  }, [session.id, first]);
   const stick = useRef(true);
   useLayoutEffect(() => {
     stick.current = true;
@@ -390,11 +419,12 @@ export function SessionView({
   useLayoutEffect(() => {
     const el = scroller.current;
     const saved = anchor.current;
-    if (el && saved?.id === session.id && rawEvents?.length && rawEvents[0].seq < saved.first) {
-      el.scrollTop += el.scrollHeight - saved.height;
+    if (el && stick.current) el.scrollTop = el.scrollHeight;
+    if (saved && first !== undefined && first < saved.first) {
+      if (!stick.current) saved.restore();
       anchor.current = null;
-    } else if (el && stick.current) el.scrollTop = el.scrollHeight;
-  }, [items, rawEvents, session.id]);
+    }
+  }, [items, first, session.id]);
 
   // 会話の中に出ていない許可要求・質問（読み込み前など）も必ず表示する
   const shownApprovals = new Set(items.filter((i) => i.kind === 'approval').map((i) => (i.kind === 'approval' ? i.req.requestId : '')));
@@ -453,11 +483,11 @@ export function SessionView({
         onScroll={(e) => {
           const el = e.currentTarget;
           stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
-          if (!stick.current && el.scrollTop <= 48) previous();
         }}
       >
         <div className="transcript">
-          {older && <button type="button" className="btn" onClick={previous}>以前の履歴を読み込む</button>}
+          {/* ページごとに監視し直し、折りたたみで先頭がまだ見えていれば続けて読む。 */}
+          {older && <HistoryStart key={session.id + ':' + first} scroller={scroller} load={previous} />}
           {!events && <div className="note">読み込み中…</div>}
           {items.map((it) => (
             <ItemView key={it.key} item={it} session={session} focused={focused} lastUser={it.key === lastUserKey}
