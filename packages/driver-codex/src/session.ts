@@ -114,7 +114,12 @@ export class CodexSession implements DriverSession {
           ...(!this.opts.resumeToken ? { historyMode: 'paginated' } : {}),
           cwd: this.opts.cwd, model: this.model ?? this.defaultModel, modelProvider: 'openai', serviceTier: 'default',
           approvalPolicy: perm.approvalPolicy, approvalsReviewer: perm.approvalsReviewer, sandbox: perm.sandbox,
-          config: { model_reasoning_effort: this.effectiveEffort(), service_tier: 'default' },
+          config: {
+            model_reasoning_effort: this.effectiveEffort(), service_tier: 'default',
+            // 対応版は未設定を null で返す。旧版・明示的な無効化（0）・独自のしきい値はそのまま使う。
+            ...(config.model_post_turn_compact_threshold_percent === null && config.model_auto_compact_token_limit == null
+              ? { model_post_turn_compact_threshold_percent: 80 } : {}),
+          },
           ...(developerInstructions !== undefined ? { developerInstructions } : {}),
         };
       };
@@ -490,7 +495,10 @@ export class CodexSession implements DriverSession {
         const context = contextEvent(p.tokenUsage);
         if (!context) break;
         if (!this.threadId) this.initialContext.set(p.threadId, context);
-        else this.emit(context);
+        else {
+          this.compactions.context(p.turnId ?? this.activeTurn, context.usedTokens);
+          this.emit(context);
+        }
         break;
       }
       case 'turn/started':

@@ -6,13 +6,23 @@ type Compact = {
   turnId?: string;
   itemId?: string;
   state: 'running' | 'done' | 'failed';
+  preTokens?: number;
 };
 
 /** 項目の通知と旧 thread/compacted を、同じ圧縮の状態として扱う。 */
 export class CompactionTracker {
   private records = new Map<string, Compact>();
+  private usage?: { turnId: string; tokens: number };
 
   constructor(private emit: (event: DriverEvent) => void) {}
+
+  context(turnId: string | undefined, tokens: number) {
+    this.usage = turnId ? { turnId, tokens } : undefined;
+  }
+
+  private tokens(turnId: string | undefined) {
+    return this.usage && this.usage.turnId === turnId ? this.usage.tokens : undefined;
+  }
 
   item(itemId: string, turnId: string | undefined, done: boolean) {
     let record = [...this.records.values()].find((r) => r.itemId === itemId && r.turnId === turnId);
@@ -26,6 +36,7 @@ export class CompactionTracker {
     }
     if (!record) {
       record = { compactId: itemId, itemId, turnId, state: done ? 'done' : 'running' };
+      if (!done) record.preTokens = this.tokens(turnId);
       this.records.set(record.compactId, record);
       this.publish(record);
     } else if (done && record.state === 'running') {
@@ -62,7 +73,15 @@ export class CompactionTracker {
   }
 
   private publish(record: Compact, error?: string) {
-    this.emit({ type: 'compact', compactId: record.compactId, state: record.state, ...(error ? { error } : {}) });
+    // この Driver は手動の thread/compact/start を発行しない。圧縮中に複数届く使用量は最後の値を使う。
+    const { compactId, state, preTokens } = record;
+    const last = this.tokens(record.turnId);
+    this.emit({
+      type: 'compact', compactId, state, trigger: 'auto',
+      ...(preTokens !== undefined ? { preTokens } : {}),
+      ...(state === 'done' && preTokens !== undefined && last !== undefined && last < preTokens ? { postTokens: last } : {}),
+      ...(error ? { error } : {}),
+    });
   }
 
   private trim() {
