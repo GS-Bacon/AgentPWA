@@ -51,6 +51,11 @@ CREATE TABLE IF NOT EXISTS aidb_refs (
   PRIMARY KEY (db, rid, session_id)
 );
 CREATE INDEX IF NOT EXISTS aidb_refs_session ON aidb_refs (session_id);
+CREATE TABLE IF NOT EXISTS hub_cache (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
 `;
 
 export class Store {
@@ -94,6 +99,10 @@ export class Store {
       ),
       refList: this.db.prepare('SELECT session_id, first, at FROM aidb_refs WHERE db = ? AND rid = ? ORDER BY at DESC'),
       refDeleteSession: this.db.prepare('DELETE FROM aidb_refs WHERE session_id = ?'),
+      cacheGet: this.db.prepare('SELECT value FROM hub_cache WHERE key = ?'),
+      cacheSet: this.db.prepare(
+        'INSERT INTO hub_cache (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at',
+      ),
     };
   }
 
@@ -239,6 +248,16 @@ export class Store {
 
   deletePushSub(endpoint: string): boolean {
     return Number(this.stmts.pushDelete.run(endpoint).changes) > 0;
+  }
+
+  /** Hub の再起動をまたいで覚えておく取り直せる値（モデルの一覧など）。無ければ null */
+  cacheValue(key: string): string | null {
+    const row = this.stmts.cacheGet.get(key) as { value: string } | undefined;
+    return row?.value ?? null;
+  }
+
+  setCacheValue(key: string, value: string): void {
+    this.stmts.cacheSet.run(key, value, new Date().toISOString());
   }
 
   transaction<T>(fn: () => T): T {

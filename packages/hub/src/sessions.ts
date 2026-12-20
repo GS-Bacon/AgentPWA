@@ -388,23 +388,60 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
 
   /**
    * AI で選べるモデルの一覧（v17。Web のモデルとエフォートのメニュー用）。
-   * CLI を起動して聞くので、AI ごとに 1 時間覚えておき、同時の問い合わせは 1 回にまとめる。
-   * Driver が対応していなければ null（Web は固定の一覧を出す）。このPCの Driver に聞く（SSH 先のマシンには聞かない）
+   * CLI を起動して聞くので、取れた一覧は AI ごとに DB にも残す（Hub の再起動のあとも待たずに返す）。
+   * 1 時間より古い一覧は、それをすぐ返しつつ裏で取り直す。何も残っていないときだけ取れるまで待つ。
+   * 同時の問い合わせは 1 回にまとめる。Driver が対応していなければ null（Web は固定の一覧を出す）。
+   * このPCの Driver に聞く（SSH 先のマシンには聞かない）
    */
   async models(agent: AgentKind): Promise<ModelInfo[] | null> {
     const driver = this.drivers.get(agent);
     if (!driver?.listModels) return null;
-    const cached = this.modelCache.get(agent);
+    const cached = this.modelCache.get(agent) ?? this.loadSavedModels(agent);
     if (cached && Date.now() - cached.at < MODELS_CACHE_MS) return cached.value;
+    const load = this.loadModels(agent, driver.listModels.bind(driver), cached);
+    if (!cached) return load;
+    // 古い一覧はすぐ返す。取り直しの失敗は前の一覧のままにする
+    load.catch(() => {});
+    return cached.value;
+  }
+
+  /** DB に残したモデルの一覧を読む（壊れていれば無いものとする） */
+  private loadSavedModels(agent: AgentKind): { at: number; value: ModelInfo[] } | undefined {
+    try {
+      const raw = this.store.cacheValue(`models:${agent}`);
+      if (!raw) return undefined;
+      const saved = JSON.parse(raw) as { at?: unknown; value?: unknown };
+      const value = cleanModels(saved.value);
+      if (typeof saved.at !== 'number' || !value.length) return undefined;
+      const entry = { at: saved.at, value };
+      this.modelCache.set(agent, entry);
+      return entry;
+    } catch {
+      return undefined;
+    }
+  }
+
+  private loadModels(
+    agent: AgentKind,
+    listModels: NonNullable<AgentDriver['listModels']>,
+    cached: { at: number; value: ModelInfo[] } | undefined,
+  ): Promise<ModelInfo[] | null> {
     const inflight = this.modelLoads.get(agent);
     if (inflight) return inflight;
     // CLI を起動する作業フォルダ: その AI のこのPCのプロジェクトのどれか（無ければホームフォルダ）
     const cwd = this.config.folders.find((f) => f.agent === agent && !f.machine && !f.archived)?.path ?? os.homedir();
-    const p = driver
-      .listModels(cwd)
+    const p = listModels(cwd)
       .then((list) => {
         const value = cleanModels(list);
-        this.modelCache.set(agent, { at: Date.now(), value });
+        const entry = { at: Date.now(), value };
+        this.modelCache.set(agent, entry);
+        if (value.length) {
+          try {
+            this.store.setCacheValue(`models:${agent}`, JSON.stringify(entry));
+          } catch (e) {
+            console.warn(`[hub] モデルの一覧を保存できませんでした: ${(e as Error).message}`);
+          }
+        }
         return value;
       })
       .catch((e: unknown) => {
@@ -576,7 +613,8 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
     this.authLoads.clear();
     this.authTokens.clear();
     this.commandCache.clear();
-    this.modelCache.clear();
+    // モデルの一覧も期限切れにするだけ（次の問い合わせで前の一覧を返しつつ取り直す）
+    for (const [k, v] of this.modelCache) this.modelCache.set(k, { at: 0, value: v.value });
     // full_auto の許可を外されたプロジェクトで動いているセッションは「毎回確認」に戻す
     for (const [id, s] of this.live) {
       const rec = this.records.get(id);
