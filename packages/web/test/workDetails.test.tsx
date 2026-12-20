@@ -17,9 +17,20 @@ describe('会話の作業詳細', () => {
   it('初期状態では本文を描画せず、失敗があるときだけ件数を残す', () => {
     const render = (n: number) => renderToStaticMarkup(<WorkDetails failed={n} cwd="">途中の文章</WorkDetails>);
     expect(render(0)).toContain('aria-expanded="false"');
-    expect(render(0)).toContain('作業詳細');
+    expect(render(0)).toContain('<span class="sr-only">作業詳細</span>');
     expect(render(0)).not.toMatch(/途中の文章|失敗/);
     expect(render(2)).toContain('ツール失敗 2件');
+  });
+
+  it('最後の1文だけを、長い場合も配信途中でも省略せずに出す', () => {
+    const render = (text: string) => renderToStaticMarkup(
+      <WorkDetails failed={0} previewText={text} cwd="">詳細本文</WorkDetails>,
+    );
+    const latest = '結果を' + '順番に'.repeat(40) + '確認します。';
+    const html = render('前の経過です。' + latest + '\n');
+    expect(html).toContain(`<span class="work-text">${latest}</span>`);
+    expect(html).not.toContain('前の経過');
+    expect(render('変更しました。次に v1.2 を確認')).toContain('>次に v1.2 を確認</span>');
   });
 
   it('折りたたみ中も最新の経過と最後に開始したツールを更新し、過去の経過や生の出力を出さない', () => {

@@ -11,6 +11,16 @@ interface Props {
   children: ReactNode;
 }
 
+const sentences = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter('ja', { granularity: 'sentence' }) : null;
+
+/** 書きかけの文も含め、最後の1文は長さで切らない。 */
+function latestSentence(text: string): string {
+  const value = text.trim();
+  if (!value) return '';
+  return sentences?.segment(value).containing(value.length - 1)?.segment.trim()
+    ?? value.split(/(?<=[。！？!?])\s*|\r?\n/).at(-1)?.trim() ?? value;
+}
+
 function ToolPreview({ tool, cwd }: { tool: ToolItem; cwd: string }) {
   // 長いシェルの起動パスで実際のコマンドが画面外に隠れないようにする。
   const command = tool.name === 'commandExecution';
@@ -31,14 +41,13 @@ export function WorkDetails({ failed, previewText, previewTool, cwd, children }:
       <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
         <span className="work-heading">
           <IconChevron size={13} />
-          作業詳細
-          {failed > 0 && <span className="note-error">ツール失敗 {failed}件</span>}
+          <span className="sr-only">作業詳細</span>
         </span>
-        {!open && (previewText || previewTool) && (
+        {(failed > 0 || (!open && (previewText || previewTool))) && (
           <span className="work-preview">
-            {previewText && <span className="work-text ellipsis">{previewText}</span>}
-            {previewText && previewTool && <span>·</span>}
-            {previewTool && <ToolPreview tool={previewTool} cwd={cwd} />}
+            {failed > 0 && <span className="note-error">ツール失敗 {failed}件</span>}
+            {!open && previewText && <span className="work-text">{latestSentence(previewText)}</span>}
+            {!open && previewTool && <ToolPreview tool={previewTool} cwd={cwd} />}
           </span>
         )}
       </button>
