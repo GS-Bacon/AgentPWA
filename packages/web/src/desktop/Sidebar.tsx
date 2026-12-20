@@ -55,28 +55,23 @@ function summaryStatus(s: SessionSummary) {
 function SideRow({ s, project, paneNo, selected, now, onOpen, onMenu }: { s: SessionSummary; project?: Project; paneNo?: number; selected: boolean; now: number; onOpen: () => void; onMenu: OnMenu }) {
   const longPress = useLongPress((x, y) => onMenu(s.id, x, y));
   const overview = sessionDetail(s);
-  const status = project && summaryStatus(s);
-  const detail = project && status ? `${project.name} · ${status.label}` : undefined;
+  const status = project ? summaryStatus(s) : statusView(s);
   const sub = project ? null : s.archived ? (
     <span className="srow-sub ellipsis muted">
       {s.folderName} · {elapsed(s.updatedAt, now)}
     </span>
-  ) : s.rank <= 3 ? (
-      <span className="srow-sub ellipsis">
-        <StatusLabel s={s} withTime now={now} />
-      </span>
-    ) : s.rank === 4 ? (
-      <span className="srow-sub mono muted ellipsis">{s.activity ?? (s.status === 'starting' ? '起動中…' : '作業中…')}</span>
-    ) : s.rank === 5 ? (
-      <span className="srow-sub ellipsis">
-        <StatusLabel s={s} /> <span className="muted">· {timeLabel(s, now)}</span>
-      </span>
-    ) : s.status === 'stopped' ? (
-      <span className="srow-sub ellipsis muted">停止 · {elapsed(s.updatedAt, now)}</span>
-    ) : s.status === 'error' ? (
-      <span className="srow-sub ellipsis muted">エラー · {elapsed(s.updatedAt, now)}</span>
-    ) : // アイドルは「アイドル · 11分」を出さず1行にする（行の点の色で分かり、時間はマウスを載せたときの枠に出す）
-    null;
+  ) : s.rank <= 3 && s.status !== 'idle' ? (
+    <span className="srow-sub ellipsis">
+      <StatusLabel s={s} withTime now={now} />
+    </span>
+  ) : s.rank === 5 ? (
+    <span className="srow-sub ellipsis">
+      <StatusLabel s={s} /> <span className="muted">· {timeLabel(s, now)}</span>
+    </span>
+  ) : s.status === 'stopped' || s.status === 'error' ? (
+    <span className="srow-sub ellipsis muted">{status.label} · {elapsed(s.updatedAt, now)}</span>
+  ) : null;
+  const detail = project ? `${project.name} · ${status.label}` : sub ? undefined : status.label;
   return (
     <div
       className={`srow${project ? ' summary-row' : ''}${s.rank === 1 ? ' srow-attention' : ''}${selected ? ' selected' : ''}`}
@@ -108,13 +103,12 @@ function SideRow({ s, project, paneNo, selected, now, onOpen, onMenu }: { s: Ses
           onMenu(s.id, r.left + 24, r.bottom);
         }
       }}
-      data-hover={detail ? `${overview}\n${detail} · ${timeLabel(s, now)}` :
-        sub ? overview : `${overview}\n${s.status === 'stopped' ? '停止' : 'アイドル'} · ${elapsed(s.updatedAt, now)}`}
+      data-hover={detail ? `${overview}\n${detail} · ${timeLabel(s, now)}` : overview}
       style={project ? { borderLeftColor: project.color ? PROJECT_COLOR_VAR[project.color] : 'var(--border)' } : { paddingLeft: selected ? 26 : 28 }}
     >
-      {status && <span className={`summary-dot ${status.cls}`} aria-hidden="true" />}
-      {!project && (s.rank === 4 || s.rank === 6 || s.archived) && (
-        <span className="dot" style={{ color: s.rank === 4 ? 'var(--running)' : s.status === 'error' ? 'var(--danger)' : 'var(--fg-faint)' }} aria-hidden="true">
+      {project && <span className={`summary-dot ${status.cls}`} aria-hidden="true" />}
+      {!project && (!sub || s.rank === 6 || s.archived) && (
+        <span className={`dot ${status.cls}`} aria-hidden="true">
           ●
         </span>
       )}
