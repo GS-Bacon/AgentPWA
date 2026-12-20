@@ -47,7 +47,16 @@ export const IconPaperclip = (p: { size?: number }) => (
 export const IconFile = (p: { size?: number }) => <Svg {...p}><path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8zM14 3v5h5" /></Svg>;
 export const IconChevron = (p: { size?: number }) => <Svg {...p}><path d="M9 6l6 6-6 6" /></Svg>;
 export const IconStop = (p: { size?: number }) => <Svg {...p} fill><rect x="6" y="6" width="12" height="12" /></Svg>;
-export const IconMaximize = (p: { size?: number }) => <Svg {...p}><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" /></Svg>;
+export const IconPaneLock = ({ locked, size }: { locked: boolean; size?: number }) => (
+  <Svg size={size}>
+    <rect x="5" y="10" width="14" height="11" rx="2" />
+    <path d={locked ? 'M8 10V7a4 4 0 0 1 8 0v3' : 'M8 10V7a4 4 0 0 1 8 0'} />
+    <path d="M12 14v3" />
+  </Svg>
+);
+export const IconCloseOthers = (p: { size?: number }) => (
+  <Svg {...p}><rect x="2" y="4" width="9" height="16" rx="1.5" /><path d="M15 9l6 6m0-6-6 6" /></Svg>
+);
 export const IconCopy = (p: { size?: number }) => (
   <Svg {...p}><rect x="9" y="9" width="12" height="12" rx="1" /><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1" /></Svg>
 );

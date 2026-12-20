@@ -6,6 +6,8 @@ import type { AgentKind } from '@agentpwa/shared';
 export interface Pane {
   id: string;
   sessionId: string | null;
+  /** 一括で閉じる操作と別の会話への差し替えから守る。個別に閉じる操作は妨げない。 */
+  locked?: boolean;
   /** ビュワーのペイン（docs/architecture.md の 5.1）。このときの sessionId は null */
   view?: { sessionId: string; path: string };
   /** aidb の Todo のペイン（docs/architecture.md の 5.2）。db は aidb の DB 名、path は開いたプロジェクトのフォルダ。このときの sessionId は null */
@@ -158,7 +160,19 @@ export function closePane(s: LayoutState, paneId: string): LayoutState {
   return { ...s, panes, focused, passiveFocus: focused };
 }
 
+export function togglePaneLock(s: LayoutState, paneId: string): LayoutState {
+  return { ...s, panes: s.panes.map((p) => p.id === paneId && !isEmptyPane(p) ? { ...p, locked: !p.locked } : p) };
+}
+
+/** 操作したペインとロック済みのペインを残す。空いた列・行は通常の閉じる操作と同じく syncCustom で詰める。 */
+export function closeOtherPanes(s: LayoutState, paneId: string): LayoutState {
+  if (!s.panes.some((p) => p.id === paneId)) return s;
+  const panes = s.panes.filter((p) => p.id === paneId || p.locked);
+  return { ...s, panes, focused: paneId, passiveFocus: null };
+}
+
 export function setPaneSession(s: LayoutState, paneId: string, sessionId: string | null): LayoutState {
+  if (s.panes.find((p) => p.id === paneId)?.locked) return s;
   return { ...s, panes: s.panes.map((p) => (p.id === paneId ? { id: p.id, sessionId } : p)), focused: paneId };
 }
 
@@ -353,6 +367,12 @@ export function movePane(s: LayoutState, paneId: string, targetId: string, zone:
   return { ...s, custom: insertAt(detach(s.custom, paneId), paneId, targetId, zone), focused: paneId };
 }
 
+/** 中央へのドロップは移動元も空にするので、両方のロックを確認する。プレビューと実際のドロップで共用。 */
+export function canDropSessionAtCenter(s: LayoutState, sessionId: string | null, targetId: string): boolean {
+  const target = s.panes.find((p) => p.id === targetId);
+  return !!target && !target.locked && (!sessionId || !s.panes.some((p) => p.sessionId === sessionId && p.locked));
+}
+
 /**
  * 一覧からセッションをペインへ落とす。中央ならそのペインに表示し（別のペインに出ていたら、そちらは空にする）、
  * 端なら、そのセッションのペインをその位置に置く（すでに別のペインに出ていれば、そのペインを動かす）。
@@ -360,6 +380,7 @@ export function movePane(s: LayoutState, paneId: string, targetId: string, zone:
 export function dropSession(s: LayoutState, sessionId: string, targetId: string, zone: DropZone): LayoutState {
   const existing = s.panes.find((p) => p.sessionId === sessionId);
   if (zone === 'center') {
+    if (!canDropSessionAtCenter(s, sessionId, targetId)) return s;
     if (existing?.id === targetId) return { ...s, focused: targetId };
     const cleared = { ...s, panes: s.panes.map((p) => (p.sessionId === sessionId ? { ...p, sessionId: null } : p)) };
     return setPaneSession(cleared, targetId, sessionId);

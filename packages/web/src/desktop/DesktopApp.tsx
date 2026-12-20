@@ -9,11 +9,13 @@ import { discardIfEmpty, getState, isUnreadOrWaiting, needsAnswer, onSessionCrea
 import { isRunning, projectHeadStyle } from '../lib/format.ts';
 import { isFolder, projectKey, useProjectColor, type ProjectRef } from '../lib/projects.ts';
 import type { ArchiveSectionProps } from '../App.tsx';
-import { DRAG_TYPE, Rail, Sidebar } from './Sidebar.tsx';
+import { draggingSessionId, DRAG_TYPE, Rail, Sidebar } from './Sidebar.tsx';
 import { ViewerBridges } from '../components/ViewerBridges.tsx';
 import { setFocusedSessionGetter } from '../lib/viewerDirect.ts';
 import {
   addPane,
+  canDropSessionAtCenter,
+  closeOtherPanes,
   closePane,
   dropSession,
   equalizeCols,
@@ -32,6 +34,7 @@ import {
   type PoppedView,
   resizeWeights,
   setPaneSession,
+  togglePaneLock,
   useLayout,
   zoneAt,
   type DropZone,
@@ -56,7 +59,7 @@ import { getPaneDrag, setPaneDrag, usePaneDrag } from './paneDrag.ts';
 import { setLater, setUnread } from '../lib/sessionActions.ts';
 import { actionOf, comboLabel, useShortcuts, type ShortcutAction } from '../lib/shortcuts.ts';
 import { ShortcutList } from '../components/ShortcutList.tsx';
-import { AgentIcon, IconClock, IconClose, IconMaximize, IconPlus, IconSidebar } from '../components/Icons.tsx';
+import { AgentIcon, IconClock, IconClose, IconCloseOthers, IconPaneLock, IconPlus, IconSidebar } from '../components/Icons.tsx';
 
 /** ペインを動かすドラッグのデータの種類 */
 const PANE_DRAG_TYPE = 'application/x-agentpwa-pane';
@@ -171,8 +174,6 @@ function PaneView({
   index,
   layout,
   update,
-  maximized,
-  setMaximized,
   pickUpdate,
   closeKeepUnread,
 }: {
@@ -180,8 +181,6 @@ function PaneView({
   index: number;
   layout: LayoutState;
   update: (fn: (s: LayoutState) => LayoutState) => void;
-  maximized: boolean;
-  setMaximized: (id: string | null) => void;
   /** ユーザーが選んだ操作（選んだ後に入力欄へ移す） */
   pickUpdate: (fn: (s: LayoutState) => LayoutState) => void;
   /** このペインを閉じ、セッションを未読にする */
@@ -216,7 +215,7 @@ function PaneView({
   };
   const waiting = needsAnswer(s);
   // ペインが2枚以上見えているときは、フォーカスのあるペインを青い枠で囲み、ほかのペインの中身を少し暗くする（見出しは暗くしない）
-  const focusCls = layout.panes.length > 1 && !maximized ? (focused ? ' pane-focused' : ' pane-dim') : '';
+  const focusCls = layout.panes.length > 1 ? (focused ? ' pane-focused' : ' pane-dim') : '';
   const tag = (
     <span className={`pane-tag${focusCls === ' pane-focused' ? ' pane-tag-on' : ''}`} style={focused && !focusCls ? { borderColor: 'var(--link)', color: 'var(--fg)' } : undefined}>
       {index + 1}
@@ -263,8 +262,13 @@ function PaneView({
         return;
       }
       e.preventDefault();
-      e.dataTransfer.dropEffect = isPane ? 'move' : 'copy';
       const z = zoneAt(e.currentTarget.getBoundingClientRect(), e.clientX, e.clientY);
+      if (!isPane && z === 'center' && !canDropSessionAtCenter(layout, draggingSessionId, pane.id)) {
+        e.dataTransfer.dropEffect = 'none';
+        setZone(null);
+        return;
+      }
+      e.dataTransfer.dropEffect = isPane ? 'move' : 'copy';
       if (z !== zone) setZone(z);
       // 掴んだペインの側にも、落とすとどうなるかを出す
       if (isPane && draggingPane) setPaneDrag({ source: draggingPane, target: pane.id, zone: z });
@@ -289,6 +293,7 @@ function PaneView({
       const sessionId = e.dataTransfer.getData(DRAG_TYPE);
       if (!paneId && !sessionId) return;
       e.preventDefault();
+      if (!paneId && z === 'center' && !canDropSessionAtCenter(layout, sessionId, pane.id)) return;
       // 動いた・増えたペインが分かるように、ドロップの枠を新しい位置まで飛ばす（paneMotion.ts）
       const here = e.currentTarget.getBoundingClientRect();
       const overlay = e.currentTarget.querySelector('.drop-overlay')?.getBoundingClientRect() ?? here;
@@ -299,7 +304,6 @@ function PaneView({
       } else if (paneId) expectLanding(() => paneId, overlay);
       else if (z === 'center') expectLanding(() => pane.id, null);
       else expectLanding((l) => l.panes.find((p) => p.sessionId === sessionId)?.id, overlay);
-      setMaximized(null);
       if (paneId) update((l) => movePane(l, paneId, pane.id, z));
       else update((l) => dropSession(l, sessionId, pane.id, z));
     },
@@ -344,18 +348,32 @@ function PaneView({
 
   const paneButtons = (
     <>
-      <button className="btn btn-ghost btn-icon-sm" aria-label={maximized ? '元に戻す' : '最大化'} data-hover={maximized ? '元に戻す' : '最大化'} onClick={() => setMaximized(maximized ? null : pane.id)}>
-        <IconMaximize size={14} />
+      <button
+        className="btn btn-ghost btn-icon-sm"
+        aria-label="ペインをロック"
+        aria-pressed={!!pane.locked}
+        data-hover={pane.locked ? 'ペインのロックを解除' : 'ペインをロック（一括で閉じる対象から外し、別の会話への置き換えを防ぐ）'}
+        disabled={isEmptyPane(pane)}
+        style={pane.locked ? { color: 'var(--link)', background: 'var(--accent-bg)' } : undefined}
+        onClick={() => update((l) => togglePaneLock(l, pane.id))}
+      >
+        <IconPaneLock locked={!!pane.locked} size={14} />
+      </button>
+      <button
+        className="btn btn-ghost btn-icon-sm"
+        aria-label="ほかのペインを閉じる"
+        data-hover="ほかのペインを閉じる（ロック中は残す）"
+        disabled={!layout.panes.some((p) => p.id !== pane.id && !p.locked)}
+        onClick={() => update((l) => closeOtherPanes(l, pane.id))}
+      >
+        <IconCloseOthers size={16} />
       </button>
       <button
         className="btn btn-ghost btn-icon-sm"
         aria-label="ペインを閉じる"
         data-close-pane
         data-hover="ペインを閉じる"
-        onClick={() => {
-          if (maximized) setMaximized(null);
-          update((l) => closePane(l, pane.id));
-        }}
+        onClick={() => update((l) => closePane(l, pane.id))}
       >
         <IconClose size={14} />
       </button>
@@ -435,10 +453,7 @@ function PaneView({
         <FileViewer
           sessionId={pane.view.sessionId}
           path={pane.view.path}
-          onPopOut={() => {
-            if (maximized) setMaximized(null);
-            update((l) => popOutViewer(l, pane.id));
-          }}
+          onPopOut={() => update((l) => popOutViewer(l, pane.id))}
           lead={tag}
           trail={paneButtons}
           onHeadDragStart={onHeadDragStart}
@@ -487,7 +502,7 @@ function PaneView({
               size={24}
               top={(close) => <MenuControls session={s} onPick={close} />}
               extra={[
-                { label: 'ペインから外す', onClick: () => update((l) => setPaneSession(l, pane.id, null)) },
+                ...(pane.locked ? [] : [{ label: 'ペインから外す', onClick: () => update((l) => setPaneSession(l, pane.id, null)) }]),
                 ...(s.archived ? [] : [{ label: '未読のまま閉じる', onClick: () => closeKeepUnread(pane.id) }]),
               ]}
             />
@@ -500,7 +515,6 @@ function PaneView({
                 data-hover="あとで返信にして閉じる"
                 onClick={() => {
                   void setLater(s.id, true);
-                  if (maximized) setMaximized(null);
                   update((l) => closePane(l, pane.id));
                 }}
               >
@@ -526,10 +540,7 @@ function PaneView({
               <PoppedStrip
                 popped={popped}
                 cwd={s.cwd}
-                onRestore={() => {
-                  setMaximized(null);
-                  update((l) => restorePopped(l, s.id));
-                }}
+                onRestore={() => update((l) => restorePopped(l, s.id))}
                 onDismiss={() => update((l) => dismissPopped(l, s.id))}
               />
             )
@@ -678,9 +689,8 @@ export function DesktopApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProp
   const [settings, setSettings] = useState(false);
   // キーボードショートカットの一覧（Alt+/ か、左の一覧の下のボタンで開く）
   const [shortcutList, setShortcutList] = useState(false);
-  const [maximized, setMaximized] = useState<string | null>(null);
   // ドロップで並びが変わったら、着地の動きを見せる
-  useLayoutEffect(() => playLandings(layout), [layout, maximized]);
+  useLayoutEffect(() => playLandings(layout), [layout]);
   const isFinePointer = useMemo(() => window.matchMedia('(pointer: fine)').matches, []);
 
   // 未読（確認待ちも含む）と、確認待ち（許可・質問のカードが出ている）
@@ -695,7 +705,6 @@ export function DesktopApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProp
         for (const p of l.panes) if (paneSession(p) && ids.has(paneSession(p) as string)) next = closePane(next, p.id);
         return next;
       });
-      setMaximized((m) => (m && layoutRef.current.panes.some((p) => p.id === m && paneSession(p) && ids.has(paneSession(p) as string)) ? null : m));
     };
     // 開いていない間に削除されたセッションのペインも閉じる（そのセッションのビュワーのペインも）
     const known = getState().sessions;
@@ -707,7 +716,7 @@ export function DesktopApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProp
 
   /**
    * AI が（ユーザーの操作でなく）ペインを開くとき。入力中なら、フォーカス中のペインを入力中のペインのままにし、
-   * 最大化の解除などでペインが作り直されて入力欄が外れたら、同じ入力欄へ戻す（打っている途中の文を横取りしないため）
+   * ペインが作り直されて入力欄が外れたら、同じ入力欄へ戻す（打っている途中の文を横取りしないため）
    */
   const autoUpdate = (fn: (s: LayoutState) => LayoutState) => {
     const typingPane = keepTypingFocus();
@@ -721,7 +730,6 @@ export function DesktopApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProp
   useEffect(
     () =>
       onSessionCreatedByAgent((id) => {
-        setMaximized(null);
         autoUpdate((l) => openSessionInNewPane(l, id));
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -734,13 +742,11 @@ export function DesktopApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProp
       const sid = parseSessionUrl(url);
       if (sid) {
         if (!getState().sessions[sid]) return;
-        setMaximized(null);
         update((l) => openSessionInNewPane(l, sid));
         return;
       }
       const t = parseTodoUrl(url);
       if (!t) return;
-      setMaximized(null);
       update((l) => openTodo(l, t.db, t.path, t.agent));
       if (t.id) requestTodoFocus(t.db, t.coll, t.id);
     };
@@ -765,7 +771,6 @@ export function DesktopApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProp
   useEffect(
     () =>
       onOpenFile((sessionId, path) => {
-        setMaximized(null);
         update((l) => openViewer(l, sessionId, path));
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -776,7 +781,6 @@ export function DesktopApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProp
   useEffect(
     () =>
       onViewRequest((sessionId, target) => {
-        setMaximized(null);
         autoUpdate((l) => openViewer(l, sessionId, target));
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -787,7 +791,6 @@ export function DesktopApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProp
   useEffect(
     () =>
       onOpenRef((sessionId, id, db) => {
-        setMaximized(null);
         update((l) => openTodoRef(l, sessionId, id, db));
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -859,7 +862,6 @@ export function DesktopApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProp
       const p = layoutRef.current.panes.find((x) => x.id === paneId);
       if (!p) return;
       const s = p.sessionId ? getState().sessions[p.sessionId] : undefined;
-      setMaximized((m) => (m === paneId ? null : m));
       update((l) => closePane(l, paneId));
       if (keepUnread && s && !s.archived) void setUnread(s.id, true);
     },
@@ -878,7 +880,6 @@ export function DesktopApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProp
           return nextAsking();
         case 'prevPane':
         case 'nextPane':
-          setMaximized(null);
           return keyUpdate((x) => focusPaneStep(x, action === 'prevPane' ? -1 : 1));
         case 'movePanePrev':
         case 'movePaneNext': {
@@ -886,7 +887,6 @@ export function DesktopApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProp
           const target = cur && l.panes[i + (action === 'movePanePrev' ? -1 : 1)];
           if (!cur || !target) return;
           // 入れ替わった2枚が、それぞれ相手の位置へ動くのを見せる（ドラッグで入れ替えたときと同じ）
-          setMaximized(null);
           expectLanding(() => cur.id, paneRect(cur.id));
           expectLanding(() => target.id, paneRect(target.id));
           return keyUpdate((x) => movePaneStep(x, action === 'movePanePrev' ? -1 : 1));
@@ -939,7 +939,6 @@ export function DesktopApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProp
         const p = layout.panes[Number(e.code.slice(5)) - 1];
         if (p && !dialogOpen) {
           e.preventDefault();
-          setMaximized((m) => (m && m !== p.id ? null : m));
           keyUpdate((l) => ({ ...l, focused: p.id }));
         }
         return;
@@ -975,7 +974,6 @@ export function DesktopApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProp
 
   // 新しいセッションを、フォーカス中の空のペインか新しいペインで開く
   const showCreated = (id: string) => {
-    setMaximized(null);
     if (canAutoFocus()) inputReq.current = 'always';
     update((l) => {
       const target = l.panes.find((p) => p.id === l.focused);
@@ -1029,20 +1027,18 @@ export function DesktopApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProp
       }
     }
     const target = sid;
-    setMaximized(null);
     update((x) => openViewer(x, target, url));
   };
 
   const closeKeepUnread = useCallback((paneId: string) => closePaneBy(paneId, true), [closePaneBy]);
   const renderPane = (p: Pane, i: number) => (
-    <PaneView key={p.id} pane={p} index={i} layout={layout} update={update} maximized={maximized === p.id} setMaximized={setMaximized} pickUpdate={pickUpdate} closeKeepUnread={closeKeepUnread} />
+    <PaneView key={p.id} pane={p} index={i} layout={layout} update={update} pickUpdate={pickUpdate} closeKeepUnread={closeKeepUnread} />
   );
   const keys = useShortcuts();
 
   const hint = `${layout.panes.length} ペイン · 見出しをドラッグして移動・分割 · 境界のダブルクリックで均等`;
 
   const sidebarShown = layout.sidebarOpen;
-  const maxPane = maximized ? layout.panes.find((p) => p.id === maximized) : undefined;
 
   return (
     <div className="vv-frame" style={{ display: 'flex', flexDirection: 'column', background: 'var(--border)', gap: 1, paddingBottom: 'var(--safe-bottom)' }}>
@@ -1081,11 +1077,7 @@ export function DesktopApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProp
           <Rail layout={layout} update={sideUpdate} onSettings={() => setSettings(true)} onShortcuts={() => setShortcutList(true)} />
         )}
         <main style={{ flex: '1 1 auto', minWidth: 0, minHeight: 0, display: 'flex' }}>
-          {maxPane ? (
-            <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0 }}>{renderPane(maxPane, layout.panes.indexOf(maxPane))}</div>
-          ) : (
-            <CustomPanes layout={layout} update={update} renderPane={renderPane} />
-          )}
+          <CustomPanes layout={layout} update={update} renderPane={renderPane} />
         </main>
       </div>
       {newSession && (

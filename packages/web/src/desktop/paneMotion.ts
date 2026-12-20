@@ -24,7 +24,7 @@ function paneEl(id: string): HTMLElement | null {
   return document.querySelector<HTMLElement>(`[data-pane="${CSS.escape(id)}"]`);
 }
 
-/** いま画面に出ているペインの位置（最大化中で隠れていれば null） */
+/** いま画面に出ているペインの位置（見つからなければ null） */
 export function paneRect(id: string): DOMRect | null {
   return paneEl(id)?.getBoundingClientRect() ?? null;
 }

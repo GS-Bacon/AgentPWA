@@ -365,7 +365,6 @@ export function FileViewer({
         </button>
         {(isUrl || (info && (info.kind === 'html' || info.kind === 'pdf' || info.kind === 'image' || info.kind === 'media'))) && (
           <button className="btn btn-ghost btn-icon-sm" aria-label="全画面" data-hover="全画面" onClick={fullscreen}>
-            {/* ペインの「最大化」と見分けるため、斜めの矢印にする */}
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
               <path d="M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7" />
             </svg>

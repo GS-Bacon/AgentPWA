@@ -17,6 +17,8 @@ import { AgentIcon, IconGear, IconGlobe, IconKeyboard, IconPlus, IconTodo, Proje
 import { comboLabel, useShortcuts } from '../lib/shortcuts.ts';
 
 export const DRAG_TYPE = 'application/x-agentpwa-session';
+// dragover 中は getData が読めないので、ロック済みの会話を移そうとしているかの判定に使う。
+export let draggingSessionId: string | null = null;
 /** プロジェクトの並べ替え用（ペインへのドロップとは別の種類にする） */
 const PROJECT_DRAG_TYPE = 'application/x-agentpwa-project';
 
@@ -66,7 +68,9 @@ function SideRow({ s, paneNo, selected, now, onOpen, onMenu }: { s: SessionSumma
       onDragStart={(e) => {
         e.dataTransfer.setData(DRAG_TYPE, s.id);
         e.dataTransfer.effectAllowed = 'copyMove';
+        draggingSessionId = s.id;
       }}
+      onDragEnd={() => { draggingSessionId = null; }}
       onClick={onOpen}
       onContextMenu={(e) => {
         e.preventDefault();

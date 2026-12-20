@@ -1,6 +1,9 @@
-// ペインの並び: 会話の中の Todo の番号から開く、Todo の詳細のペイン（セッションごとに 1 枚）
+// iPad・Web のペインの並びと操作
 import { describe, expect, it } from 'vitest';
-import { dismissPopped, movePane, syncCustom, openTodo, openTodoRef, openViewer, popOutViewer, restorePopped, type LayoutState } from '../src/lib/layout.ts';
+import {
+  closeOtherPanes, closePane, dismissPopped, dropSession, movePane, openSessionInNewPane, openTodo, openTodoRef,
+  openViewer, popOutViewer, restorePopped, setPaneSession, syncCustom, togglePaneLock, type LayoutState,
+} from '../src/lib/layout.ts';
 
 function base(): LayoutState {
   return {
@@ -17,6 +20,42 @@ function base(): LayoutState {
     collapsed: [],
   };
 }
+
+describe('ほかのペインを閉じる・ロック', () => {
+  it('操作したペインとロックしたビュワーを残し、空いた行と列を詰める', () => {
+    let s = openViewer(base(), 's1', 'note.md');
+    const viewer = s.focused!;
+    s = movePane(s, viewer, 'a', 'bottom');
+    s = openTodo(s, 'tasks', '/work');
+    s = syncCustom(JSON.parse(JSON.stringify(togglePaneLock(s, viewer))));
+    const next = syncCustom(closeOtherPanes(s, 'b'));
+    expect(next.panes.map((p) => p.id)).toEqual([viewer, 'b']);
+    expect(next.panes[0]).toMatchObject({ locked: true, view: { path: 'note.md' } });
+    expect(next.custom.map((c) => c.rows.map((r) => r.paneId))).toEqual([[viewer], ['b']]);
+    expect(next.focused).toBe('b');
+    expect(closeOtherPanes(togglePaneLock(next, viewer), 'b').panes).toEqual([base().panes[1]]);
+  });
+
+  it('ロックした会話は上書きも取り外しもされず、中央へのドロップで移動元も消えない', () => {
+    const s = togglePaneLock(base(), 'a');
+    expect(setPaneSession(s, 'a', null)).toBe(s);
+    expect(dropSession(s, 's3', 'a', 'center')).toBe(s);
+    expect(dropSession(s, 's2', 'a', 'center')).toBe(s);
+    expect(dropSession(s, 's1', 'b', 'center')).toBe(s);
+    expect(dropSession(togglePaneLock(s, 'a'), 's2', 'a', 'center').panes.map((p) => p.sessionId)).toEqual(['s2', null]);
+    expect(closePane(s, 'a').panes).toEqual([base().panes[1]]);
+  });
+
+  it('整理した後も新規の会話は隣に開き、既存の会話を選ぶと元のペインに移る', () => {
+    const s = syncCustom(closeOtherPanes(togglePaneLock(base(), 'a'), 'a'));
+    const next = syncCustom(openSessionInNewPane(s, 's3'));
+    expect(next.panes.map((p) => p.sessionId)).toEqual(['s1', 's3']);
+    expect(next.focused).toBe(next.panes[1].id);
+    expect(openSessionInNewPane(next, 's1')).toMatchObject({ focused: 'a', panes: next.panes });
+    expect(dropSession(s, 's3', 'a', 'right').panes).toHaveLength(2);
+    expect(closeOtherPanes(s, 'missing')).toBe(s);
+  });
+});
 
 describe('openTodoRef', () => {
   it('はじめはセッションのペインの右に置き、フォーカスを移す', () => {
