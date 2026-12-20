@@ -1,8 +1,33 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { CompactMark } from '../src/components/Compact.tsx';
+import { CompactDivider, CompactMark } from '../src/components/Compact.tsx';
 
 const at = '2026-12-09T05:02:00Z';
+
+describe('会話の圧縮の区切り線', () => {
+  const base = { kind: 'compact', key: 'c1', compactId: '1', at, trigger: 'auto', preTokens: 200_000 } as const;
+
+  it.each(['running', 'done'] as const)('%s は印だけで、要約がなくても詳細を開ける', (state) => {
+    const html = renderToStaticMarkup(<CompactDivider item={{ ...base, state }} />);
+    expect(html).toMatch(/^<details class="compact-sep [^"]+">/);
+    const line = html.split('</summary>')[0]!;
+    expect(line).toContain('<svg');
+    expect(line.replace(/<[^>]*>/g, '')).toBe('');
+    expect(line).toMatch(/data-hover="[^"]*自動・約 20万/);
+    expect(html).toContain('<div class="compact-info">');
+  });
+
+  it('要約は開いた中に置く', () => {
+    const html = renderToStaticMarkup(<CompactDivider item={{ ...base, state: 'done', summary: '引き継ぎ内容' }} />);
+    expect(html).toContain('詳細と要約');
+    expect(html).toMatch(/<\/summary>.*引き継ぎ内容.*<\/details>/);
+  });
+
+  it('失敗は閉じたままでも分かり、開くと理由が読める', () => {
+    const html = renderToStaticMarkup(<CompactDivider item={{ ...base, state: 'failed', error: '中断しました' }} />);
+    expect(html).toMatch(/>圧縮失敗<\/summary>.*中断しました/);
+  });
+});
 
 describe('一覧の圧縮の印', () => {
   it.each([

@@ -6,32 +6,21 @@ import { IconCompact } from './Icons.tsx';
 
 type CompactItem = Extract<Item, { kind: 'compact' }>;
 
-/** 会話の中で、圧縮が起きた場所に出す区切り線。要約は畳んでおき、開けば読める */
+/** 圧縮した位置を示す。線を開くと、タッチ端末でも詳細と要約を読める。 */
 export function CompactDivider({ item }: { item: CompactItem }) {
-  const detail = compactDetail(item);
-  const when = shortDateTime(item.at);
-  const label =
-    item.state === 'running'
-      ? '会話を圧縮しています…'
-      : item.state === 'failed'
-        ? `会話を圧縮できませんでした${item.error ? `（${item.error}）` : ''}`
-        : `ここで会話を圧縮しました${detail ? `（${detail}）` : ''}`;
+  const failed = item.state === 'failed';
+  const label = failed ? '圧縮失敗' : item.state === 'running' ? '会話を圧縮中' : '会話を圧縮しました';
+  const info = [label, compactDetail(item), shortDateTime(item.at)].filter(Boolean).join(' · ');
   return (
-    <div className={`compact-sep compact-${item.state}`} role="separator" aria-label={label}>
-      <div className="compact-line">
-        <span className="compact-text">
-          <IconCompact size={12} /> {label}
-          {when && <span className="compact-when"> · {when}</span>}
-        </span>
-      </div>
-      {item.state === 'running' && detail && <div className="compact-sub">{detail}</div>}
-      {item.summary && (
-        <details className="compact-summary">
-          <summary>要約を見る</summary>
-          <div className="compact-summary-body">{item.summary}</div>
-        </details>
-      )}
-    </div>
+    <details className={`compact-sep compact-${item.state}`}>
+      <summary className="compact-line" data-hover={info} aria-label={`${label}。詳細${item.summary ? 'と要約' : ''}`}>
+        <IconCompact size={16} />
+        {failed && label}
+      </summary>
+      <div className="compact-info">{info}</div>
+      {failed && item.error && <div className="compact-error">{item.error}</div>}
+      {item.summary && <div className="compact-summary-body">{item.summary}</div>}
+    </details>
   );
 }
 
