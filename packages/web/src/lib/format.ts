@@ -3,7 +3,7 @@ import { t } from './lang.ts';
 import { PERMISSION_MODES, type AgentKind, type PermissionMode } from '@agentpwa/shared';
 import type { ProjectColor, SessionSummary } from '@agentpwa/hub/api';
 
-export const AGENT_LABEL: Record<AgentKind, string> = { claude: 'Claude', codex: 'Codex' };
+export { AGENT_LABEL } from '@agentpwa/shared';
 export const AGENT_COLOR: Record<AgentKind, string> = { claude: 'var(--claude)', codex: 'var(--codex)' };
 
 /** プロジェクトの色（styles.css の :root のパレットを指す。並びは設定画面の並び） */
@@ -68,7 +68,7 @@ export function statusView(s: SessionSummary): StatusView {
   if (s.laterSince && s.status !== 'waiting_approval') return s.unread ? { label: '後で読む・未読', cls: 'st-unread' } : { label: '後で読む', cls: 'st-later' };
   switch (s.status) {
     case 'waiting_approval':
-      return { label: s.agent === 'codex' ? '承認待ち' : '許可待ち', cls: 'st-approval' };
+      return { label: '許可待ち', cls: 'st-approval' };
     case 'waiting_input':
       return { label: t("質問", "Question"), cls: 'st-question' };
     case 'idle':

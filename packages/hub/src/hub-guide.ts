@@ -2,7 +2,7 @@
 // Driver は起動・再開のたびに、これをエージェントのシステムプロンプト（開発者向けの指示）に足す。
 // 伝えること: 新しいセッションの作成、ほかのセッションへのメッセージ、ペインにページやファイルを開く、入力欄の # の候補の書き換え。
 // Claude は bash、Codex（Windows）は PowerShell でコマンドを動かすことが多いので、例はエージェントに合わせる。
-import type { AgentKind } from '@agentpwa/shared';
+import { AGENT_KINDS, type AgentKind } from '@agentpwa/shared';
 
 /** 一行のリクエストを、エージェントのシェルに合わせた例にする */
 function request(agent: AgentKind, p: { method: 'GET' | 'POST' | 'PATCH'; url: string; me: string; body?: string; relayed?: boolean; token?: string }): string[] {
@@ -61,12 +61,12 @@ export function buildHubGuide(hubUrl: string | undefined, sessionId: string, age
     '',
     '- prompt は必ず入れてください（何も書き込まれていないセッションは、ユーザーが閉じると消えます）。新しいセッションはこの会話を知らないので、必要な前提を prompt に書きます。',
     '- cwd を省くと、このセッションと同じプロジェクト（作業フォルダ）で始まります。別のプロジェクトにするときは "cwd" に登録済みのプロジェクトのフォルダの絶対パスを入れます。',
-    '- 同じフォルダが Claude と Codex の両方のプロジェクトとして登録されているときは、"agent"（"claude" / "codex"）でどちらで始めるかを選べます（省略はこのセッションと同じ AI）。',
+    `- 同じフォルダで複数の AI が登録されているときは、"agent"（${AGENT_KINDS.map((kind) => JSON.stringify(kind)).join(' / ')}）で使う AI を選べます（省略はこのセッションと同じ AI）。`,
     '- model・effort・permissionMode も指定できます（省略は設定の既定）。',
     '- 応答は新しいセッションの情報（JSON。id を含む）です。新しいセッションの結果を受け取りたいときは、prompt に「終わったらこのセッション（ID）にメッセージで知らせて」と書きます（次の節）。',
     '',
     '## ほかのセッションにメッセージを送る',
-    'ユーザーに頼まれたときや、別のセッションと作業を分担・確認したいときは、ほかのセッションにメッセージを送れます。相手は Claude でも Codex でも構いません。',
+    'ユーザーに頼まれたときや、別のセッションと作業を分担・確認したいときは、ほかのセッションにメッセージを送れます。相手の AI は問いません。',
     '',
     '相手を探す（アーカイブしていないセッションの id・title・agent・project・cwd・status の一覧）:',
     '',

@@ -24,7 +24,15 @@ export interface CompactInfo {
  */
 export type Rank = 1 | 2 | 3 | 4 | 5 | 6;
 
+/** ペイン用の短い概要。圧縮時の要約または依頼と、直近の返答を抜粋する。 */
+export interface SessionOverview {
+  topic?: string;
+  summarized?: boolean;
+  reply?: string;
+}
+
 export interface SessionSummary {
+  overview?: SessionOverview;
   id: string;
   agent: AgentKind;
   title: string;

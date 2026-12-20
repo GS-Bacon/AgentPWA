@@ -2,9 +2,10 @@ import { t } from '../lib/lang.ts';
 // iPad / Web の左の一覧: プロジェクト（作業フォルダ）ごとにセッションをまとめる。
 // AI はプロジェクトごとに固定なので、プロジェクト名の横のアイコンだけで示す。
 import { useCallback, useState } from 'react';
-import type { AgentKind } from '@agentpwa/shared';
+import { AGENT_KINDS, type AgentKind } from '@agentpwa/shared';
 import type { SessionSummary } from '@agentpwa/hub/api';
 import { getState, moveProject, needsAnswer, setProjectHidden, useStore, waitingCount } from '../lib/store.ts';
+import { sessionDetail } from '../lib/sessionOverview.ts';
 import { AGENT_LABEL, elapsed, timeLabel } from '../lib/format.ts';
 import { openSessionInNewPane, openTodo, type LayoutState } from '../lib/layout.ts';
 import { aidbDbFor } from '../lib/aidb.ts';
@@ -43,6 +44,7 @@ type OnProjectMenu = (p: Project, x: number, y: number) => void;
 
 function SideRow({ s, project, paneNo, selected, now, onOpen, onMenu }: { s: SessionSummary; project?: Project; paneNo?: number; selected: boolean; now: number; onOpen: () => void; onMenu: OnMenu }) {
   const longPress = useLongPress((x, y) => onMenu(s.id, x, y));
+  const detail = sessionDetail(s);
   const sub = project ? (
     <span className="srow-sub summary-sub muted">
       {s.rank === 4 ? <span className="st st-running">● 進行中</span> :
@@ -101,7 +103,7 @@ function SideRow({ s, project, paneNo, selected, now, onOpen, onMenu }: { s: Ses
           onMenu(s.id, r.left + 24, r.bottom);
         }
       }}
-      data-hover={sub ? s.title : `${s.title}\n${s.status === 'stopped' ? '停止' : 'アイドル'} · ${elapsed(s.updatedAt, now)}`}
+      data-hover={sub ? detail : `${detail}\n${s.status === 'stopped' ? '停止' : 'アイドル'} · ${elapsed(s.updatedAt, now)}`}
       style={{ paddingLeft: selected ? 26 : 28 }}
     >
       {!project && (s.rank === 4 || s.rank === 6 || s.archived) && (
@@ -369,7 +371,7 @@ export function Sidebar({
     <SideRow key={s.id} s={s} project={project} now={now} paneNo={paneNo.get(s.id)} selected={s.id === focusedSession}
       onOpen={() => update((l) => openSessionInNewPane(l, s.id))} onMenu={onMenu} />
   );
-  const usageAgents = (['claude', 'codex'] as AgentKind[]).filter((a) => usage[a].length > 0);
+  const usageAgents = AGENT_KINDS.filter((a) => usage[a].length > 0);
   const total = waitingCount(sessions);
   return (
     <aside style={{ width: 300, flex: 'none', background: 'var(--bg-muted)', display: 'flex', flexDirection: 'column', minHeight: 0 }}>

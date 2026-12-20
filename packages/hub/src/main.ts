@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { AgentDriver, AgentKind } from '@agentpwa/shared';
+import { AGENT_KINDS, type AgentDriver, type AgentKind } from '@agentpwa/shared';
 import { createClaudeDriver } from '@agentpwa/driver-claude';
 import { AidbHub, startAidbServer, type AidbNotice } from './aidb.ts';
 import { AidbRefs } from './aidb-refs.ts';
@@ -94,18 +94,16 @@ async function main(): Promise<void> {
         return null;
       })
     : null;
-  const drivers = new Map<AgentKind, AgentDriver>([
-    [
-      'claude',
-      createClaudeDriver({
-        claudePath: config.claudePath,
-        ...(localRunner ? { launcher: localRunner.launcher } : {}),
-        // Claude in Chrome（設定の agentDefaults.claude.chrome）。起動のたびに読むので、変えたら次に起動するプロセスから効く
-        chrome: () => config.agentDefaults?.claude?.chrome === true,
-      }),
-    ],
-    ['codex', codex.driver],
-  ]);
+  const localDrivers: Record<AgentKind, AgentDriver> = {
+    claude: createClaudeDriver({
+      claudePath: config.claudePath,
+      ...(localRunner ? { launcher: localRunner.launcher } : {}),
+      // Claude in Chrome（設定の agentDefaults.claude.chrome）。起動のたびに読むので、変えたら次に起動するプロセスから効く
+      chrome: () => config.agentDefaults?.claude?.chrome === true,
+    }),
+    codex: codex.driver,
+  };
+  const drivers = new Map(AGENT_KINDS.map((kind) => [kind, localDrivers[kind]]));
   const manager = new SessionManager(store, drivers, config);
   // セッションの合言葉（X-AgentPWA-Token）。秘密の値は dataDir に残し、Hub を再起動しても同じ合言葉にする
   manager.setSessionTokens(new SessionTokens(loadSessionSecret(config.dataDir)));
@@ -129,7 +127,7 @@ async function main(): Promise<void> {
   await machines.start().catch((e: Error) => console.warn(`[hub] SSH のマシンにつなげません: ${e.message}`));
   manager.init();
   // 最初の画面（info・hello）で claude CLI の起動を待たないよう、認証の確かめを先に始めておく
-  manager.warmAuth(['claude', 'codex']);
+  manager.warmAuth(AGENT_KINDS);
   // 集計の時点のセッションの数（状態ごと。アーカイブしたものは数えない）
   sessionCounts = () => {
     const counts: Record<string, number> = {};

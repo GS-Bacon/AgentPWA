@@ -2,7 +2,7 @@ import { t } from '../lib/lang.ts';
 // 新しいセッションの作成フォーム（iPhone は全画面、iPad / Web はダイアログ）。
 // プロジェクト（作業フォルダと AI の組）を選んで始める。同じフォルダの Claude と Codex のプロジェクトは別の行に出る。
 import { useState } from 'react';
-import { DEFAULT_PERMISSION_MODE, PERMISSION_MODES, type AgentKind, type EffortLevel, type PermissionMode } from '@agentpwa/shared';
+import { DEFAULT_AGENT, DEFAULT_PERMISSION_MODE, PERMISSION_MODES, type AgentKind, type EffortLevel, type PermissionMode } from '@agentpwa/shared';
 import type { FolderEntry, SessionSummary } from '@agentpwa/hub/api';
 import { createSession, showToast, useStore } from '../lib/store.ts';
 import { keepInitialPrompt } from '../lib/drafts.ts';
@@ -66,7 +66,7 @@ export function NewSessionForm({
   const allFolders = created && !base.some((f) => keyOf(f) === keyOf(created)) ? [...base, created] : base;
   // 選んでいるプロジェクト（projectKey）。前回のプロジェクトでも、非表示にしたものは選ばない（そのプロジェクトの＋から開いたときは選ぶ）
   const [sel, setSel] = useState(() => {
-    const want = initial ?? (last.cwd ? { path: last.cwd, agent: last.agent ?? 'claude' } : undefined);
+    const want = initial ?? (last.cwd ? { path: last.cwd, agent: last.agent ?? DEFAULT_AGENT } : undefined);
     const k = want ? projectKey(want.path, want.agent) : '';
     const f = allFolders.find((x) => keyOf(x) === k && (initial || !x.hidden)) ?? allFolders.find((x) => !x.hidden) ?? allFolders[0];
     return f ? keyOf(f) : '';
@@ -77,7 +77,7 @@ export function NewSessionForm({
   // AI はプロジェクトごとに固定（Hub の設定ファイルの folders の agent）
   const folder = folders.find((f) => keyOf(f) === sel);
   const cwd = folder?.path ?? '';
-  const agent: AgentKind = folder?.agent ?? 'claude';
+  const agent: AgentKind = folder?.agent ?? DEFAULT_AGENT;
   const allowFullAuto = folder?.allowFullAuto === true;
   // 権限モードの既定はプロジェクトの設定（defaultPermissionMode）。なければ「毎回確認」
   const defaultMode = (f: FolderEntry | undefined): PermissionMode => f?.defaultPermissionMode ?? DEFAULT_PERMISSION_MODE;

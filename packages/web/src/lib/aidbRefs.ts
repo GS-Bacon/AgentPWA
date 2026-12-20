@@ -1,3 +1,4 @@
+import { type AgentKind } from '@agentpwa/shared';
 // 入力欄の @ID（aidb のレコードの参照。docs/architecture.md の 5.2「セッションからの参照」）。
 // - Todo・部品ツリーなど、aidb のどの表の行からでも、セッションの入力欄に @ID を入れる（Ctrl / ⌘ + クリック、右クリック・長押しのメニュー）
 // - 入る先は、その DB を使うプロジェクトのセッションのうち、最後に入力欄を触ったもの（関係のないプロジェクトのセッションには入れない）
@@ -376,7 +377,7 @@ export function useTodoHover(): string | null {
 // ---- レコードを Todo のペインで開く（発言のリンク・入力欄のチップ） ----
 
 /** そのレコードを Todo のペインで開く URL（通知と同じ形。project は DB を結び付けたプロジェクト） */
-export function refUrl(db: string, id: string, project: { cwd: string; agent: 'claude' | 'codex' }): string {
+export function refUrl(db: string, id: string, project: { cwd: string; agent: AgentKind }): string {
   const coll = collectionOfId(describes.get(db)?.value, id)?.name;
   const q = new URLSearchParams({ path: project.cwd, agent: project.agent, ...(coll ? { coll } : {}), id });
   return `#/t/${encodeURIComponent(db)}?${q}`;

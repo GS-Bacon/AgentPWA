@@ -1,3 +1,4 @@
+import { t } from '../lib/lang.ts';
 import { useEffect, useRef, useState } from 'react';
 
 // ブラウザの読み上げはページで一つ。他の回答の読み上げと重ねない。
@@ -28,7 +29,7 @@ export function ReadAloud({ text }: { text: string }) {
     try { speechSynthesis.speak(utterance); } catch { finish(); setFailed(true); }
   }
   return <>
-    <button className="btn btn-ghost tap-44" onClick={toggle} aria-pressed={playing}>{playing ? '読み上げを停止' : '読み上げ'}</button>
-    {failed && <span role="status">この環境では読み上げられません</span>}
+    <button className="btn btn-ghost tap-44" onClick={toggle} aria-pressed={playing}>{playing ? t('読み上げを停止', 'Stop reading') : t('読み上げ', 'Read aloud')}</button>
+    {failed && <span role="status">{t('この環境では読み上げられません', 'Unable to read aloud on this device')}</span>}
   </>;
 }

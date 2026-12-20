@@ -10,6 +10,7 @@ import { buildHubGuide } from './hub-guide.ts';
 import { StepTimer } from './hub-log.ts';
 import { SessionTokens } from './session-token.ts';
 import { EVENTS_PAGE, type Store } from './db.ts';
+import { restoreOverview, updateOverview } from './overview.ts';
 import { applyEvent, clearLater, effectiveEvents, isEmptySession, markLater, markRead, markUnread, newRecord, normalizeRecord, recoverAfterRestart, sortRecords, titleFromPrompt, toSummary, type SessionRecord } from './state.ts';
 
 /** フォークで新しいセッションに写すイベント（会話の表示に要るもの） */
@@ -151,6 +152,10 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
       if (isEmptySession(rec)) {
         this.store.deleteSession(rec.id);
         continue;
+      }
+      if (!rec.overview) {
+        rec.overview = restoreOverview(this.store.overviewEvents(rec.id));
+        this.store.saveSession(rec);
       }
       rec.lastSeq = Math.max(rec.lastSeq, this.store.maxSeq(rec.id));
       this.records.set(rec.id, rec);
@@ -1060,6 +1065,9 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
     const ev = capEvent(ev0);
     const full = { ...ev, sessionId: id, seq: rec.lastSeq + 1, at: at ?? this.now() } as SessionEvent;
     const next = applyEvent(rec, full);
+    next.overview = ev.type === 'rewound'
+      ? restoreOverview(this.store.overviewEvents(id), ev.messageId)
+      : updateOverview(rec.overview ?? {}, ev);
     this.records.set(id, next);
     // 断片はセッション本体の保存を省く（再起動時は events の最大 seq から lastSeq を戻す）。
     // ツールの進み具合などは本体の保存をまとめて遅らせ、それ以外はイベントと同じトランザクションですぐ保存する

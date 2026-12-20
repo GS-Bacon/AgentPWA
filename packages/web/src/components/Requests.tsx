@@ -104,7 +104,7 @@ export function ApprovalInline({ session, req }: { session: SessionSummary; req:
           {t("拒否", "Deny")}
         </button>
         <button className="btn btn-lg btn-primary" disabled={busy} onClick={() => act('allow')}>
-          {session.agent === 'codex' ? t("承認", "Approve") : t("許可", "Allow")}
+          {t("許可", "Allow")}
         </button>
       </div>
     </div>
@@ -122,7 +122,6 @@ export function ApprovalCard({ session, req, focused }: { session: SessionSummar
     await decide(session.id, req.requestId, d, n);
     setBusy(false);
   };
-  const allowLabel = session.agent === 'codex' ? t("承認", "Approve") : t("許可", "Allow");
   return (
     <section className="ask" aria-label={req.title}>
       <div className="ask-head">
@@ -161,7 +160,7 @@ export function ApprovalCard({ session, req, focused }: { session: SessionSummar
                 {t("拒否して指示", "Deny with instructions")}
               </button>
               <button className="btn btn-lg btn-primary" disabled={busy} onClick={() => act('allow')} data-approve={req.requestId}>
-                {allowLabel}
+                {t("許可", "Allow")}
                 {focused && <kbd style={{ borderColor: 'color-mix(in srgb, var(--primary-fg) 40%, transparent)' }}>Enter</kbd>}
               </button>
             </div>

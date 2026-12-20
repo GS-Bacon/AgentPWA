@@ -65,6 +65,7 @@ export class Store {
         ELSE data END AS data FROM events WHERE session_id=? AND type IN ('tool','message','rewound') ORDER BY seq`),
       eventsAfter: this.db.prepare('SELECT data FROM events WHERE session_id = ? AND seq > ? ORDER BY seq LIMIT ?'),
       eventsBefore: this.db.prepare('SELECT data FROM events WHERE session_id = ? AND seq < ? ORDER BY seq DESC LIMIT ?'),
+      overviewEvents: this.db.prepare("SELECT data FROM events WHERE session_id = ? AND type IN ('message', 'compact', 'rewound') ORDER BY seq DESC"),
       maxSeq: this.db.prepare('SELECT MAX(seq) AS m FROM events WHERE session_id = ?'),
       deleteSession: this.db.prepare('DELETE FROM sessions WHERE id = ?'),
       deleteEvents: this.db.prepare('DELETE FROM events WHERE session_id = ?'),
@@ -144,6 +145,11 @@ export class Store {
     this.transaction(() => {
       for (const r of recs) this.saveSession(r);
     });
+  }
+
+  /** 概要に必要な履歴だけを末尾からたどる。ツールの出力や断片は読まない。 */
+  *overviewEvents(sessionId: string): Generator<SessionEvent> {
+    for (const row of this.stmts.overviewEvents.iterate(sessionId)) yield JSON.parse(row.data as string) as SessionEvent;
   }
 
   eventsAfter(sessionId: string, afterSeq: number, limit = EVENTS_PAGE): SessionEvent[] {

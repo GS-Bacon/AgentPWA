@@ -1,6 +1,7 @@
 import { lazy, StrictMode, Suspense } from 'react';
 import { createRoot } from 'react-dom/client';
 import { registerSW } from 'virtual:pwa-register';
+import { english } from './lib/lang.ts';
 import { App } from './App.tsx';
 import { Toast } from './components/common.tsx';
 import { HoverCardHost } from './components/HoverCard.tsx';
@@ -17,6 +18,7 @@ const standalone = standaloneViewerParams();
 // 別のウィンドウのビュワーでしか使わないので、使うときだけ読み込む
 const StandaloneViewer = lazy(() => import('./components/StandaloneViewer.tsx').then((m) => ({ default: m.StandaloneViewer })));
 
+if (english) document.documentElement.lang = 'en';
 installClientLog();
 // 通知はアプリの画面に任せる（別のウィンドウのビュワーからも出すと二重になる）
 if (!standalone) installNotify();

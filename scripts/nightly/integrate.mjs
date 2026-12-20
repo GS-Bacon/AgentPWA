@@ -13,7 +13,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { shipDirectory, withShipLock } from './ship-queue.mjs';
-import { CODEX_PATHS, DATA_DIR, SHARED_PATHS, changedFiles, checkTree, ensureDeps, forbiddenTerms, git, gitTry, leaksInCommits, makeLogger, places } from './lib.mjs';
+import { DATA_DIR, SHARED_PATHS, canEditNightFile, changedFiles, checkTree, ensureDeps, forbiddenTerms, git, gitTry, leaksInCommits, makeLogger, places } from './lib.mjs';
 
 export function prepareMergeTree(log) {
   const p = places();
@@ -54,8 +54,7 @@ function integrateLocked({ todo, agent, branch, source = 'origin', review = fals
 
   const files = changedFiles(tree, range);
   // 担当範囲（CLAUDE.md・AGENTS.md の担当表）
-  const isCodex = (file) => CODEX_PATHS.some((re) => re.test(file));
-  const outside = agent === 'codex' ? files.filter((x) => !isCodex(x)) : files.filter(isCodex);
+  const outside = files.filter((file) => !canEditNightFile(agent, file));
   if (outside.length) return fail(`${agent} の担当範囲の外のファイルを変えている`, outside.join(', '), files);
   if (!allowShared && !review && files.some((x) => SHARED_PATHS.some((re) => re.test(x)))) {
     return fail('packages/shared（共同管理）を変えているので、自動では取り込まない', '', files);
