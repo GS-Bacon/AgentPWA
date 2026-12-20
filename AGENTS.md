@@ -53,17 +53,24 @@ app-server のメソッド名や形は版によって変わる可能性があり
 - 作業中のセッションを止めない。再起動待ちの場合は予約状況を確かめ、反映済みと区別して報告する。反映後は配信内容と稼働を確認する。
 - API キー、トークン、`.env` はコミットしない。
 
+### Windows での開発
+
+- Windows PowerShell 5.1 では `Get-Content -Encoding UTF8` を使う。検索は `rg -n 語 packages/hub packages/web -g '*.ts'` のようにパスを列挙する。外部コマンドの出力を途中で切ると終了コードが -1 になるため、`git log -n 5` や `$rows = rg ...` の後で `$rows | Select-Object -First 5` を使う。検索の該当なしと実行エラーを区別する。
+- `git fetch origin main`、worktree の作成、コミット、ship は .git への書き込みや通信を伴う。通常の読み取りとは分け、必要な操作ごとに所定の承認を使う。別の worktree の版はまず `git worktree list --porcelain` で確認する。所有者の検査を無効にしない。
+- 検証は専用 worktree で行う。依存がなければ `npm ci --no-audit --no-fund`。制限下で親フォルダを列挙できない PC の Vite・Web の Vitest・esbuild や、`os.userInfo()` が使えない PC の tsx は、初回から対象を絞って所定の承認を受けて実行する。型検査は制限内でも可能。全体検査は ship に任せ、並行して重ねない。夜の自動作業では夜専用の手順を優先する。
+- ブラウザ検証には共通の `playwright-core` とインストール済みの Chrome / Edge を使う。Node.js で `const { chromium } = require('playwright-core')`、起動時は `{ channel: 'chrome', headless: true }`（Edge は `msedge`）。他の作業の一時フォルダに依存しない。
+
 ## Todo（aidb。2026-12-01 から）
 
 AgentPWA の作業（後回しの直し・不具合・改善・夜の作業・Claude への依頼）は、GitHub の Issue ではなく aidb の DB `agentpwa`（非公開）の Todo に置く。決まりは [docs/night-work.md](docs/night-work.md)。PWA では AgentPWA のプロジェクトの「Todo」で見られる。
 
 以下は昼のセッションでの操作。夜の自動作業では Todo を直接更新せず、次の「夜の自動作業」に従う。
 
-- **会話の最初**: 作業の話なら `aidb --db agentpwa prime`（作業中・すぐ着手できるもの・人が最近変えたもの）。一覧は `aidb --db agentpwa ls todo --filter '{"status":{"nin":["done","canceled"]}}' --fields id,title,status,agent,area,night`。項目は `aidb --db agentpwa describe`
+- **会話の最初**: 作業の話なら `aidb --db agentpwa prime`（作業中・すぐ着手できるもの・人が最近変えたもの）。一覧は `aidb --db agentpwa ls todo --fields id,title,status,agent,area,night`。項目は `aidb --db agentpwa describe`。Windows PowerShell 5.1 では外部 CLI に JSON を引数で直接渡すと引用符が消えるため、下のように項目ごとに渡す。
 - **Issue は作らない**。外の人の Issue は夜に Todo に移る
-- **後回しにする**: 今の作業を止めない直し・今やらなくてよい直しは、その場で直さずに Todo にしてよい（`aidb --db agentpwa add todo --json '{"title":"…","detail":"…","agent":"codex","area":"driver-codex","kind":"不具合","night":true,"night_mode":"auto"}' --actor codex:<会話の短い名前>`。使い勝手が大きく変わるものは `night_mode` を `ask`、Claude の担当なら `agent` を `claude` にして `area` も担当箇所に合わせる。夜に回さないものは `night` を付けない）。ユーザーには 1 行で「AP-xxxx にして夜に回した」と伝える
+- **後回しにする**: 今の作業を止めない直し・今やらなくてよい直しは、その場で直さずに Todo にしてよい（`aidb --db agentpwa add todo 'title=…' 'detail=…' agent=codex area=driver-codex kind=不具合 night=true night_mode=auto --actor codex:作業名`。使い勝手が大きく変わるものは `night_mode` を `ask`、Claude の担当なら `agent` を `claude` にして `area` も担当箇所に合わせる。夜に回さないものは `night` を付けない）。ユーザーには 1 行で「AP-xxxx にして夜に回した」と伝える
 - **始める・終える**: `aidb --db agentpwa claim AP-xxxx --actor codex:…` → 作業 → `aidb --db agentpwa set AP-xxxx status=done done_on=YYYY-MM-DD commit=<コミット> --actor codex:…`（結果は `result`、返事を待つものは `status=waiting` とコメント）
-- **コメント**: `aidb --db agentpwa add comment --json '{"todo":"AP-xxxx","body":"…"}' --actor codex:…`。人の欄（`answer`・`memo`）は書かない（API が断る）
+- **コメント**: `aidb --db agentpwa add comment todo=AP-xxxx 'body=…' --actor codex:作業名`。人の欄（`answer`・`memo`）は書かない（API が断る）
 - 本文は会話の文脈が無くても分かるように書く。Todo は非公開なので具体的に書いてよい。**コミット・コードには写さない**（リポジトリは公開）。コミットには `AP-xxxx` を書いてよい
 - Todo の JSON ファイルを直接書かず、必ず `aidb` の CLI で書く。スキーマの定義は `scripts/nightly/todo.mjs`、反映は `node scripts/nightly/todo.mjs schema`。共通のスキーマも Codex が対応する
 

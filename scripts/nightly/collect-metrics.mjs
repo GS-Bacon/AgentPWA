@@ -12,6 +12,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { commandMetrics } from './command-metrics.mjs';
 
 const args = Object.fromEntries(
   process.argv.slice(2).reduce((acc, a, i, all) => (a.startsWith('--') ? [...acc, [a.slice(2), all[i + 1]]] : acc), []),
@@ -126,6 +127,7 @@ function fromDb() {
     const failedTools = ev.filter((e) => e.type === 'tool' && e.state === 'failed');
     return {
       userMessages: userMessages.length,
+      commands: commandMetrics(ev),
       sessionsUsed: sessionsUsed.size,
       byAgent: Object.fromEntries(
         ['claude', 'codex'].map((a) => [a, { userMessages: userMessages.filter((e) => e.agent === a).length }]),
@@ -334,6 +336,15 @@ function md() {
   out.push('', '平均の遅い API:', '');
   if (!m.stats.slowest.length) out.push('（集計なし）');
   t(m.stats.slowest.map((r) => `- ${r.route}: ${r.count} 回、平均 ${r.avgMs}ms、最大 ${r.maxMs}ms、1 秒以上 ${r.slow} 回、5xx ${r.errors} 回`));
+  const commands = m.db?.commands;
+  if (commands?.total) {
+    out.push('', '## Codex のコマンド（子の実行を含む、原因は推定）', '',
+      '完了 ' + commands.total + ' 件中、失敗 ' + commands.failed + ' 件（' + (100 * commands.failed / commands.total).toFixed(1) + '%）', '');
+    for (const row of commands.failures) {
+      const codes = Object.entries(row.codes).map(([code, n]) => code + ' が ' + n + ' 件').join('、');
+      out.push('- ' + row.hint + ' ' + row.count + ' 件（' + row.sessions + ' セッション、終了コード ' + codes + '）');
+    }
+  }
   if (m.db?.failedTools.length) {
     out.push('', '## 失敗したツール（参考。多くは AI の作業の中の失敗で、PWA の不具合とは限らない）', '');
     t(m.db.failedTools.slice(0, 10).map((f) => `- ${f.count} 件 [${f.agent}] ${f.tool}`));

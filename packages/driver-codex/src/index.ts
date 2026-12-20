@@ -18,6 +18,8 @@ export type { AttachmentStore } from './attachments.ts';
 export const SUPPORTS_LAUNCHER = true;
 
 export interface CodexDriverOptions {
+  /** ローカル版の休止復帰時に実行ファイルの探索先を確認する。 */
+  beforeResume?: () => Promise<unknown>;
   codexPath?: string;
   launcher?: ProcessLauncher;
   attachments?: AttachmentStore;
@@ -43,6 +45,7 @@ export function createCodexDriver(options: CodexDriverOptions = {}): AgentDriver
       });
     }),
     attachments: options.attachments,
+    beforeResume: local ? options.beforeResume : undefined,
     allowLocalAttachments: local,
     // Runner 経由は同じPCであっても Runner がプロセス群を終了する。
     killProcessTree: !launcher,
@@ -61,6 +64,7 @@ export function createDriver(runtime: {
   allowLocalAttachments?: boolean;
   killProcessTree?: boolean;
   idleTimeoutMs?: number;
+  beforeResume?: () => Promise<unknown>;
   resolveCwd?: (cwd: string) => string;
 }): AgentDriver {
   const attachments = runtime.attachments ?? (runtime.allowLocalAttachments === false ? undefined : createLocalAttachmentStore());
@@ -119,7 +123,7 @@ export function createDriver(runtime: {
         if (denied) throw new Error(denied.detail);
         const rpc = new RpcClient(runtime.launch(options.cwd), 20_000, runtime.killProcessTree);
         return new CodexSession(rpc, options, publish, attachments);
-      }, runtime.idleTimeoutMs);
+      }, runtime.idleTimeoutMs, runtime.beforeResume);
     },
   };
 }

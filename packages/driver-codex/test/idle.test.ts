@@ -6,10 +6,13 @@ import { FakeServer } from './fake-server.ts';
 const servers: FakeServer[] = [];
 const events: DriverEvent[] = [];
 let session: DriverSession;
+const beforeResume = vi.fn(async () => {});
 
 beforeEach(async () => {
+  beforeResume.mockClear();
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   const driver = createDriver({
+    beforeResume,
     launch: () => {
       const server = new FakeServer();
       servers.push(server);
@@ -33,6 +36,22 @@ function complete() {
 }
 
 describe('Codex の自動休止', () => {
+  it('起動補助が消えたら本流の終了を待って休止し、次の送信で探索先を確認する', async () => {
+    servers[0].notify('item/completed', { threadId: 'thread-test', item: {
+      id: 'cmd', type: 'commandExecution', command: 'example', status: 'failed', exitCode: -1,
+      aggregatedOutput: 'Failed to create unified exec process: sandbox: setup refresh failed to launch helper: helper=codex-windows-sandbox-setup.exe, error=program not found',
+    } });
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(servers[0].child.exitCode).toBeNull();
+    complete();
+    await vi.advanceTimersByTimeAsync(1100);
+    expect(servers[0].child.exitCode).toBe(0);
+    expect(beforeResume).not.toHaveBeenCalled();
+    await session.send({ type: 'send', text: '次' });
+    expect(beforeResume).toHaveBeenCalledOnce();
+    expect(servers[1].messages.filter((m) => m.method === 'turn/start')).toHaveLength(1);
+    expect(events.find((e) => e.type === 'tool')).toMatchObject({ state: 'failed', exitCode: -1 });
+  });
   it('実行中は維持し、20分待機後は停止表示にせず解放し、同時に届く送信を一度の再開で処理する', async () => {
     await wait();
     expect(servers[0].child.exitCode).toBeNull();

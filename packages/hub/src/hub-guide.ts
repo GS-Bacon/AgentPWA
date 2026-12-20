@@ -3,6 +3,27 @@
 // 伝えること: 新しいセッションの作成、ほかのセッションへのメッセージ、ペインにページやファイルを開く、入力欄の # の候補の書き換え。
 // Claude は bash、Codex（Windows）は PowerShell でコマンドを動かすことが多いので、例はエージェントに合わせる。
 import { AGENT_KINDS, type AgentKind } from '@agentpwa/shared';
+import { createRequire } from 'node:module';
+
+/** 作業先の依存や一時フォルダを探さず、Hub と一緒に導入した検証用モジュールを使う。 */
+function browserGuide(): string[] {
+  try {
+    const entry = createRequire(import.meta.url).resolve('playwright-core');
+    return [`- ブラウザ検証は対象プロジェクトの手順を優先。未指定ならこのPCの共通版を Node.js で const { chromium } = require(${JSON.stringify(entry)}) と読み、インストール済みの Chrome や Edge を channel: 'chrome' または 'msedge'、headless: true で使う。他案件の一時フォルダや未確認の npm キャッシュに頼らない。`];
+  } catch {
+    return [];
+  }
+}
+
+function windowsGuide(): string[] {
+  return [
+    '## Windows PowerShell での実行',
+    '- 5.1 互換で書く。UTF-8 のファイルは Get-Content -Encoding UTF8。外部コマンドへの日本語のパイプは $OutputEncoding = [Text.UTF8Encoding]::new($false)。JSON は標準入力対応なら標準入力、aidb add は title=値 などの個別引数を使う。',
+    '- rg の対象は空白で列挙し、ワイルドカードは -g に渡す。Bash の {a,b} 展開は使わない。外部コマンドを Select-Object -First で打ち切らず、git log -n や rg -m（ファイルごと）、または結果を変数に受けてから絞る。該当なしを許す検索だけ終了コード 1 を区別し、実エラーは残す。',
+    '- .git への書き込み・ネットワーク・別の所有者の worktree 操作は読み取りと分け、必要なコマンドだけ所定の承認手順で実行。safe.directory の全体設定や権限モードは変えない。',
+    '- 制限環境で親フォルダが読めない場合は Vite・Vitest・esbuild が Access is denied、os.userInfo() が使えない場合は tsx が uv_os_get_passwd ENOMEM になる。既知の制約に当たる検証は最初から許可された検証手順を使い、同じ条件で繰り返さない。sandbox の起動自体が失敗したら実行有無を確かめ、書き込みを重複させない。',
+  ];
+}
 
 /** 一行のリクエストを、エージェントのシェルに合わせた例にする */
 function request(agent: AgentKind, p: { method: 'GET' | 'POST' | 'PATCH'; url: string; me: string; body?: string; relayed?: boolean; token?: string }): string[] {
@@ -48,6 +69,10 @@ export function buildHubGuide(hubUrl: string | undefined, sessionId: string, age
       : `Hub の API は ${hubUrl} にあります。このセッションの ID は \`${me}\` です。API を呼ぶときは、ヘッダー \`X-AgentPWA-Session: ${me}\`${token ? ` と \`X-AgentPWA-Token: ${token}\`（このセッションの合言葉）` : ''}を付けます。`,
     ...(token ? ['合言葉はこのセッション専用です。ファイルやほかのセッションへのメッセージに書き写さないでください。'] : []),
     'AI が使えるのは、この説明にある操作と、読むだけの GET の API です。それ以外（許可の承認、権限モード・プロジェクト・Hub の設定の変更など）は、ヘッダーを付けても付けなくても 403 になります。必要ならユーザーに画面で操作してもらってください。',
+    ...(agent === 'codex' && !relayed ? [
+      '', ...(process.platform === 'win32' ? windowsGuide() : []),
+      ...browserGuide(),
+    ] : []),
     '',
     '## 新しいセッションを作る',
     'ユーザーに頼まれたときや、独立した作業を別のセッションに任せたいときは、新しいセッションを作れます。作ったセッションは、ユーザーの画面で自動的に開きます。',

@@ -77,12 +77,18 @@ Todo の状態・コメント、GitHub への push はスクリプトだけが�
 | 判断待ち・取り込めなかった | `waiting`、コメントに問い。画面でコメントで答えると、次の夜に `todo` に戻る。やめるなら人が `canceled` にする |
 | 終わらなかった・手を付けなかった | `todo` に戻す（次の夜にまたやる） |
 
+### コマンドの失敗を調べる
+
+`collect-metrics.mjs` は Codex のコマンドの完了通知をセッションとツール ID ごとに数え、`metrics.json` の `db.commands` と `metrics.md` に件数・失敗率・原因候補・終了コードの分布を出す。子の実行も含み、同じコマンドの再試行は別に数える。以前の履歴や実行前に失敗したものの終了コードは不明とする。追加した集計にコマンド本文・出力・識別子は含めない。
+
+原因は出力の特徴を使った推定。複合コマンドでは途中のエラーを拾うこともある。反映のテストが失敗したら、結果の末尾に補った試験名を手がかりに個別で再現を確認する。競合は最新の main との差分を調べて解消し、未完了の反映を並行して再送しない。終了コードだけで成功に変更しない。
+
 ## 昼のセッションから夜に回す
 
 今の作業を止めない直し・今やらなくてよい直しは、その場で直さずに Todo にしてよい。
 
 ```sh
-aidb --db agentpwa add todo --json '{"title":"…","detail":"…","agent":"claude","area":"hub","kind":"不具合","night":true,"night_mode":"auto"}' --actor claude:<会話の短い名前>
+aidb --db agentpwa add todo 'title=…' 'detail=…' agent=claude area=hub kind=不具合 night=true night_mode=auto --actor claude:作業名
 ```
 
 - 使い勝手が大きく変わるものは `night_mode` を `ask` に。共通の作業では担当する側を `agent` に指定する

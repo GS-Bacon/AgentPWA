@@ -38,7 +38,15 @@ export function findCodexAppDir(): Promise<string | undefined> {
 export async function refreshCodexPath(env: NodeJS.ProcessEnv, findAppDir = findCodexAppDir): Promise<boolean> {
   const key = pathKey(env);
   const before = env[key] ?? '';
-  const dirs = before.split(path.delimiter).filter((d) => !(/[\\/]OpenAI\.Codex_[^\\/]*[\\/]/i.test(d) && !fs.existsSync(d)));
+  const dirs = before.split(path.delimiter).filter((d) => {
+    if (!/[\\/]OpenAI\.Codex_[^\\/]*[\\/]/i.test(d)) return true;
+    // アプリ更新の途中には、古いフォルダだけが残ることもある。
+    if (/[\\/]app[\\/]resources[\\/]?$/i.test(d)) {
+      return fs.existsSync(path.join(d, EXE)) &&
+        (process.platform !== 'win32' || fs.existsSync(path.join(d, 'codex-windows-sandbox-setup.exe')));
+    }
+    return fs.existsSync(d);
+  });
   if (!codexOnPath(dirs.join(path.delimiter))) {
     const appDir = await findAppDir();
     if (appDir) dirs.unshift(appDir);

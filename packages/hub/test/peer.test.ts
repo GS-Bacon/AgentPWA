@@ -152,6 +152,15 @@ describe('セッション間のメッセージ', () => {
 });
 
 describe('Hub の説明（hubGuide）', () => {
+  it('このPCの Codex にのみ共通の検証環境と対象 OS の手順を伝える', () => {
+    const local = buildHubGuide('http://localhost', 'test', 'codex')!;
+    expect(local).toContain('playwright-core');
+    expect(local.includes('Select-Object -First')).toBe(process.platform === 'win32');
+    for (const guide of [buildHubGuide('http://localhost', 'test', 'claude'),
+      buildHubGuide('$AGENTPWA_HUB_URL', 'test', 'codex', { relayed: true })]) {
+      expect(guide).not.toMatch(/playwright-core|Select-Object -First/);
+    }
+  });
   it.each(['claude', 'codex'] as const)('%s に途中経過だけを短くする指示を一度渡す', (agent) => {
     const guide = buildHubGuide('http://localhost', 'test', agent)!;
     expect(guide.match(/必要な経過報告は原則一文/g)).toHaveLength(1);
