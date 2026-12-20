@@ -1,3 +1,4 @@
+import { t } from '../lib/lang.ts';
 // iPad / Web: 左の一覧と、何枚でも並べられるペイン。
 // 見出しをドラッグして列の間や上下に差し込む。境界をドラッグして大きさを変え、ダブルクリックで均等にする。
 // 画面に収まらないときは横スクロール（iPad は横スワイプ）で表示する。
@@ -525,7 +526,7 @@ function ShortcutDialog({ onClose }: { onClose: () => void }) {
       <div className="dialog" role="dialog" aria-modal="true" aria-label="キーボードショートカット" data-shortcut-dialog style={{ width: 'min(640px, 100%)' }}>
         <div className="dialog-head">
           <h2>キーボードショートカット</h2>
-          <button className="btn btn-ghost btn-icon" aria-label="閉じる" onClick={onClose}>
+          <button className="btn btn-ghost btn-icon" aria-label={t("閉じる", "Close")} onClick={onClose}>
             <IconClose size={18} />
           </button>
         </div>
@@ -957,15 +958,15 @@ export function DesktopApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProp
       )}
       {settings && (
         <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && setSettings(false)}>
-          <div className="dialog" role="dialog" aria-modal="true" aria-label="設定" style={{ width: 'min(640px, 100%)' }}>
+          <div className="dialog" role="dialog" aria-modal="true" aria-label={t("設定", "Settings")} style={{ width: 'min(640px, 100%)' }}>
             <div className="dialog-head">
-              <h2>設定</h2>
-              <button className="btn btn-ghost btn-icon" aria-label="閉じる" onClick={() => setSettings(false)}>
+              <h2>{t("設定", "Settings")}</h2>
+              <button className="btn btn-ghost btn-icon" aria-label={t("閉じる", "Close")} onClick={() => setSettings(false)}>
                 <IconClose size={18} />
               </button>
             </div>
             <div className="dialog-body">
-              <Settings />
+              <Settings leave={() => setSettings(false)} />
             </div>
           </div>
         </div>

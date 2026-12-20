@@ -60,6 +60,24 @@ const until = async (ok: () => boolean, ms = 2000) => {
   for (let i = 0; i < ms / 10 && !ok(); i++) await new Promise((r) => setTimeout(r, 10));
 };
 
+describe('検索', () => {
+  it('日本語と全角英字、同名の別ファイル、期間、登録解除を扱う', async () => {
+    const s = await newSession();
+    emit({type:'message', role:'assistant', messageId:'m', text:'試験Ａ'});
+    for (let i = 0; i < 42; ++i) emit({type:'tool', toolId:String(i), name:'Write', summary:'作成', state:'done', paths:[i + '/試験a.txt']});
+    const app = await buildServer({manager, config, configPath:path.join(dir, 'config.json'), fakeAgents:['claude']});
+    try {
+      const find = (kind: string, since = 0) => app.inject({method:'POST', url:'/api/sessions/' + s.id + '/search', headers:H, payload:{q:'試験a',kind,since}});
+      expect((await find('message')).json()).toMatchObject([{preview:'試験Ａ'}]);
+      const paths = (await find('file')).json().map((x: {path: string}) => x.path);
+      expect(new Set(paths).size).toBe(31);
+      expect((await find('file', Date.now() + 60000)).json()).toEqual([]);
+      config.folders = [];
+      expect((await find('message')).statusCode).toBe(403);
+    } finally { await app.close(); }
+  });
+});
+
 describe('イベントのページ送り', () => {
   it(`${EVENTS_PAGE} 件を超えても、after をずらせば最後まで取れる（limit も指定できる）`, async () => {
     const s = await newSession();

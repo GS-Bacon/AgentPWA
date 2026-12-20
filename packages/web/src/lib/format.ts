@@ -1,3 +1,4 @@
+import { t } from './lang.ts';
 // 表示用の小さな関数
 import { PERMISSION_MODES, type AgentKind, type PermissionMode } from '@agentpwa/shared';
 import type { ProjectColor, SessionSummary } from '@agentpwa/hub/api';
@@ -33,17 +34,17 @@ export function projectHeadStyle(color: ProjectColor | undefined): React.CSSProp
 }
 
 export const MODE_LABEL: Record<PermissionMode, string> = {
-  ask: '毎回確認',
-  auto_edit: '編集は自動',
-  auto: '自動承認',
-  full_auto: 'すべて自動',
-  plan: '計画のみ',
+  ask: t("毎回確認", "Ask each time"),
+  auto_edit: t("編集は自動", "Allow edits"),
+  auto: t("自動承認", "Auto review"),
+  full_auto: t("すべて自動", "Allow everything"),
+  plan: t("計画のみ", "Plan only"),
 };
 
 /** 権限モードの説明（メニューと新規セッションの画面で添える） */
 export const MODE_NOTE: Partial<Record<PermissionMode, string>> = {
-  auto: '安全と判定した操作は確認せずに実行します',
-  full_auto: 'すべての操作を確認せずに実行します',
+  auto: t("安全と判定した操作は確認せずに実行します", "Actions judged safe run without confirmation."),
+  full_auto: t("すべての操作を確認せずに実行します", "All actions run without confirmation."),
 };
 
 /** Shift+Tab で次に切り替えるモード（PERMISSION_MODES の順。確認が要る full_auto は巡回に入れない） */
@@ -69,7 +70,7 @@ export function statusView(s: SessionSummary): StatusView {
     case 'waiting_approval':
       return { label: s.agent === 'codex' ? '承認待ち' : '許可待ち', cls: 'st-approval' };
     case 'waiting_input':
-      return { label: '質問', cls: 'st-question' };
+      return { label: t("質問", "Question"), cls: 'st-question' };
     case 'idle':
       // 「未読にする」で印を付けただけのもの（新しい返答は無い）は、ただの「未読」にする
       if (s.markedUnread) return { label: '未読', cls: 'st-unread' };

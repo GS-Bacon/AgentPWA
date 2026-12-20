@@ -1,3 +1,4 @@
+import { t } from '../lib/lang.ts';
 // 設定（Hub の状態、認証、プロジェクト、表示）
 import { useEffect, useState } from 'react';
 import { disablePush, enablePush, pushState, testPush, type PushState } from '../lib/push.ts';
@@ -12,6 +13,7 @@ import { resetLayout } from '../lib/layout.ts';
 import { AGENT_COLOR, AGENT_LABEL, elapsed, MODE_LABEL, PROJECT_COLOR_VAR, PROJECT_COLOR_LABEL, PROJECT_COLORS } from '../lib/format.ts';
 import { useNow } from './Requests.tsx';
 import { PhoneConnect } from './PhoneConnect.tsx';
+import { Search } from './Search.tsx';
 import { ProjectDb } from './ProjectDb.tsx';
 import { UsageBars } from './common.tsx';
 import { ShortcutList } from './ShortcutList.tsx';
@@ -239,7 +241,7 @@ function AccessSection() {
             </span>
             <span style={{ marginLeft: 'auto', display: 'flex', gap: 6 }}>
               <button className="btn btn-sm btn-primary" onClick={() => void changeAccess('allow', p.login)}>
-                許可
+                {t("許可", "Allow")}
               </button>
               <button className="btn btn-sm" onClick={() => void changeAccess('dismiss', p.login)}>
                 無視
@@ -352,7 +354,7 @@ function LocalRunnerLine({ status }: { status: LocalRunnerStatus }) {
   if (status.state === 'ready') {
     return (
       <span className="muted" style={{ display: 'block', fontSize: 12 }}>
-        Runner: <span className="st-running">● 接続中</span>
+        Runner: <span className="st-running">{t("● 接続中", "● Connected")}</span>
         {status.runnerVersion ? ` · Runner ${status.runnerVersion}` : ''}
       </span>
     );
@@ -424,9 +426,9 @@ function MachinesSection() {
     }
   };
   return (
-    <Section title="マシン">
-      <Row label="このPC">
-        <span className="st-running">● オンライン</span> <span className="muted" style={{ fontSize: 12 }}>{info?.machine}</span>
+    <Section title={t("マシン", "Machine")}>
+      <Row label={t("このPC", "This PC")}>
+        <span className="st-running">{t("● オンライン", "● Online")}</span> <span className="muted" style={{ fontSize: 12 }}>{info?.machine}</span>
         {info?.localRunner && <LocalRunnerLine status={info.localRunner} />}
       </Row>
       {machines.map((m) => {
@@ -698,7 +700,7 @@ function ShortcutsSection() {
   );
 }
 
-export function Settings({ fullscreen }: { fullscreen?: boolean } = {}) {
+export function Settings({ fullscreen, leave = () => {} }: { fullscreen?: boolean; leave?: () => void } = {}) {
   const info = useStore((s) => s.info);
   const connected = useStore((s) => s.connected);
   const usage = useStore((s) => s.usage);
@@ -706,18 +708,19 @@ export function Settings({ fullscreen }: { fullscreen?: boolean } = {}) {
   const [adding, setAdding] = useState(false);
   return (
     <div style={{ paddingBottom: 24 }}>
+      <Search leave={leave} />
       <Section title="Hub">
-        <Row label="スマホ"><PhoneConnect /></Row>
-        <Row label="接続">{connected ? <span className="st-running">● 接続中</span> : <span className="st-error">● 切断</span>}</Row>
-        <Row label="マシン">{info?.machine ?? '—'}</Row>
-        <Row label="ユーザー">{info?.user ?? 'このPCから直接'}</Row>
-        <Row label="設定ファイル">
+        <Row label={t("スマホ", "Phone")}><PhoneConnect /></Row>
+        <Row label={t("接続", "Connection")}>{connected ? <span className="st-running">{t("● 接続中", "● Connected")}</span> : <span className="st-error">{t("● 切断", "● Disconnected")}</span>}</Row>
+        <Row label={t("マシン", "Machine")}>{info?.machine ?? '—'}</Row>
+        <Row label={t("ユーザー", "User")}>{info?.user ?? t("このPCから直接", "Local connection")}</Row>
+        <Row label={t("設定ファイル", "Configuration file")}>
           <span className="mono" style={{ fontSize: 12 }}>{info?.configPath ?? '—'}</span>
         </Row>
       </Section>
       <AccessSection />
       <NotificationsSection />
-      <Section title="AI の利用枠">
+      <Section title={t("AI の利用枠", "AI usage limits")}>
         {(['claude', 'codex'] as AgentKind[]).map(a => (
           <Row key={a} label={AGENT_LABEL[a]}>
             {usage[a].length ? <UsageBars usage={usage[a]} now={now} /> : '未取得'}
@@ -729,7 +732,7 @@ export function Settings({ fullscreen }: { fullscreen?: boolean } = {}) {
           const ag = info?.agents[a];
           return (
             <Row key={a} label={AGENT_LABEL[a]}>
-              <span className={ag?.auth.ok ? 'st-running' : 'st-error'}>● {ag?.auth.ok ? '利用できます' : '利用できません'}</span>
+              <span className={ag?.auth.ok ? 'st-running' : 'st-error'}>● {ag?.auth.ok ? t("利用できます", "Available") : t("利用できません", "Unavailable")}</span>
               <span className="muted" style={{ display: 'block', fontSize: 12 }}>
                 {ag?.fake ? '表示確認用のフェイク Driver · ' : ''}
                 {ag?.auth.version ? `v${ag.auth.version} · ` : ''}
@@ -740,17 +743,17 @@ export function Settings({ fullscreen }: { fullscreen?: boolean } = {}) {
           );
         })}
       </Section>
-      <Section title="プロジェクト">
+      <Section title={t("プロジェクト", "Projects")}>
         <div style={{ padding: '10px 16px', borderBottom: '1px solid var(--border)' }}>
           <button className="btn" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }} onClick={() => setAdding(true)}>
-            <IconPlus size={14} /> 新しいプロジェクト
+            <IconPlus size={14} /> {t("新しいプロジェクト", "New project")}
           </button>
         </div>
         {(info?.folders ?? []).map((f, i, all) => (
           <Row key={`${f.agent}:${f.path}`} label={f.name}>
             <span style={{ display: 'flex', alignItems: 'center', gap: 6, color: AGENT_COLOR[f.agent], fontSize: 13 }}>
               <AgentIcon agent={f.agent} /> {AGENT_LABEL[f.agent]}
-              <ProjectDb folder={f} />
+              <ProjectDb folder={f} leave={leave} />
             {/* 並び順（一覧の順。全端末で共有する） */}
               <span style={{ marginLeft: 'auto', display: 'flex', gap: 4 }}>
                 <button className="btn btn-icon-sm" aria-label={`${f.name} を上へ`} data-hover="上へ" disabled={i === 0} onClick={() => moveProject(f, i - 1)}>
@@ -813,7 +816,7 @@ export function Settings({ fullscreen }: { fullscreen?: boolean } = {}) {
           </button>
         </div>
       </Section>
-      {adding && <NewProjectForm fullscreen={fullscreen} onClose={() => setAdding(false)} onCreated={() => setAdding(false)} />}
+      {adding && <NewProjectForm leave={leave} fullscreen={fullscreen} onClose={() => setAdding(false)} onCreated={() => setAdding(false)} />}
     </div>
   );
 }

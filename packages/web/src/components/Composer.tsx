@@ -1,3 +1,4 @@
+import { english, t } from '../lib/lang.ts';
 // 入力欄: 指示の送信、ファイルの添付（選ぶ・貼り付け・ドロップ）、補完（/ でコマンド、@ でファイル、# でプロジェクトの候補）。
 // 振る舞いは Claude のデスクトップアプリに合わせる（/ と @ で補完が出る、画像は貼り付けで添付できる）。
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -305,16 +306,16 @@ export function Composer({ session, files }: { session: SessionSummary; files: F
   const interrupt = () => run(() => api.action(session.id, { type: 'interrupt' }));
 
   const placeholder = archived
-    ? 'アーカイブを解除すると送信できます'
+    ? t("アーカイブを解除すると送信できます", "Unarchive this session to send a message")
     : stopped
       ? session.resumable
-        ? '送信するとセッションを再開します…'
-        : '送信すると新しく始めます…'
+        ? t("送信するとセッションを再開します…", "Send to resume this session…")
+        : t("送信すると新しく始めます…", "Send to start a new conversation…")
       : running
-        ? '実行中も追加の指示を送れます…'
+        ? t("実行中も追加の指示を送れます…", "Add instructions while the AI works…")
         : isTouch
-          ? '指示を入力（改行2回で送信）…'
-          : `指示を入力（${[features?.commands ? '/ でコマンド' : '', db && refLabel ? `@ でファイル・${refLabel}など` : '@ でファイル', tags.length > 0 ? '# で候補' : ''].filter(Boolean).join('、')}）…`;
+          ? t("指示を入力（改行2回で送信）…", "Enter a message. Two line breaks send it…")
+          : english ? "Message the AI (@ for files)…" : `指示を入力（${[features?.commands ? '/ でコマンド' : '', db && refLabel ? `@ でファイル・${refLabel}など` : '@ でファイル', tags.length > 0 ? '# で候補' : ''].filter(Boolean).join('、')}）…`;
 
   return (
     <footer className={`composer${isRefTarget ? ' ref-target' : ''}`} onPointerDownCapture={() => touchRef.current()}>
@@ -457,7 +458,7 @@ export function Composer({ session, files }: { session: SessionSummary; files: F
             <IconStop size={14} />
           </button>
         ) : (
-          <button className="btn btn-primary btn-icon" style={{ height: 36, width: 36 }} aria-label="送信" disabled={!canSend} onClick={send}>
+          <button className="btn btn-primary btn-icon" style={{ height: 36, width: 36 }} aria-label={t("送信", "Send")} disabled={!canSend} onClick={send}>
             <IconSend size={16} />
           </button>
         )}

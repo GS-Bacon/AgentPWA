@@ -45,6 +45,8 @@ async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
 }
 
 export const api = {
+  search: (id: string, q: string, kind: string, since: number, archived: boolean) =>
+    req<{at: string; seq: number; path?: string; preview: string}[]>('POST', '/api/sessions/' + id + '/search', { q, kind, since, archived }),
   info: () => req<HubInfo>('GET', '/api/info'),
   sessions: () => req<SessionSummary[]>('GET', '/api/sessions'),
   /** after より後のイベントを古い順に最大 limit 件（Hub の上限は 5000 件。続きは after をずらして取る） */

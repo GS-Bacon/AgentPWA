@@ -1,3 +1,4 @@
+import { t } from '../lib/lang.ts';
 // iPhone: 下部タブ（セッション / 設定）と、上部のプロジェクトのタブ（すべて / プロジェクト…）。
 // AI はプロジェクトごとに固定なので、プロジェクトのタブの横のアイコンで示す。
 // セッションの詳細へは1画面ずつ遷移する。
@@ -256,7 +257,7 @@ function ProjectTabs({ projects, current, total, go }: { projects: Project[]; cu
     );
   };
   return (
-    <nav ref={ref} aria-label="プロジェクト" style={{ flex: 'none', display: 'flex', background: 'var(--bg-muted)', borderBottom: '1px solid var(--border)', padding: '0 8px', overflowX: 'auto', scrollbarWidth: 'none' }}>
+    <nav ref={ref} aria-label={t("プロジェクト", "Projects")} style={{ flex: 'none', display: 'flex', background: 'var(--bg-muted)', borderBottom: '1px solid var(--border)', padding: '0 8px', overflowX: 'auto', scrollbarWidth: 'none' }}>
       {tab(null, 'すべて', total)}
       {projects.map((p) =>
         tab(
@@ -322,7 +323,7 @@ function ListScreen({ projectKey, archivedOpen, setArchivedOpen, go }: ArchiveSe
       onClick={() => go(`#/t/${encodeURIComponent(db)}?path=${encodeURIComponent(p.path)}&agent=${p.agent}`)}>
       <IconTodo size={16} />
       <span className="ellipsis">{p.name}</span>
-      {questions > 0 && <span style={{ color: 'var(--question)' }}>質問</span>}
+      {questions > 0 && <span style={{ color: 'var(--question)' }}>{t("質問", "Question")}</span>}
       <TodoCounts db={db} />
     </button>
   );
@@ -340,7 +341,7 @@ function ListScreen({ projectKey, archivedOpen, setArchivedOpen, go }: ArchiveSe
             </>
           ) : (
             <>
-              <h1 style={{ fontSize: 22, fontWeight: 600 }}>セッション</h1>
+              <h1 style={{ fontSize: 22, fontWeight: 600 }}>{t("セッション", "Sessions")}</h1>
               <p style={{ fontSize: 13 }} className="muted">
                 {list.length} セッション
                 {total > 0 && (
@@ -357,7 +358,7 @@ function ListScreen({ projectKey, archivedOpen, setArchivedOpen, go }: ArchiveSe
         {canCreate && (
           <button className="btn btn-lg" onClick={() => go(newHash)} style={{ flex: 'none' }}>
             <IconPlus />
-            新規
+            {t("新規", "New")}
           </button>
         )}
       </header>
@@ -389,8 +390,8 @@ function ListScreen({ projectKey, archivedOpen, setArchivedOpen, go }: ArchiveSe
         {ready && list.length === 0 && (project || !projectKey) && (
           <EmptyState
             large
-            text={projects.length === 0 ? 'プロジェクトがまだありません' : 'セッションはまだありません'}
-            action={canCreate ? { label: '新しいセッションを始める', onClick: () => go(newHash) } : undefined}
+            text={projects.length === 0 ? t("プロジェクトがまだありません", "No projects yet") : 'セッションはまだありません'}
+            action={canCreate ? { label: t("新しいセッションを始める", "Start a new session"), onClick: () => go(newHash) } : undefined}
           />
         )}
         {pinned.length > 0 && <h2 className="list-heading">ピン止め · {pinned.length}</h2>}
@@ -453,7 +454,7 @@ function DetailScreen({ id, back }: { id: string; back: () => void }) {
     return (
       <div className="empty" style={{ paddingTop: 'calc(48px + var(--safe-top))' }}>
         <span>セッションが見つかりません</span>
-        <button className="btn" onClick={back}>戻る</button>
+        <button className="btn" onClick={back}>{t("戻る", "Back")}</button>
       </div>
     );
   }
@@ -515,13 +516,13 @@ function TabBar({ route, go }: { route: Route; go: (h: string, replace?: boolean
       {tab(
         'list',
         '#/',
-        'セッション',
+        t("セッション", "Sessions"),
         <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
           <path d="M4 6h16M4 12h16M4 18h10" />
         </svg>,
         waitingCount(sessions),
       )}
-      {tab('settings', '#/settings', '設定', <IconGear size={22} />)}
+      {tab('settings', '#/settings', t("設定", "Settings"), <IconGear size={22} />)}
     </nav>
   );
 }
@@ -635,7 +636,7 @@ export function PhoneApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProps)
       {route.name === 'settings' ? (
         <>
           <header style={{ flex: 'none', padding: 'calc(16px + var(--safe-top)) 16px 12px', background: 'var(--bg-muted)', borderBottom: '1px solid var(--border)' }}>
-            <h1 style={{ fontSize: 22, fontWeight: 600 }}>設定</h1>
+            <h1 style={{ fontSize: 22, fontWeight: 600 }}>{t("設定", "Settings")}</h1>
           </header>
           <main style={{ flex: '1 1 auto', overflowY: 'auto' }}>
             <Settings fullscreen />

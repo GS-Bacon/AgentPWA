@@ -1,3 +1,4 @@
+import { t } from '../lib/lang.ts';
 // 新しいセッションの作成フォーム（iPhone は全画面、iPad / Web はダイアログ）。
 // プロジェクト（作業フォルダと AI の組）を選んで始める。同じフォルダの Claude と Codex のプロジェクトは別の行に出る。
 import { useState } from 'react';
@@ -145,13 +146,13 @@ export function NewSessionForm({
 
   const body = (
     <>
-      {blocked && <div className="banner banner-error">{auth?.detail ?? '認証を確認できません'}</div>}
+      {blocked && <div className="banner banner-error">{auth?.detail ?? t("認証を確認できません", "Check the CLI login on the PC.")}</div>}
       <fieldset className="form-section" style={{ margin: 0, padding: 0, border: 'none' }}>
-        <legend className="form-legend">プロジェクト（作業フォルダ）</legend>
+        <legend className="form-legend">{t("プロジェクト（作業フォルダ）", "Project (working folder)")}</legend>
         <div style={{ borderTop: '1px solid var(--border)' }}>
           {folders.length === 0 && (
             <p className="muted" style={{ padding: '12px 16px', fontSize: 13, borderBottom: '1px solid var(--border)' }}>
-              プロジェクトがまだありません。下の「新しいプロジェクト」から作ってください。
+              {t("プロジェクトがまだありません。下の「新しいプロジェクト」から作ってください。", "No projects yet. Select New project below.")}
             </p>
           )}
           {folders.map((f) => (
@@ -175,25 +176,25 @@ export function NewSessionForm({
             <span style={{ width: 18, display: 'flex', justifyContent: 'center', flex: 'none' }}>
               <IconPlus size={14} />
             </span>
-            <span style={{ flex: '1 1 auto' }}>新しいプロジェクト</span>
+            <span style={{ flex: '1 1 auto' }}>{t("新しいプロジェクト", "New project")}</span>
           </button>
         </div>
       </fieldset>
       <fieldset className="form-section" style={{ margin: 0, padding: 0, border: 'none' }}>
-        <legend className="form-legend">マシン</legend>
+        <legend className="form-legend">{t("マシン", "Machine")}</legend>
         <div style={{ borderTop: '1px solid var(--border)' }}>
           <label className="choice checked">
             <input type="radio" name="host" checked readOnly />
             <span style={{ flex: '1 1 auto' }}>
-              {info?.machine ?? '—'} <span className="muted" style={{ fontSize: 12 }}>このPC</span>
+              {info?.machine ?? '—'} <span className="muted" style={{ fontSize: 12 }}>{t("このPC", "This PC")}</span>
             </span>
-            <span className="st st-running" style={{ fontWeight: 500 }}>● オンライン</span>
+            <span className="st st-running" style={{ fontWeight: 500 }}>{t("● オンライン", "● Online")}</span>
           </label>
         </div>
       </fieldset>
       <div style={{ padding: '16px 16px 0', display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 10 }}>
         <label className="field">
-          モデル
+          {t("モデル", "Model")}
           <select className="select" value={model} onChange={(e) => pickModel(e.target.value)}>
             {modelChoices(agent, modelList).map((m) => (
               <option key={m.value} value={m.value}>
@@ -203,7 +204,7 @@ export function NewSessionForm({
           </select>
         </label>
         <label className="field">
-          エフォート
+          {t("エフォート", "Reasoning effort")}
           <select className="select" value={effort} onChange={(e) => setEffort(e.target.value as EffortLevel | '')}>
             <option value="">{defaultEffortLabel(defaultEffort)}</option>
             {efforts.map((e) => (
@@ -214,12 +215,12 @@ export function NewSessionForm({
           </select>
         </label>
         <label className="field" style={{ gridColumn: '1 / -1' }}>
-          権限モード
+          {t("権限モード", "Permissions")}
           <select className="select" value={mode} onChange={(e) => void pickMode(e.target.value as PermissionMode)} style={mode === 'full_auto' ? { color: 'var(--attention)' } : undefined}>
             {PERMISSION_MODES.map((m) => (
               <option key={m} value={m} disabled={m === 'full_auto' && !allowFullAuto}>
                 {MODE_LABEL[m]}
-                {m === 'full_auto' && !allowFullAuto ? '（このプロジェクトでは不可）' : ''}
+                {m === 'full_auto' && !allowFullAuto ? t("（このプロジェクトでは不可）", " (disabled for this project)") : ''}
               </option>
             ))}
           </select>
@@ -232,11 +233,11 @@ export function NewSessionForm({
         </p>
       )}
       <label className="field" style={{ padding: '14px 16px 16px' }}>
-        最初の指示
+        {t("最初の指示", "First message")}
         <textarea
           className="textarea"
           rows={4}
-          placeholder="例: web/ に PWA の雛形を作って"
+          placeholder={t("例: web/ に PWA の雛形を作って", "Example: Create a PWA in web/")}
           value={prompt}
           style={{ fontSize: 16, fontWeight: 400, color: 'var(--fg)' }}
           onChange={(e) => setPrompt(e.target.value)}
@@ -253,8 +254,8 @@ export function NewSessionForm({
 
   const head = (
     <div className="dialog-head" style={fullscreen ? { paddingTop: 'calc(10px + var(--safe-top))' } : undefined}>
-      <h2>新しいセッション</h2>
-      <button className="btn btn-ghost btn-icon" aria-label="閉じる" onClick={onClose} style={{ width: 44, height: 44 }}>
+      <h2>{t("新しいセッション", "New session")}</h2>
+      <button className="btn btn-ghost btn-icon" aria-label={t("閉じる", "Close")} onClick={onClose} style={{ width: 44, height: 44 }}>
         <IconClose size={18} />
       </button>
     </div>
@@ -262,13 +263,13 @@ export function NewSessionForm({
   const foot = (
     <div className="dialog-foot" style={fullscreen ? { paddingBottom: 'calc(12px + var(--safe-bottom))' } : undefined}>
       <button className="btn btn-primary btn-lg" style={{ flex: fullscreen ? 1 : undefined }} disabled={!cwd || busy || blocked} onClick={submit}>
-        {busy ? '起動中…' : 'セッションを開始'}
+        {busy ? t("起動中…", "Starting…") : t("セッションを開始", "Start session")}
       </button>
     </div>
   );
 
   // 「新しいプロジェクト」はこの画面の上に重ねて開く（作ったらそのプロジェクトを選んだ状態で戻る）
-  const projectForm = addingProject && <NewProjectForm fullscreen={fullscreen} onClose={() => setAddingProject(false)} onCreated={onProjectCreated} />;
+  const projectForm = addingProject && <NewProjectForm leave={fullscreen ? () => {} : onClose} fullscreen={fullscreen} onClose={() => setAddingProject(false)} onCreated={onProjectCreated} />;
 
   if (fullscreen) {
     return (
@@ -285,7 +286,7 @@ export function NewSessionForm({
   return (
     <>
       <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-        <div className="dialog" role="dialog" aria-modal="true" aria-label="新しいセッション">
+        <div className="dialog" role="dialog" aria-modal="true" aria-label={t("新しいセッション", "New session")}>
           {head}
           <div className="dialog-body">{body}</div>
           {foot}

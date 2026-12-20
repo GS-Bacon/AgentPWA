@@ -1,3 +1,4 @@
+import { t } from '../lib/lang.ts';
 import { useState } from 'react';
 import { api } from '../lib/api.ts';
 
@@ -15,14 +16,14 @@ export function PhoneConnect() {
       code.addData(url);
       code.make();
       setResult({ url, message, image: code.createDataURL(4) });
-    } catch { setResult({ message: '接続先を確認できません。Hub と Tailscale を確認してください。' }); }
+    } catch { setResult({ message: t("接続先を確認できません。Hub と Tailscale を確認してください。", "Check that both the Hub and Tailscale are running.") }); }
     finally { setBusy(false); }
   }
   return <>
-    <button className="btn" disabled={busy} onClick={check}>{busy ? '確認中…' : 'スマホ接続用 QR / Connect phone'}</button>
+    <button className="btn" disabled={busy} onClick={check}>{busy ? t("確認中…", "Checking…") : 'スマホ接続用 QR / Connect phone'}</button>
     {result && <div role="status" style={{ overflowWrap: 'anywhere' }}>
       <p>{result.message}</p>
-      {result.image && <img src={result.image} alt="接続先の QR コード" style={{maxWidth:'100%'}} />}
+      {result.image && <img src={result.image} alt={t("接続先の QR コード", "Scan to connect")} style={{maxWidth:'100%'}} />}
       {result.url && <p>{result.url}</p>}
     </div>}
   </>;

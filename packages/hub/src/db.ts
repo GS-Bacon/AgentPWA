@@ -59,6 +59,10 @@ export class Store {
       allSessions: this.db.prepare('SELECT data FROM sessions'),
       insertEvent: this.db.prepare('INSERT OR REPLACE INTO events (session_id, seq, type, message_id, data) VALUES (?, ?, ?, ?, ?)'),
       deleteDeltas: this.db.prepare("DELETE FROM events WHERE session_id = ? AND type = 'message_delta' AND message_id = ?"),
+      // 検索に使わないツール出力や差分をメモリに展開しない。
+      searchable: this.db.prepare(`SELECT CASE WHEN type='tool' THEN json_object(
+        'type',type,'paths',json_extract(data,'$.paths'),'at',json_extract(data,'$.at'),'seq',seq)
+        ELSE data END AS data FROM events WHERE session_id=? AND type IN ('tool','message','rewound') ORDER BY seq`),
       eventsAfter: this.db.prepare('SELECT data FROM events WHERE session_id = ? AND seq > ? ORDER BY seq LIMIT ?'),
       maxSeq: this.db.prepare('SELECT MAX(seq) AS m FROM events WHERE session_id = ?'),
       deleteSession: this.db.prepare('DELETE FROM sessions WHERE id = ?'),
@@ -143,6 +147,10 @@ export class Store {
 
   eventsAfter(sessionId: string, afterSeq: number, limit = EVENTS_PAGE): SessionEvent[] {
     return (this.stmts.eventsAfter.all(sessionId, afterSeq, limit) as { data: string }[]).map((r) => JSON.parse(r.data) as SessionEvent);
+  }
+
+  searchable(sessionId: string): SessionEvent[] {
+    return (this.stmts.searchable.all(sessionId) as { data: string }[]).map(r => JSON.parse(r.data));
   }
 
   maxSeq(sessionId: string): number {

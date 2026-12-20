@@ -1,3 +1,4 @@
+import { t } from '../lib/lang.ts';
 // 新しいプロジェクトの作成フォーム（iPhone は全画面、iPad / Web はダイアログ）。
 // 設定タブと新規セッションの開始画面から開く（docs/architecture.md の 6.3）。
 // マシンは、このPCと SSH のマシン（設定の machines）。作り方は「既存のフォルダを選ぶ」「新しいフォルダを作る」「git clone」。
@@ -28,9 +29,9 @@ function validUrl(url: string): boolean {
 
 /** マシンの接続状態の表示 */
 export function machineState(m: MachineStatus): { label: string; cls: string } {
-  if (m.state === 'ready') return { label: '● 接続中', cls: 'st st-running' };
-  if (m.state === 'connecting') return { label: m.error ? '● つながりません' : '● 接続中…', cls: m.error ? 'st st-error' : 'st st-idle' };
-  return { label: '● 使えません', cls: 'st st-error' };
+  if (m.state === 'ready') return { label: t("● 接続中", "● Connected"), cls: 'st st-running' };
+  if (m.state === 'connecting') return { label: m.error ? t("● つながりません", "● Connection failed") : t("● 接続中…", "● Connecting…"), cls: m.error ? 'st st-error' : 'st st-idle' };
+  return { label: t("● 使えません", "● Unavailable"), cls: 'st st-error' };
 }
 
 function Legend({ children }: { children: React.ReactNode }) {
@@ -42,10 +43,12 @@ const listBox: React.CSSProperties = { borderTop: '1px solid var(--border)' };
 
 export function NewProjectForm({
   onClose,
+  leave,
   onCreated,
   fullscreen,
 }: {
   onClose: () => void;
+  leave?: () => void;
   onCreated: (f: FolderEntry) => void;
   fullscreen?: boolean;
 }) {
@@ -137,10 +140,10 @@ export function NewProjectForm({
       showInfo(`プロジェクト「${f.name}」を作りました`);
       if (template && !machine) {
         try {
-          await connectDb(f, template, onClose);
+          await connectDb(f, template, leave ?? onClose);
           return;
         } catch (e) {
-          showToast('プロジェクトは登録済みです。設定で AIDB を再試行してください。' + (e as Error).message);
+          showToast(t("プロジェクトは登録済みです。設定で AIDB を再試行してください。", "Project registered. Retry AIDB in Settings. ") + (e as Error).message);
         }
       }
       onCreated(f);
@@ -160,17 +163,17 @@ export function NewProjectForm({
           onClick={() => void open(listing?.parent)}
           aria-label={listing?.parent ? '一つ上のフォルダへ' : 'ルートフォルダの一覧へ'}
         >
-          ↑ 上へ
+          {t("↑ 上へ", "↑ Up")}
         </button>
         <span className="mono ellipsis" style={{ fontSize: 12, flex: '1 1 auto', minWidth: 0 }} data-hover={current}>
-          {current ?? 'ルートフォルダ'}
+          {current ?? t("ルートフォルダ", "Root folders")}
         </span>
-        {loading && <span className="muted" style={{ fontSize: 12, flex: 'none' }}>読み込み中…</span>}
+        {loading && <span className="muted" style={{ fontSize: 12, flex: 'none' }}>{t("読み込み中…", "Loading…")}</span>}
       </div>
       <div style={{ maxHeight: 240, overflowY: 'auto' }}>
         {listing && listing.entries.length === 0 && (
           <p className="muted" style={{ padding: '10px 16px', fontSize: 13, borderBottom: '1px solid var(--border)' }}>
-            {listing.path ? 'サブフォルダはありません' : 'ルートフォルダが見つかりません（設定ファイルの projectRoots のパスを確かめてください）'}
+            {listing.path ? t("サブフォルダはありません", "No subfolders") : 'ルートフォルダが見つかりません（設定ファイルの projectRoots のパスを確かめてください）'}
           </p>
         )}
         {listing?.entries.map((e) => (
@@ -188,7 +191,7 @@ export function NewProjectForm({
                 {e.registeredAgents.map((a) => (
                   <AgentIcon key={a} agent={a} size={12} />
                 ))}
-                登録済み
+                {t("登録済み", "Already registered")}
               </span>
             )}
             <span className="muted" style={{ flex: 'none' }} aria-hidden>
@@ -219,14 +222,14 @@ export function NewProjectForm({
         </div>
       )}
       <fieldset className="form-section" style={fieldset}>
-        <Legend>マシン</Legend>
+        <Legend>{t("マシン", "Machine")}</Legend>
         <div style={listBox}>
           <label className={`choice${machine === '' ? ' checked' : ''}`}>
             <input type="radio" name="np-host" checked={machine === ''} onChange={() => setMachine('')} />
             <span style={{ flex: '1 1 auto' }}>
-              {info?.machine ?? '—'} <span className="muted" style={{ fontSize: 12 }}>このPC</span>
+              {info?.machine ?? '—'} <span className="muted" style={{ fontSize: 12 }}>{t("このPC", "This PC")}</span>
             </span>
-            <span className="st st-running" style={{ fontWeight: 500 }}>● オンライン</span>
+            <span className="st st-running" style={{ fontWeight: 500 }}>{t("● オンライン", "● Online")}</span>
           </label>
           {machines.map((m) => {
             const st = machineState(m);
@@ -248,13 +251,13 @@ export function NewProjectForm({
         </div>
       </fieldset>
       <fieldset className="form-section" style={fieldset}>
-        <Legend>作り方</Legend>
+        <Legend>{t("作り方", "Project source")}</Legend>
         <div style={listBox}>
           {(
             [
-              ['existing', '既存のフォルダを選ぶ'],
-              ['new', '新しいフォルダを作る'],
-              ['clone', 'git clone する'],
+              ['existing', t("既存のフォルダを選ぶ", "Select an existing folder")],
+              ['new', t("新しいフォルダを作る", "Create a folder")],
+              ['clone', t("git clone する", "Clone a Git repository")],
             ] as [Mode, string][]
           ).map(([m, label]) => (
             <label key={m} className={`choice${mode === m ? ' checked' : ''}`}>
@@ -266,7 +269,7 @@ export function NewProjectForm({
       </fieldset>
       {roots.length > 0 && (
         <fieldset className="form-section" style={fieldset}>
-          <Legend>{mode === 'existing' ? 'フォルダ（開いたフォルダを登録します）' : '作る場所（開いたフォルダの中に作ります）'}</Legend>
+          <Legend>{mode === 'existing' ? t("フォルダ（開いたフォルダを登録します）", "Folder (register the current folder)") : t("作る場所（開いたフォルダの中に作ります）", "Parent folder for the new project")}</Legend>
           {browser}
           {mode === 'clone' && (
             <div style={{ padding: '12px 16px 0', display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -288,14 +291,14 @@ export function NewProjectForm({
                 <input className="input" value={folderName} placeholder={cloneName(url) || '例: app'} onChange={(e) => setFolderName(e.target.value)} />
               </label>
               <span className="muted" style={{ fontSize: 12 }}>
-                非公開のリポジトリは、{remote ? 'そのマシン' : 'このPC'}の git に認証（SSH の鍵など）を設定しておく必要があります。
+                非公開のリポジトリは、{remote ? 'そのマシン' : t("このPC", "This PC")}の git に認証（SSH の鍵など）を設定しておく必要があります。
               </span>
             </div>
           )}
           {mode === 'new' && (
             <div style={{ padding: '12px 16px 0', display: 'flex', flexDirection: 'column', gap: 10 }}>
               <label className="field">
-                新しいフォルダの名前
+                {t("新しいフォルダの名前", "New folder name")}
                 <input className="input" value={folderName} placeholder="例: my-app" onChange={(e) => setFolderName(e.target.value)} />
               </label>
               <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
@@ -315,16 +318,16 @@ export function NewProjectForm({
                 )}
               </>
             ) : mode === 'existing' ? (
-              'ルートフォルダを開いて、登録するフォルダまで進んでください'
+              t("ルートフォルダを開いて、登録するフォルダまで進んでください", "Open a root folder and navigate to your project.")
             ) : (
-              '作る場所を開いて、名前を入れてください'
+              t("作る場所を開いて、名前を入れてください", "Open the parent folder and enter a name.")
             )}
           </p>
         </fieldset>
       )}
       <fieldset className="form-section" style={fieldset}>
-        <Legend>使う AI（プロジェクトごとに固定）</Legend>
-        {!machine ? <DbChoice value={template} change={setTemplate} /> : <p>SSH 先の AIDB は未対応です。</p>}
+        <Legend>{t("使う AI（プロジェクトごとに固定）", "AI for this project")}</Legend>
+        {!machine ? <DbChoice value={template} change={setTemplate} /> : <p>{t("SSH 先の AIDB は未対応です。", "AIDB on remote SSH hosts is not supported yet.")}</p>}
         <div style={listBox}>
           {(['claude', 'codex'] as AgentKind[]).map((a) => (
             <label key={a} className={`choice${agent === a ? ' checked' : ''}`} style={usable(a) ? undefined : { opacity: 0.5 }}>
@@ -332,23 +335,23 @@ export function NewProjectForm({
               <span style={{ flex: '1 1 auto', display: 'flex', alignItems: 'center', gap: 6, color: AGENT_COLOR[a] }}>
                 <AgentIcon agent={a} /> {AGENT_LABEL[a]}
               </span>
-              {!usable(a) && <span className="muted" style={{ fontSize: 12, flex: 'none' }}>このマシンでは使えません</span>}
+              {!usable(a) && <span className="muted" style={{ fontSize: 12, flex: 'none' }}>{t("このマシンでは使えません", "Unavailable on this machine")}</span>}
             </label>
           ))}
         </div>
       </fieldset>
       <div style={{ padding: '16px 16px 0', display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 10 }}>
         <label className="field">
-          名前
-          <input className="input" value={name} placeholder={target ? baseName(target) : 'フォルダ名'} onChange={(e) => setName(e.target.value)} />
+          {t("名前", "Name")}
+          <input className="input" value={name} placeholder={target ? baseName(target) : t("フォルダ名", "Folder name")} onChange={(e) => setName(e.target.value)} />
         </label>
         <label className="field">
-          既定の権限モード
+          {t("既定の権限モード", "Default permissions")}
           <select className="select" value={defaultMode} onChange={(e) => setDefaultMode(e.target.value as PermissionMode)} style={defaultMode === 'full_auto' ? { color: 'var(--attention)' } : undefined}>
             {PERMISSION_MODES.map((m) => (
               <option key={m} value={m} disabled={m === 'full_auto' && !allowFullAuto}>
                 {MODE_LABEL[m]}
-                {m === 'full_auto' && !allowFullAuto ? '（許可が必要）' : ''}
+                {m === 'full_auto' && !allowFullAuto ? t("（許可が必要）", " (requires permission)") : ''}
               </option>
             ))}
           </select>
@@ -356,15 +359,15 @@ export function NewProjectForm({
       </div>
       <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, padding: '12px 16px 16px' }}>
         <input type="checkbox" checked={allowFullAuto} onChange={(e) => void toggleFullAuto(e.target.checked)} />
-        <span style={allowFullAuto ? { color: 'var(--attention)' } : undefined}>このプロジェクトで「すべて自動」を許可する</span>
+        <span style={allowFullAuto ? { color: 'var(--attention)' } : undefined}>{t("このプロジェクトで「すべて自動」を許可する", "Enable Allow everything for this project")}</span>
       </label>
     </>
   );
 
   const head = (
     <div className="dialog-head" style={fullscreen ? { paddingTop: 'calc(10px + var(--safe-top))' } : undefined}>
-      <h2>新しいプロジェクト</h2>
-      <button className="btn btn-ghost btn-icon" aria-label="閉じる" onClick={onClose} style={{ width: 44, height: 44 }}>
+      <h2>{t("新しいプロジェクト", "New project")}</h2>
+      <button className="btn btn-ghost btn-icon" aria-label={t("閉じる", "Close")} onClick={onClose} style={{ width: 44, height: 44 }}>
         <IconClose size={18} />
       </button>
     </div>
@@ -372,7 +375,7 @@ export function NewProjectForm({
   const foot = (
     <div className="dialog-foot" style={fullscreen ? { paddingBottom: 'calc(12px + var(--safe-bottom))' } : undefined}>
       <button className="btn btn-primary btn-lg" style={{ flex: fullscreen ? 1 : undefined }} disabled={!ready} onClick={submit}>
-        {busy ? '作成中…' : 'プロジェクトを作成'}
+        {busy ? t("作成中…", "Creating…") : t("プロジェクトを作成", "Create project")}
       </button>
     </div>
   );
@@ -389,7 +392,7 @@ export function NewProjectForm({
   }
   return (
     <div className="overlay" style={{ zIndex: 55 }} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="dialog" role="dialog" aria-modal="true" aria-label="新しいプロジェクト">
+      <div className="dialog" role="dialog" aria-modal="true" aria-label={t("新しいプロジェクト", "New project")}>
         {head}
         <div className="dialog-body">{body}</div>
         {foot}

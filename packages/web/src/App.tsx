@@ -1,3 +1,4 @@
+import { english, t } from './lib/lang.ts';
 // 画面幅で iPhone 用（タブと1画面ずつの遷移）と iPad / Web 用（複数ペイン）を切り替える。
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { useStore } from './lib/store.ts';
@@ -59,15 +60,15 @@ function Connecting() {
   if (!denied) {
     return (
       <div className="empty" style={{ height: '100%', justifyContent: 'center' }}>
-        <span>Hub に接続しています…</span>
+        <span>{t("Hub に接続しています…", "Connecting to the Hub… Check the PC and Tailscale if this takes a while. We will retry automatically.")}</span>
       </div>
     );
   }
   return (
     <div style={{ height: '100%', overflow: 'auto', padding: '32px 20px' }}>
       <div style={{ maxWidth: 520, margin: '0 auto', lineHeight: 1.7 }}>
-        <h1 style={{ fontSize: 20, fontWeight: 600, margin: '0 0 16px' }}>AgentPWA を開けません</h1>
-        {denied.status === 403 ? (
+        <h1 style={{ fontSize: 20, fontWeight: 600, margin: '0 0 16px' }}>{t("AgentPWA を開けません", "Cannot open AgentPWA")}</h1>
+        {english ? <p>{denied.status === 403 ? "Access denied. Check the owner account in Tailscale on both devices. For shared installations, check access in Settings on the host PC." : "Join the same Tailscale network and open the HTTPS address shown by Connect phone on the PC."}</p> : denied.status === 403 ? (
           <>
             <p>{denied.reason}。</p>
             <p>
@@ -82,7 +83,7 @@ function Connecting() {
             </p>
           </>
         )}
-        <p className="muted" style={{ fontSize: 13 }}>確認を続けています…</p>
+        <p className="muted" style={{ fontSize: 13 }}>{t("確認を続けています…", "Retrying automatically…")}</p>
       </div>
     </div>
   );

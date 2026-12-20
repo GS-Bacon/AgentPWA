@@ -1,3 +1,4 @@
+import { english, t } from '../lib/lang.ts';
 // 許可要求と質問のカード
 import { useEffect, useState } from 'react';
 import type { ApprovalDecision, FileChange, QuestionItem } from '@agentpwa/shared';
@@ -20,10 +21,10 @@ export function useNow(intervalMs = 30_000): number {
 export function allowSessionLabel(req: ApprovalRequest): string {
   if (req.kind === 'command' && req.command) {
     const first = req.command.trim().split(/\s+/)[0];
-    return `このセッション中は ${first} を常に許可`;
+    return english ? "Always allow " + first + " in this session" : `このセッション中は ${first} を常に許可`;
   }
-  if (req.kind === 'file_change') return 'このセッション中はファイル変更を常に許可';
-  return 'このセッション中は同じ操作を常に許可';
+  if (req.kind === 'file_change') return t("このセッション中はファイル変更を常に許可", "Allow file changes throughout this session");
+  return t("このセッション中は同じ操作を常に許可", "Always allow this action in this session");
 }
 
 export function decide(sessionId: string, requestId: string, decision: ApprovalDecision, note?: string) {
@@ -57,7 +58,7 @@ function Files({ changes, open = false, cwd, sessionId }: { changes: FileChange[
                     e.stopPropagation();
                   }}
                 >
-                  開く
+                  {t("開く", "Open")}
                 </FileLink>
               )}
               {c.additions !== undefined && <span className="add">+{c.additions}</span>}{' '}
@@ -100,10 +101,10 @@ export function ApprovalInline({ session, req }: { session: SessionSummary; req:
       {req.changes && <Files changes={req.changes} cwd={session.cwd} sessionId={session.id} />}
       <div className="btn-pair">
         <button className="btn btn-lg" disabled={busy} onClick={() => act('deny')}>
-          拒否
+          {t("拒否", "Deny")}
         </button>
         <button className="btn btn-lg btn-primary" disabled={busy} onClick={() => act('allow')}>
-          {session.agent === 'codex' ? '承認' : '許可'}
+          {session.agent === 'codex' ? t("承認", "Approve") : t("許可", "Allow")}
         </button>
       </div>
     </div>
@@ -121,7 +122,7 @@ export function ApprovalCard({ session, req, focused }: { session: SessionSummar
     await decide(session.id, req.requestId, d, n);
     setBusy(false);
   };
-  const allowLabel = session.agent === 'codex' ? '承認' : '許可';
+  const allowLabel = session.agent === 'codex' ? t("承認", "Approve") : t("許可", "Allow");
   return (
     <section className="ask" aria-label={req.title}>
       <div className="ask-head">
@@ -134,22 +135,22 @@ export function ApprovalCard({ session, req, focused }: { session: SessionSummar
         {req.cwd && <p className="mono muted" style={{ fontSize: 11 }}>{req.cwd}</p>}
         {denying ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <label className="sr-only" htmlFor={`deny-${req.requestId}`}>拒否の理由・指示</label>
+            <label className="sr-only" htmlFor={`deny-${req.requestId}`}>{t("拒否の理由・指示", "Reason or instructions")}</label>
             <textarea
               id={`deny-${req.requestId}`}
               className="textarea"
               rows={2}
               autoFocus
-              placeholder="代わりにどうしてほしいかを書く（空でも可）"
+              placeholder={t("代わりにどうしてほしいかを書く（空でも可）", "What should the AI do instead? (optional)")}
               value={note}
               onChange={(e) => setNote(e.target.value)}
             />
             <div className="ask-actions">
               <button className="btn btn-lg" disabled={busy} onClick={() => setDenying(false)}>
-                戻る
+                {t("戻る", "Back")}
               </button>
               <button className="btn btn-lg btn-danger" disabled={busy} onClick={() => act('deny', note)}>
-                拒否して送る
+                {t("拒否して送る", "Deny and send")}
               </button>
             </div>
           </div>
@@ -157,7 +158,7 @@ export function ApprovalCard({ session, req, focused }: { session: SessionSummar
           <>
             <div className="btn-pair">
               <button className="btn btn-lg" disabled={busy} onClick={() => setDenying(true)}>
-                拒否して指示
+                {t("拒否して指示", "Deny with instructions")}
               </button>
               <button className="btn btn-lg btn-primary" disabled={busy} onClick={() => act('allow')} data-approve={req.requestId}>
                 {allowLabel}
@@ -231,9 +232,9 @@ export function QuestionCard({ session, req }: { session: SessionSummary; req: Q
   const inputId = `ans-${req.requestId}-${step}`;
 
   return (
-    <section className="ask ask-q" aria-label="質問">
+    <section className="ask ask-q" aria-label={t("質問", "Question")}>
       <div className="ask-head">
-        <h3>{multi ? `質問 ${step + 1} / ${questions.length}` : '質問'}</h3>
+        <h3>{multi ? `質問 ${step + 1} / ${questions.length}` : t("質問", "Question")}</h3>
         <span className="muted" style={{ fontSize: 12 }}>{elapsed(req.at, now)}</span>
       </div>
       {multi && (
@@ -267,7 +268,7 @@ export function QuestionCard({ session, req }: { session: SessionSummary; req: Q
           {((!multi && q.header) || q.multiSelect) && (
             <div className="q-meta">
               {!multi && q.header && <span className="q-header">{q.header}</span>}
-              {q.multiSelect && <span className="muted">複数選択できます</span>}
+              {q.multiSelect && <span className="muted">{t("複数選択できます", "Select one or more options")}</span>}
             </div>
           )}
           <p style={{ whiteSpace: 'pre-wrap', lineHeight: 1.6 }}>{q.question}</p>
@@ -295,13 +296,13 @@ export function QuestionCard({ session, req }: { session: SessionSummary; req: Q
             </div>
           )}
           <label className="sr-only" htmlFor={inputId}>
-            {q.options.length > 0 ? 'その他の回答' : '回答'}
+            {q.options.length > 0 ? t("その他の回答", "Other answer") : t("回答", "Answer")}
           </label>
           <input
             id={inputId}
             className="input"
             style={{ height: 40 }}
-            placeholder={q.options.length > 0 ? (q.multiSelect ? 'その他（自由記述・選択に追加）…' : 'その他（自由記述）…') : '自由に回答…'}
+            placeholder={q.options.length > 0 ? (q.multiSelect ? 'その他（自由記述・選択に追加）…' : 'その他（自由記述）…') : t("自由に回答…", "Type your answer…")}
             value={d.other}
             disabled={busy}
             onChange={(e) => setDraft(step, { picked: q.multiSelect || !e.target.value ? d.picked : [], other: e.target.value })}
@@ -315,16 +316,16 @@ export function QuestionCard({ session, req }: { session: SessionSummary; req: Q
           )}
           {multi && step > 0 && (
             <button type="button" className="btn" style={{ height: 40 }} disabled={busy} onClick={() => go(step - 1)}>
-              戻る
+              {t("戻る", "Back")}
             </button>
           )}
           {multi && !last ? (
             <button type="submit" className="btn btn-primary" style={{ height: 40 }} disabled={busy}>
-              次へ
+              {t("次へ", "Next")}
             </button>
           ) : (
             <button type="submit" className="btn btn-primary" style={{ height: 40 }} disabled={busy || !ready}>
-              回答
+              {t("回答", "Answer")}
             </button>
           )}
         </div>

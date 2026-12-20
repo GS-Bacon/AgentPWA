@@ -1,3 +1,4 @@
+import { t } from '../lib/lang.ts';
 // iPad / Web の左の一覧: プロジェクト（作業フォルダ）ごとにセッションをまとめる。
 // AI はプロジェクトごとに固定なので、プロジェクト名の横のアイコンだけで示す。
 import { useCallback, useState } from 'react';
@@ -374,7 +375,7 @@ export function Sidebar({
   return (
     <aside style={{ width: 300, flex: 'none', background: 'var(--bg-muted)', display: 'flex', flexDirection: 'column', minHeight: 0 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '0 12px', height: 40, borderBottom: '1px solid var(--border)', flex: 'none' }}>
-        <h2 style={{ fontSize: 13, fontWeight: 600, flex: 1 }}>プロジェクト</h2>
+        <h2 style={{ fontSize: 13, fontWeight: 600, flex: 1 }}>{t("プロジェクト", "Projects")}</h2>
         {total > 0 && (
           <span style={{ fontSize: 12, color: 'var(--attention)', fontWeight: 600 }}>
             {total} 件があなた待ち
@@ -392,7 +393,7 @@ export function Sidebar({
         <label htmlFor="side-search" className="sr-only">セッションを検索</label>
         <input id="side-search" type="search" className="input" placeholder="検索…" value={q} onChange={(e) => setQ(e.target.value)} style={{ flex: 1, height: 32, padding: '4px 8px' }} />
         <button className="btn" style={{ height: 32 }} onClick={() => onNew()}>
-          <IconPlus size={14} /> 新規
+          <IconPlus size={14} /> {t("新規", "New")}
         </button>
       </div>
       <div style={{ flex: '1 1 auto', overflowY: 'auto', minHeight: 0 }}>
@@ -405,7 +406,7 @@ export function Sidebar({
           (query ? (
             <EmptyState text={`「${q.trim()}」に合うセッションはありません`} />
           ) : (
-            <EmptyState text="プロジェクトがまだありません" action={{ label: '新しいセッションを始める', onClick: () => onNew() }} />
+            <EmptyState text="プロジェクトがまだありません" action={{ label: t("新しいセッションを始める", "Start a new session"), onClick: () => onNew() }} />
           ))}
         {projects.map(group)}
         {hiddenOnly.length > 0 && (
@@ -446,7 +447,7 @@ export function Sidebar({
         <span style={{ flex: 1 }} />
         <ShortcutsButton size={30} onClick={onShortcuts} />
         <button className="btn btn-ghost" style={{ height: 30 }} onClick={onSettings}>
-          <IconGear /> 設定
+          <IconGear /> {t("設定", "Settings")}
         </button>
       </div>
     </aside>
@@ -474,7 +475,7 @@ export function Rail({ layout, update, onSettings, onShortcuts }: { layout: Layo
   const sessions = useStore((s) => s.sessions);
   const n = waitingCount(sessions);
   return (
-    <nav aria-label="セッション" style={{ width: 60, flex: 'none', background: 'var(--bg-muted)', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, padding: '10px 0' }}>
+    <nav aria-label={t("セッション", "Sessions")} style={{ width: 60, flex: 'none', background: 'var(--bg-muted)', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, padding: '10px 0' }}>
       <button
         aria-label={`プロジェクト一覧${n ? `（待ち${n}）` : ''}`}
         className="btn btn-ghost"
@@ -506,7 +507,7 @@ export function Rail({ layout, update, onSettings, onShortcuts }: { layout: Layo
       })}
       <span style={{ flex: 1 }} />
       <ShortcutsButton size={44} onClick={onShortcuts} />
-      <button className="btn btn-ghost" aria-label="設定" style={{ width: 44, height: 44, padding: 0 }} onClick={onSettings}>
+      <button className="btn btn-ghost" aria-label={t("設定", "Settings")} style={{ width: 44, height: 44, padding: 0 }} onClick={onSettings}>
         <IconGear size={20} />
       </button>
     </nav>

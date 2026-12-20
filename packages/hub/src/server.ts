@@ -11,6 +11,7 @@ import { phoneConnection } from './tailscale.ts';
 import { prepareDb } from './aidb-setup.ts';
 import { AccessRequests, accessInfo, allowUser, deniedPage, dismissUser, revokeUser, type AccessDeps } from './access.ts';
 import { checkOrigin, checkRequest, classifyCaller, restrictedMayCall, withFrameAncestors, RESTRICTED_PROJECT_KEYS, type Caller } from './auth.ts';
+import { effectiveEvents } from './state.ts';
 import { findAllowedFolder, findMachine, normalizeNoticeKinds, NOTICE_KINDS, type HubConfig } from './config.ts';
 import { downloadDisposition, extraViewerRoots, fileHeaders, resolveProjectFile, toInfo } from './files.ts';
 import { readViewerValue, writeViewerValue, MAX_VIEWER_VALUE } from './viewer-store.ts';
@@ -357,6 +358,37 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
   };
 
   await app.register(fastifyWebsocket);
+
+  // 検索語を URL に残さない。会話単位で読み、巻き戻しを反映してから絞る。
+  app.post<{ Params: { id: string }; Body: { q?: string; kind?: string; since?: number; archived?: boolean } }>(
+    '/api/sessions/:id/search', async req => {
+      const s = manager.get(req.params.id);
+      const b = req.body;
+      if (!findAllowedFolder(config, s.cwd, s.agent)) throw new HttpError(403, '登録外のプロジェクトです');
+      if (typeof b?.q !== 'string' || !b.q.trim() || b.q.length > 128) throw new HttpError(400, '検索語は1〜128文字です');
+      if (s.archived && b.archived !== true) return [];
+      const needle = b.q.trim().normalize('NFKC').toLowerCase();
+      const hits: { at: string; seq: number; path?: string; preview: string }[] = [];
+      const paths = new Set<string>();
+      for (const e of effectiveEvents(manager.storage.searchable(s.id)).reverse()) {
+        if (b.since && Date.parse(e.at) < b.since) continue;
+        if (e.type === 'message' && b.kind !== 'file' && !e.parentToolId) {
+          const i = e.text.normalize('NFKC').toLowerCase().indexOf(needle);
+          if (i >= 0) hits.push({ at: e.at, seq: e.seq, preview: e.text.slice(Math.max(0, i - 48), i + 160) });
+        } else if (e.type === 'tool' && b.kind !== 'message') {
+          for (const path of e.paths ?? []) {
+            if (!paths.has(path) && path.normalize('NFKC').toLowerCase().includes(needle)) {
+              paths.add(path);
+              hits.push({ at: e.at, seq: e.seq, path, preview: path });
+              if (hits.length >= 31) break;
+            }
+          }
+        }
+        if (hits.length >= 31) break;
+      }
+      return hits;
+    },
+  );
 
   app.get('/api/phone-connection', async req => {
     if (req.caller?.kind !== 'user') throw new HttpError(403, '画面から確認してください');
