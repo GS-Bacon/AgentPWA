@@ -744,7 +744,9 @@ body.dragging iframe, body.dragging embed, body.dragging object { pointer-events
 /* マウスを載せたときに出す小さな枠（components/HoverCard.tsx。iPad の Safari は title を出さないため自前で出す）。
    ダイアログやメニューの上にも出すので、いちばん手前に置く。影は付けない */
 .hover-card {
-  position: fixed; z-index: 200; max-width: min(420px, calc(100vw - 16px)); pointer-events: none;
+  position: fixed; z-index: 200; pointer-events: none;
+  /* 位置を測る前に、画面右端までの残り幅に左右されず内容に合わせる */
+  width: max-content; max-width: min(420px, calc(100vw - 16px));
   background: var(--bg-muted); border: 1px solid var(--border); padding: 8px 10px; color: var(--fg);
   display: flex; flex-direction: column; gap: 3px; font: 12px/1.5 var(--font); white-space: normal; word-break: break-word;
 }
