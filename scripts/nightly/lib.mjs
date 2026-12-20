@@ -98,14 +98,24 @@ export function ensureDeps(tree, log) {
   log?.(`npm ci: ${tree}`);
   const r = npm(tree, ['ci', '--no-audit', '--no-fund']);
   if (r.code !== 0) throw new Error(`npm ci が失敗: ${tree}\n${(r.err || r.out).slice(-2000)}`);
-  fs.writeFileSync(mark, hash);
+  // 依存パッケージが空のとき npm ci は node_modules を作らない。
+  writeUtf8(mark, hash);
 }
 
 /** 確かめ（typecheck・test・build）。失敗した段と出力の末尾を返す */
 export function checkTree(tree, log) {
   for (const step of [['run', 'typecheck'], ['test'], ['run', 'build']]) {
     log?.(`check: npm ${step.join(' ')}（${path.basename(tree)}）`);
-    const r = npm(tree, step, { timeout: 20 * 60 * 1000 });
+    const env = { ...process.env };
+    if (step[0] === 'test') {
+      // Vitest の子プロセスがほかの作業を圧迫しないようにする。より小さい指定は残す。
+      for (const pool of ['FORKS', 'THREADS']) {
+        const key = 'VITEST_MAX_' + pool;
+        env[key] = String(Math.min(3, Number(env[key]) || 3));
+        env['VITEST_MIN_' + pool] = '1';
+      }
+    }
+    const r = npm(tree, step, { timeout: 20 * 60 * 1000, env });
     if (r.code !== 0) return { ok: false, step: `npm ${step.join(' ')}`, tail: (r.out + r.err).slice(-3000) };
   }
   return { ok: true };
@@ -221,8 +231,8 @@ export function findLeaks(text, terms) {
 
 /** コミットの範囲（base..head）のメッセージと、足した行に漏れが無いか */
 export function leaksInCommits(tree, range, terms) {
-  const msgs = gitTry(tree, 'log', '--format=%B', range).out;
-  const diff = gitTry(tree, 'diff', range.replace('..', '...'), '--unified=0').out;
+  const msgs = must('git', ['-C', tree, 'log', '--format=%B', range]);
+  const diff = must('git', ['-C', tree, 'diff', range.replace('..', '...'), '--unified=0']);
   const added = diff
     .split('\n')
     .filter((l) => l.startsWith('+') && !l.startsWith('+++'))

@@ -1,21 +1,11 @@
 #!/usr/bin/env node
-// 昼のセッションで頼まれた直し・機能を、main に取り込んで本番の Hub に反映する（CLAUDE.md の共通ルール）。
-// リポジトリの .claude/settings.json は、反映のためにこのスクリプトだけを許可している（git push 全部は許可しない）。
-//
-//   node scripts/nightly/ship.mjs [--dry-run]
-//
-// 今の worktree の HEAD について、次の順に行う。どこかで止まったら、何もプッシュしない。
-// 1. 追跡しているファイルに、コミットしていない変更が無いこと（確かめた版とプッシュする版を同じにする）
-// 2. origin/main の先にあること（fast-forward だけ。force push はしない。遅れていれば rebase してから流し直す）
-// 3. 足したコミットのメッセージと行に、公開できない語（プロジェクトの名前・パス・セッションの題など）が無いこと
-// 4. typecheck・test・build が通ること
-// 5. git push origin HEAD:main
-// 6. 本番の Hub の worktree の deploy-hub.mjs --detach で反映を予約する（作業中のセッションが無くなってから再起動する）
-// プッシュしたら、この worktree を片付けの候補に記録する（夜に prune-worktrees.mjs が消す）
-// --dry-run は 1〜4 だけ。結果は 1 行の JSON で標準出力に出す: { result: 'shipped'|'none'|'dry-run'|'failed', from, to, notes[] }
+// node scripts/nightly/ship.mjs [--dry-run]
+// 昼の取り込みを同じリポジトリで直列化し、同時に届いた変更はまとめて確かめる。
+// 呼び出し元の worktree は変更しない。標準出力は依頼ごとに従来どおり結果の JSON を1行。
+import { enqueue, shipDirectory, withShipLock } from './ship-queue.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
-import { checkTree, forbiddenTerms, git, gitTry, leaksInCommits, run } from './lib.mjs';
+import { checkTree, ensureDeps, forbiddenTerms, git, gitTry, leaksInCommits, run } from './lib.mjs';
 import { recordShipped } from './prune-worktrees.mjs';
 
 const argv = process.argv.slice(2);
@@ -34,37 +24,7 @@ function hubTree(tree) {
   return undefined;
 }
 
-function main() {
-  const tree = git(process.cwd(), 'rev-parse', '--show-toplevel');
-  const dirty = gitTry(tree, 'status', '--porcelain', '--untracked-files=no').out.trim();
-  if (dirty) return { result: 'failed', notes: [`コミットしていない変更がある（自分の変更をコミットしてから流す）: ${dirty.slice(0, 300)}`] };
-
-  git(tree, 'fetch', '-q', 'origin', 'main');
-  const from = git(tree, 'rev-parse', 'origin/main');
-  const to = git(tree, 'rev-parse', 'HEAD');
-  if (from === to) return { result: 'none', from, to, notes: ['HEAD は origin/main と同じ（プッシュするものが無い）'] };
-  if (gitTry(tree, 'merge-base', '--is-ancestor', from, to).code !== 0) {
-    return { result: 'failed', from, to, notes: ['HEAD が origin/main の先にない。git rebase origin/main してから流し直す'] };
-  }
-
-  const range = `${from}..${to}`;
-  const leaks = leaksInCommits(tree, range, forbiddenTerms());
-  if (leaks.length) return { result: 'failed', from, to, notes: [`公開できない語がコミットに入っている: ${leaks.join(', ')}`] };
-
-  const check = checkTree(tree, log);
-  if (!check.ok) return { result: 'failed', from, to, notes: [`${check.step} が通らない`, check.tail.slice(-1500)] };
-  if (dryRun) return { result: 'dry-run', from, to, notes: [gitTry(tree, 'log', '--oneline', range).out.trim()] };
-
-  const push = run('git', ['-C', tree, 'push', 'origin', 'HEAD:main']);
-  if (push.code !== 0) return { result: 'failed', from, to, notes: [`git push に失敗: ${(push.err || push.out).slice(-1000)}`] };
-  log(`origin/main を ${from.slice(0, 7)} → ${to.slice(0, 7)} に上げた`);
-  // この worktree を片付けの候補にする（作業中のセッション自身の作業フォルダなので、ここでは消さない。夜に prune-worktrees.mjs が消す）
-  try {
-    recordShipped(tree, to);
-  } catch (e) {
-    log(`片付けの候補に記録できない: ${e.message}`);
-  }
-
+function schedule(tree, from, to) {
   const hub = hubTree(tree);
   const deploy = hub ? path.join(hub, 'scripts', 'nightly', 'deploy-hub.mjs') : undefined;
   if (!deploy || !fs.existsSync(deploy)) return { result: 'shipped', from, to, notes: ['本番の Hub の worktree が見つからないので、反映は予約していない'] };
@@ -77,6 +37,139 @@ function main() {
     scheduled = { result: 'failed', notes: [(d.err || d.out).slice(-500)] };
   }
   return { result: 'shipped', from, to, notes: [`反映: ${scheduled.result}`, ...(scheduled.notes ?? [])] };
+}
+
+function verifySource(job) {
+  if (git(job.tree, 'rev-parse', 'HEAD') !== job.head) throw new Error('受付後に HEAD が変わりました');
+  if (git(job.tree, 'status', '--porcelain', '--untracked-files=no')) throw new Error('コミットしていない変更があります');
+}
+
+function checkLeaks(tree, range, terms) {
+  const leaks = leaksInCommits(tree, range, terms);
+  if (leaks.length) throw new Error(`公開できない語がコミットに入っている: ${leaks.join(', ')}`);
+}
+
+// 元のハッシュを維持する。衝突したときに作業中のファイルやインデックスを残さない。
+function combine(tree, base, head) {
+  if (gitTry(tree, 'merge-base', '--is-ancestor', base, head).code === 0) return head;
+  if (gitTry(tree, 'merge-base', '--is-ancestor', head, base).code === 0) return base;
+  const merge = gitTry(tree, 'merge-tree', '--write-tree', base, head);
+  if (merge.code !== 0) {
+    throw new Error('自動統合できません。最新の origin/main と競合を確認してください。' + (merge.out || merge.err).slice(-800));
+  }
+  const object = merge.out.split(/\r?\n/)[0];
+  return git(tree, 'commit-tree', object, '-p', base, '-p', head, '-m', '並行して検証を依頼された変更を取り込む');
+}
+
+function verifyCheckout(check, to) {
+  if (git(check, 'rev-parse', 'HEAD') !== to || git(check, 'status', '--porcelain')) {
+    throw new Error('検査用 worktree に変更があります。内容を確認してください');
+  }
+}
+
+function batch(tree, dir, jobs, finish, active, retry = true) {
+  git(tree, 'fetch', '-q', 'origin', 'main');
+  const from = git(tree, 'rev-parse', 'origin/main');
+  const terms = forbiddenTerms();
+  let to = from;
+  const accepted = [];
+  for (const job of jobs) {
+    try {
+      if (!active(job)) continue;
+      verifySource(job);
+      if (gitTry(tree, 'merge-base', '--is-ancestor', job.head, from).code === 0) {
+        finish(job, { result: 'none', from, to: from, notes: ['すでに origin/main に取り込み済み'] });
+        continue;
+      }
+      checkLeaks(tree, `${from}..${job.head}`, terms);
+      to = combine(tree, to, job.head);
+      accepted.push(job);
+    } catch (e) {
+      finish(job, { result: 'failed', from, notes: [e.message] });
+    }
+  }
+  if (!accepted.length) return;
+
+  const range = `${from}..${to}`;
+  checkLeaks(tree, range, terms);
+  const check = path.join(dir, 'check');
+  if (!fs.existsSync(path.join(check, '.git'))) {
+    git(tree, 'worktree', 'add', '-q', '--detach', check, to);
+  } else {
+    if (git(check, 'status', '--porcelain')) throw new Error('検査用 worktree に未保存の変更があります');
+    git(check, 'checkout', '-q', '--detach', to);
+  }
+  log(`${accepted.length}件を検証 ${from.slice(0, 7)} → ${to.slice(0, 7)}`);
+  ensureDeps(check, log);
+  verifyCheckout(check, to);
+  const result = checkTree(check, log);
+  if (!result.ok) {
+    if (accepted.length > 1) {
+      log('検査失敗。半分ずつ分けて原因を切り分けます');
+      const mid = Math.ceil(accepted.length / 2);
+      for (const part of [accepted.slice(0, mid), accepted.slice(mid)]) {
+        batch(tree, dir, part, finish, active, retry);
+      }
+    } else {
+      finish(accepted[0], { result: 'failed', from, to, notes: [`${result.step} が通らない`, result.tail.slice(-1500)] });
+    }
+    return;
+  }
+  verifyCheckout(check, to);
+  if (dryRun) {
+    finish(accepted[0], { result: 'dry-run', from, to, notes: [git(tree, 'log', '--oneline', range)] });
+    return;
+  }
+  // 検査中の取消・変更があれば、その変更を外した版で再検査する。
+  const live = accepted.filter((job) => {
+    if (!active(job)) return false;
+    try {
+      verifySource(job);
+      return true;
+    } catch (e) {
+      finish(job, { result: 'failed', from, notes: [e.message] });
+      return false;
+    }
+  });
+  if (live.length !== accepted.length) {
+    if (live.length) batch(tree, dir, live, finish, active, retry);
+    return;
+  }
+
+  const push = gitTry(tree, 'push', 'origin', `${to}:refs/heads/main`);
+  if (push.code !== 0) {
+    if (retry && /non-fast-forward|fetch first/.test(push.err)) {
+      log('外部から main が更新されたため、最新の版で一度だけ再検査します');
+      return batch(tree, dir, live, finish, active, false);
+    }
+    throw new Error(`git push に失敗: ${(push.err || push.out).slice(-1000)}`);
+  }
+
+  log(`origin/main を ${from.slice(0, 7)} → ${to.slice(0, 7)} に上げた`);
+  const shipped = schedule(tree, from, to);
+  for (const job of live) {
+    try {
+      recordShipped(job.tree, job.head);
+    } catch (e) {
+      log(`片付けの候補に記録できない: ${e.message}`);
+    }
+    finish(job, shipped);
+  }
+}
+
+function main() {
+  if (argv.some((arg) => arg !== '--dry-run')) throw new Error('使い方: node scripts/nightly/ship.mjs [--dry-run]');
+  const tree = git(process.cwd(), 'rev-parse', '--show-toplevel');
+  const head = git(tree, 'rev-parse', 'HEAD');
+  verifySource({ tree, head });
+  const dir = shipDirectory(tree);
+  const runBatch = (jobs, finish, active) => batch(tree, dir, jobs, finish, active);
+  if (!dryRun) return enqueue(dir, tree, head, runBatch, log);
+
+  // 試行で本番の依頼を引き受けたり、他の依頼に試行のコミットを混ぜたりしない。
+  let result;
+  withShipLock(dir, () => runBatch([{ tree, head }], (_, r) => { result = r; }, () => true), log);
+  return result;
 }
 
 let r;

@@ -108,5 +108,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\nightly\install-task
 - Runner（`packages/runner`）の変更は自動では再起動しない（CLI が全部止まるため）。報告に「手で再起動」と出る
 - `package-lock.json` が変わったときは、Hub を止めているあいだに `npm ci` する
 - Hub の起動は、ログオン時のタスク「AgentPWA Hub」（`~/.agentpwa/start-hub.ps1`）を `Start-ScheduledTask` で動かして行う（タスクが無ければ WMI）。`start-hub.ps1` は Hub が終わるまで待ち続けるので、タスクの実行時間の制限は無し（`PT0S`）・同時実行は `Parallel` にしておく。Hub の親を生かしておくのは、親 PID が空き番号になると、その番号を再利用したプロセスへの Git Bash の `kill`（親 PID だけで子孫をたどって止める）に Hub と CLI が巻き込まれるため（2026-12-11 に実際に起きた）
-- 昼のセッションの反映は `scripts/nightly/ship.mjs`（確かめて `git push origin HEAD:main` し、`deploy-hub.mjs --detach` で予約する）。夜の AI には `night-settings.json` の deny で使わせない
+- 昼のセッションは専用 worktree で `node scripts/nightly/ship.mjs` を一度実行し、標準出力の結果を待つ。夜の AI には `night-settings.json` の deny で使わせない
+  - 全 worktree 共通の Git 管理ディレクトリ内の `agentpwa-ship` に受付表と検査用 worktree を置く。SQLite のトランザクションで昼の ship と夜の integrate の検査・プッシュを直列化する。待っているプロセスが処理を引き継げるので、常駐サービスは不要。別 clone は別の列になる
+  - 受付順に最大4件ずつ最新の main に統合する。元のコミットを残すため、分岐した場合は Git 2.38 以降の `merge-tree --write-tree` でマージコミットを作る。競合は該当の依頼だけに返す。各依頼と統合後の公開用差分を検査し、型検査・テスト（Vitest は最大3並列）・ビルドに失敗した組は半分ずつに分けて再検査する
+  - 通過した版だけを通常の push で main に送り、組ごとに `deploy-hub.mjs --detach` を一度呼ぶ。外部の更新で push が競合したら一度だけ最新の main で再検査する。結果の `source` は各自の HEAD、`to` は統合後の版。`shipped` はプッシュ成功を示し、反映予約の成否は `notes` で確認する
+  - `--dry-run` は検査枠だけ共有し、単独で検査する。プッシュや反映予約はしない。動作確認は `node --test scripts/nightly/ship-queue.test.mjs`（ローカルの一時リポジトリを使用）
 - 作業の worktree の片付けは `scripts/nightly/prune-worktrees.mjs`（既定は一覧だけ。`--apply` で消す）。夜の作業が ③ の後に `--apply` で流し、消した数と容量・未取り込みのコミットが残る worktree を朝の報告の「その他」に出す（`--skip-prune` で飛ばす）。消すのは、リポジトリと同じフォルダの `AgentPWA-*` のうち、固定のもの（`AgentPWA`・`AgentPWA-hub`・`AgentPWA-night`・`AgentPWA-night-merge`・`AgentPWA-night-codex`）でなく、ロックされておらず、HEAD が origin/main に取り込み済みで、未コミットの変更も未追跡のファイルも無く、Hub のどのセッションの作業フォルダでもなく、HEAD が 6 時間動いていないもの（`ship.mjs` が取り込んだ版のままなら 1 時間。`ship.mjs` がプッシュの後に `~/.agentpwa/nightly/prune-candidates.json` に記録する）。Hub に届かなければ何も消さない。消した worktree のブランチは、取り込み済みなら消す（`main`・`night/*` は残す）

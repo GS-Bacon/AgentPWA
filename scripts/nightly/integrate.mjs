@@ -12,6 +12,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { shipDirectory, withShipLock } from './ship-queue.mjs';
 import { CODEX_PATHS, DATA_DIR, SHARED_PATHS, changedFiles, checkTree, ensureDeps, forbiddenTerms, git, gitTry, leaksInCommits, makeLogger, places } from './lib.mjs';
 
 export function prepareMergeTree(log) {
@@ -25,7 +26,11 @@ export function prepareMergeTree(log) {
 }
 
 /** @returns {{ ok: boolean, commit?: string, branch?: string, files: string[], reason?: string, detail?: string }} */
-export function integrate({ todo, agent, branch, source = 'origin', review = false, allowShared = false }, log = () => {}) {
+export function integrate(options, log = () => {}) {
+  return withShipLock(shipDirectory(places().hub), () => integrateLocked(options, log), log);
+}
+
+function integrateLocked({ todo, agent, branch, source = 'origin', review = false, allowShared = false }, log) {
   const tree = prepareMergeTree(log);
   const fail = (reason, detail = '', files = []) => {
     gitTry(tree, 'cherry-pick', '--abort');
