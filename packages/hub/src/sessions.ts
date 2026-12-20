@@ -115,6 +115,8 @@ export interface SessionManagerEvents {
 
 export class SessionManager extends EventEmitter<SessionManagerEvents> {
   private records = new Map<string, SessionRecord>();
+  // 起動済みの Driver は所有者の参照だけを保持する。世代の切り替えは同期的で、イベントの再送は不要。
+  private destination = { receive: (id: string, ev: DriverEvent) => this.onDriverEvent(id, ev) };
   private live = new Map<string, DriverSession>();
   private starting = new Map<string, Promise<DriverSession>>();
   private usage = new Map<AgentKind, Map<string, UsageInfo>>();
@@ -144,6 +146,31 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
     super();
     // WebSocket の接続ごとにリスナーを足す（server.ts の /ws）。画面と端末が増えると 10 本を超えるので上限を外す
     this.setMaxListeners(0);
+  }
+
+  /** 旧版の稼働中に新版を準備する。ここではイベントの宛先を変えない。 */
+  inherit(previous: SessionManager): void {
+    this.records = previous.records;
+    this.live = previous.live;
+    this.usage = previous.usage;
+    this.closed = previous.closed;
+    this.tokens = previous.tokens;
+    this.destination = previous.destination;
+  }
+
+  canSwitch(restart = false): boolean {
+    if (this.starting.size || this.changing.size || this.shuttingDown) return false;
+    return !restart || ![...this.records.values()].some(isTurnActive);
+  }
+
+  /** 新版の検査後に実行する。保留中の質問・承認を含め、同じ DriverSession を使い続ける。 */
+  takeOver(previous: SessionManager): void {
+    if (!previous.canSwitch() || previous.destination !== this.destination) throw new Error('切り替えの準備中です');
+    previous.shuttingDown = true;
+    if (previous.autoResumeTimer) clearTimeout(previous.autoResumeTimer);
+    previous.flushSaves();
+    this.destination.receive = (id, ev) => this.onDriverEvent(id, ev);
+    this.scheduleAutoResume();
   }
 
   /** 保存済みのセッションを読み込み、前回の Hub で作業中だったものを stopped にする。 */
@@ -197,6 +224,7 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
     for (const [i, id] of ids.entries()) {
       if (this.shuttingDown) break;
       if (i > 0 && gapMs > 0) await new Promise((r) => setTimeout(r, gapMs).unref?.());
+      if (this.shuttingDown) break;
       if (await this.autoResumeOne(id)) done.push(id);
     }
     return done;
@@ -1084,6 +1112,7 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
         this.record(id, { type: 'permission_mode', mode: permissionMode });
       }
       // 起動中に Driver が致命的なエラーを伝えていれば、同じ失敗をもう一度記録しない
+      const destination = this.destination;
       let fatalReported = false;
       let session: DriverSession;
       try {
@@ -1105,7 +1134,7 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
           },
           (ev) => {
             if (ev.type === 'error' && ev.fatal) fatalReported = true;
-            this.onDriverEvent(id, ev);
+            destination.receive(id, ev);
           },
         );
       } catch (e) {

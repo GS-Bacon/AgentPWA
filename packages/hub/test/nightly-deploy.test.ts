@@ -18,18 +18,18 @@ describe('blockingSessions', () => {
     expect(r.map((x: { id: string }) => x.id)).toEqual(['a', 'b']);
   });
 
-  it('返答待ちは 30 分までは待ち、それより長く置かれたものは待たない', () => {
+  it('長時間の返答待ちも承認・質問を維持する', () => {
     const list = [s('q-new', 'waiting_input', 10), s('q-old', 'waiting_input', 32 * 60), s('a-new', 'waiting_approval', 29), s('a-old', 'waiting_approval', 31)];
-    expect(lib.blockingSessions(list, NOW).map((x: { id: string }) => x.id)).toEqual(['q-new', 'a-new']);
+    expect(lib.blockingSessions(list, NOW).map((x: { id: string }) => x.id)).toEqual(['q-new', 'q-old', 'a-new', 'a-old']);
   });
 
   it('時刻が読めない返答待ちは待つ側に倒す', () => {
     expect(lib.blockingSessions([{ id: 'x', status: 'waiting_input', archived: false }], NOW)).toHaveLength(1);
   });
 
-  it('idle・stopped・アーカイブ済みは待たない', () => {
+  it('一覧で非表示でも作業中なら保護する', () => {
     const list = [s('i', 'idle', 0), s('st', 'stopped', 0), s('e', 'error', 0), s('ar', 'running', 0, { archived: true })];
-    expect(lib.blockingSessions(list, NOW)).toEqual([]);
+    expect(lib.blockingSessions(list, NOW)).toEqual([list[3]]);
   });
 });
 

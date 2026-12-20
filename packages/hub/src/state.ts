@@ -309,7 +309,7 @@ export function clearLater(rec: SessionRecord): SessionRecord {
  * 起動の途中だったもの・ターンを終えずに AUTO_RESUME_MAX 回再開したものは再開しない。
  */
 export function recoverAfterRestart(rec: SessionRecord): { status: SessionStatus; reason: string; autoResume: boolean } | null {
-  // 返答待ちのまま長く置かれたセッションは、反映（scripts/nightly）が待たずに再起動することがある。
+  // 予期しない終了や手動の再起動では、返答待ちのまま CLI が止まることがある。
   // CLI が待っていた問い・承認は CLI と一緒に消えるので、続け方を理由に書く
   if (rec.status === 'waiting_input' || rec.status === 'waiting_approval') {
     const what = rec.status === 'waiting_input' ? '問い' : '承認の要求';

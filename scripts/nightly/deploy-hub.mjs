@@ -4,21 +4,14 @@
 //   node scripts/nightly/deploy-hub.mjs [--wait-until HH:MM] [--dry-run] [--detach]
 //
 // --detach: このプロセスの木の外（WMI）で自分を起動し直して、すぐ戻る。セッションの中の AI が使うとき用
-//   （そのセッションのターンが終わって作業中のセッションが無くなってから再起動する。結果は ~/.agentpwa/nightly/deploy.log）
-//
-// - 変わったのが docs・scripts・*.md だけなら、fast-forward だけ
-// - Web（packages/web）だけなら、fast-forward と build だけ（Hub はリクエストのたびに dist を読む）
-// - それ以外は、作業中のセッションが無い状態が 60 秒続くのを待ってから Hub を止め、fast-forward・（package-lock が変われば npm ci）・build して起動する。
-//   起動して /api/info と画面が返らなければ、前の版に戻して起動し直す（切り戻し）
-//   返答待ちのセッションは、今の状態になってから 30 分までは待つ。それより長く置かれたものは待たない（再起動で stopped になる）
-// - 後から別の反映を流すと、待っている古い反映は降りる（result: 'superseded'。~/.agentpwa/nightly/deploy-owner.json）
-// - Runner（packages/runner）が変わったときは、Runner は動かしたままにし、結果に「Runner は手で再起動」と書く（再起動すると CLI が全部止まるため）
-// 結果は 1 行の JSON で標準出力に出す: { result: 'none'|'files'|'web'|'restarted'|'rolled_back'|'waiting'|'superseded'|'failed', from, to, notes[] }
+// 結果は ~/.agentpwa/nightly/deploy.log。互換更新はセッションを保ったまま、基盤更新だけ停止を待つ。
+// 新しい予約が入ると古い待ちは降りる。Runner のプロセスは更新しない。
+import { canPreviewWeb, canReload, passive, requestSwitch, webOnly } from './live-update.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { checkSource, ensureBuildRecord, lockDeployment, verifyDeployment } from './deploy-guard.mjs';
-import { DATA_DIR, DEPLOY_OWNER_FILE, HUB_URL, busySessions, claimDeploy, deployOwner, ensureDeps, git, gitTry, makeLogger, npm, places, releaseDeploy, run, runningHubCommit, sleep } from './lib.mjs';
+import { checkSource, ensureBuildRecord, lockDeployment, verifyDeployment, setWebCommit, stageRelease, webCommit } from './deploy-guard.mjs';
+import { DATA_DIR, DEPLOY_OWNER_FILE, HUB_URL, busySessions, claimDeploy, deployOwner, ensureDeps, git, gitTry, makeLogger, npm, places, releaseDeploy, run, hubGet, runningHubCommit, sleep } from './lib.mjs';
 
 const argv = process.argv.slice(2);
 const opt = (name) => {
@@ -40,14 +33,14 @@ function waitDeadline() {
   return d;
 }
 
-async function healthy() {
+async function healthy(to) {
   for (let i = 0; i < 45; i++) {
     await sleep(2000);
     try {
       const info = await (await fetch(`${HUB_URL}/api/info`, { signal: AbortSignal.timeout(5000) })).json();
       const page = await fetch(`${HUB_URL}/`, { headers: { accept: 'text/html' }, signal: AbortSignal.timeout(5000) });
       const html = await page.text();
-      if (info?.protocolVersion && page.ok && html.includes('<div id="root"')) return true;
+      if (info?.hubCommit === to && info.protocolVersion && page.ok && html.includes('<div id="root"')) return true;
     } catch {
       /* 起動中 */
     }
@@ -116,13 +109,19 @@ function buildAt(commit) {
 
 /** 止めてから、to に合わせて build して起動する。動かなければ false */
 async function restartAt(to, lockChanged) {
-  stopHub();
   for (let i = 0; i < 20 && hubPid(); i++) await sleep(1000);
+  if (hubPid()) throw new Error('前の Hub の停止を確認できません');
   git(hubTree, 'reset', '-q', '--hard', to);
-  if (lockChanged) ensureDeps(hubTree, log);
-  if (!buildAt(to)) return false;
-  startHub();
-  return healthy();
+  setWebCommit(hubTree, to, to);
+  try {
+    if (lockChanged) ensureDeps(hubTree, log);
+    if (!buildAt(to)) return false;
+    startHub();
+    return healthy(to);
+  } catch (e) {
+    notes.push(e.message);
+    return false;
+  }
 }
 
 let unlock;
@@ -136,21 +135,24 @@ async function main() {
   if (gitTry(hubTree, 'merge-base', '--is-ancestor', from, to).code !== 0) return { result: 'failed', from, to, notes: ['origin/main が今の版の先にない（fast-forward できない）'] };
   // 動いている Hub の版（/api/info の hubCommit）。worktree は上げたが再起動していない Hub を見逃さないよう、こちらと比べる。
   // 分からない（古い Hub で hubCommit が無い・知らない版）ときは、Hub の再起動が要るものとして扱う
-  const running = await runningHubCommit();
+  const info = await hubGet('/api/info').catch(() => null);
+  const running = /^[0-9a-f]{40,64}$/.test(info?.hubCommit) ? info.hubCommit : null;
+  const web = webCommit(hubTree, from);
   const since = running ? (gitTry(hubTree, 'merge-base', '--is-ancestor', running, to).code === 0 ? running : null) : null;
   // 外部からの push で記録が無い場合も、Hub を止める前に照合用のビルドを済ませる。
   if (from !== to) ensureBuildRecord(hubTree, to, log);
   verifyDeployment(hubTree, from, log);
-  if (from === to && since === to) return { result: 'none', from, to, notes };
+  if (from === to && since === to && web === to) return { result: 'none', from, to, notes };
 
   // Web だけを反映しても実行中の Hub の版は進まない。Web の変更が後に取り消された場合も含めて判定する。
   const changed = (base) => git(hubTree, 'diff', '--name-only', `${base}..${to}`).split('\n').filter(Boolean);
-  const files = since ? [...new Set([...changed(from), ...changed(since).filter(f => !f.startsWith('packages/web/'))])] : ['packages/hub/（動いている版が分からない）'];
-  const onlyFiles = files.every((f) => /^(docs\/|scripts\/)|\.md$/.test(f));
-  const webOnly = files.every((f) => /^(docs\/|scripts\/)|\.md$/.test(f) || f.startsWith('packages/web/'));
-  const lockChanged = files.includes('package-lock.json');
+  const files = since ? [...new Set([...changed(from), ...(web === from ? [] : changed(web).filter(f => f.startsWith('packages/web/'))), ...changed(since).filter(f => !f.startsWith('packages/web/'))])] : ['packages/hub/（動いている版が分からない）'];
+  const onlyFiles = files.every(passive) && web === from;
+  const justWeb = files.every(webOnly);
+  const live = canReload(files, info);
+  const lockChanged = !since || files.includes('package-lock.json');
   if (files.some((f) => f.startsWith('packages/runner/'))) notes.push('Runner（packages/runner）が変わった。Runner の再起動は CLI を全部止めるので、使っていないときに手で（~/.agentpwa/start-runner.ps1）');
-  log(`deploy ${since ? since.slice(0, 7) : '?'} → ${to.slice(0, 7)}（${files.length} ファイル、${onlyFiles ? 'ファイルだけ' : webOnly ? 'Web だけ' : 'Hub の再起動が要る'}）`);
+  log(`deploy ${since ? since.slice(0, 7) : '?'} → ${to.slice(0, 7)}（${files.length} ファイル、${onlyFiles ? 'ファイルだけ' : justWeb ? 'Web だけ' : live ? 'セッションを保って更新' : 'Hub の再起動が要る'}）`);
   if (dryRun) return { result: 'dry-run', from, to, notes: [...notes, files.join(', ')] };
   if (superseded()) return { result: 'superseded', from, to, notes };
 
@@ -159,48 +161,88 @@ async function main() {
     verifyDeployment(hubTree, to, log);
     return { result: 'files', from, to, notes };
   }
-  if (webOnly && !lockChanged) {
-    git(hubTree, 'merge', '-q', '--ff-only', to);
-    if (buildAt(to)) return { result: 'web', from, to, notes };
-    // build に失敗したら、前の版に戻して build し直す（dist を壊れたままにしない）
-    checkSource(hubTree, to);
-    git(hubTree, 'reset', '-q', '--hard', from);
-    return { result: buildAt(from) ? 'rolled_back' : 'failed', from, to, notes };
+  // Web と Hub を別々の検査記録で照合する。先行配信中でも次の予約で手動変更を見逃さない。
+  const preview = !justWeb && !live;
+  const showWeb = !preview || (since && canPreviewWeb(files) && changed(web).some(f => f.startsWith('packages/web/')));
+  if (showWeb) {
+    const stage = stageRelease(hubTree, to, justWeb || preview ? ['web'] : ['hub', 'web'], log);
+    const base = preview ? from : to;
+    let installed = false;
+    try {
+      verifyDeployment(hubTree, from, log);
+      if (superseded()) return { result: 'superseded', from, to, notes };
+      if (!preview) git(hubTree, 'merge', '-q', '--ff-only', to);
+      installed = true;
+      stage.install();
+      setWebCommit(hubTree, base, to);
+      verifyDeployment(hubTree, base, log);
+      if (!justWeb && live) {
+        const hash = ensureBuildRecord(hubTree, to, log)['packages/hub/dist/main.mjs'];
+        if (!await requestSwitch('reload', since, to, hash)) throw new Error('新版の稼働を確認できません');
+      }
+      installed = false;
+    } catch (e) {
+      if (installed) {
+        // 確認中に通信が切れた場合、既に切り替わった Hub を旧版のファイルで上書きしない。
+        if (!preview && !justWeb && await runningHubCommit() !== since) {
+          installed = false;
+          throw e;
+        }
+        checkSource(hubTree, base);
+        if (!preview) git(hubTree, 'reset', '-q', '--hard', from);
+        setWebCommit(hubTree, from, web);
+      }
+      notes.push(e.message);
+      return { result: installed ? 'rolled_back' : 'failed', from, to, notes };
+    } finally {
+      stage.finish(installed);
+      if (installed) verifyDeployment(hubTree, from, log);
+    }
+    if (!preview) return { result: justWeb ? 'web' : 'reloaded', from, to, notes };
+    log('互換性のある Web を先行配信した ' + to.slice(0, 7));
+    notes.push('Web は先行配信済み');
   }
 
-  // Hub の再起動: 作業中のセッションが無い状態が 60 秒続くのを待つ（返答待ちのまま長く置かれたものは数えない。lib.mjs の blockingSessions）
+  // 基盤の更新だけがここへ来る。待つ間はロックを解放し、新しい画面も取り込めるようにする。
   unlock();
   unlock = undefined;
   const deadline = waitDeadline();
-  let quietSince = null;
   while (true) {
-    // 後から流した反映が持ち主になったら、そちらに任せて降りる（古い版で再起動して新しい版を戻さないため）
-    if (deployOwner(DEPLOY_OWNER_FILE) !== process.pid) return { result: 'superseded', from, to, notes: [...notes, '後から流した反映に任せた'] };
-    if (Date.now() > deadline.getTime()) return { result: 'waiting', from, to, notes: [...notes, `作業中のセッションがあり、${deadline.toLocaleTimeString()} までに再起動できなかった`] };
-    let busy = [];
-    try {
-      busy = await busySessions();
-    } catch {
-      busy = [];
+    if (superseded()) return { result: 'superseded', from, to, notes };
+    if (Date.now() > deadline.getTime()) return { result: 'waiting', from, to, notes: [...notes, '再起動待ち'] };
+    const busy = await busySessions().catch(() => null);
+    if (busy?.length === 0) {
+      unlock = lockDeployment(hubTree);
+      if (superseded()) return { result: 'superseded', from, to, notes };
+      verifyDeployment(hubTree, from, log);
+      const now = await hubGet('/api/info').catch(() => null);
+      if (now && now.hubCommit !== running) return { result: 'failed', from, to, notes: [...notes, '待機中に稼働版が変わりました。再予約してください'] };
+      if (now && !superseded()) {
+        if (now.liveUpdate?.version === 1) {
+          if (await requestSwitch('stop', running, to, '')) break;
+        } else if ((await busySessions()).length === 0 && !superseded()) {
+          // 導入前の Hub に限る。
+          stopHub();
+          break;
+        }
+      }
+      unlock();
+      unlock = undefined;
     }
-    if (busy.length === 0) {
-      quietSince ??= Date.now();
-      if (Date.now() - quietSince >= 60_000) break;
-    } else {
-      quietSince = null;
-    }
-    await sleep(10_000);
+    await sleep(3000);
   }
-
-  unlock = lockDeployment(hubTree);
-  if (superseded()) return { result: 'superseded', from, to, notes };
-  verifyDeployment(hubTree, from, log);
-  if (superseded()) return { result: 'superseded', from, to, notes };
   if (await restartAt(to, lockChanged)) {
     log('再起動した');
     return { result: 'restarted', from, to, notes };
   }
   log('新しい版で起動できない。前の版に戻す');
+  if (hubPid()) {
+    // 検査中に新しい作業を受け付けていたら切り戻しのために止めない。
+    const current = await hubGet('/api/info');
+    if (current?.hubCommit !== to || current?.liveUpdate?.version !== 1 ||
+        !await requestSwitch('stop', to, from, '')) return { result: 'failed', from, to, notes: [...notes, '使用中のため切り戻しを保留'] };
+  }
+  checkSource(hubTree, to);
   const back = await restartAt(from, lockChanged);
   notes.push(back ? `新しい版（${to.slice(0, 7)}）で起動できなかったので、前の版（${from.slice(0, 7)}）に戻した。ログ: ~/.agentpwa/hub-codex.stderr.log・logs/hub-*.log` : '前の版に戻しても起動できない。朝に手で直す必要がある');
   return { result: back ? 'rolled_back' : 'failed', from, to, notes };
@@ -225,7 +267,7 @@ function detach() {
   ]);
   const ok = r.out.trim() === '0';
   log(`deploy: detach ${ok ? 'started' : 'failed ' + r.out + r.err}`);
-  process.stdout.write(JSON.stringify({ result: ok ? 'scheduled' : 'failed', notes: ok ? ['作業中のセッションが無くなってから反映する。結果は ~/.agentpwa/nightly/deploy.log'] : [r.out + r.err] }) + '\n');
+  process.stdout.write(JSON.stringify({ result: ok ? 'scheduled' : 'failed', notes: ok ? ['互換更新は作業中でも反映する。結果は ~/.agentpwa/nightly/deploy.log'] : [r.out + r.err] }) + '\n');
 }
 
 if (argv.includes('--detach')) detach();

@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Worker, isMainThread, workerData } from 'node:worker_threads';
 import { DEPLOY_OWNER_FILE, HUB_URL, NIGHT_ROOT, ensureDeps, git, gitTry, hubTree, must, readJson, run, runningHubCommit } from './nightly/lib.mjs';
-import { verifyDeployment } from './nightly/deploy-guard.mjs';
+import { verifyDeployment, webCommit } from './nightly/deploy-guard.mjs';
 
 export function workPath(root, name) {
   if (!/^[a-z0-9][a-z0-9-]{0,47}$/i.test(name ?? '')) throw new Error('作業名は英数字・ハイフンで48文字以内');
@@ -141,7 +141,13 @@ export async function status(root, ref) {
     fetch(HUB_URL + '/', { headers: { accept: 'text/html' }, signal: AbortSignal.timeout(5000) })
       .then(r => r.ok ? r.text() : null).catch(() => null)]);
   const pending = pendingTarget(tree);
-  const info = { target, main, head, running, pending, inMain: includes(target, main) };
+  const web = webCommit(tree, head);
+  const info = { target, main, head, running, pending, web, inMain: includes(target, main) };
+  if (web !== head) {
+    verifyDeployment(tree, head, undefined, { readOnly: true });
+    if (page !== fs.readFileSync(path.join(tree, 'packages/web/dist/index.html'), 'utf8')) return { ...info, state: 'page-mismatch' };
+    if (running && includes(target, web) && !includes(target, head)) return { ...info, state: 'web-deployed' };
+  }
   if (!includes(target, head)) return { ...info, state: includes(target, pending) ? 'scheduled' : 'unconfirmed' };
   if (!running || !/^[a-f0-9]{40,64}$/i.test(running) || !page?.includes('<div id="root"')) return { ...info, state: 'unhealthy' };
   if (!includes(running, head)) return { ...info, state: 'unconfirmed' };

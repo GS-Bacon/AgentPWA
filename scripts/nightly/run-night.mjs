@@ -459,6 +459,7 @@ function report(metrics) {
     none: '本番は変わらず',
     files: '本番に反映（文書・スクリプトだけ）',
     web: '本番に反映（Web を build。Hub は再起動していない）',
+    reloaded: '本番に反映（セッションを維持して Hub を更新した）',
     restarted: '本番に反映（Hub を再起動した）',
     rolled_back: '**反映に失敗して前の版に戻した**',
     waiting: '**作業中のセッションがあり、Hub を再起動できなかった**（作業中のセッションが無くなれば、残した待ちが反映する）',

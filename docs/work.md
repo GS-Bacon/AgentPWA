@@ -41,5 +41,6 @@ node scripts/work.mjs status <コミットのハッシュ>
 ```
 
 - `deployed` は対象を含む配信先の Git と検査用ビルド記録が一致し、稼働版、配信中の HTML を確認できた状態。Web・文書・スクリプトだけの変更では Hub の起動時コミットが古いことがある。
+- `web-deployed` は Web だけを先行配信した状態。`web` は画面の版、`running` は稼働中の Hub の版。Hub の更新はまだ完了していない。
 - `scheduled` は対象を含む反映処理の予約を確認した状態。作業中のセッションは止めない。
 - `unconfirmed`、`restart-required`、`unhealthy`、`page-mismatch` や照合エラーでは成功と扱わない。予約直後は対象がまだログに出ていないことがある。少し待って再確認し、必要なら [照合と復旧手順](night-work.md) に従う。status 自体は取得済みの Git 情報を使い、反映・再起動やビルドは行わない。

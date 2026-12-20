@@ -63,7 +63,7 @@
 | ④ 振り返り | ログと、AgentPWA の昼のセッションのまとめ（`digest.md`）から、直すべき点を Todo の案にする（1 晩 5 件まで）。スクリプトが `night` を付けて Todo にする | Claude（`reflect-prompt.md`） |
 | ⑤ 作業 | `night` で `todo`（`blocked_by` が済んだもの）と、前の夜に `doing` のまま残ったものを、Todo ごとのブランチ `night/AP-xxxx` に作る。手を付けるときに `doing`（担当 `claude:夜の作業` / `codex:夜の作業`）にする。Claude は `AgentPWA-night`（worktree）、Codex は `AgentPWA-night-codex`（clone、sandbox）で同時に動く。7:30 で打ち切る | Claude（`night-prompt.md`）・Codex（`codex-night-prompt.md`） |
 | ⑥ 取り込み | `AgentPWA-night-merge` で origin/main の上に cherry-pick し、担当範囲・公開できない語・typecheck・test・build を確かめる。`night_mode=auto` で使い勝手が変わらないものは main に push して `done` にする。`ask` と使い勝手が変わるものは origin の `night/AP-xxxx` に push して `review` にする | `integrate.mjs` |
-| ⑦ 反映 | 本番の `AgentPWA-hub` を origin/main に上げる。Hub の再起動が要るときは、作業中のセッションが無い状態が 60 秒続いてから（返答待ちは、今の状態になってから 30 分を過ぎたものは数えない。再起動でそのセッションは stopped になり、待っていた問い・承認は取り消される）。起動できなければ前の版に戻す。今夜取り込んだものが無くても、本番が main より遅れていれば流し直し、期限までに再起動できなければ待ち続ける反映（`--detach`、12 時間）を残す。後から流した反映があれば古い待ちは降りる。本番が遅れたままなら朝の報告に出す | `deploy-hub.mjs` |
+| ⑦ 反映 | 本番の `AgentPWA-hub` を origin/main に上げる。対応する Hub は稼働中に更新する。プロセスの再起動が必要なときだけ、起動中・作業中・許可待ち・質問待ちがすべて終わるまで待つ。起動できなければ前の版に戻す。今夜取り込んだものが無くても、本番が main より遅れていれば流し直し、期限までに再起動できなければ待ち続ける反映（`--detach`、12 時間）を残す。後から流した反映があれば古い待ちは降りる。本番が遅れたままなら朝の報告に出す | `deploy-hub.mjs` |
 | ⑧ 報告 | `report.md` を書き、PWA に朝の報告のセッションを作る。確認待ち・判断待ちはそのセッションで聞く（画面の Todo で答えてもよい） | スクリプト・Claude（`morning-prompt.md`） |
 
 Todo の状態・コメント、GitHub への push はスクリプトだけが行い、夜の AI には書かせない（`night-settings.json` で断る。aidb は読むだけ許す。Codex は sandbox でネットワークが無い）。push の前に、設定ファイル（プロジェクトの名前・パス・タグ・マシン・許可したユーザー）とセッションの題から作った語の一覧で、コミットに漏れが無いかを確かめる（`lib.mjs` の `forbiddenTerms`）。
@@ -122,6 +122,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\nightly\install-task
   - 通過した版だけを通常の push で main に送り、組ごとに `deploy-hub.mjs --detach` を一度呼ぶ。外部の更新で push が競合したら一度だけ最新の main で再検査する。結果の `source` は各自の HEAD、`to` は統合後の版。`shipped` はプッシュ成功を示し、反映予約の成否は `notes` で確認する
   - 受付時とプッシュ前に、依頼元に未追跡のファイルや未コミットの差分があれば止める。配信先の `dist` に直接コピーせず、必要なソースを専用 worktree でコミットして取り込む
   - 昼・夜の検査用ビルドから Web と Hub の配信ファイルの一覧と SHA-256 をコミットごとに `agentpwa-ship/builds` に記録する。記録が無いときは対象コミットを別の一時 worktree でビルドする。昼のプッシュ前と昼夜の反映前に、本番 worktree の HEAD に対応する記録と現物を照合する。再起動待ちの後にも再確認し、反映中は他の反映と照合を待たせる。反映後は新しいコミットの記録とも照合する
+  - `agentpwa-ship/releases` に検査用ビルドを一時保存する。配信前に再照合し、ディレクトリを入れ替える。Hub の処理や Driver の変更は新しい API と画面を内部で確認してから切り替える（結果は `reloaded`）。失敗したら配信ファイルを戻す。検査結果のハッシュは残し、古い出力は次の記録時に整理する。
+  - 待ち受け・設定監視・保存・Runner 接続の実装や依存、共通契約などが変わるときはプロセスの再起動を予約する。ESM が読み込んだ旧版を解放するため、同一プロセスでの追加読み込みは 32 回までにする。待ち時間による許可や質問の取消はしない。状態を取得できない場合も停止しない。対応版では Hub が停止直前にも確認する。
+  - 再起動を待つ間でも、共通契約（shared の src）・Hub の API 型とルート（api.ts・server.ts）に差がない場合は Web を先に配信する。Hub の HEAD は進めず、配信先 worktree の Git 管理領域に `agentpwa-web.json` で基準と Web の版を記録し、それぞれの検査記録と照合する。Web が新しい API を必要とする変更では必ず契約側にも明記する。
   - 差異で止まった場合は `~/.agentpwa/nightly/deploy.log` や ship の結果で対象ファイルを調べる。配信内容と変更元を退避し、必要な変更を Git に残したことを確かめる。現行 HEAD と同じ配信内容に戻した後、プッシュ前なら ship を再実行し、プッシュ済みなら本番の `deploy-hub.mjs --detach` で再予約する。配信先から照合記録を作らない
-  - `--dry-run` は検査枠だけ共有し、単独で検査する。プッシュや反映予約はしない。動作確認は `node --test scripts/nightly/ship-queue.test.mjs scripts/nightly/deploy-guard.test.mjs`（ローカルの一時リポジトリを使用）
+  - `--dry-run` は検査枠だけ共有し、単独で検査する。プッシュや反映予約はしない。動作確認は `node --test scripts/nightly/ship-queue.test.mjs scripts/nightly/deploy-guard.test.mjs scripts/nightly/live-update.test.mjs`（ローカルの一時リポジトリを使用）
 - 作業の worktree の片付けは `scripts/nightly/prune-worktrees.mjs`（既定は一覧だけ。`--apply` で消す）。夜の作業が ③ の後に `--apply` で流し、消した数と容量・未取り込みのコミットが残る worktree を朝の報告の「その他」に出す（`--skip-prune` で飛ばす）。消すのは、リポジトリと同じフォルダの `AgentPWA-*` のうち、固定のもの（`AgentPWA`・`AgentPWA-hub`・`AgentPWA-night`・`AgentPWA-night-merge`・`AgentPWA-night-codex`）でなく、ロックされておらず、HEAD が origin/main に取り込み済みで、未コミットの変更も未追跡のファイルも無く、Hub のどのセッションの作業フォルダでもなく、HEAD が 6 時間動いていないもの（`ship.mjs` が取り込んだ版のままなら 1 時間。`ship.mjs` がプッシュの後に `~/.agentpwa/nightly/prune-candidates.json` に記録する）。Hub に届かなければ何も消さない。消した worktree のブランチは、取り込み済みなら消す（`main`・`night/*` は残す）

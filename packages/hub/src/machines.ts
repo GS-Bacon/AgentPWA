@@ -67,6 +67,7 @@ export function sshArgs(m: MachineEntry): string[] {
 
 export class MachineManager {
   private mod: typeof RunnerModule | null = null;
+  private claudeFactory = createClaudeDriver;
   private codexMod: CodexDriverModule | null = null;
   private loadError: string | undefined;
   private conns = new Map<string, Conn>();
@@ -146,6 +147,24 @@ export class MachineManager {
     if (changed) this.options.onChange?.();
   }
 
+  private makeDrivers(m: MachineEntry, client: RunnerClient, claude: typeof createClaudeDriver, codex: CodexDriverModule | null) {
+    const { launcher, attachments } = this.mod!.createRemoteRunnerLauncher(client, { os: m.os, name: m.name });
+    return {
+      claude: claude({ launcher, attachments, ...(m.claudePath ? { claudePath: m.claudePath } : {}) }),
+      codex: codex?.createCodexDriver({ codexPath: m.codexPath || 'codex', launcher, attachments }),
+    };
+  }
+
+  /** SSH 接続は残し、次の起動で使う Driver だけを作り直す。 */
+  replaceDrivers(claude: typeof createClaudeDriver, codex: CodexDriverModule): void {
+    const next = codex.SUPPORTS_LAUNCHER === true ? codex : null;
+    const updates = [...this.conns.values()].map(c => [c, this.makeDrivers(c.entry, c.client, claude, next)] as const);
+    this.claudeFactory = claude;
+    this.codexMod = next;
+    this.options.codexModule = next;
+    for (const [conn, drivers] of updates) conn.drivers = drivers;
+  }
+
   private connect(m: MachineEntry): void {
     const mod = this.mod!;
     const conn = {} as Conn;
@@ -160,15 +179,12 @@ export class MachineManager {
       },
       onHttp: (req) => this.relay(m.id, req),
     });
-    const { launcher, attachments } = mod.createRemoteRunnerLauncher(client, { os: m.os, name: m.name });
+
     Object.assign(conn, {
       entry: m,
       key: keyOf(m),
       client,
-      drivers: {
-        claude: createClaudeDriver({ launcher, attachments, ...(m.claudePath ? { claudePath: m.claudePath } : {}) }),
-        codex: this.codexMod?.createCodexDriver({ codexPath: m.codexPath || 'codex', launcher, attachments }),
-      },
+      drivers: this.makeDrivers(m, client, this.claudeFactory, this.codexMod),
       fs: remoteFs(client, m),
     });
     client.on('ready', () => {

@@ -291,25 +291,9 @@ export async function hubGet(p) {
   return r.json();
 }
 
-/**
- * 返答待ち（waiting_input・waiting_approval）のまま、これより長く状態が変わっていないセッションは、
- * 置かれたままとみなして Hub の再起動を待たない（2026-12 に、32 時間置かれた返答待ちで反映が 2 日止まった）。
- * 再起動すると、そのセッションは stopped になり、待っていた問い・承認は取り消される（返信すれば続けられる）
- */
-export const STALE_WAIT_MS = 30 * 60 * 1000;
-
-/**
- * Hub の再起動を待つべきセッション。running・starting は常に、返答待ちは今の状態になってから staleMs 以内のものだけ。
- * 時刻が読めない返答待ちは、待つ側に倒す
- */
-export function blockingSessions(list, now = Date.now(), staleMs = STALE_WAIT_MS) {
-  return list.filter((s) => {
-    if (s.archived) return false;
-    if (s.status === 'running' || s.status === 'starting') return true;
-    if (s.status !== 'waiting_approval' && s.status !== 'waiting_input') return false;
-    const since = Date.parse(s.statusSince ?? s.updatedAt ?? '');
-    return !Number.isFinite(since) || now - since < staleMs;
-  });
+/** 再起動で取り消される質問・承認は経過時間を問わず保護する。 */
+export function blockingSessions(list) {
+  return list.filter(s => ['running', 'starting', 'waiting_approval', 'waiting_input'].includes(s.status));
 }
 
 /** Hub の再起動を待つべきセッション（blockingSessions） */

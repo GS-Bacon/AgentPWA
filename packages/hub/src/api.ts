@@ -325,6 +325,8 @@ export interface HubInfo {
   localRunner?: LocalRunnerStatus;
   /** Hub が起動したときのリポジトリのコミット（分からなければ undefined）。夜の反映（scripts/nightly/deploy-hub.mjs）が、動いている版を知るのに使う */
   hubCommit?: string;
+  /** セッションを保つ更新に対応する常駐部の版 */
+  liveUpdate?: { version: number; remaining: number };
   /**
    * Hub が今配っている Web のビルドの印（index.html が読む assets の JS のファイル名。Web が未ビルドなら undefined）。
    * 画面は自分の印と比べ、違えば「新しい版があります」を出す

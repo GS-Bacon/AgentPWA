@@ -58,6 +58,8 @@ export interface ServerOptions {
   localRunner?: () => LocalRunnerStatus;
   /** Hub が起動したときのリポジトリのコミット（/api/info の hubCommit） */
   hubCommit?: string;
+  liveUpdate?: { version: number; remaining: () => number };
+  writes?: { count: number; retired: boolean };
   /** 常設ログ（応答時間の集計と、ブラウザからのログ）。省略時は数えない */
   log?: HubLog;
   /** aidb の Todo（docs/architecture.md の 5.2）。省略時は使わない */
@@ -190,6 +192,20 @@ function parseAction(body: unknown): UserAction {
 export async function buildServer(opts: ServerOptions): Promise<FastifyInstance> {
   const { manager, config } = opts;
   const app = Fastify({ logger: opts.logger ?? false, bodyLimit: 1_000_000 });
+  const writes = opts.writes;
+  if (writes) {
+    // クライアントが途中で切断しても、書き込みのハンドラーが戻るまでは切り替えない。
+    app.addHook('onRoute', route => {
+      const handler = route.handler;
+      if (![route.method].flat().some(m => m !== 'GET' && m !== 'HEAD')) return;
+      route.handler = async function (req, reply) {
+        if (writes.retired) return reply.code(503).send({ error: 'Hub を更新しました。もう一度送信してください' });
+        writes.count++;
+        try { return await handler.call(this, req, reply); }
+        finally { writes.count--; }
+      };
+    });
+  }
   const accessDeps: AccessDeps = {
     config,
     configPath: opts.configPath,
@@ -300,6 +316,7 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
       agentDefaults: config.agentDefaults ?? agentRecord(() => ({})),
       machines: opts.machines?.status() ?? [],
       ...(opts.localRunner ? { localRunner: opts.localRunner() } : {}),
+      ...(opts.liveUpdate ? { liveUpdate: { version: opts.liveUpdate.version, remaining: opts.liveUpdate.remaining() } } : {}),
       ...(opts.hubCommit ? { hubCommit: opts.hubCommit } : {}),
       ...(webBuild() ? { webBuild: webBuild() } : {}),
       ...(opts.aidb?.info() ? { aidb: opts.aidb.info() } : {}),
