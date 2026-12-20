@@ -3,6 +3,7 @@
 // 昼の取り込みを同じリポジトリで直列化し、同時に届いた変更はまとめて確かめる。
 // 呼び出し元の worktree は変更しない。標準出力は依頼ごとに従来どおり結果の JSON を1行。
 import { enqueue, shipDirectory, withShipLock } from './ship-queue.mjs';
+import { checkSource, lockDeployment, rememberBuild, verifyDeployment } from './deploy-guard.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { checkTree, ensureDeps, forbiddenTerms, git, gitTry, leaksInCommits, run } from './lib.mjs';
@@ -39,11 +40,6 @@ function schedule(tree, from, to) {
   return { result: 'shipped', from, to, notes: [`反映: ${scheduled.result}`, ...(scheduled.notes ?? [])] };
 }
 
-function verifySource(job) {
-  if (git(job.tree, 'rev-parse', 'HEAD') !== job.head) throw new Error('受付後に HEAD が変わりました');
-  if (git(job.tree, 'status', '--porcelain', '--untracked-files=no')) throw new Error('コミットしていない変更があります');
-}
-
 function checkLeaks(tree, range, terms) {
   const leaks = leaksInCommits(tree, range, terms);
   if (leaks.length) throw new Error(`公開できない語がコミットに入っている: ${leaks.join(', ')}`);
@@ -76,7 +72,7 @@ function batch(tree, dir, jobs, finish, active, retry = true) {
   for (const job of jobs) {
     try {
       if (!active(job)) continue;
-      verifySource(job);
+      checkSource(job.tree, job.head);
       if (gitTry(tree, 'merge-base', '--is-ancestor', job.head, from).code === 0) {
         finish(job, { result: 'none', from, to: from, notes: ['すでに origin/main に取り込み済み'] });
         continue;
@@ -116,6 +112,16 @@ function batch(tree, dir, jobs, finish, active, retry = true) {
     return;
   }
   verifyCheckout(check, to);
+  const hub = hubTree(tree);
+  if (hub && fs.existsSync(path.join(hub, 'scripts', 'nightly', 'deploy-hub.mjs'))) {
+    rememberBuild(check, to);
+    const unlock = lockDeployment(hub);
+    try {
+      verifyDeployment(hub, git(hub, 'rev-parse', 'HEAD'), log);
+    } finally {
+      unlock();
+    }
+  }
   if (dryRun) {
     finish(accepted[0], { result: 'dry-run', from, to, notes: [git(tree, 'log', '--oneline', range)] });
     return;
@@ -124,7 +130,7 @@ function batch(tree, dir, jobs, finish, active, retry = true) {
   const live = accepted.filter((job) => {
     if (!active(job)) return false;
     try {
-      verifySource(job);
+      checkSource(job.tree, job.head);
       return true;
     } catch (e) {
       finish(job, { result: 'failed', from, notes: [e.message] });
@@ -161,7 +167,7 @@ function main() {
   if (argv.some((arg) => arg !== '--dry-run')) throw new Error('使い方: node scripts/nightly/ship.mjs [--dry-run]');
   const tree = git(process.cwd(), 'rev-parse', '--show-toplevel');
   const head = git(tree, 'rev-parse', 'HEAD');
-  verifySource({ tree, head });
+  checkSource(tree, head);
   const dir = shipDirectory(tree);
   const runBatch = (jobs, finish, active) => batch(tree, dir, jobs, finish, active);
   if (!dryRun) return enqueue(dir, tree, head, runBatch, log);

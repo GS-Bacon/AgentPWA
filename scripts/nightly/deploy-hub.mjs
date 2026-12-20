@@ -17,6 +17,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { checkSource, ensureBuildRecord, lockDeployment, verifyDeployment } from './deploy-guard.mjs';
 import { DATA_DIR, DEPLOY_OWNER_FILE, HUB_URL, busySessions, claimDeploy, deployOwner, ensureDeps, git, gitTry, makeLogger, npm, places, releaseDeploy, run, runningHubCommit, sleep } from './lib.mjs';
 
 const argv = process.argv.slice(2);
@@ -98,54 +99,78 @@ function startHub() {
   if (r.out.trim() !== '0') throw new Error(`Hub を起動できない: ${r.out}${r.err}`);
 }
 
+function buildAt(commit) {
+  const b = npm(hubTree, ['run', 'build']);
+  if (b.code !== 0) {
+    notes.push(`build に失敗: ${(b.out + b.err).slice(-500)}`);
+    return false;
+  }
+  try {
+    verifyDeployment(hubTree, commit, log);
+    return true;
+  } catch (e) {
+    notes.push(e.message);
+    return false;
+  }
+}
+
 /** 止めてから、to に合わせて build して起動する。動かなければ false */
 async function restartAt(to, lockChanged) {
   stopHub();
   for (let i = 0; i < 20 && hubPid(); i++) await sleep(1000);
   git(hubTree, 'reset', '-q', '--hard', to);
   if (lockChanged) ensureDeps(hubTree, log);
-  const b = npm(hubTree, ['run', 'build']);
-  if (b.code !== 0) notes.push(`build に失敗: ${(b.out + b.err).slice(-500)}`);
+  if (!buildAt(to)) return false;
   startHub();
-  return b.code === 0 && (await healthy());
+  return healthy();
 }
 
+let unlock;
 async function main() {
   git(hubTree, 'fetch', '-q', 'origin');
+  unlock = lockDeployment(hubTree);
   const from = git(hubTree, 'rev-parse', 'HEAD');
   const to = git(hubTree, 'rev-parse', 'origin/main');
-  const dirty = gitTry(hubTree, 'status', '--porcelain', '--untracked-files=no').out.trim();
-  if (dirty) return { result: 'failed', from, to, notes: [`AgentPWA-hub に未コミットの変更がある: ${dirty.slice(0, 300)}`] };
+  const superseded = () => !dryRun && deployOwner(DEPLOY_OWNER_FILE) !== process.pid;
+  if (superseded()) return { result: 'superseded', from, to, notes };
   if (gitTry(hubTree, 'merge-base', '--is-ancestor', from, to).code !== 0) return { result: 'failed', from, to, notes: ['origin/main が今の版の先にない（fast-forward できない）'] };
   // 動いている Hub の版（/api/info の hubCommit）。worktree は上げたが再起動していない Hub を見逃さないよう、こちらと比べる。
   // 分からない（古い Hub で hubCommit が無い・知らない版）ときは、Hub の再起動が要るものとして扱う
   const running = await runningHubCommit();
   const since = running ? (gitTry(hubTree, 'merge-base', '--is-ancestor', running, to).code === 0 ? running : null) : null;
+  // 外部からの push で記録が無い場合も、Hub を止める前に照合用のビルドを済ませる。
+  if (from !== to) ensureBuildRecord(hubTree, to, log);
+  verifyDeployment(hubTree, from, log);
   if (from === to && since === to) return { result: 'none', from, to, notes };
 
-  const files = since ? gitTry(hubTree, 'diff', '--name-only', `${since}..${to}`).out.split('\n').filter(Boolean) : ['packages/hub/（動いている版が分からない）'];
+  // Web だけを反映しても実行中の Hub の版は進まない。Web の変更が後に取り消された場合も含めて判定する。
+  const changed = (base) => git(hubTree, 'diff', '--name-only', `${base}..${to}`).split('\n').filter(Boolean);
+  const files = since ? [...new Set([...changed(from), ...changed(since).filter(f => !f.startsWith('packages/web/'))])] : ['packages/hub/（動いている版が分からない）'];
   const onlyFiles = files.every((f) => /^(docs\/|scripts\/)|\.md$/.test(f));
   const webOnly = files.every((f) => /^(docs\/|scripts\/)|\.md$/.test(f) || f.startsWith('packages/web/'));
   const lockChanged = files.includes('package-lock.json');
   if (files.some((f) => f.startsWith('packages/runner/'))) notes.push('Runner（packages/runner）が変わった。Runner の再起動は CLI を全部止めるので、使っていないときに手で（~/.agentpwa/start-runner.ps1）');
   log(`deploy ${since ? since.slice(0, 7) : '?'} → ${to.slice(0, 7)}（${files.length} ファイル、${onlyFiles ? 'ファイルだけ' : webOnly ? 'Web だけ' : 'Hub の再起動が要る'}）`);
   if (dryRun) return { result: 'dry-run', from, to, notes: [...notes, files.join(', ')] };
+  if (superseded()) return { result: 'superseded', from, to, notes };
 
   if (onlyFiles) {
     git(hubTree, 'merge', '-q', '--ff-only', to);
+    verifyDeployment(hubTree, to, log);
     return { result: 'files', from, to, notes };
   }
   if (webOnly && !lockChanged) {
     git(hubTree, 'merge', '-q', '--ff-only', to);
-    const b = npm(hubTree, ['run', 'build']);
-    if (b.code === 0) return { result: 'web', from, to, notes };
+    if (buildAt(to)) return { result: 'web', from, to, notes };
     // build に失敗したら、前の版に戻して build し直す（dist を壊れたままにしない）
+    checkSource(hubTree, to);
     git(hubTree, 'reset', '-q', '--hard', from);
-    npm(hubTree, ['run', 'build']);
-    return { result: 'rolled_back', from, to, notes: [...notes, `Web の build に失敗: ${(b.out + b.err).slice(-500)}`] };
+    return { result: buildAt(from) ? 'rolled_back' : 'failed', from, to, notes };
   }
 
   // Hub の再起動: 作業中のセッションが無い状態が 60 秒続くのを待つ（返答待ちのまま長く置かれたものは数えない。lib.mjs の blockingSessions）
+  unlock();
+  unlock = undefined;
   const deadline = waitDeadline();
   let quietSince = null;
   while (true) {
@@ -167,6 +192,10 @@ async function main() {
     await sleep(10_000);
   }
 
+  unlock = lockDeployment(hubTree);
+  if (superseded()) return { result: 'superseded', from, to, notes };
+  verifyDeployment(hubTree, from, log);
+  if (superseded()) return { result: 'superseded', from, to, notes };
   if (await restartAt(to, lockChanged)) {
     log('再起動した');
     return { result: 'restarted', from, to, notes };
@@ -214,6 +243,7 @@ else {
       process.exitCode = 1;
     })
     .finally(() => {
+      unlock?.();
       if (!dryRun) releaseDeploy(DEPLOY_OWNER_FILE, process.pid);
     });
 }
