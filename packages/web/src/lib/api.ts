@@ -51,6 +51,7 @@ export const api = {
   sessions: () => req<SessionSummary[]>('GET', '/api/sessions'),
   /** after より後のイベントを古い順に最大 limit 件（Hub の上限は 5000 件。続きは after をずらして取る） */
   events: (id: string, after: number, limit: number) => req<SessionEvent[]>('GET', `/api/sessions/${id}/events?after=${after}&limit=${limit}`),
+  eventsBefore: (id: string, before: number, limit: number) => req<SessionEvent[]>('GET', `/api/sessions/${id}/events?before=${before}&limit=${limit}`),
   create: (body: CreateSessionRequest) => req<SessionSummary>('POST', '/api/sessions', body),
   resume: (id: string) => req<SessionSummary>('POST', `/api/sessions/${id}/resume`),
   stop: (id: string) => req<SessionSummary>('POST', `/api/sessions/${id}/stop`),

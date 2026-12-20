@@ -5,7 +5,6 @@ import { useCallback, useState } from 'react';
 import type { AgentKind } from '@agentpwa/shared';
 import type { SessionSummary } from '@agentpwa/hub/api';
 import { getState, moveProject, needsAnswer, setProjectHidden, useStore, waitingCount } from '../lib/store.ts';
-import { isViewUrl } from '../lib/viewer.ts';
 import { AGENT_LABEL, elapsed, timeLabel } from '../lib/format.ts';
 import { openSessionInNewPane, openTodo, type LayoutState } from '../lib/layout.ts';
 import { aidbDbFor } from '../lib/aidb.ts';
@@ -496,10 +495,10 @@ export function Rail({ layout, update, onSettings, onShortcuts }: { layout: Layo
           <button
             key={p.id}
             data-hover={s?.title}
-            aria-label={`ペイン${i + 1}${s ? ` ${s.title}` : p.todo ? ` Todo ${p.todo.db}` : p.todoRef ? ` Todo ${p.todoRef.id}` : p.view ? ` ${isViewUrl(p.view.path) ? 'ページ' : 'ファイル'} ${p.view.path}` : '（空）'}`}
-            onClick={() => update((l) => ({ ...l, focused: p.id }))}
+            aria-label={`ペイン${i + 1}${s ? ` ${s.title}` : p.todo ? ` Todo ${p.todo.db}` : p.todoRef ? ` Todo ${p.todoRef.id}` : '（空）'}`}
+            onClick={() => update((l) => ({ ...l, focused: p.id, previewFocus: null }))}
             className={`btn${waiting ? ' btn-attention' : ''}`}
-            style={{ width: 44, height: 36, padding: 0, fontSize: 12, fontWeight: 600, borderStyle: s || p.view || p.todo || p.todoRef ? 'solid' : 'dashed', outline: focused ? '2px solid var(--link)' : undefined, outlineOffset: -2 }}
+            style={{ width: 44, height: 36, padding: 0, fontSize: 12, fontWeight: 600, borderStyle: s || p.todo || p.todoRef ? 'solid' : 'dashed', outline: focused ? '2px solid var(--link)' : undefined, outlineOffset: -2 }}
           >
             {i + 1}
           </button>

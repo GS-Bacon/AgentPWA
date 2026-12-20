@@ -31,8 +31,7 @@ async function loadCodexDriver(mode: 'fake' | 'driver', codexPath?: string): Pro
   if (mode === 'driver') {
     try {
       // Codex 担当の Driver（packages/driver-codex）。まだ無い環境でも Hub が型エラーにならないよう動的に読む
-      const name = '@agentpwa/driver-codex';
-      const mod = (await import(name)) as { createCodexDriver: (options?: { codexPath?: string }) => AgentDriver };
+      const mod = await import('@agentpwa/driver-codex');
       if (codexPath) return { driver: mod.createCodexDriver({ codexPath }), fake: false };
       // パスを指定しないときは、Codex アプリの更新で codex.exe の場所が変わっても追えるよう、確認と起動のたびに PATH を直す
       return { driver: withCodexPath(mod.createCodexDriver()), fake: false };

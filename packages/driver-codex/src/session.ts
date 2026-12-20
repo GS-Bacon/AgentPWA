@@ -76,6 +76,15 @@ export class CodexSession implements DriverSession {
     };
   }
 
+  /** 休止直前に確認する。初回の指示は再送せず、会話中に変更した設定を引き継ぐ。 */
+  resumeOptions(): StartOptions | undefined {
+    if (!this.threadId || this.stopped || this.activeTurn || this.turnReady || this.pending.size ||
+        this.subagents.running || this.restorations.size || this.draining ||
+        this.early.some((message) => message.id !== undefined)) return;
+    return { ...this.opts, initialPrompt: undefined, resumeToken: this.threadId,
+      model: this.model, effort: this.effort, permissionMode: this.mode };
+  }
+
   async start() {
     this.emit({ type: 'status', status: 'starting' });
     try {

@@ -600,6 +600,8 @@ export interface CreateProjectRequest {
 }
 
 export interface CreateSessionRequest {
+  /** 画面からの作成用。認証と Driver の起動を待たずに starting のセッションを返す */
+  background?: boolean;
   /**
    * どの AI のプロジェクトで始めるか（同じフォルダを両方の AI で登録しているとき用）。そのフォルダをこの AI で登録していなければ 403。
    * 省略時は、作成元のセッションと同じ AI のプロジェクトがあればそれ、なければそのフォルダの最初のプロジェクト

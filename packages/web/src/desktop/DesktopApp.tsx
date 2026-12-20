@@ -15,6 +15,10 @@ import { setFocusedSessionGetter } from '../lib/viewerDirect.ts';
 import {
   addPane,
   closeOtherPanes,
+  closeViewer,
+  columnSpans,
+  resizeColumns,
+  resizePreview,
   closePane,
   equalizeCols,
   equalizeRows,
@@ -38,7 +42,7 @@ import {
   type Pane,
 } from '../lib/layout.ts';
 import { decide, useNow } from '../components/Requests.tsx';
-import { AutoWarn, ConnState, SessionMenu, StatusDot, StatusLabel } from '../components/common.tsx';
+import { AutoWarn, ConnState, SessionMenu, type SessionMenuHandle, StatusDot, StatusLabel } from '../components/common.tsx';
 import { MenuControls } from '../components/SessionControls.tsx';
 import { PaneHeadInfo } from './PaneHeadInfo.tsx';
 import { ContextLine } from '../components/ContextMeter.tsx';
@@ -126,13 +130,13 @@ const NO_AUTOFOCUS = 'button, a, input, textarea, select, label, summary, iframe
 
 /** ペインが表示しているセッション（ビュワー・Todo の詳細のペインは、開いた元のセッション） */
 function paneSession(p: Pane): string | null {
-  return p.sessionId ?? p.view?.sessionId ?? p.todoRef?.sessionId ?? null;
+  return p.sessionId ?? p.todoRef?.sessionId ?? null;
 }
 
 /** ドラッグ中の説明に出す、ペインの番号と名前（番号は見出しの左の数字と同じ） */
 function paneTitle(p: Pane | undefined, sessions: Record<string, SessionSummary>, panes: Pane[]): string {
   if (!p) return '';
-  const name = p.todo ? `Todo（${p.todo.db}）` : p.todoRef ? p.todoRef.id : p.view && isViewUrl(p.view.path) ? viewUrlLabel(p.view.path) : p.view ? p.view.path.split(/[\\/]/).pop() || p.view.path : (p.sessionId && sessions[p.sessionId]?.title) || '空のペイン';
+  const name = p.todo ? `Todo（${p.todo.db}）` : p.todoRef ? p.todoRef.id : (p.sessionId && sessions[p.sessionId]?.title) || '空のペイン';
   return `ペイン${panes.indexOf(p) + 1}「${name}」`;
 }
 
@@ -180,8 +184,15 @@ function PaneView({
   const s = useStore((st) => (pane.sessionId ? st.sessions[pane.sessionId] : undefined));
   const sessions = useStore((st) => st.sessions);
   const color = useProjectColor(s);
+  const sessionMenu = useRef<SessionMenuHandle>(null);
   const now = useNow();
   const focused = layout.focused === pane.id;
+  const previewActive = focused && layout.previewFocus === pane.id;
+  const [headerTarget, setHeaderTarget] = useState<HTMLDivElement | null>(null);
+  const workspace = useRef<HTMLDivElement>(null);
+  const view = pane.view;
+  const split = view?.split ?? 0.5;
+  const previewName = view && (isViewUrl(view.path) ? viewUrlLabel(view.path) : view.path.split(/[\\/]/).pop() || view.path);
   // 別タブに出して閉じた、このセッションのビュワー（「ペインに戻す」）
   const popped = s ? layout.popped?.find((x) => x.sessionId === s.id) : undefined;
   // ペインを閉じて自動でフォーカスが移っただけのペイン（触るまで既読にしない）
@@ -189,11 +200,14 @@ function PaneView({
   const focusPane = (e: React.SyntheticEvent) => {
     // 閉じるボタンを押しただけでは、そのペインにフォーカスを移さない（閉じる前に既読になるのを防ぐ）
     if ((e.target as HTMLElement).closest?.('[data-close-pane]')) return;
-    if (!focused || passive) update((l) => ({ ...l, focused: pane.id }));
+    const preview = !!(e.target as HTMLElement).closest?.('[data-preview]');
+    if (!focused || passive || previewActive !== preview) {
+      update((l) => ({ ...l, focused: pane.id, previewFocus: preview ? pane.id : null }));
+    }
   };
   const waiting = needsAnswer(s);
   // ペインが2枚以上見えているときは、フォーカスのあるペインを青い枠で囲み、ほかのペインの中身を少し暗くする（見出しは暗くしない）
-  const focusCls = layout.panes.length > 1 ? (focused ? ' pane-focused' : ' pane-dim') : '';
+  const focusCls = layout.panes.length > 1 || view ? (focused ? ' pane-focused' : ' pane-dim') : '';
   const tag = (
     <span className={`pane-tag${focusCls === ' pane-focused' ? ' pane-tag-on' : ''}`} style={focused && !focusCls ? { borderColor: 'var(--link)', color: 'var(--fg)' } : undefined}>
       {index + 1}
@@ -202,9 +216,19 @@ function PaneView({
   // ペインの中（ボタンや入力の外）をマウスでクリックしたら、入力欄へ移す。文字を選んだとき・ダブルクリックでは移さない
   const onPaneClick = (e: React.MouseEvent) => {
     if (lastInput !== 'mouse' || e.detail > 1) return;
-    if ((e.target as HTMLElement).closest?.(NO_AUTOFOCUS)) return;
+    if ((e.target as HTMLElement).closest?.(NO_AUTOFOCUS + ', [data-preview]')) return;
     if (window.getSelection()?.toString()) return;
     focusPaneInput(pane.id);
+  };
+
+  // 選択範囲のコピー、リンクの操作、入力欄の編集、タッチの長押しはブラウザに任せる。
+  const onPaneContextMenu = (e: React.MouseEvent<HTMLElement>) => {
+    if (!sessionMenu.current || e.defaultPrevented || (e.nativeEvent as PointerEvent).pointerType === 'touch') return;
+    const target = e.target as Element;
+    if (!e.currentTarget.contains(target) || target.closest('a, [role="link"], input, textarea, select, [contenteditable], [role="menu"], [role="dialog"]')) return;
+    if (window.getSelection()?.toString()) return;
+    e.preventDefault();
+    sessionMenu.current.openAt(e.clientX, e.clientY);
   };
 
   const onHeadDragStart = (e: React.DragEvent) => startPaneDrag(e, pane.id);
@@ -235,9 +259,9 @@ function PaneView({
       </button>
       <button
         className="btn btn-ghost btn-icon-sm"
-        aria-label="ペインを閉じる"
+        aria-label={view ? '会話とプレビューを閉じる' : 'ペインを閉じる'}
         data-close-pane
-        data-hover="ペインを閉じる"
+        data-hover={view ? '会話とプレビューを閉じる' : 'ペインを閉じる'}
         onClick={() => update((l) => closePane(l, pane.id))}
       >
         <IconClose size={14} />
@@ -293,39 +317,16 @@ function PaneView({
     );
   }
 
-  // ビュワーのペイン（docs/architecture.md の 5.1）
-  if (pane.view) {
-    return (
-      <section
-        data-pane={pane.id}
-        className={`pane-section${focusCls}`}
-        aria-label={`ペイン${index + 1}（ファイル）`}
-        tabIndex={-1}
-        onMouseDownCapture={focusPane}
-        onFocusCapture={focusPane}
-        style={{ position: 'relative', minWidth: 0, minHeight: 0, background: 'var(--bg)', display: 'flex', flexDirection: 'column', height: '100%' }}
-      >
-        <FileViewer
-          sessionId={pane.view.sessionId}
-          path={pane.view.path}
-          onPopOut={() => update((l) => popOutViewer(l, pane.id))}
-          lead={tag}
-          trail={paneButtons}
-          onHeadDragStart={onHeadDragStart}
-        />
-      </section>
-    );
-  }
-
   return (
     <section
       data-pane={pane.id}
-      className={`pane-section${focusCls}`}
+      className={`pane-section${focusCls}${view ? ' pane-pair' : ''}${previewActive ? ' preview-active' : ''}`}
       aria-label={`ペイン${index + 1}`}
       tabIndex={-1}
       onMouseDownCapture={focusPane}
       onFocusCapture={focusPane}
       onClick={onPaneClick}
+      onContextMenu={onPaneContextMenu}
       style={{ position: 'relative', minWidth: 0, minHeight: 0, background: 'var(--bg)', display: 'flex', flexDirection: 'column', height: '100%' }}
     >
       <header
@@ -345,10 +346,38 @@ function PaneView({
         {s ? (
           <>
             <PaneHeadInfo s={s} />
+            {view && (
+              <div className="preview-head" data-preview>
+                <span aria-hidden="true">↳</span>
+                <div className="preview-file">
+                  <button
+                    className="btn btn-ghost mono"
+                    aria-label={`プレビューを選択（${previewName}）`}
+                    data-hover={view.path}
+                    onClick={() => {
+                      const area = workspace.current?.querySelector<HTMLElement>('[data-preview]');
+                      (area?.querySelector('iframe') ?? area)?.focus({ preventScroll: true });
+                    }}
+                  >
+                    <span className="ellipsis">{previewName}</span>
+                  </button>
+                  <button
+                    className="btn btn-ghost btn-icon-sm" data-close-pane
+                    aria-label="プレビューを閉じる" data-hover="プレビューを閉じる"
+                    onClick={() => update((l) => closeViewer(l, pane.id))}
+                  >
+                    <IconClose size={13} />
+                  </button>
+                </div>
+                <div className="preview-controls" ref={setHeaderTarget} />
+              </div>
+            )}
             {/* 権限モード・モデル・エフォートの切り替えは「⋯」メニューに入れる。すべて自動のときだけ印を出す */}
             <AutoWarn s={s} />
             <StatusDot s={s} now={now} />
             <SessionMenu
+              key={s.id}
+              ref={sessionMenu}
               s={s}
               size={24}
               top={(close) => <MenuControls session={s} onPick={close} />}
@@ -381,28 +410,57 @@ function PaneView({
         <ContextLine session={s} />
       </header>
       {s ? (
-        <SessionView
-          key={s.id}
-          session={s}
-          focused={focused}
-          autoRead={!passive}
-          aboveComposer={
-            popped && (
-              <PoppedStrip
-                popped={popped}
-                cwd={s.cwd}
-                onRestore={() => update((l) => restorePopped(l, s.id))}
-                onDismiss={() => update((l) => dismissPopped(l, s.id))}
+        <div className="pane-workspace" ref={workspace}>
+          <div className="pane-conversation" style={{ flex: view ? `${split} 1 0` : '1 1 auto' }}>
+            <SessionView
+              key={s.id}
+              session={s}
+              focused={focused && !previewActive}
+              autoRead={!passive}
+              aboveComposer={
+                popped && (
+                  <PoppedStrip
+                    popped={popped}
+                    cwd={s.cwd}
+                    onRestore={() => update((l) => restorePopped(l, s.id))}
+                    onDismiss={() => update((l) => dismissPopped(l, s.id))}
+                  />
+                )
+              }
+            />
+          </div>
+          {view && (
+            <>
+              <Splitter
+                dir="col"
+                onDrag={(dx) => {
+                  const width = workspace.current?.clientWidth;
+                  if (!width) return;
+                  update((l) => {
+                    const current = l.panes.find((p) => p.id === pane.id)?.view?.split ?? 0.5;
+                    return resizePreview(l, pane.id, current + dx / width);
+                  });
+                }}
+                onReset={() => update((l) => resizePreview(l, pane.id, 0.5))}
               />
-            )
-          }
-        />
+              <div className="pane-preview" data-preview tabIndex={-1} aria-label="プレビュー" style={{ flex: `${1 - split} 1 0` }}>
+                <FileViewer
+                  key={view.revision}
+                  sessionId={s.id}
+                  path={view.path}
+                  headerTarget={headerTarget}
+                  onPopOut={() => update((l) => popOutViewer(l, pane.id))}
+                />
+              </div>
+            </>
+          )}
+        </div>
       ) : (
         <div className="empty" style={{ flex: 1, justifyContent: 'center' }}>
           <span>左の一覧からセッションをドラッグするか、選んで表示します</span>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6, width: 'min(320px, 100%)' }}>
             {quick.map((x) => (
-              <button key={x.id} className="btn" style={{ justifyContent: 'space-between' }} onClick={() => pickUpdate((l) => setPaneSession(l, pane.id, x.id))}>
+              <button key={x.id} className="btn" style={{ justifyContent: 'space-between' }} onClick={() => pickUpdate((l) => openSessionInNewPane({ ...l, focused: pane.id }, x.id))}>
                 <span className="ellipsis">{x.title}</span>
                 <StatusLabel s={x} />
               </button>
@@ -448,6 +506,7 @@ function Splitter({ dir, onDrag, onReset }: { dir: 'col' | 'row'; onDrag: (delta
 
 function CustomPanes({ layout, update, renderPane }: { layout: LayoutState; update: (fn: (s: LayoutState) => LayoutState) => void; renderPane: (p: Pane, i: number) => React.ReactNode }) {
   const box = useRef<HTMLDivElement>(null);
+  const spans = columnSpans(layout);
   const { drag, handlers } = usePaneDrop(box, layout, update);
   const zone = drag && !drag.slide ? drag.zone : null;
   const title = drag?.source ? paneTitle(layout.panes.find((p) => p.id === drag.source), getState().sessions, layout.panes) : '';
@@ -462,12 +521,12 @@ function CustomPanes({ layout, update, renderPane }: { layout: LayoutState; upda
               dir="col"
               onDrag={(d) => {
                 const w = box.current?.scrollWidth ?? 1;
-                update((l) => ({ ...l, custom: resizeWeights(l.custom, ci - 1, d / w) }));
+                update((l) => resizeColumns(l, ci - 1, d / w));
               }}
               onReset={() => update(equalizeCols)}
             />
           )}
-          <div style={{ flex: `${col.weight} 1 0`, minWidth: 160, display: 'flex', flexDirection: 'column', minHeight: 0 }} data-col={col.id}>
+          <div style={{ flex: `${col.weight * spans[ci]} 1 0`, minWidth: spans[ci] === 2 ? 496 : 160, display: 'flex', flexDirection: 'column', minHeight: 0 }} data-col={col.id}>
             {col.rows.map((r, ri) => {
               const entry = byId.get(r.paneId);
               if (!entry) return null;
@@ -590,7 +649,7 @@ export function DesktopApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProp
     const typingPane = keepTypingFocus();
     update((l) => {
       const next = fn(l);
-      return typingPane && next.panes.some((p) => p.id === typingPane) ? { ...next, focused: typingPane } : next;
+      return typingPane && next.panes.some((p) => p.id === typingPane) ? { ...next, focused: typingPane, previewFocus: null } : next;
     });
   };
 
@@ -686,7 +745,7 @@ export function DesktopApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProp
   const inputReq = useRef<'always' | 'changed' | null>(null);
   // フォーカス中のペインと、そこに出ているもの（空のペインにセッションを出したときも「変わった」とみなす）
   const focusedPane = layout.panes.find((p) => p.id === layout.focused);
-  const focusKey = `${layout.focused}:${focusedPane ? paneSession(focusedPane) : ''}`;
+  const focusKey = `${layout.focused}:${focusedPane ? paneSession(focusedPane) : ''}:${layout.previewFocus ?? ''}`;
   const prevFocused = useRef(focusKey);
   useEffect(() => {
     const req = inputReq.current;
@@ -759,7 +818,9 @@ export function DesktopApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProp
         }
         case 'closeKeepUnread':
         case 'closePane':
-          if (cur) closePaneBy(cur.id, action === 'closeKeepUnread');
+          if (cur?.view && l.previewFocus === cur.id && action === 'closePane') {
+            update((x) => closeViewer(x, cur.id));
+          } else if (cur) closePaneBy(cur.id, action === 'closeKeepUnread');
           return;
         case 'focusInput':
           if (l.focused) focusPaneInput(l.focused, true);
@@ -772,11 +833,33 @@ export function DesktopApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProp
     [nextUnread, nextAsking, keyUpdate, closePaneBy],
   );
 
-  // フォーカスが移ったペインを画面内に入れる
+  // iframe 内のクリックは親の onFocusCapture に届かない。ブラウザが操作先を更新してから判定する。
+  useEffect(() => {
+    let raf = 0;
+    const onBlur = () => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(() => {
+        const frame = document.activeElement;
+        if (!(frame instanceof HTMLIFrameElement)) return;
+        const id = frame.closest<HTMLElement>('.pane-preview')?.closest<HTMLElement>('[data-pane]')?.dataset.pane;
+        if (id && layoutRef.current.previewFocus !== id) {
+          update((l) => ({ ...l, focused: id, previewFocus: id }));
+        }
+      });
+    };
+    window.addEventListener('blur', onBlur);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener('blur', onBlur);
+    };
+  }, []);
+
+  // 同じ会話を一覧から開き直したときも、右端に移した組を画面内に入れる
+  const focusedIndex = layout.panes.findIndex((p) => p.id === layout.focused);
   useEffect(() => {
     const el = document.querySelector(`[data-pane="${layout.focused}"]`);
     el?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
-  }, [layout.focused]);
+  }, [layout.focused, focusedIndex, focusedPane?.view?.revision]);
 
   // キーボード: 割り当てたショートカット（lib/shortcuts.ts）、Alt+1〜9 でペインへ、Enter でフォーカス中ペインの許可、Esc でフォーカス中ペインの中断
   useEffect(() => {
@@ -788,7 +871,7 @@ export function DesktopApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProp
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !e.isComposing && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
-        if (popupOpen || e.defaultPrevented) return;
+        if (popupOpen || e.defaultPrevented || layout.previewFocus) return;
         const p = layout.panes.find((x) => x.id === layout.focused);
         const s = p?.sessionId ? getState().sessions[p.sessionId] : undefined;
         if (s && !s.archived && isRunning(s)) {
@@ -805,7 +888,7 @@ export function DesktopApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProp
         const p = layout.panes[Number(e.code.slice(5)) - 1];
         if (p && !dialogOpen) {
           e.preventDefault();
-          keyUpdate((l) => ({ ...l, focused: p.id }));
+          keyUpdate((l) => ({ ...l, focused: p.id, previewFocus: null }));
         }
         return;
       }
@@ -820,7 +903,7 @@ export function DesktopApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProp
       if (e.key === 'Enter' && !e.altKey && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
         const ae = document.activeElement as HTMLElement | null;
         const inField = ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT' || ae.tagName === 'BUTTON' || ae.isContentEditable);
-        if (inField) return;
+        if (inField || layout.previewFocus) return;
         const sid = layout.panes.find((p) => p.id === layout.focused)?.sessionId;
         const s = sid ? getState().sessions[sid] : undefined;
         const req = s?.pendingApprovals[0];
@@ -838,13 +921,10 @@ export function DesktopApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProp
     };
   }, [layout, runShortcut, keyUpdate]);
 
-  // 新しいセッションを、フォーカス中の空のペインか新しいペインで開く
+  // 作成直後も一覧と同じ配置規則を使う
   const showCreated = (id: string) => {
     if (canAutoFocus()) inputReq.current = 'always';
-    update((l) => {
-      const target = l.panes.find((p) => p.id === l.focused);
-      return target && isEmptyPane(target) ? setPaneSession(l, target.id, id) : addPane(l, id);
-    });
+    update((l) => openSessionInNewPane(l, id));
   };
 
   // プロジェクト横の＋: 画面を挟まずに、そのプロジェクトで（前回のモデルとエフォートで）始めてペインで開く

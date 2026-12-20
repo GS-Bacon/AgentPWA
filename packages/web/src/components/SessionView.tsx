@@ -2,7 +2,7 @@
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { SessionSummary } from '@agentpwa/hub/api';
 import { api } from '../lib/api.ts';
-import { getState, loadEvents, retainEvents, run, useStore, useThrottledStore } from '../lib/store.ts';
+import { getState, loadEvents, loadOlder, retainEvents, run, useStore, useThrottledStore } from '../lib/store.ts';
 import { useViewingSession } from '../lib/notify.ts';
 import { relPath } from '../lib/format.ts';
 import { unarchiveSession } from '../lib/sessionActions.ts';
@@ -295,7 +295,21 @@ export function SessionView({
     return undefined;
   }, [items]);
   const scroller = useRef<HTMLDivElement>(null);
+  const older = useStore((s) => s.older[session.id]);
+  const anchor = useRef<{ first: number; height: number; id: string } | null>(null);
+  const previous = () => {
+    const el = scroller.current;
+    const first = rawEvents?.[0]?.seq;
+    if (!el || !older || !first) return;
+    stick.current = false;
+    anchor.current = { first, height: el.scrollHeight, id: session.id };
+    void loadOlder(session.id);
+  };
   const stick = useRef(true);
+  useLayoutEffect(() => {
+    stick.current = true;
+    anchor.current = null;
+  }, [session.id]);
   const files = useFiles(session.id);
   const [dragging, setDragging] = useState(false);
   const canAttach = useStore((s) => s.info?.agents[session.agent]?.attachments === true) && !session.archived;
@@ -325,8 +339,12 @@ export function SessionView({
   // 一番下にいるときは、新しい内容に合わせてスクロールする
   useLayoutEffect(() => {
     const el = scroller.current;
-    if (el && stick.current) el.scrollTop = el.scrollHeight;
-  }, [items]);
+    const saved = anchor.current;
+    if (el && saved?.id === session.id && rawEvents?.length && rawEvents[0].seq < saved.first) {
+      el.scrollTop += el.scrollHeight - saved.height;
+      anchor.current = null;
+    } else if (el && stick.current) el.scrollTop = el.scrollHeight;
+  }, [items, rawEvents, session.id]);
 
   // 会話の中に出ていない許可要求・質問（読み込み前など）も必ず表示する
   const shownApprovals = new Set(items.filter((i) => i.kind === 'approval').map((i) => (i.kind === 'approval' ? i.req.requestId : '')));
@@ -381,13 +399,15 @@ export function SessionView({
       <div ref={area} style={{ flex: '1 1 auto', minHeight: 0, display: 'flex', flexDirection: 'column', position: 'relative' }}>
       <div
         ref={scroller}
-        style={{ flex: '1 1 auto', overflowY: 'auto', minHeight: 0, overscrollBehavior: 'contain' }}
+        style={{ flex: '1 1 auto', overflowY: 'auto', minHeight: 0, overscrollBehavior: 'contain', overflowAnchor: 'none' }}
         onScroll={(e) => {
           const el = e.currentTarget;
           stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+          if (!stick.current && el.scrollTop <= 48) previous();
         }}
       >
         <div className="transcript">
+          {older && <button type="button" className="btn" onClick={previous}>以前の履歴を読み込む</button>}
           {!events && <div className="note">読み込み中…</div>}
           {items.map((it) => (
             <ItemView key={it.key} item={it} session={session} focused={focused} lastUser={it.key === lastUserKey} />
@@ -410,7 +430,7 @@ export function SessionView({
             ))}
           {(session.status === 'running' || session.status === 'starting') && (
             <div className="note st-running">
-              ● {session.status === 'starting' ? '起動中…' : session.compact?.state === 'running' ? '会話を圧縮しています…' : '作業中…'}
+              ● {session.status === 'starting' ? '準備中…' : session.compact?.state === 'running' ? '会話を圧縮しています…' : '作業中…'}
             </div>
           )}
         </div>

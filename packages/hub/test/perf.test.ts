@@ -82,7 +82,10 @@ describe('イベントのページ送り', () => {
   it(`${EVENTS_PAGE} 件を超えても、after をずらせば最後まで取れる（limit も指定できる）`, async () => {
     const s = await newSession();
     const n = EVENTS_PAGE + 123;
-    for (let i = 0; i < n; i++) emit({ type: 'tool', toolId: `t${i}`, name: 'Read', summary: 'a', state: 'done' });
+    // ページ送り用のデータはまとめて作り、ディスクへの書き込み待ちを減らす。
+    store.transaction(() => {
+      for (let i = 0; i < n; i++) emit({ type: 'tool', toolId: `t${i}`, name: 'Read', summary: 'a', state: 'done' });
+    });
     const last = manager.get(s.id).lastSeq;
     const app = await buildServer({ manager, config, configPath: path.join(dir, 'config.json'), fakeAgents: ['claude'] });
     try {
@@ -105,6 +108,9 @@ describe('イベントのページ送り', () => {
       // limit は上限（EVENTS_PAGE）を超えない
       expect(await get(0, 10)).toHaveLength(10);
       expect(await get(0, 999_999)).toHaveLength(EVENTS_PAGE);
+      const previous = await app.inject({ method: 'GET', url: `/api/sessions/${s.id}/events?before=${last}&limit=501`, headers: H });
+      expect(previous.statusCode).toBe(200);
+      expect((previous.json() as SessionEvent[]).map((e) => e.seq)).toEqual(seen.slice(-502, -1));
     } finally {
       await app.close();
     }

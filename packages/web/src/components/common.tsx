@@ -1,5 +1,6 @@
 // 小さな共通部品
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { AgentKind } from '@agentpwa/shared';
 import { usageSnapshot } from '../lib/overview.ts';
 import type { SessionSummary, UsageInfo } from '@agentpwa/hub/api';
@@ -137,7 +138,12 @@ export function useDismiss(open: boolean, ref: React.RefObject<HTMLElement | nul
   }, [open, ref, close]);
 }
 
+export interface SessionMenuHandle {
+  openAt(x: number, y: number): void;
+}
+
 export function SessionMenu({
+  ref,
   s,
   extra,
   size = 36,
@@ -145,6 +151,7 @@ export function SessionMenu({
   top,
   tap,
 }: {
+  ref?: React.Ref<SessionMenuHandle>;
   s: SessionSummary;
   extra?: MenuItem[];
   size?: number;
@@ -154,37 +161,54 @@ export function SessionMenu({
   /** 項目の上に置く切り替え（ペインでは権限モード・モデル・エフォート）。close で閉じる */
   top?: (close: () => void) => React.ReactNode;
 }) {
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-  const close = useCallback(() => setOpen(false), []);
-  useDismiss(open, ref, close);
+  const [anchor, setAnchor] = useState<'button' | { x: number; y: number } | null>(null);
+  const wrap = useRef<HTMLDivElement>(null);
+  const close = useCallback(() => setAnchor(null), []);
+  useImperativeHandle(ref, () => ({ openAt: (x, y) => setAnchor({ x, y }) }), []);
+  useDismiss(anchor === 'button', wrap, close);
+  const items = anchor ? [...(extra ?? []), ...sessionMenuItems(s)] : [];
+  const controls = anchor && (
+    <>
+      {head && <div className="menu-info">{head}</div>}
+      {top?.(close)}
+    </>
+  );
   return (
-    <div className="menu-wrap" ref={ref} style={{ flex: 'none' }}>
-      <button className={`btn btn-ghost btn-icon${tap ? ' tap-44' : ''}`} aria-label="メニュー" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)} style={{ width: size, height: size }}>
+    <div className="menu-wrap" ref={wrap} style={{ flex: 'none' }}>
+      <button className={`btn btn-ghost btn-icon${tap ? ' tap-44' : ''}`} aria-label="メニュー" aria-haspopup="menu" aria-expanded={!!anchor} onClick={() => setAnchor(anchor ? null : 'button')} style={{ width: size, height: size }}>
         <IconMore size={size < 32 ? 16 : undefined} />
       </button>
-      {open && (
+      {anchor === 'button' ? (
         <div className={top ? 'menu menu-wide' : 'menu'} role="menu">
-          {head && <div className="menu-info">{head}</div>}
-          {top?.(close)}
-          <MenuButtons items={[...(extra ?? []), ...sessionMenuItems(s)]} close={close} />
+          {controls}
+          <MenuButtons items={items} close={close} />
         </div>
+      ) : anchor && createPortal(
+        <ContextMenu {...anchor} top={controls} items={items} onClose={close} />,
+        document.body,
       )}
     </div>
   );
 }
 
 /** 右クリック・長押しで出すメニュー（押した位置に出し、画面からはみ出さないようにずらす） */
-export function ContextMenu({ x, y, items, onClose }: { x: number; y: number; items: MenuItem[]; onClose: () => void }) {
+export function ContextMenu({ x, y, top, items, onClose }: { x: number; y: number; top?: React.ReactNode; items: MenuItem[]; onClose: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState({ left: x, top: y });
   useDismiss(true, ref, onClose);
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const r = el.getBoundingClientRect();
-    setPos({ left: Math.max(8, Math.min(x, window.innerWidth - r.width - 8)), top: Math.max(8, Math.min(y, window.innerHeight - r.height - 8)) });
+    const place = () => {
+      const r = el.getBoundingClientRect();
+      setPos({ left: Math.max(8, Math.min(x, window.innerWidth - r.width - 8)), top: Math.max(8, Math.min(y, window.innerHeight - r.height - 8)) });
+    };
+    place();
     el.querySelector('button')?.focus({ preventScroll: true });
+    // 開いたあとにモデル一覧が届いて高さが変わっても、画面内に収める。
+    const observer = new ResizeObserver(place);
+    observer.observe(el);
+    return () => observer.disconnect();
   }, [x, y]);
   useEffect(() => {
     window.addEventListener('resize', onClose);
@@ -195,7 +219,8 @@ export function ContextMenu({ x, y, items, onClose }: { x: number; y: number; it
     };
   }, [onClose]);
   return (
-    <div ref={ref} className="menu menu-fixed" role="menu" style={pos} onContextMenu={(e) => e.preventDefault()}>
+    <div ref={ref} className={top ? 'menu menu-fixed menu-wide' : 'menu menu-fixed'} role="menu" style={pos} onContextMenu={(e) => e.preventDefault()}>
+      {top}
       <MenuButtons items={items} close={onClose} />
     </div>
   );

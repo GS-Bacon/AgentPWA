@@ -107,8 +107,7 @@ export async function setupLocalRunner(log: (msg: string) => void = (m) => conso
   let mod: typeof RunnerModule;
   try {
     // Runner のパッケージが無い環境（依存を入れ直していない作業フォルダなど）でも Hub が起動するよう、動的に読む
-    const name = '@agentpwa/runner';
-    mod = (await import(name)) as typeof RunnerModule;
+    mod = await import('@agentpwa/runner');
   } catch (e) {
     log(`Runner のパッケージを読み込めないため、CLI を直接起動します: ${(e as Error).message}`);
     return null;

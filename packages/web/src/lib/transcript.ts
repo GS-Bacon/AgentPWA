@@ -359,6 +359,10 @@ export function rewoundEvents(events: SessionEvent[]): SessionEvent[] {
       if (p !== undefined) {
         out.length = p;
         for (const [id, i] of userPos) if (i >= p) userPos.delete(id);
+      } else if (events[0].seq > 1) {
+        // 巻き戻し先がまだ読み込んでいないページにある場合、ここまでの表示分はすべて対象。
+        out.length = 0;
+        userPos.clear();
       }
     } else if (ev.type === 'message' && ev.role === 'user') {
       userPos.set(ev.messageId, out.length);

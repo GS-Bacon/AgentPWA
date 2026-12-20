@@ -3,7 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ServerMessage } from '@agentpwa/hub/api';
 
 const events = vi.fn();
-vi.mock('../src/lib/api.ts', () => ({ api: { events: (...a: unknown[]) => events(...a) } }));
+const before = vi.fn();
+vi.mock('../src/lib/api.ts', () => ({ api: { events: (...a: unknown[]) => events(...a), eventsBefore: (...a: unknown[]) => before(...a) } }));
 vi.mock('../src/lib/clientLog.ts', () => ({ logClientError: () => {}, logClientPerf: () => {}, webBuild: () => undefined }));
 
 type Store = typeof import('../src/lib/store.ts');
@@ -24,6 +25,7 @@ beforeEach(async () => {
   // store.ts は hello でタブの題を書き換える
   vi.stubGlobal('document', { title: '', visibilityState: 'visible', addEventListener: () => {} });
   events.mockReset();
+  before.mockReset();
   // テストごとに状態を空にする
   vi.resetModules();
   store = await import('../src/lib/store.ts');
@@ -36,6 +38,40 @@ afterEach(() => {
 });
 
 describe('loadEvents', () => {
+  it('長い会話は末尾だけを読み、古いページを二重取得せずライブの続きも残す', async () => {
+    store.getState().sessions.s1.lastSeq = 2000;
+    before.mockResolvedValueOnce(Array.from({ length: 501 }, (_, i) => ev(1500 + i)));
+    await store.loadEvents('s1');
+    expect(before).toHaveBeenCalledWith('s1', Number.MAX_SAFE_INTEGER, 501);
+    expect(store.getState().events.s1[0].seq).toBe(1501);
+    expect(store.getState().older.s1).toBe(true);
+    before.mockResolvedValueOnce([ev(1), ev(1500)]);
+    const p = store.loadOlder('s1');
+    expect(store.loadOlder('s1')).toBe(p);
+    store.handleServerMessage({ type: 'event', event: ev(2001) } as unknown as ServerMessage);
+    await p;
+    expect(before).toHaveBeenLastCalledWith('s1', 1501, 501);
+    expect(store.getState().older.s1).toBe(false);
+    expect(store.getState().events.s1).toHaveLength(503);
+    expect(store.getState().events.s1.at(-1)?.seq).toBe(2001);
+    events.mockResolvedValueOnce([]);
+    await store.loadEvents('s1');
+    expect(events).toHaveBeenCalledWith('s1', 2001, 5000);
+  });
+
+  it('閉じて1分の時点で読み込み中でも、その後に解放する', async () => {
+    let finish!: (page: unknown[]) => void;
+    events.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+    const loading = store.loadEvents('s1');
+    store.retainEvents('s1')();
+    await vi.advanceTimersByTimeAsync(60_000);
+    finish([ev(1)]);
+    await loading;
+    expect(store.getState().events.s1).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(store.getState().events.s1).toBeUndefined();
+  });
+
   it('通信の失敗はつながったままなら知らせず、少し待って読み直す', async () => {
     events.mockRejectedValueOnce(new TypeError('Load failed')).mockResolvedValueOnce([ev(1)]);
     await store.loadEvents('s1');
@@ -149,14 +185,14 @@ describe('WebSocket のイベント', () => {
     const release = store.retainEvents('s1');
     await store.loadEvents('s1');
     release();
-    await vi.advanceTimersByTimeAsync(60_000);
+    await vi.advanceTimersByTimeAsync(59_999);
     expect(store.getState().events.s1).toBeDefined();
     // 途中でまた使い始めたら手放さない
     const again = store.retainEvents('s1');
     await vi.advanceTimersByTimeAsync(10 * 60_000);
     expect(store.getState().events.s1).toBeDefined();
     again();
-    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    await vi.advanceTimersByTimeAsync(60_000);
     expect(store.getState().events.s1).toBeUndefined();
   });
 
