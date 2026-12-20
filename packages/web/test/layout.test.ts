@@ -1,7 +1,7 @@
 // iPad・Web のペインの並びと操作
 import { describe, expect, it } from 'vitest';
 import {
-  closeOtherPanes, closePane, dismissPopped, dropSession, movePane, openSessionInNewPane, openTodo, openTodoRef,
+  closeOtherPanes, closePane, dismissPopped, dropSession, movePane, paneZoneAt, openSessionInNewPane, openTodo, openTodoRef,
   openViewer, popOutViewer, restorePopped, setPaneSession, syncCustom, togglePaneLock, type LayoutState,
 } from '../src/lib/layout.ts';
 
@@ -20,6 +20,46 @@ function base(): LayoutState {
     collapsed: [],
   };
 }
+
+describe('ペインの差し込み', () => {
+  it('見出しと中央は左右で振り分け、本文の上下は分割する', () => {
+    const rect = { left: 100, top: 40, width: 300, height: 700 };
+    const at = (x: number, y: number) => paneZoneAt(rect, x, y, 32);
+    expect(at(230, 50)).toBe('left');
+    expect(at(270, 50)).toBe('right');
+    expect(at(230, 380)).toBe('left');
+    expect(at(270, 380)).toBe('right');
+    expect(at(250, 90)).toBe('top');
+    expect(at(250, 710)).toBe('bottom');
+    expect(paneZoneAt({ ...rect, height: 120 }, 250, 80, 32)).toBe('top');
+  });
+
+  it('左右どちらからでも間に挿入し、列幅、ロック、フォーカスを保つ', () => {
+    const s = syncCustom(openSessionInNewPane(openSessionInNewPane({ ...base(), focused: 'b' }, 's3'), 's4'));
+    const [a, b, c, d] = s.panes.map((p) => p.id);
+    s.custom[0].weight = 1.7;
+    const start = togglePaneLock(s, a);
+    const next = syncCustom(movePane(start, a, d, 'left'));
+    expect(next.panes.map((p) => p.id)).toEqual([b, c, a, d]);
+    expect(next.custom[2]).toEqual(start.custom[0]);
+    expect(next.panes[2]).toMatchObject({ locked: true, sessionId: 's1' });
+    expect(next.focused).toBe(a);
+    expect(syncCustom(movePane(start, a, c, 'right'))).toEqual(next);
+    expect(syncCustom(movePane(next, d, b, 'right')).panes.map((p) => p.id)).toEqual([b, d, c, a]);
+    expect(syncCustom(movePane(next, a, d, 'left'))).toEqual(next);
+    expect(movePane(next, a, a, 'right')).toBe(next);
+  });
+
+  it('同じ列では高さを保ち、別の列に出すときは掴んだ段だけを動かす', () => {
+    const s = syncCustom(openSessionInNewPane({ ...base(), focused: 'b' }, 's3'));
+    const c = s.panes[2].id;
+    const stacked = syncCustom(movePane(s, 'a', 'b', 'top'));
+    stacked.custom[0].rows[0].weight = 2;
+    const next = syncCustom(movePane(stacked, 'a', 'b', 'bottom'));
+    expect(next.custom[0].rows).toEqual([{ paneId: 'b', weight: 1 }, { paneId: 'a', weight: 2 }]);
+    expect(syncCustom(movePane(next, 'a', c, 'right')).panes.map((p) => p.id)).toEqual(['b', c, 'a']);
+  });
+});
 
 describe('ほかのペインを閉じる・ロック', () => {
   it('操作したペインとロックしたビュワーを残し、空いた行と列を詰める', () => {

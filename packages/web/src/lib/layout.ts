@@ -304,9 +304,9 @@ export function openTodoRef(s: LayoutState, sessionId: string, id: string, db?: 
   return { ...s, panes: [...s.panes, p], custom, focused: p.id };
 }
 
-// ---- ドラッグ＆ドロップ（VS Code のエディターグループと同じ操作） ----
+// ---- ドラッグ＆ドロップ ----
 
-/** ドロップ先: ペインの上下左右の端なら分割、中央なら入れ替え（一覧のセッションなら表示） */
+/** 一覧からのドロップは中央なら表示、端なら分割。ペインの移動では中央も左右に振り分ける。 */
 export type DropZone = 'left' | 'right' | 'top' | 'bottom' | 'center';
 
 /** ペインの中の位置から、ドロップ先を決める（端から 25% の範囲を端とみなす） */
@@ -318,6 +318,17 @@ export function zoneAt(rect: { left: number; top: number; width: number; height:
   if (d === fx) return 'left';
   if (d === 1 - fx) return 'right';
   return d === fy ? 'top' : 'bottom';
+}
+
+/** 見出しどうしを横にたどれるように、上分割は見出しの下で受け付ける。 */
+export function paneZoneAt(rect: { left: number; top: number; width: number; height: number }, x: number, y: number, headerHeight: number): Exclude<DropZone, 'center'> {
+  // 高さが小さい段でも、見出しの下に上分割の領域を残す。
+  const top = rect.top + headerHeight;
+  if (y >= top) {
+    const zone = zoneAt({ left: rect.left, width: rect.width, top, height: rect.height - headerHeight }, x, y);
+    if (zone === 'top' || zone === 'bottom') return zone;
+  }
+  return x < rect.left + rect.width / 2 ? 'left' : 'right';
 }
 
 /** 木からペインを外す（空いた列は消す） */
@@ -356,13 +367,21 @@ function insertAt(custom: CustomCol[], paneId: string, targetId: string, zone: E
   return out;
 }
 
-/** ペインを別のペインの上下左右へ動かす。中央なら2枚の位置を入れ替える */
-export function movePane(s: LayoutState, paneId: string, targetId: string, zone: DropZone): LayoutState {
+/** 間にあるペインの順序を保って差し込む。列・行をそのまま動かせるときはキーと大きさも保つ。 */
+export function movePane(s: LayoutState, paneId: string, targetId: string, zone: Exclude<DropZone, 'center'>): LayoutState {
   if (paneId === targetId || !s.panes.some((p) => p.id === paneId) || !s.panes.some((p) => p.id === targetId)) return s;
-  if (zone === 'center') {
-    const swap = (id: string) => (id === paneId ? targetId : id === targetId ? paneId : id);
-    const custom = s.custom.map((c) => ({ ...c, rows: c.rows.map((r) => ({ ...r, paneId: swap(r.paneId) })) }));
+  const source = s.custom.find((c) => c.rows.some((r) => r.paneId === paneId));
+  const target = s.custom.find((c) => c.rows.some((r) => r.paneId === targetId));
+  if (!source || !target) return s;
+  if ((zone === 'left' || zone === 'right') && source.rows.length === 1) {
+    const custom = s.custom.filter((c) => c !== source);
+    custom.splice(custom.indexOf(target) + Number(zone === 'right'), 0, source);
     return { ...s, custom, focused: paneId };
+  }
+  if ((zone === 'top' || zone === 'bottom') && source === target) {
+    const rows = source.rows.filter((r) => r.paneId !== paneId);
+    rows.splice(rows.findIndex((r) => r.paneId === targetId) + Number(zone === 'bottom'), 0, source.rows.find((r) => r.paneId === paneId)!);
+    return { ...s, custom: s.custom.map((c) => c === source ? { ...c, rows } : c), focused: paneId };
   }
   return { ...s, custom: insertAt(detach(s.custom, paneId), paneId, targetId, zone), focused: paneId };
 }
@@ -404,7 +423,13 @@ export function movePaneStep(s: LayoutState, dir: -1 | 1): LayoutState {
   const i = s.panes.findIndex((p) => p.id === s.focused);
   const target = i < 0 ? undefined : s.panes[i + dir];
   if (!target) return s;
-  return movePane(s, s.panes[i].id, target.id, 'center');
+  const id = s.panes[i].id;
+  const col = s.custom.find((c) => c.rows.some((r) => r.paneId === id));
+  const other = s.custom.find((c) => c.rows.some((r) => r.paneId === target.id));
+  if (col?.rows.length === 1 && other?.rows.length === 1) return movePane(s, id, target.id, dir < 0 ? 'left' : 'right');
+  // 段組みの境界を越えるときも、番号が隣の枠へちょうど1つ動かす。
+  const swap = (p: string) => p === id ? target.id : p === target.id ? id : p;
+  return { ...s, custom: s.custom.map((c) => ({ ...c, rows: c.rows.map((r) => ({ ...r, paneId: swap(r.paneId) })) })) };
 }
 
 /** 列の幅をそろえる（列の境界のダブルクリック） */

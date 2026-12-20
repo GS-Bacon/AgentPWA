@@ -606,7 +606,7 @@ section[data-pane]:focus { outline: none; }
    ほかのペインは中身だけを少し暗くする。見出し（返答待ちの黄色い線・状態）は暗くしない */
 .pane-focused::after { content: ''; position: absolute; inset: 0; border: 2px solid var(--link); pointer-events: none; z-index: 4; }
 .pane-tag.pane-tag-on { background: var(--link); border-color: var(--link); color: #ffffff; }
-.pane-dim > :not(header, .viewer, .todo-root, .drop-overlay, .drop-rest, .drag-source, .pane-flash),
+.pane-dim > :not(header, .viewer, .todo-root, .pane-flash),
 .pane-dim > .viewer > :not(.viewer-head),
 .pane-dim .todo-root > :not(.todo-top),
 .pane-dim .todo-top > :not(.todo-head) { opacity: 0.7; }
@@ -665,23 +665,18 @@ a.btn { text-decoration: none; }
 }
 .drop-label b { font-weight: 600; }
 .drop-sub { max-width: 100%; font-size: 12px; color: var(--fg-muted); }
-/* 掴んでいるペイン: 落とした後にここがどうなるか。入れ替えなら落とす先と同じ青で示し、2枚が入れ替わることを分かるようにする */
-.drag-source {
-  position: absolute; inset: 0; z-index: 3; pointer-events: none;
-  background: color-mix(in srgb, var(--bg-inset) 55%, transparent); border: 2px dashed var(--fg-muted);
-  display: flex; align-items: center; justify-content: center;
-  transition: background-color 150ms ease-out, border-color 150ms ease-out;
+/* 判定用の外枠は固定し、会話・プレビューをまとめて移動する。 */
+.pane-sliding .pane-section { transition: translate 160ms cubic-bezier(0.2, 0, 0, 1); }
+.pane-sliding [role="separator"] { visibility: hidden; }
+.pane-moving > .pane-section { z-index: 3; outline: 2px solid var(--link); outline-offset: -2px; }
+.pane-moving > .pane-section::before {
+  content: ''; position: absolute; inset: 0; z-index: 4; pointer-events: none;
+  background: color-mix(in srgb, var(--link) 12%, transparent);
 }
-.drag-source.swap { background: color-mix(in srgb, var(--link) 18%, transparent); border: 2px solid var(--link); }
-.drag-source:not(.swap) .drop-label { border-color: var(--border); }
 @media (prefers-reduced-motion: reduce) {
-  .drop-overlay, .drop-rest, .drag-source { transition: none; animation: none; }
+  .drop-overlay, .drop-rest, .pane-sliding .pane-section { transition: none; animation: none; }
 }
-/* ペインを分割・移動したとき: ドロップの枠が新しい位置まで飛び（.pane-ghost）、着いたペインの縁が光る（.pane-flash）。desktop/paneMotion.ts */
-.pane-ghost {
-  position: fixed; z-index: 50; pointer-events: none;
-  background: color-mix(in srgb, var(--link) 28%, transparent); border: 2px solid var(--link);
-}
+/* 移動したペインの縁を光らせる（desktop/paneMotion.ts）。 */
 .pane-flash {
   position: absolute; inset: 0; z-index: 4; pointer-events: none;
   background: color-mix(in srgb, var(--link) 10%, transparent); border: 2px solid var(--link);

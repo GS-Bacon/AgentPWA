@@ -1,6 +1,5 @@
 // iPad / Web: 左の一覧と、何枚でも並べられるペイン。
-// 並べ方は VS Code のエディターグループと同じ操作: ペインの見出しをドラッグして、ほかのペインの上下左右の端に落とすと分割、
-// 中央に落とすと入れ替え。境界をドラッグして大きさを変え、境界のダブルクリックで均等にする。
+// 見出しをドラッグして列の間や上下に差し込む。境界をドラッグして大きさを変え、ダブルクリックで均等にする。
 // 画面に収まらないときは横スクロール（iPad は横スワイプ）で表示する。
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../lib/api.ts';
@@ -9,20 +8,17 @@ import { discardIfEmpty, getState, isUnreadOrWaiting, needsAnswer, onSessionCrea
 import { isRunning, projectHeadStyle } from '../lib/format.ts';
 import { isFolder, projectKey, useProjectColor, type ProjectRef } from '../lib/projects.ts';
 import type { ArchiveSectionProps } from '../App.tsx';
-import { draggingSessionId, DRAG_TYPE, Rail, Sidebar } from './Sidebar.tsx';
+import { Rail, Sidebar } from './Sidebar.tsx';
 import { ViewerBridges } from '../components/ViewerBridges.tsx';
 import { setFocusedSessionGetter } from '../lib/viewerDirect.ts';
 import {
   addPane,
-  canDropSessionAtCenter,
   closeOtherPanes,
   closePane,
-  dropSession,
   equalizeCols,
   equalizeRows,
   focusPaneStep,
   isEmptyPane,
-  movePane,
   movePaneStep,
   openSessionInNewPane,
   openTodo,
@@ -36,7 +32,6 @@ import {
   setPaneSession,
   togglePaneLock,
   useLayout,
-  zoneAt,
   type DropZone,
   type LayoutState,
   type Pane,
@@ -54,17 +49,12 @@ import { onPushOpen, parseSessionUrl, parseTodoUrl } from '../lib/push.ts';
 import { requestTodoFocus } from '../lib/store.ts';
 import { displayPath, isViewUrl, onOpenFile, viewUrlLabel } from '../lib/viewer.ts';
 import { keepTypingFocus } from '../lib/focus.ts';
-import { expectLanding, paneRect, playLandings } from './paneMotion.ts';
-import { getPaneDrag, setPaneDrag, usePaneDrag } from './paneDrag.ts';
+import { expectPaneMove, playLandings } from './paneMotion.ts';
+import { startPaneDrag, usePaneDrop } from './paneDrag.ts';
 import { setLater, setUnread } from '../lib/sessionActions.ts';
 import { actionOf, comboLabel, useShortcuts, type ShortcutAction } from '../lib/shortcuts.ts';
 import { ShortcutList } from '../components/ShortcutList.tsx';
 import { AgentIcon, IconClock, IconClose, IconCloseOthers, IconPaneLock, IconPlus, IconSidebar } from '../components/Icons.tsx';
-
-/** ペインを動かすドラッグのデータの種類 */
-const PANE_DRAG_TYPE = 'application/x-agentpwa-pane';
-/** ドラッグ中のペイン（dragover の間は dataTransfer の中身を読めないため、ここに持つ） */
-let draggingPane: string | null = null;
 
 /** ドロップ先の重ね表示の位置 */
 // 分割後のペインの形が分かるように、ペインの縁から少し内側に、新しいペインが入る半分を四角で示す
@@ -190,19 +180,6 @@ function PaneView({
   const sessions = useStore((st) => st.sessions);
   const color = useProjectColor(s);
   const now = useNow();
-  const [zone, setZone] = useState<DropZone | null>(null);
-  const [dragKind, setDragKind] = useState<'pane' | 'session'>('pane');
-  // ドラッグを取りやめたときや、ほかの場所に落としたときに、重ね表示を消す
-  useEffect(() => {
-    if (!zone) return;
-    const clear = () => setZone(null);
-    document.addEventListener('dragend', clear);
-    document.addEventListener('drop', clear);
-    return () => {
-      document.removeEventListener('dragend', clear);
-      document.removeEventListener('drop', clear);
-    };
-  }, [zone]);
   const focused = layout.focused === pane.id;
   // 別タブに出して閉じた、このセッションのビュワー（「ペインに戻す」）
   const popped = s ? layout.popped?.find((x) => x.sessionId === s.id) : undefined;
@@ -229,120 +206,7 @@ function PaneView({
     focusPaneInput(pane.id);
   };
 
-  // 見出しをドラッグしてペインを動かす
-  const onHeadDragStart = (e: React.DragEvent) => {
-    // 見出しの中のボタンやメニューからのドラッグは扱わない
-    if ((e.target as HTMLElement).closest?.('button, [role="menu"]')) {
-      e.preventDefault();
-      return;
-    }
-    draggingPane = pane.id;
-    e.dataTransfer.setData(PANE_DRAG_TYPE, pane.id);
-    e.dataTransfer.effectAllowed = 'move';
-    // dragstart の中で画面を書き換えると Chrome はドラッグを取りやめることがあるので、次の順番で印を付ける
-    const id = pane.id;
-    setTimeout(() => {
-      if (draggingPane === id) setPaneDrag({ source: id, target: null, zone: null });
-    }, 0);
-  };
-  const onHeadDragEnd = () => {
-    draggingPane = null;
-    setPaneDrag(null);
-  };
-
-  // ペインのドラッグと、一覧からのセッションのドラッグを受け付ける
-  const dropTarget = {
-    onDragOver: (e: React.DragEvent) => {
-      const types = e.dataTransfer.types;
-      const isPane = types.includes(PANE_DRAG_TYPE);
-      if (!isPane && !types.includes(DRAG_TYPE)) return;
-      if (isPane && draggingPane === pane.id) {
-        setZone(null);
-        setPaneDrag({ source: pane.id, target: null, zone: null });
-        return;
-      }
-      e.preventDefault();
-      const z = zoneAt(e.currentTarget.getBoundingClientRect(), e.clientX, e.clientY);
-      if (!isPane && z === 'center' && !canDropSessionAtCenter(layout, draggingSessionId, pane.id)) {
-        e.dataTransfer.dropEffect = 'none';
-        setZone(null);
-        return;
-      }
-      e.dataTransfer.dropEffect = isPane ? 'move' : 'copy';
-      if (z !== zone) setZone(z);
-      // 掴んだペインの側にも、落とすとどうなるかを出す
-      if (isPane && draggingPane) setPaneDrag({ source: draggingPane, target: pane.id, zone: z });
-      const kind = isPane ? 'pane' : 'session';
-      if (kind !== dragKind) setDragKind(kind);
-    },
-    onDragLeave: (e: React.DragEvent) => {
-      // Safari などは relatedTarget が空のことがあるので、ポインターがペインの外に出たかを位置で見る
-      // （中の要素をまたぐたびに消えると、重ね表示がちらつく）
-      const r = e.currentTarget.getBoundingClientRect();
-      if (e.clientX <= r.left || e.clientX >= r.right || e.clientY <= r.top || e.clientY >= r.bottom) {
-        setZone(null);
-        const d = getPaneDrag();
-        if (d?.target === pane.id) setPaneDrag({ ...d, target: null, zone: null });
-      }
-    },
-    onDrop: (e: React.DragEvent) => {
-      const z = zone ?? zoneAt(e.currentTarget.getBoundingClientRect(), e.clientX, e.clientY);
-      setZone(null);
-      setPaneDrag(null);
-      const paneId = e.dataTransfer.getData(PANE_DRAG_TYPE);
-      const sessionId = e.dataTransfer.getData(DRAG_TYPE);
-      if (!paneId && !sessionId) return;
-      e.preventDefault();
-      if (!paneId && z === 'center' && !canDropSessionAtCenter(layout, sessionId, pane.id)) return;
-      // 動いた・増えたペインが分かるように、ドロップの枠を新しい位置まで飛ばす（paneMotion.ts）
-      const here = e.currentTarget.getBoundingClientRect();
-      const overlay = e.currentTarget.querySelector('.drop-overlay')?.getBoundingClientRect() ?? here;
-      if (paneId && z === 'center') {
-        // 入れ替え: 2枚がそれぞれ相手の位置へ動く
-        expectLanding(() => paneId, paneRect(paneId));
-        expectLanding(() => pane.id, here);
-      } else if (paneId) expectLanding(() => paneId, overlay);
-      else if (z === 'center') expectLanding(() => pane.id, null);
-      else expectLanding((l) => l.panes.find((p) => p.sessionId === sessionId)?.id, overlay);
-      if (paneId) update((l) => movePane(l, paneId, pane.id, z));
-      else update((l) => dropSession(l, sessionId, pane.id, z));
-    },
-  };
-  // ドロップすると何が起きるかを、落とす前に範囲と文字で示す（VS Code と同じく、分割なら新しいペインが入る半分を塗り、
-  // 範囲が変わるときは四角が滑らかに動く）。掴んだペインの名前も出して、どのペインがここに来るかを分かるようにする
-  const drag = usePaneDrag();
-  const srcTitle = dragKind === 'pane' && drag ? paneTitle(layout.panes.find((p) => p.id === drag.source), sessions, layout.panes) : '';
-  const dropOverlay = zone && (
-    <>
-      <div aria-hidden className="drop-rest" style={{ ...ZONE_STYLE[REST_ZONE[zone]], opacity: zone === 'center' ? 0 : 1 }} />
-      <div aria-hidden className="drop-overlay" style={ZONE_STYLE[zone]}>
-        <span className="drop-label">
-          <b>{zone === 'center' ? (dragKind === 'pane' ? '入れ替え' : 'このペインに表示') : ZONE_LABEL[zone]}</b>
-          {srcTitle && <span className="drop-sub ellipsis">{srcTitle}がここに来ます</span>}
-        </span>
-      </div>
-    </>
-  );
-  // 掴んでいるペインの側: 落とした後、ここがどうなるか（入れ替えなら相手のペインが来る、分割・移動ならここは詰まる）
-  const sourceOverlay = drag?.source === pane.id && (
-    <div aria-hidden className={`drag-source${drag.target && drag.zone === 'center' ? ' swap' : ''}`}>
-      <span className="drop-label">
-        {!drag.target ? (
-          <b>移動するペイン</b>
-        ) : drag.zone === 'center' ? (
-          <>
-            <b>入れ替え</b>
-            <span className="drop-sub ellipsis">{paneTitle(layout.panes.find((p) => p.id === drag.target), sessions, layout.panes)}がここに来ます</span>
-          </>
-        ) : (
-          <>
-            <b>ここから移動</b>
-            <span className="drop-sub">この場所は詰まり、隣のペインが広がります</span>
-          </>
-        )}
-      </span>
-    </div>
-  );
+  const onHeadDragStart = (e: React.DragEvent) => startPaneDrag(e, pane.id);
 
   const quick = sortedSessions(sessions).filter((x) => !layout.panes.some((p) => p.sessionId === x.id)).slice(0, 6);
 
@@ -390,8 +254,6 @@ function PaneView({
         tabIndex={-1}
         onMouseDownCapture={focusPane}
         onFocusCapture={focusPane}
-        {...dropTarget}
-        onDragEnd={onHeadDragEnd}
         style={{ position: 'relative', minWidth: 0, minHeight: 0, background: 'var(--bg)', display: 'flex', flexDirection: 'column', height: '100%' }}
       >
         <TodoPane
@@ -402,8 +264,6 @@ function PaneView({
           trail={paneButtons}
           onHeadDragStart={onHeadDragStart}
         />
-        {dropOverlay}
-        {sourceOverlay}
       </section>
     );
   }
@@ -418,8 +278,6 @@ function PaneView({
         tabIndex={-1}
         onMouseDownCapture={focusPane}
         onFocusCapture={focusPane}
-        {...dropTarget}
-        onDragEnd={onHeadDragEnd}
         style={{ position: 'relative', minWidth: 0, minHeight: 0, background: 'var(--bg)', display: 'flex', flexDirection: 'column', height: '100%' }}
       >
         <TodoRefPane
@@ -430,8 +288,6 @@ function PaneView({
           trail={paneButtons}
           onHeadDragStart={onHeadDragStart}
         />
-        {dropOverlay}
-        {sourceOverlay}
       </section>
     );
   }
@@ -446,8 +302,6 @@ function PaneView({
         tabIndex={-1}
         onMouseDownCapture={focusPane}
         onFocusCapture={focusPane}
-        {...dropTarget}
-        onDragEnd={onHeadDragEnd}
         style={{ position: 'relative', minWidth: 0, minHeight: 0, background: 'var(--bg)', display: 'flex', flexDirection: 'column', height: '100%' }}
       >
         <FileViewer
@@ -458,8 +312,6 @@ function PaneView({
           trail={paneButtons}
           onHeadDragStart={onHeadDragStart}
         />
-        {dropOverlay}
-        {sourceOverlay}
       </section>
     );
   }
@@ -473,14 +325,12 @@ function PaneView({
       onMouseDownCapture={focusPane}
       onFocusCapture={focusPane}
       onClick={onPaneClick}
-      {...dropTarget}
       style={{ position: 'relative', minWidth: 0, minHeight: 0, background: 'var(--bg)', display: 'flex', flexDirection: 'column', height: '100%' }}
     >
       <header
         className="session-head pane-head"
         draggable
         onDragStart={onHeadDragStart}
-        onDragEnd={onHeadDragEnd}
         // セッションのペインは、題名とプロジェクトにマウスを載せると枠で詳しく出す（PaneHeadInfo）
         data-hover={s ? undefined : 'ドラッグしてペインを移動・分割'}
         style={{
@@ -559,8 +409,6 @@ function PaneView({
           </div>
         </div>
       )}
-      {dropOverlay}
-      {sourceOverlay}
     </section>
   );
 }
@@ -599,9 +447,13 @@ function Splitter({ dir, onDrag, onReset }: { dir: 'col' | 'row'; onDrag: (delta
 
 function CustomPanes({ layout, update, renderPane }: { layout: LayoutState; update: (fn: (s: LayoutState) => LayoutState) => void; renderPane: (p: Pane, i: number) => React.ReactNode }) {
   const box = useRef<HTMLDivElement>(null);
+  const { drag, handlers } = usePaneDrop(box, layout, update);
+  const zone = drag && !drag.slide ? drag.zone : null;
+  const title = drag?.source ? paneTitle(layout.panes.find((p) => p.id === drag.source), getState().sessions, layout.panes) : '';
   const byId = new Map(layout.panes.map((p, i) => [p.id, { p, i }]));
   return (
-    <div ref={box} style={{ flex: '1 1 auto', display: 'flex', minWidth: 0, minHeight: 0, background: 'var(--border)', overflowX: 'auto', overflowY: 'hidden', overscrollBehaviorX: 'contain' }}>
+    <div ref={box} {...handlers} className={drag?.slide ? 'pane-sliding' : undefined}
+      style={{ flex: '1 1 auto', display: 'flex', minWidth: 0, minHeight: 0, background: 'var(--border)', overflowX: 'auto', overflowY: 'hidden', overscrollBehaviorX: 'contain' }}>
       {layout.custom.map((col, ci) => (
         <div key={col.id} style={{ display: 'contents' }}>
           {ci > 0 && (
@@ -630,7 +482,22 @@ function CustomPanes({ layout, update, renderPane }: { layout: LayoutState; upda
                       onReset={() => update((l) => equalizeRows(l, col.id))}
                     />
                   )}
-                  <div style={{ flex: `${r.weight} 1 0`, minHeight: 120, display: 'flex', flexDirection: 'column' }}>{renderPane(entry.p, entry.i)}</div>
+                  <div data-slot={r.paneId} className={drag?.source === r.paneId ? 'pane-moving' : undefined}
+                    style={{ flex: `${r.weight} 1 0`, minHeight: 120, display: 'flex', flexDirection: 'column', position: 'relative' }}>
+                    {renderPane(entry.p, entry.i)}
+                    {zone && drag?.target === r.paneId && (
+                      <>
+                        <div aria-hidden className="drop-rest" style={{ ...ZONE_STYLE[REST_ZONE[zone]], opacity: zone === 'center' ? 0 : 1 }} />
+                        <div aria-hidden className="drop-overlay" style={ZONE_STYLE[zone]}>
+                          <span className="drop-label">
+                            <b>{zone === 'center' ? 'このペインに表示' : drag.source && (zone === 'left' || zone === 'right')
+                              ? (zone === 'left' ? '左に挿入' : '右に挿入') : ZONE_LABEL[zone]}</b>
+                            {title && <span className="drop-sub ellipsis">{title}がここに来ます</span>}
+                          </span>
+                        </div>
+                      </>
+                    )}
+                  </div>
                 </div>
               );
             })}
@@ -886,9 +753,7 @@ export function DesktopApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProp
           const i = cur ? l.panes.indexOf(cur) : -1;
           const target = cur && l.panes[i + (action === 'movePanePrev' ? -1 : 1)];
           if (!cur || !target) return;
-          // 入れ替わった2枚が、それぞれ相手の位置へ動くのを見せる（ドラッグで入れ替えたときと同じ）
-          expectLanding(() => cur.id, paneRect(cur.id));
-          expectLanding(() => target.id, paneRect(target.id));
+          expectPaneMove(l, cur.id);
           return keyUpdate((x) => movePaneStep(x, action === 'movePanePrev' ? -1 : 1));
         }
         case 'closeKeepUnread':
