@@ -4,6 +4,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { DEFAULT_PERMISSION_MODE, PERMISSION_MODES, type AgentKind, type PermissionMode } from '@agentpwa/shared';
 import type { DirListing, FolderEntry, MachineStatus } from '@agentpwa/hub/api';
+import { DbChoice, connectDb } from './ProjectDb.tsx';
 import { api } from '../lib/api.ts';
 import { showInfo, showToast, useStore } from '../lib/store.ts';
 import { AGENT_COLOR, AGENT_LABEL, MODE_LABEL } from '../lib/format.ts';
@@ -66,6 +67,7 @@ export function NewProjectForm({
   const [agent, setAgent] = useState<AgentKind>(() => (usable('claude') || !usable('codex') ? 'claude' : 'codex'));
   const [allowFullAuto, setAllowFullAuto] = useState(false);
   const [defaultMode, setDefaultMode] = useState<PermissionMode>(DEFAULT_PERMISSION_MODE);
+  const [template, setTemplate] = useState('');
   const [busy, setBusy] = useState(false);
 
   // 遅れて届いた古い一覧で上書きしないよう、最後に頼んだものだけ使う
@@ -133,6 +135,14 @@ export function NewProjectForm({
         defaultPermissionMode: defaultMode,
       });
       showInfo(`プロジェクト「${f.name}」を作りました`);
+      if (template && !machine) {
+        try {
+          await connectDb(f, template, onClose);
+          return;
+        } catch (e) {
+          showToast('プロジェクトは登録済みです。設定で AIDB を再試行してください。' + (e as Error).message);
+        }
+      }
       onCreated(f);
     } catch (e) {
       showToast((e as Error).message);
@@ -314,6 +324,7 @@ export function NewProjectForm({
       )}
       <fieldset className="form-section" style={fieldset}>
         <Legend>使う AI（プロジェクトごとに固定）</Legend>
+        {!machine ? <DbChoice value={template} change={setTemplate} /> : <p>SSH 先の AIDB は未対応です。</p>}
         <div style={listBox}>
           {(['claude', 'codex'] as AgentKind[]).map((a) => (
             <label key={a} className={`choice${agent === a ? ' checked' : ''}`} style={usable(a) ? undefined : { opacity: 0.5 }}>

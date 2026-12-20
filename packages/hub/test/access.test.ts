@@ -52,6 +52,18 @@ afterEach(async () => {
 const raw = () => JSON.parse(fs.readFileSync(configPath, 'utf8'));
 const info = async () => (await app.inject({ method: 'GET', url: '/api/info', headers: as('me@example.com') })).json();
 
+it('本人限定では別人を許可できず、既存の許可リストよりも本人設定を優先する', async () => {
+  config.personalOnly = true;
+  config.ownerLogin = 'me@example.com';
+  config.allowedUsers.push('friend@example.com');
+  expect((await info()).access.personalOnly).toBe(true);
+  const other = as('friend@example.com');
+  for (const url of ['/api/info', '/api/sessions', '/api/aidb/test/describe']) {
+    expect((await app.inject({ method: 'GET', url, headers: other })).statusCode).toBe(403);
+  }
+  expect((await app.inject({ method: 'POST', url: '/api/access/allow', headers: as('me@example.com'), payload: { login: 'friend@example.com' } })).statusCode).toBe(403);
+});
+
 describe('許可されていないユーザー', () => {
   it('開こうとしたユーザーを許可待ちに覚え、許可された端末に知らせる', async () => {
     const r = await app.inject({ method: 'GET', url: '/api/info', headers: as('friend@example.com', { 'tailscale-user-name': 'Friend' }) });

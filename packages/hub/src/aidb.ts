@@ -588,7 +588,7 @@ export class AidbHub extends EventEmitter {
       if (f.machine) continue;
       const key = normPath(f.path);
       if (seen.has(key)) continue;
-      const db = f.aidb?.db ?? byDir.get(key);
+      const db = this.config.folders.find(other => !other.machine && normPath(other.path) === key && other.aidb)?.aidb?.db ?? byDir.get(key);
       if (!db) continue;
       seen.add(key);
       out.push({ path: f.path, db });
@@ -602,8 +602,9 @@ export class AidbHub extends EventEmitter {
     const changedLinks = JSON.stringify(links) !== JSON.stringify(this.linkList);
     this.linkList = links;
     const dbs = new Set(links.map((l) => l.db));
-    const tokenChanged = this.settings?.token !== this.lastToken;
-    this.lastToken = this.settings?.token;
+    const tokens = JSON.stringify([this.settings?.token, this.settings?.dbTokens]);
+    const tokenChanged = tokens !== this.lastToken;
+    this.lastToken = tokens;
     let changed = changedLinks;
     for (const [db, w] of this.watchers) {
       if (!dbs.has(db)) {
@@ -688,11 +689,13 @@ export class AidbHub extends EventEmitter {
   async call(db: string, method: string, sub: string, body?: unknown): Promise<AidbRelayResult> {
     const s = this.settings;
     if (!s) return { status: 503, body: aidbError('aidb_disabled', 'Hub の設定ファイルに aidb のトークンがありません') };
+    const token = s.token || (s.dbTokens && Object.hasOwn(s.dbTokens, db) ? s.dbTokens[db] : undefined);
+    if (!token) return { status: 403, body: aidbError('aidb_no_access', 'DB の権限がありません。設定から接続してください') };
     const send = () =>
       this.fetchImpl(`${s.url}/api/db/${encodeURIComponent(db)}/${sub}`, {
         method,
         headers: {
-          authorization: `Bearer ${s.token}`,
+          authorization: `Bearer ${token}`,
           'x-aidb-actor': ACTOR,
           ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
         },

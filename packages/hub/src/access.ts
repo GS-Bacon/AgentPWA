@@ -48,7 +48,7 @@ export interface AccessDeps {
 }
 
 export function accessInfo(deps: AccessDeps): AccessInfo {
-  return { allowedUsers: deps.config.allowedUsers, pending: deps.requests.list() };
+  return { ...(deps.config.personalOnly ? { personalOnly: true } : {}), allowedUsers: deps.config.allowedUsers, pending: deps.requests.list() };
 }
 
 function parseLogin(v: unknown): string {
@@ -59,7 +59,9 @@ function parseLogin(v: unknown): string {
 /** ユーザーを許可する（allowedUsers に書き足す） */
 export async function allowUser(deps: AccessDeps, body: unknown): Promise<AccessInfo> {
   const login = parseLogin((body as { login?: unknown } | undefined)?.login);
+  if (deps.config.personalOnly && !same(deps.config.ownerLogin ?? '', login)) throw new HttpError(403, '個人利用では PC の本人だけを許可できます');
   await editConfig(deps.configPath, (raw) => {
+    if (raw.personalOnly && !same(String(raw.ownerLogin ?? ''), login)) throw new HttpError(403, '本人のログインを確認してください');
     const users = Array.isArray(raw.allowedUsers) ? (raw.allowedUsers as unknown[]) : [];
     if (users.some((u) => typeof u === 'string' && same(u, login))) return false;
     raw.allowedUsers = [...users, login];

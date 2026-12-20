@@ -1,9 +1,21 @@
 # AgentPWA
 
+**PC で依頼 → スマホで回答 → 別の会話へ引き継ぎ**
+
+| 0秒 | 6秒 | 12秒 | 18秒 | 24秒 |
+|---|---|---|---|---|
+| 基本の Todo を作成 | AI が案内板の枚数を質問 | 通知から「2枚」と回答 | 「会話に渡す」で別の AI に依頼 | 掲示案を隣のペインで確認 |
+
+[30秒の操作例](examples/tour.html) はダウンロードしてブラウザで再生できます。架空のデータを使った説明です。AI が1種類なら別の会話へ渡せます。
+
+**Windows で始める**　[ZIP](https://github.com/GS-Bacon/AgentPWA/archive/refs/heads/main.zip) を展開し、Node.js 24 以上とログイン済みの Codex または Claude Code を用意します。`setup-windows.cmd` を開いて AI を選択し、未起動なら `start-windows.cmd` で起動します。PC は http://127.0.0.1:8787/ を開きます。スマホでは同じ本人の Tailscale を使い、PC の設定で接続用 QR を表示します。管理表には [AIDB の準備](docs/diagnostics.md) を済ませてから、プロジェクト作成時に「基本」を選びます。AgentPWA は MIT ライセンスです。AI のプランや通信サービスにはそれぞれの料金が適用されます。
+
+**Quick start**　Extract the ZIP on Windows. Install Node.js 24+ and sign in to Codex or Claude Code. Run `setup-windows.cmd`, choose one AI or both, then run `start-windows.cmd` if needed. Open http://127.0.0.1:8787/ and create a project. For a phone, use the same Tailscale account, enable Serve and scan the QR in Settings → Hub. For shared tasks, extract the aidb source linked in the configuration table below, run `npm install`, `npm link` and `aidb start` there, then select Basic in the new project. Review the draft before sending. AI plan and network fees may apply.
+
 iPhone / iPad / Web から、PC で動く Claude Code と Codex の複数セッションを同時に操作する PWA です。返答待ちのセッションを優先して表示します。
 
 - PC で動いている `claude` CLI（と `codex` CLI）を、スマホやタブレットから操作できます（許可・質問への回答、モデルの切り替え、ファイルの表示など）。
-- 使うのは、ログイン済みの CLI です。Claude は Pro / Max / Team のサブスクリプション、Codex は ChatGPT のプランの枠で動きます。API キーは使いません（従量課金になりません）。
+- 使うのは、ログイン済みの CLI です。Claude は Pro / Max / Team のサブスクリプション、Codex は ChatGPT のプランの枠で動きます。API キーを検出すると起動を止めます。[Claude の追加利用](https://support.claude.com/en/articles/12429409-manage-usage-credits-for-paid-claude-plans)を有効にしている場合、プラン上限を超えると追加料金が発生し得ます。
 - 公開は Tailscale の tailnet の中だけです（`tailscale serve`）。インターネットには公開しません。
 
 [開発への参加](CONTRIBUTING.md) · [Driver の追加](docs/add-driver.md) · [認証と利用範囲](docs/codex-auth.md)
@@ -81,9 +93,9 @@ Codex のセッションは、初期設定では表示確認用のフェイク�
 
 同じフォルダを、Claude と Codex それぞれのプロジェクトとして登録できます。Codex 側の対応状況と制約は [packages/driver-codex/README.md](packages/driver-codex/README.md) にあります。
 
-### ほかの端末・ほかの人を許可する
+### 本人の端末から接続する
 
-同じ Tailscale ユーザーでログインした端末は、そのまま開けます。別の Tailscale ユーザーは、開こうとすると「許可待ち」になります。すでに許可されている端末か、このPCのブラウザ（http://127.0.0.1:8787/）で **設定 → アクセス** を開き、「許可」を押してください。許可したユーザーは、この Hub を通じてこのPCで AI を動かせるので、信頼できる人だけにしてください。
+新規の設定は本人限定です。既存の許可リストは維持されます。[従来の設定からの移行と診断](docs/diagnostics.md) を確認してください。
 
 ### 起動と停止
 

@@ -11,6 +11,8 @@ import { useModelList } from '../lib/modelList.ts';
 import { resetLayout } from '../lib/layout.ts';
 import { AGENT_COLOR, AGENT_LABEL, elapsed, MODE_LABEL, PROJECT_COLOR_VAR, PROJECT_COLOR_LABEL, PROJECT_COLORS } from '../lib/format.ts';
 import { useNow } from './Requests.tsx';
+import { PhoneConnect } from './PhoneConnect.tsx';
+import { ProjectDb } from './ProjectDb.tsx';
 import { UsageBars } from './common.tsx';
 import { ShortcutList } from './ShortcutList.tsx';
 import { AgentIcon, IconPlus } from './Icons.tsx';
@@ -224,6 +226,7 @@ function AccessSection() {
   };
   return (
     <Section title="アクセス">
+      <p style={{padding: '8px 16px'}}>{access.personalOnly ? '本人限定。PC と同じ Tailscale アカウントで開いてください。' : '従来の許可設定です。他の人もこの PC の AI を操作できます。個人利用への移行手順は README を確認してください。'}</p>
       {access.pending.map((p) => (
         <Row key={p.login} label="許可待ち">
           <span style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
@@ -704,6 +707,7 @@ export function Settings({ fullscreen }: { fullscreen?: boolean } = {}) {
   return (
     <div style={{ paddingBottom: 24 }}>
       <Section title="Hub">
+        <Row label="スマホ"><PhoneConnect /></Row>
         <Row label="接続">{connected ? <span className="st-running">● 接続中</span> : <span className="st-error">● 切断</span>}</Row>
         <Row label="マシン">{info?.machine ?? '—'}</Row>
         <Row label="ユーザー">{info?.user ?? 'このPCから直接'}</Row>
@@ -746,7 +750,8 @@ export function Settings({ fullscreen }: { fullscreen?: boolean } = {}) {
           <Row key={`${f.agent}:${f.path}`} label={f.name}>
             <span style={{ display: 'flex', alignItems: 'center', gap: 6, color: AGENT_COLOR[f.agent], fontSize: 13 }}>
               <AgentIcon agent={f.agent} /> {AGENT_LABEL[f.agent]}
-              {/* 並び順（一覧の順。全端末で共有する） */}
+              <ProjectDb folder={f} />
+            {/* 並び順（一覧の順。全端末で共有する） */}
               <span style={{ marginLeft: 'auto', display: 'flex', gap: 4 }}>
                 <button className="btn btn-icon-sm" aria-label={`${f.name} を上へ`} data-hover="上へ" disabled={i === 0} onClick={() => moveProject(f, i - 1)}>
                   ↑

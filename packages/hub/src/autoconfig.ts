@@ -25,7 +25,8 @@ export async function autoFillConfig(configPath: string, opts: AutoFillOptions):
   const ts = await (opts.tailscale ?? (() => tailscaleStatus()))();
   await editConfig(configPath, (raw) => {
     const users = Array.isArray(raw.allowedUsers) ? raw.allowedUsers : [];
-    if (users.length === 0 && ts?.login) {
+    if (users.length === 0 && ts?.login && !(raw.personalOnly && raw.ownerLogin)) {
+      if (raw.personalOnly) raw.ownerLogin = ts.login;
       raw.allowedUsers = [ts.login];
       changes.push(`allowedUsers に、このPCの Tailscale ユーザー ${ts.login} を入れました`);
     }

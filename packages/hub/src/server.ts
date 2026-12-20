@@ -7,6 +7,8 @@ import fastifyWebsocket from '@fastify/websocket';
 import fastifyStatic from '@fastify/static';
 import { EFFORT_LEVELS, PERMISSION_MODES, PROTOCOL_VERSION, type AgentKind, type Attachment, type EffortLevel, type ModelInfo, type PermissionMode, type SessionEvent, type SlashCommand, type UserAction } from '@agentpwa/shared';
 import type { AidbChange, AidbDbStatus, AidbRefSession, AidbViewPrefs, ClientMessage, CreateProjectRequest, ReorderProjectsRequest, CreateSessionRequest, FileInfo, HubInfo, LocalRunnerStatus, Notice, ViewerStoreValue, ViewResponse, MentionItem, ServerMessage, SessionSummary, UpdateSessionRequest, UsageInfo } from './api.ts';
+import { phoneConnection } from './tailscale.ts';
+import { prepareDb } from './aidb-setup.ts';
 import { AccessRequests, accessInfo, allowUser, deniedPage, dismissUser, revokeUser, type AccessDeps } from './access.ts';
 import { checkOrigin, checkRequest, classifyCaller, restrictedMayCall, withFrameAncestors, RESTRICTED_PROJECT_KEYS, type Caller } from './auth.ts';
 import { findAllowedFolder, findMachine, normalizeNoticeKinds, NOTICE_KINDS, type HubConfig } from './config.ts';
@@ -356,6 +358,10 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
 
   await app.register(fastifyWebsocket);
 
+  app.get('/api/phone-connection', async req => {
+    if (req.caller?.kind !== 'user') throw new HttpError(403, '画面から確認してください');
+    return phoneConnection(config.port);
+  });
   app.get('/api/info', async (req) => info(req));
   // ブラウザで起きたエラーと表示の速さ（packages/web/src/lib/clientLog.ts）。夜の自動作業が集計する
   app.post('/api/client-log', async (req, reply) => {
@@ -381,6 +387,13 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
   app.delete<{ Params: { id: string } }>('/api/machines/:id', async (req) => {
     await deleteMachine(machineDeps, req.params.id);
     return { ok: true };
+  });
+  app.post('/api/projects/aidb', async req => {
+    if (req.tailscaleUser && !config.personalOnly) throw new HttpError(403, '従来の共有設定では PC 本体から AIDB を準備してください');
+    const result = await prepareDb(config, opts.configPath, (req.body ?? {}) as {path?: string; template?: string});
+    opts.aidb?.sync();
+    manager.notifyConfigChanged();
+    return result;
   });
   app.post('/api/projects', async (req) => createProject(projectDeps, (req.body ?? {}) as Partial<CreateProjectRequest>));
   // プロジェクトの並び順（設定ファイルの folders の順）。登録済みのプロジェクトをすべて、新しい順で受け取る
@@ -703,6 +716,11 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
     // 設定の読み直しが続いたとき（Hub 自身の書き込みと、その監視など）は、info を1回にまとめて送る
     let infoTimer: NodeJS.Timeout | null = null;
     const onConfig = () => {
+      if (!checkRequest(req.headers, config).ok) {
+        broadcaster.remove(socket);
+        socket.close(1008, 'access revoked');
+        return;
+      }
       if (infoTimer) return;
       infoTimer = setTimeout(() => {
         infoTimer = null;
@@ -758,6 +776,7 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
     });
     // Web からの送信は REST で受ける。WebSocket で受けるのは presence と stream だけ
     socket.on('message', (data: Buffer) => {
+      if (!checkRequest(req.headers, config).ok) return socket.close(1008, 'access revoked');
       let m: ClientMessage;
       try {
         m = JSON.parse(data.toString()) as ClientMessage;

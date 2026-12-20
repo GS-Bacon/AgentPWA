@@ -6,6 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
+import { safeDiagnostic } from './redact.ts';
 import { format } from 'node:util';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -116,13 +117,14 @@ export class HubLog {
     levels.forEach((level, i) => {
       const orig = originals[i]!;
       console[level] = (...args: unknown[]) => {
-        orig.apply(console, args);
-        this.write('hub', `${new Date().toISOString()} ${level.toUpperCase().padEnd(5)} ${format(...args)}\n`);
+        const safe = safeDiagnostic(format(...args));
+        orig.call(console, '%s', safe);
+        this.write('hub', `${new Date().toISOString()} ${level.toUpperCase().padEnd(5)} ${safe}\n`);
       };
     });
     this.restoreConsole = () => levels.forEach((l, i) => (console[l] = originals[i]!));
     // uncaughtExceptionMonitor は既定の動き（表示して終了）を変えずに、終了の前に書き残すだけ
-    this.onCrash = (err, origin) => this.write('hub', `${new Date().toISOString()} FATAL ${origin}: ${err?.stack ?? String(err)}\n`);
+    this.onCrash = (err, origin) => this.write('hub', `${new Date().toISOString()} FATAL ${origin}: ${safeDiagnostic(err?.stack ?? String(err))}\n`);
     process.on('uncaughtExceptionMonitor', this.onCrash);
     this.loop.enable();
     this.flushTimer = setInterval(() => this.flush(), this.opts.flushMs ?? 60 * 60 * 1000);
@@ -178,7 +180,7 @@ export class HubLog {
     const e = parseClientLog(raw);
     if (!e) return false;
     this.clientCount++;
-    this.write('client', JSON.stringify({ at: new Date(now).toISOString(), ...e, ua: ua?.slice(0, 300) }) + '\n');
+    this.write('client', JSON.stringify({ at: new Date(now).toISOString(), ...e, message: safeDiagnostic(e.message), stack: e.stack && safeDiagnostic(e.stack), ua: ua && safeDiagnostic(ua.slice(0, 300)) }) + '\n');
     return true;
   }
 

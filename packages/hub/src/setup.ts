@@ -5,20 +5,18 @@
 //   4. tailscale serve で tailnet の中に公開する（確認してから）
 //   5. ログオン時に Hub を自動で起動する（Windows。確認してから）
 // 何度実行してもよい（済んでいる手順は飛ばす）。--yes で、確認にすべて「はい」と答える。
-import { execFile, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
-import { promisify } from 'node:util';
 import { createClaudeDriver } from '@agentpwa/driver-claude';
 import { withCodexPath } from './codex-path.ts';
 import { diagnoseAgents, enableCodex, setupSelection } from './setup-agents.ts';
 import { autoFillConfig } from './autoconfig.ts';
 import { loadConfig } from './config.ts';
-import { findTailscale, tailscaleStatus } from './tailscale.ts';
+import { findTailscale, tailscaleStatus, phoneConnection } from './tailscale.ts';
 
-const execFileAsync = promisify(execFile);
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, '../../..');
 const yes = process.argv.includes('--yes') || process.argv.includes('-y');
@@ -62,12 +60,13 @@ function nodeVersionOk(): boolean {
 }
 
 /** Hub がもう動いているか（このPCから直接たずねる） */
-async function hubRunning(port: number): Promise<boolean> {
+async function hubRunning(port: number): Promise<'ready' | 'busy' | 'offline'> {
   try {
     const res = await fetch(`http://127.0.0.1:${port}/api/info`, { signal: AbortSignal.timeout(3000) });
-    return res.ok;
-  } catch {
-    return false;
+    const body = await res.json().catch(() => null) as { protocolVersion?: unknown } | null;
+    return res.ok && typeof body?.protocolVersion === 'number' ? 'ready' : 'busy';
+  } catch (e) {
+    return (e as {cause?: {code?: string}}).cause?.code === 'ECONNREFUSED' ? 'offline' : 'busy';
   }
 }
 
@@ -144,7 +143,7 @@ async function main(): Promise<void> {
   info(`許可するユーザー（allowedUsers）: ${config.allowedUsers.join(', ') || '（なし）'}`);
   info(`プロジェクトを作れる場所（projectRoots）: ${config.projectRoots.join(', ') || '（なし）'}`);
   if (config.allowedUsers.length === 0) {
-    info('ほかの人や端末は、開こうとしたあとに、このPCのブラウザの「設定 → アクセス」から許可できます。');
+    info('スマホは PC と同じ Tailscale ユーザーでログインし、セットアップを再実行してください。');
   }
 
   // ---- 3. ビルド ----
@@ -158,23 +157,24 @@ async function main(): Promise<void> {
   // ---- 4. tailscale serve ----
   step(4, 'tailnet の中に公開します（tailscale serve）');
   let url: string | undefined;
-  if (!ts?.running) {
+  const state = await hubRunning(config.port);
+  if (state === 'busy') {
+    warn('別のサービスを公開しないよう HTTPS の設定を飛ばします。');
+  } else if (!ts?.running) {
     warn('Tailscale が使えないので飛ばします。あとで npm run setup をもう一度実行してください。');
   } else {
-    url = ts.dnsName ? `https://${ts.dnsName}/` : undefined;
-    let served = false;
-    try {
-      const { stdout } = await execFileAsync(tsBin, ['serve', 'status', '--json'], { windowsHide: true, timeout: 10_000 });
-      served = new RegExp(`(127\\.0\\.0\\.1|localhost):${config.port}\\b`).test(stdout);
-    } catch {
-      /* 未設定 */
-    }
-    if (served) ok(`公開済みです: ${url ?? ''}`);
+    url = (await phoneConnection(config.port, ts)).url;
+    if (url) ok(`公開済みです: ${url ?? ''}`);
     else {
       info(`このPCの Hub（127.0.0.1:${config.port}）を、tailnet の中の端末からだけ HTTPS で開けるようにします（インターネットには公開しません）。`);
-      if (await confirm('tailscale serve を設定しますか？', true)) {
+      if (await confirm('tailscale serve を設定しますか？ / Enable HTTPS?', false)) {
         info('HTTPS 証明書が有効になっていないと、有効にするための URL が出ます。ブラウザで開いて有効にすると続きます。');
-        if ((await run(tsBin, ['serve', '--bg', String(config.port)])) === 0) ok(`公開しました: ${url ?? ''}`);
+        if ((await run(tsBin, ['serve', '--bg', String(config.port)])) === 0) {
+          const result = await phoneConnection(config.port, ts);
+          url = result.url;
+          if (url) ok('公開しました ' + url);
+          else { warn(result.message); problems++; }
+        }
         else {
           warn('tailscale serve に失敗しました。Tailscale の管理画面で MagicDNS と HTTPS 証明書を有効にしてから、もう一度実行してください。');
           problems++;
@@ -190,7 +190,7 @@ async function main(): Promise<void> {
     info('Windows 以外では自動では設定しません。launchd（macOS）や systemd（Linux）で、このフォルダの npm start を起動してください。');
   } else if (fs.existsSync(startup)) {
     ok(`設定済みです: ${startup}`);
-  } else if (await confirm('ログオン時に Hub を自動で起動しますか？（スタートアップに登録します）', true)) {
+  } else if (await confirm('ログオン時に Hub を自動で起動しますか？ / Start at login?', false)) {
     const log = path.join(config.dataDir, 'hub.log');
     fs.writeFileSync(startup, startupScript(repoRoot, log));
     ok(`登録しました: ${startup}`);
@@ -198,13 +198,18 @@ async function main(): Promise<void> {
   }
 
   // ---- 起動 ----
-  if (await hubRunning(config.port)) {
+  info('管理表は Node.js 24 以上で aidb の npm link を済ませ、プロジェクトの AIDB で選びます。');
+  info('スマホ用 QR は PC の「設定 → Hub」で確認できます。');
+  if (state === 'busy') {
+    warn('ポートが使用中か Hub が応答しません。別のサービスと設定の port を確認してください。 / Check port ' + config.port);
+    problems++;
+  } else if (state === 'ready') {
     ok(`Hub は動いています（http://127.0.0.1:${config.port}）。設定の変更は自動で読み直されます。`);
   } else if (startup && fs.existsSync(startup) && (await confirm('いま Hub を起動しますか？', true))) {
     await run('cmd', ['/c', startup]);
     ok('起動しました（最小化したウィンドウ「AgentPWA Hub」）。');
   } else {
-    info('Hub を起動するには: npm start');
+    info('Hub は未起動です。start-windows.cmd または npm start で起動してください。 / Hub offline.');
   }
 
   console.log('');

@@ -47,3 +47,26 @@ export async function tailscaleStatus(bin = findTailscale()): Promise<TailscaleS
     return undefined;
   }
 }
+
+/** Serve が HTTPS ルートを Hub へ転送するときだけ、クエリも資格情報もない接続先を作る。 */
+export function serveUrl(value: unknown, dns: string | undefined, port: number): string | undefined {
+  if (!dns || !/^[a-z0-9.-]+\.ts\.net$/i.test(dns)) return;
+  const data = value as { Web?: Record<string, { Handlers?: Record<string, {Proxy?: string}> }>; AllowFunnel?: Record<string,boolean> };
+  const key = dns + ':443';
+  if (data?.AllowFunnel?.[key]) return;
+  const proxy = data?.Web?.[key]?.Handlers?.['/']?.Proxy;
+  if (!proxy || !['http://127.0.0.1:' + port, 'http://localhost:' + port].includes(proxy.replace(/\/$/, ''))) return;
+  return 'https://' + dns + '/';
+}
+
+export async function phoneConnection(port: number, status?: TailscaleStatus) {
+  const bin = findTailscale();
+  const ts = status ?? await tailscaleStatus(bin);
+  if (!ts?.running) return { message: 'Tailscale 未接続 / Sign in to Tailscale on both devices.' };
+  try {
+    const { stdout } = await execFileAsync(bin, ['serve','status','--json'], { windowsHide: true, timeout: 10000 });
+    const url = serveUrl(JSON.parse(stdout),ts.dnsName,port);
+    if (url) return { url, message: '本人の端末で開きます。許可待ちの場合は PC のアクセス設定とログイン先を確認してください。 / Use the same account.' };
+  } catch { /* 接続先を確かめられないときは出さない */ }
+  return { message: 'HTTPS 未設定または転送先が異なります。 / Check Tailscale Serve and run setup again.' };
+}

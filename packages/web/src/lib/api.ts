@@ -84,6 +84,8 @@ export const api = {
   /** SSH のマシンを外す（そのマシンのプロジェクトが残っていれば外せない） */
   deleteMachine: (id: string) => req<{ ok: true }>('DELETE', `/api/machines/${encodeURIComponent(id)}`),
   /** プロジェクトを作る（Hub が設定ファイルの folders に書き足す） */
+  phoneConnection: () => req<{url?: string; message: string}>('GET', '/api/phone-connection'),
+  prepareDb: (path: string, template: string) => req<{db: string}>('POST', '/api/projects/aidb', { path, template }),
   createProject: (body: CreateProjectRequest) => req<FolderEntry>('POST', '/api/projects', body),
   /** プロジェクトの並び順を変える（登録済みのプロジェクトのパスを、すべて新しい順で渡す） */
   reorderProjects: (body: ReorderProjectsRequest) => req<FolderEntry[]>('PUT', '/api/projects/order', body),

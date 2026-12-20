@@ -501,6 +501,7 @@ export interface PendingUser {
 }
 
 export interface AccessInfo {
+  personalOnly?: boolean;
   /** 許可している Tailscale ユーザー（設定ファイルの allowedUsers） */
   allowedUsers: string[];
   /** 許可待ち（新しい順） */

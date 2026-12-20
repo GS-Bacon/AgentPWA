@@ -9,6 +9,8 @@
 
 export interface AuthSettings {
   allowedUsers: string[];
+  personalOnly?: boolean;
+  ownerLogin?: string;
   allowLocalhost: boolean;
 }
 
@@ -32,7 +34,7 @@ export function hostnameOf(host: string | undefined): string {
 export function checkRequest(headers: Headers, s: AuthSettings): AuthResult {
   const login = header(headers, 'tailscale-user-login');
   if (login) {
-    const ok = s.allowedUsers.some((u) => u.toLowerCase() === login.toLowerCase());
+    const ok = (!s.personalOnly || s.ownerLogin?.toLowerCase() === login.toLowerCase()) && s.allowedUsers.some((u) => u.toLowerCase() === login.toLowerCase());
     return ok ? { ok: true, user: login } : { ok: false, status: 403, reason: `${login} は許可されていません` };
   }
   const host = hostnameOf(header(headers, 'host'));

@@ -113,6 +113,8 @@ export interface HubConfig {
   machineName: string;
   /** 許可する Tailscale ユーザー（Tailscale-User-Login の値。例: you@example.com） */
   allowedUsers: string[];
+  personalOnly?: boolean;
+  ownerLogin?: string;
   /** このPCのブラウザから http://127.0.0.1:<port> で直接開くのを許すか */
   allowLocalhost: boolean;
   /** セッションを起動してよいフォルダ（許可リスト）。画面から作ったプロジェクトもここに書き足す */
@@ -179,6 +181,7 @@ export function normalizeDesktopNotify(value: unknown, file: string): DesktopNot
 }
 
 export interface AidbConfig {
+  dbTokens?: Record<string, string>;
   token: string;
   url: string;
   /**
@@ -195,7 +198,9 @@ export const AIDB_DB_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 function normalizeAidb(value: unknown, file: string): AidbConfig | undefined {
   if (value === undefined || value === null) return undefined;
   const a = value as Partial<AidbConfig>;
-  if (typeof a !== 'object' || typeof a.token !== 'string' || !a.token.trim()) {
+  const dbTokens = Object.fromEntries(Object.entries(a.dbTokens ?? {}).filter(([db,t]) => AIDB_DB_NAME.test(db) && typeof t === 'string' && t.trim()));
+  const token = typeof a.token === 'string' ? a.token.trim() : '';
+  if (!token && !Object.keys(dbTokens).length) {
     console.warn(`[hub] 設定ファイル ${file} の aidb には token（文字列）を書いてください（aidb の Todo は使いません）`);
     return undefined;
   }
@@ -213,7 +218,7 @@ function normalizeAidb(value: unknown, file: string): AidbConfig | undefined {
     return undefined;
   }
   const people = Array.isArray(a.people) ? a.people.filter((p): p is string => typeof p === 'string' && !!p.trim()).slice(0, 100) : undefined;
-  return { token: a.token.trim(), url, ...(people?.length ? { people } : {}) };
+  return { token, ...(Object.keys(dbTokens).length ? { dbTokens } : {}), url, ...(people?.length ? { people } : {}) };
 }
 
 export interface LoadedConfig {
@@ -296,6 +301,8 @@ export function normalizeMachine(value: unknown): MachineEntry | string {
 function validate(c: HubConfig, file: string): HubConfig {
   const errors: string[] = [];
   if (!Number.isInteger(c.port) || c.port <= 0 || c.port > 65535) errors.push('port が不正です');
+  if (c.personalOnly !== undefined && typeof c.personalOnly !== 'boolean') errors.push('personalOnly は真偽値です');
+  if (c.ownerLogin !== undefined && typeof c.ownerLogin !== 'string') errors.push('ownerLogin は文字列です');
   if (!Array.isArray(c.allowedUsers)) errors.push('allowedUsers は配列にしてください');
   if (!Array.isArray(c.folders)) errors.push('folders は配列にしてください');
   // マシン: 誤りのあるものは警告して除く（マシンの設定の誤りで Hub が起動できなくならないように）
@@ -402,7 +409,8 @@ export function loadConfig(file = defaultConfigPath()): LoadedConfig {
   let created = false;
   if (!fs.existsSync(file)) {
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    const { dataDir: _d, ...initial } = defaults(file);
+    const { dataDir: _d, ...base } = defaults(file);
+    const initial = { ...base, personalOnly: true };
     fs.writeFileSync(file, JSON.stringify(initial, null, 2) + '\n');
     created = true;
   }
@@ -483,6 +491,8 @@ export function watchConfig(file: string, config: HubConfig, onChange: (changed:
       config.folders = next.folders;
       config.projectRoots = next.projectRoots;
       config.allowedUsers = next.allowedUsers;
+      config.personalOnly = next.personalOnly;
+      config.ownerLogin = next.ownerLogin;
       config.allowLocalhost = next.allowLocalhost;
       config.machineName = next.machineName;
       config.agentDefaults = next.agentDefaults;
@@ -515,7 +525,7 @@ function readText(file: string): string | null {
 
 /** 再起動なしで反映する項目を、キーの順によらない文字列にする（読み直しで中身が変わったかを比べる） */
 function reloadableKey(c: HubConfig): string {
-  return stableJson([c.folders, c.projectRoots, c.allowedUsers, c.allowLocalhost, c.machineName, c.agentDefaults, c.machines, c.aidb, c.desktopNotify, c.viewerRoots]);
+  return stableJson([c.folders, c.projectRoots, c.allowedUsers, c.personalOnly, c.ownerLogin, c.allowLocalhost, c.machineName, c.agentDefaults, c.machines, c.aidb, c.desktopNotify, c.viewerRoots]);
 }
 
 function stableJson(v: unknown): string {

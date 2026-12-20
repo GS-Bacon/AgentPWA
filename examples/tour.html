@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>30秒で見る AgentPWA</title>
+<style>
+body{color-scheme:dark;background:#0d1117;color:#f0f6fc;font:1rem/1.6 system-ui;margin:4vh auto;max-width:44rem;padding:1rem}
+h1{font-size:1.4rem}
+li{border-bottom:1px solid #3d444d;padding:.8rem}
+li[aria-current]{border-left:4px solid #4493f8;background:#151b23}
+strong{display:block}
+button{font:inherit;min-height:44px;padding:0 1rem}
+</style>
+<h1>展示会の準備を引き継ぐ</h1>
+<p>架空の例です。再生すると6秒ごとに進みます。</p>
+<button>30秒で再生</button>
+<ol>
+  <li><strong>PC · 基本 → Todo</strong>新しいプロジェクトで「基本」を選ぶと空の一覧が開きます。</li>
+  <li><strong>PC · AI が確認事項を追加</strong>EX-0123　案内板を作る　「入口は何か所ですか？」</li>
+  <li><strong>スマホ · 通知 → 回答</strong>「入口は2か所。各1枚です」と記録します。</li>
+  <li><strong>スマホ · 会話に渡す</strong>別の会話で「@EX-0123 最新の回答から掲示案を作って」と入力し、送信します。</li>
+  <li><strong>PC · 会話と掲示案を並べる</strong>入口 A、入口 B の2枚をプレビューで確認します。元の Todo には作業結果と関連する会話が残ります。</li>
+</ol>
+<script>
+const rows = Array.from(document.querySelectorAll('li'));
+const button = document.querySelector('button');
+let timer;
+button.onclick = () => {
+  let i = 0;
+  function tick() {
+    for (const row of rows) row.removeAttribute('aria-current');
+    if (i === rows.length) {
+      clearInterval(timer);
+      timer = undefined;
+      button.textContent = '30秒で再生';
+      return;
+    }
+    rows[i++].setAttribute('aria-current', 'step');
+  }
+  if (timer) { i = rows.length; tick(); return; }
+  button.textContent = '停止';
+  tick();
+  timer = setInterval(tick, 6000);
+};
+</script>
+</html>

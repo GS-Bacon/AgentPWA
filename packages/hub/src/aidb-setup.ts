@@ -1,0 +1,90 @@
+// 利用者が選んだ登録済みローカルプロジェクトでだけ、公式 CLI の定型操作を行う。
+import fs from 'node:fs';
+import path from 'node:path';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { randomUUID } from 'node:crypto';
+import { AIDB_DB_NAME, loadConfig, type HubConfig } from './config.ts';
+import { editConfig } from './projects.ts';
+import { HttpError } from './sessions.ts';
+
+const templates = new Map([
+  ['basic','todo'], ['design','todo,decision'], ['research','todo,knowledge'],
+  ['order','todo,order'], ['custom','todo'],
+]);
+type Cli = (args: string[]) => Promise<unknown>;
+
+async function cli(args: string[]) {
+  const win = process.platform === 'win32';
+  // npm の Windows 用起動ファイルから実体を特定し、利用者のパスをシェルに渡さない。
+  let script = '';
+  if (win) {
+    const bin = path.join(process.env.APPDATA ?? '', 'npm');
+    const shim = path.join(bin, 'aidb.cmd');
+    const target = path.isAbsolute(shim) && fs.existsSync(shim)
+      ? fs.readFileSync(shim, 'utf8').match(/node_modules[\\/][a-zA-Z0-9_-]+[\\/]bin[\\/]aidb\.js/)?.[0]
+      : undefined;
+    if (!target || !fs.existsSync(path.join(bin, target))) throw new HttpError(503, 'aidb 未導入です。Node.js 24 以上で aidb の npm link を確認してください');
+    script = path.join(bin, target);
+  }
+  try {
+    const { stdout } = await promisify(execFile)(win ? process.execPath : 'aidb', win ? [script, ...args] : args,
+      { windowsHide: true, timeout: 30000, encoding: 'utf8' });
+    return args[0] === 'start' ? null : JSON.parse(stdout);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') throw new HttpError(503, 'aidb が見つかりません。導入後に Hub を再起動してください');
+    // CLI の出力は鍵を含み得る。ブラウザにもログにも出さない。
+    throw new HttpError(503, args[0] === 'start' ? 'aidb が停止しています。PC で aidb start を確認してください' : 'aidb の操作に失敗しました。登録と書き込み権限を確認してください');
+  }
+}
+
+let busy = false;
+
+export async function prepareDb(config: HubConfig, file: string, input: { path?: string; template?: string }, run: Cli = cli) {
+  const template = templates.get(input.template ?? '');
+  const folder = config.folders.find(f => f.path === input.path && !f.machine);
+  if (!folder || !template) throw new HttpError(400, '登録済みのこの PC のフォルダと用途を選んでください。SSH は未対応です');
+  if (busy) throw new HttpError(409, 'ほかの DB を準備中です。少し待って再試行してください');
+  busy = true;
+  try {
+    const dir = folder.path;
+    const explicit = config.folders.find(f => !f.machine && f.path === dir && f.aidb)?.aidb?.db;
+    const root = path.join(dir, '.aidb');
+    const existing = fs.lstatSync(root, { throwIfNoEntry: false });
+    if (existing && (!existing.isDirectory() || existing.isSymbolicLink())) throw new HttpError(400, '.aidb の場所を確認してください');
+    if (!fs.statSync(dir, {throwIfNoEntry:false})?.isDirectory()) throw new HttpError(400, '登録先のフォルダが見つかりません');
+    const registry = await run(['dbs']) as { dbs: Record<string,string> };
+    const same = Object.entries(registry.dbs).find(([, p]) => !path.relative(root, p));
+    let db = explicit ?? same?.[0];
+    if (db && !explicit && !existing) throw new HttpError(409, '登録済み DB が見つかりません。復元後に再試行してください');
+    if (!db) {
+      const result = await run(existing ? ['register', root] : ['init','--dir',dir,'--template',template,'--agent-doc','no']) as { name?: string };
+      db = result.name;
+    }
+    if (!db || !AIDB_DB_NAME.test(db)) throw new HttpError(400, 'aidb の登録名を確認してください');
+    const name = db;
+    if (!config.aidb?.token && !Object.hasOwn(config.aidb?.dbTokens ?? {}, name)) {
+      await editConfig(file, raw => {
+        if (raw.aidb && !config.aidb) throw new HttpError(409, '既存の aidb 設定を確認してください');
+        return false;
+      });
+      const key = 'agentpwa-' + randomUUID();
+      const result = await run(['token','create',key,'--role','human','--db',name]) as {token?: string};
+      if (!result.token || typeof result.token !== 'string') throw new HttpError(503, 'DB のアクセス権を確認してください');
+      try {
+        await editConfig(file, raw => {
+          const a = (raw.aidb ?? {}) as { token?: string; dbTokens?: Record<string,string> };
+          if (a.token || Object.hasOwn(a.dbTokens ?? {}, name) || !Array.isArray(raw.folders) || !raw.folders.some(f => f.path === dir && !f.machine)) throw new HttpError(409, '設定が変わりました。再試行してください');
+          raw.aidb = { ...a, dbTokens: { ...a.dbTokens, [name]: result.token } };
+          return true;
+        });
+      } catch (e) {
+        await run(['token','revoke',key]).catch(() => {});
+        throw e;
+      }
+      config.aidb = loadConfig(file).config.aidb;
+    }
+    await run(['start']);
+    return { db: name };
+  } finally { busy = false; }
+}
