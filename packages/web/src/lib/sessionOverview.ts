@@ -2,23 +2,9 @@ import type { SessionSummary } from '@agentpwa/hub/api';
 
 type Session = Pick<SessionSummary, 'title' | 'overview' | 'job'>;
 
-/** 見出しは先頭の一文ずつに絞り、狭いペインでも話題を先に見せる。 */
-function brief(text: string): string {
-  const sentence = text.split(/[。！？]|[.!?]\s/)[0].trim() || text;
-  const chars = Array.from(sentence);
-  return chars.length > 30 ? chars.slice(0, 29).join('') + '…' : sentence;
-}
-
+/** 一覧と同じ名前を使い、直近のやり取りは詳細だけに出す。 */
 export function sessionHeading(s: Session): string {
-  return (s.job ? s.job.toUpperCase() + ' ' : '') + heading(s);
-}
-
-function heading({ title, overview }: Session): string {
-  const { topic, reply } = overview ?? {};
-  if (!topic && !reply) return title;
-  const subject = brief(topic || title);
-  const result = reply && brief(reply);
-  return result && result !== subject ? `${subject} · ${result}` : subject;
+  return (s.job ? s.job.toUpperCase() + ' ' : '') + s.title;
 }
 
 /** セッション名は変更せず、ホバーとスマホのメニューで確認できるようにする。 */

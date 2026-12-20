@@ -6,6 +6,8 @@ export interface SessionRecord {
   id: string;
   agent: AgentKind;
   title: string;
+  /** 名前を指定せずに新規作成したときだけ true。登録・手動変更後と旧データは自動命名しない。 */
+  titlePending?: boolean;
   cwd: string;
   folderName: string;
   model?: string;
@@ -188,7 +190,7 @@ export function applyEvent(rec: SessionRecord, ev: SessionEvent): SessionRecord 
         r.started = true;
         // ユーザーが次に送ったら、前の圧縮の印は外す（圧縮中のものは残す）
         if (rec.compact && rec.compact.state !== 'running') r.compact = undefined;
-        if (rec.title === DEFAULT_TITLE) r.title = titleFromPrompt(ev.text);
+        if (rec.title === DEFAULT_TITLE && rec.titlePending !== false) r.title = titleFromPrompt(ev.text);
       }
       break;
     case 'error':

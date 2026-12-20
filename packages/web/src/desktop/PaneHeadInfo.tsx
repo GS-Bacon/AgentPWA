@@ -1,4 +1,4 @@
-// ペインの見出しの「状態・概要・プロジェクト · マシン」。
+// ペインの見出しの「状態・名前・プロジェクト · マシン」。
 // マウス（iPad のトラックパッド・マウスを含む）を載せると、概要と名前、プロジェクトを小さな枠（components/HoverCard.tsx）で出す。
 import { sessionDetail, sessionHeading } from '../lib/sessionOverview.ts';
 import type { SessionSummary } from '@agentpwa/hub/api';

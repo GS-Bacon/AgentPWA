@@ -1,6 +1,6 @@
 // セッションの中の AI に、Hub の API の使い方を伝える説明（StartOptions.hubGuide、v13）。
 // Driver は起動・再開のたびに、これをエージェントのシステムプロンプト（開発者向けの指示）に足す。
-// 伝えること: 新しいセッションの作成、ほかのセッションへのメッセージ、ペインにページやファイルを開く、入力欄の # の候補の書き換え。
+// 伝えること: 自動命名、新しいセッションの作成、ほかのセッションへのメッセージ、ペインにページやファイルを開く、入力欄の # の候補の書き換え。
 // Claude は bash、Codex（Windows）は PowerShell でコマンドを動かすことが多いので、例はエージェントに合わせる。
 import { AGENT_KINDS, type AgentKind } from '@agentpwa/shared';
 import { createRequire } from 'node:module';
@@ -46,9 +46,10 @@ function request(agent: AgentKind, p: { method: 'GET' | 'POST' | 'PATCH'; url: s
     const token = p.relayed ? `; 'X-AgentPWA-Token' = $env:AGENTPWA_HUB_TOKEN` : p.token ? `; 'X-AgentPWA-Token' = '${p.token}'` : '';
     // Windows PowerShell 5.1 では、文字列の本文は UTF-8 で送られない。バイト列にして送る
     const lines = ['```powershell'];
+    const uri = p.relayed ? '"' + p.url.replace('$AGENTPWA_HUB_URL', '$env:AGENTPWA_HUB_URL') + '"' : `'${p.url}'`;
     if (p.body) lines.push(`$body = [Text.Encoding]::UTF8.GetBytes(@'`, p.body, `'@)`);
     lines.push(
-      `Invoke-RestMethod -Method ${p.method} -Uri '${p.url}' -Headers @{ 'X-AgentPWA-Session' = '${p.me}'${token} }` +
+      `Invoke-RestMethod -Method ${p.method} -Uri ${uri} -Headers @{ 'X-AgentPWA-Session' = '${p.me}'${token} }` +
         (p.body ? ` -ContentType 'application/json; charset=utf-8' -Body $body` : '') +
         ' | ConvertTo-Json -Depth 5',
       '```',
@@ -69,7 +70,7 @@ function request(agent: AgentKind, p: { method: 'GET' | 'POST' | 'PATCH'; url: s
  * relayed は SSH 先のセッション（hubUrl は '$AGENTPWA_HUB_URL'。Runner の中継を通し、合言葉を付ける）。
  * token はこのPCのセッションの合言葉（session-token.ts。X-AgentPWA-Token。relayed のときは使わない）
  */
-export function buildHubGuide(hubUrl: string | undefined, sessionId: string, agent: AgentKind, opts: { relayed?: boolean; token?: string; cwd?: string } = {}): string | undefined {
+export function buildHubGuide(hubUrl: string | undefined, sessionId: string, agent: AgentKind, opts: { relayed?: boolean; token?: string; cwd?: string; titlePending?: boolean } = {}): string | undefined {
   if (!hubUrl) return undefined;
   const me = sessionId;
   const relayed = opts.relayed === true;
@@ -89,6 +90,14 @@ export function buildHubGuide(hubUrl: string | undefined, sessionId: string, age
       ...browserGuide(),
     ] : []),
     '',
+    ...(opts.titlePending ? [
+      '## このセッションのタイトル登録（初回のみ）',
+      '最初の具体的な依頼を理解したら、この会話であなた自身が目的と対象を要約し、下の例のタイトルを置き換えて一度だけ登録してください。日本語で15〜25文字程度、最大40文字の1行。入力の丸写し、挨拶、進捗、秘密情報は含めません。要約用に別のAIやセッションを呼ばないでください。',
+      '登録の予告・報告は不要です。権限が必要な場合や失敗時、registered が false の場合は再試行せず、本来の依頼を続けてください。',
+      ...request(agent, { relayed, token, method: 'POST', url: `${hubUrl}/api/sessions/${me}/auto-title`, me,
+        body: '{"title":"検索結果の並び順と絞り込みの改善"}' }),
+      '',
+    ] : []),
     '## 新しいセッションを作る',
     'ユーザーに頼まれたときや、独立した作業を別のセッションに任せたいときは、新しいセッションを作れます。作ったセッションは、ユーザーの画面で自動的に開きます。',
     '',

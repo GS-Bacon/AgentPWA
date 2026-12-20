@@ -655,6 +655,7 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
       started: Boolean(req.prompt?.trim() || req.title?.trim()),
       parentSessionId: parent?.id,
     });
+    rec.titlePending = !req.title?.trim();
     if (req.job) rec.job = req.job;
     // 端末が圏外のまま最初の指示を書いている可能性がある。明示的に閉じた場合の破棄は従来どおり。
     if (req.background && !rec.started) rec.draftUntil = Date.parse(now) + 30 * 86400000;
@@ -948,6 +949,19 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
     return this.summary(next);
   }
 
+  /** 初回の自動命名。通常の改名と同じ経路で保存・配信し、遅れて届いた候補は無視する。 */
+  async registerTitle(id: string, title: unknown): Promise<boolean> {
+    const rec = this.mustGet(id);
+    if (!rec.titlePending || !rec.started || rec.archived) return false;
+    if (typeof title !== 'string' || !title.trim() || Array.from(title.trim()).length > 40 ||
+        /[\p{Cc}\p{Zl}\p{Zp}\u202a-\u202e\u2066-\u2069]/u.test(title) ||
+        title.includes(this.tokens.token(id))) {
+      throw new HttpError(400, 'タイトルは40文字以内の1行で指定してください');
+    }
+    await this.update(id, { title });
+    return true;
+  }
+
   /**
    * 名前の変更、アーカイブ・解除、ピン止め、未読・既読、あとで返信の切り替え。
    * アーカイブするときは、動いているセッション（stopped 以外）を先に止める。解除しても stopped のままで、
@@ -962,6 +976,7 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
     let next: SessionRecord = { ...rec };
     if (typeof patch.title === 'string' && patch.title.trim()) {
       next.title = patch.title.trim().slice(0, 100);
+      next.titlePending = false;
       // 名前を付けたら、空のセッションとしては消さない
       next.started = true;
     }
@@ -1129,8 +1144,8 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
             resumeToken: rec.resumeToken,
             // SSH 先では、Hub の API は Runner の中継（AGENTPWA_HUB_URL）を通し、合言葉（AGENTPWA_HUB_TOKEN）を付ける
             hubGuide: (remote
-              ? buildHubGuide(process.env.AGENTPWA_HUB_URL ? '$AGENTPWA_HUB_URL' : undefined, id, rec.agent, { relayed: true })
-              : buildHubGuide(process.env.AGENTPWA_HUB_URL, id, rec.agent, { token: this.tokens.token(id), cwd: rec.cwd })) + this.workGuide(rec),
+              ? buildHubGuide(process.env.AGENTPWA_HUB_URL ? '$AGENTPWA_HUB_URL' : undefined, id, rec.agent, { relayed: true, titlePending: rec.titlePending })
+              : buildHubGuide(process.env.AGENTPWA_HUB_URL, id, rec.agent, { token: this.tokens.token(id), cwd: rec.cwd, titlePending: rec.titlePending })) + this.workGuide(rec),
           },
           (ev) => {
             if (ev.type === 'error' && ev.fatal) fatalReported = true;

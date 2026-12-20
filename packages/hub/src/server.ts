@@ -600,6 +600,10 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
     return { state: manager.storage.receipt(req.params.id, req.params.token) };
   });
 
+  app.post<{ Params: { id: string }; Body: { title?: unknown } }>('/api/sessions/:id/auto-title', { bodyLimit: 1024 }, async (req) => {
+    if (callerSession(req) !== req.params.id) throw new HttpError(403, '自分のセッションにだけタイトルを登録できます');
+    return { registered: await manager.registerTitle(req.params.id, req.body?.title) };
+  });
   app.post<{ Params: { id: string } }>('/api/sessions/:id/resume', async (req) => manager.resume(req.params.id));
   app.post<{ Params: { id: string } }>('/api/sessions/:id/stop', async (req) => manager.stop(req.params.id));
   app.post<{ Params: { id: string }; Body: { seq?: number } }>('/api/sessions/:id/read', async (req) =>

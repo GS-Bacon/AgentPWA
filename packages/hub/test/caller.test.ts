@@ -29,6 +29,7 @@ function recorder(kind: AgentKind) {
       return {
         send: async (action) => {
           actions.push({ sessionId: opts.sessionId, action });
+          if (action.type === 'send') emit({ type: 'message', role: 'user', text: action.text, messageId: String(actions.length) });
           if (action.type === 'set_permission_mode') emit({ type: 'permission_mode', mode: action.mode });
         },
         stop: async () => {},
@@ -151,6 +152,7 @@ describe('呼び出し元の区別（auth.ts）', () => {
     expect(restrictedMayCall('GET', '/ws')).toBe(false);
     expect(restrictedMayCall('POST', '/api/sessions')).toBe(true);
     expect(restrictedMayCall('POST', '/api/sessions/:id/action')).toBe(true);
+    expect(restrictedMayCall('POST', '/api/sessions/:id/auto-title')).toBe(true);
     expect(restrictedMayCall('POST', '/api/sessions/:id/view')).toBe(true);
     expect(restrictedMayCall('PATCH', '/api/projects')).toBe(true);
     for (const [m, r] of [
@@ -183,6 +185,47 @@ describe('呼び出し元の区別（auth.ts）', () => {
 });
 
 describe('セッションの AI からの呼び出し（HTTP）', () => {
+  it.each(['claude', 'codex'] as const)('%s が初回の依頼を要約して登録した名前を保存・配信する', async (agent) => {
+    const { manager, proj, claude, codex, asSession, call } = await setup();
+    const { id } = await manager.create({ agent, cwd: proj, permissionMode: 'ask' });
+    const url = `/api/sessions/${id}/auto-title`;
+    const starts = (agent === 'codex' ? codex : claude).starts;
+    expect(starts.at(-1)?.hubGuide).toContain(url);
+    expect(starts[0].hubGuide).not.toContain('/auto-title');
+    const submit = (title: string) => call('POST', url, asSession(id), { title });
+    expect((await submit('入力前')).json()).toEqual({ registered: false });
+    await manager.action(id, { type: 'send', text: '表の列幅を調整してほしい' });
+    expect(manager.get(id).title).toBe('表の列幅を調整してほしい');
+    const names: string[] = [];
+    manager.on('session', s => names.push(s.title));
+    expect((await submit(' 表の列幅調整 ')).json()).toEqual({ registered: true });
+    expect((await submit('別の名前')).json()).toEqual({ registered: false });
+    expect(names).toEqual(['表の列幅調整']);
+    await manager.action(id, { type: 'send', text: '続けて' });
+    expect(manager.get(id).title).toBe('表の列幅調整');
+    expect(store!.loadSessions().find(s => s.id === id)).toMatchObject({ title: '表の列幅調整', titlePending: false });
+  });
+
+  it('本人以外の登録、不正な候補、明示した名前や途中で変更した名前の上書きを防ぐ', async () => {
+    const { manager, proj, a, asSession, call } = await setup();
+    const { id } = await manager.create({ agent: 'codex', cwd: proj, prompt: '初期の依頼', permissionMode: 'ask' });
+    const url = `/api/sessions/${id}/auto-title`;
+    for (const headers of [LOCAL, BROWSER, asSession(a.id), asSession(id, manager.sessionToken(a.id))]) {
+      expect((await call('POST', url, headers, { title: '変更' })).statusCode).toBe(403);
+    }
+    for (const title of [42, ' ', '複数\n行', 'あ'.repeat(41), manager.sessionToken(id)]) {
+      expect((await call('POST', url, asSession(id), { title })).statusCode).toBe(400);
+    }
+    expect(manager.get(id).title).toBe('初期の依頼');
+    await manager.update(id, { title: '手動変更' });
+    for (const target of [a.id, id]) {
+      const r = await call('POST', `/api/sessions/${target}/auto-title`, asSession(target), { title: '遅れて届いた候補' });
+      expect(r.json()).toEqual({ registered: false });
+    }
+    expect(manager.get(a.id).title).toBe('設計');
+    expect(manager.get(id).title).toBe('手動変更');
+  });
+
   it('合言葉が無い・別のセッションの合言葉なら、GET も 403', async () => {
     const { a, full, asSession, call, manager } = await setup();
     expect((await call('GET', '/api/sessions?brief=1', asSession(a.id))).statusCode).toBe(200);

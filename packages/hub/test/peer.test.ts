@@ -152,6 +152,15 @@ describe('セッション間のメッセージ', () => {
 });
 
 describe('Hub の説明（hubGuide）', () => {
+  it('SSH 先の自動命名には中継の URL と合言葉を使う', () => {
+    for (const agent of ['codex', 'claude'] as const) {
+      const guide = buildHubGuide('$AGENTPWA_HUB_URL', 'self', agent, { relayed: true, titlePending: true })!;
+      const prefix = agent === 'codex' ? '$env:' : '$';
+      expect(guide).toContain(prefix + 'AGENTPWA_HUB_URL/api/sessions/self/auto-title');
+      expect(guide).toContain(prefix + 'AGENTPWA_HUB_TOKEN');
+    }
+  });
+
   it('このPCの Codex にのみ共通の検証環境と対象 OS の手順を伝える', () => {
     const local = buildHubGuide('http://localhost', 'test', 'codex')!;
     expect(local).toContain('playwright-core');
