@@ -1,4 +1,5 @@
 import { t } from '../lib/lang.ts';
+import { deleteProject, toggleArchive } from '../lib/projectActions.ts';
 // iPad / Web の左の一覧: プロジェクト（作業フォルダ）ごとにセッションをまとめる。
 // AI はプロジェクトごとに固定なので、プロジェクト名の横のアイコンだけで示す。
 import { useCallback, useState } from 'react';
@@ -196,7 +197,7 @@ function ProjectGroup({
   const page = useShowMore(p.sessions, (s) => s.pinned || s.rank <= 5 || paneNo.has(s.id));
   const accepts = (e: React.DragEvent) => p.registered && e.dataTransfer.types.includes(PROJECT_DRAG_TYPE);
   // aidb の Todo（docs/architecture.md の 5.2）。DB が結び付いたプロジェクトだけ、見出しの下に「Todo n・? m」の行を出す
-  const todoDb = useStore((st) => (p.registered ? aidbDbFor(st.info, p.path) : undefined));
+  const todoDb = useStore((st) => (p.registered && !p.archived ? aidbDbFor(st.info, p.path) : undefined));
   const todoPane = todoDb ? layout.panes.find((x) => x.todo?.db === todoDb) : undefined;
   return (
     <div>
@@ -256,11 +257,12 @@ function ProjectGroup({
           <span className="ellipsis" style={{ fontSize: 13, fontWeight: 600 }}>{p.name}</span>
           <ProjectSwatch color={p.color} />
           {!p.registered && <span className="muted" style={{ fontSize: 11, flex: 'none' }}>登録外</span>}
-          {p.hidden && <span className="muted" style={{ fontSize: 11, flex: 'none' }}>非表示</span>}
+          {p.archived && <span className="muted" style={{ fontSize: 11 }}>保管中</span>}
+          {!p.archived && p.hidden && <span className="muted" style={{ fontSize: 11, flex: 'none' }}>非表示</span>}
           <span className="muted" style={{ fontSize: 11, flex: 'none' }}>{p.sessions.length}</span>
         </button>
         {p.waiting > 0 && <span className="count">{p.waiting}</span>}
-        {p.registered && p.viewerUrl && (
+        {p.registered && !p.archived && p.viewerUrl && (
           <button
             className="btn btn-ghost btn-icon-sm"
             aria-label={`${p.name} のビュワーを開く`}
@@ -281,7 +283,7 @@ function ProjectGroup({
             <IconGear size={16} />
           </button>
         )}
-        {p.registered && (
+        {p.registered && !p.archived && (
           <button className="btn btn-ghost btn-icon-sm" aria-label={`${p.name} で新しいセッション`} data-hover="このプロジェクトで新しいセッション" onClick={() => onNew(p)}>
             <IconPlus size={14} />
           </button>
@@ -355,7 +357,9 @@ export function Sidebar({
   const closeProjectMenu = useCallback(() => setProjectMenu(null), []);
   // 非表示のプロジェクト（一覧の末尾に畳んでまとめる。開いたかどうかは画面を開いている間だけ覚える）
   const [hiddenOpen, setHiddenOpen] = useState(false);
+  const [archiveProjectsOpen, setArchiveProjectsOpen] = useState(false);
   const all = buildProjects(info, sessions);
+  const archivedProjects = query ? [] : all.filter((p) => p.archived);
   let archived = archivedSessions(sessions);
   // 検索するときは、非表示のプロジェクトも探す
   const listed = query ? { shown: all, hiddenOnly: [] as Project[] } : listedProjects(all);
@@ -450,7 +454,7 @@ export function Sidebar({
             collapsed={collapsed.has(key)} toggle={() => toggleGroup(key)} />
         ))}
         {projects.length === 0 &&
-          hiddenOnly.length === 0 &&
+          hiddenOnly.length === 0 && archivedProjects.length === 0 &&
           (query ? (
             <EmptyState text={`「${q.trim()}」に合うセッションはありません`} />
           ) : (
@@ -463,9 +467,15 @@ export function Sidebar({
             {hiddenOpen && hiddenOnly.map(group)}
           </div>
         )}
+        {archivedProjects.length > 0 && (
+          <div>
+            <ArchiveToggle label="アーカイブ済みのプロジェクト" open={archiveProjectsOpen} count={archivedProjects.length} onToggle={() => setArchiveProjectsOpen(!archiveProjectsOpen)} />
+            {archiveProjectsOpen && archivedProjects.map(group)}
+          </div>
+        )}
         {archived.length > 0 && (
           <div>
-            <ArchiveToggle open={archivedOpen || Boolean(query)} count={archived.length} onToggle={() => setArchivedOpen(!archivedOpen)} />
+            <ArchiveToggle label="アーカイブ済みのセッション" open={archivedOpen || Boolean(query)} count={archived.length} onToggle={() => setArchivedOpen(!archivedOpen)} />
             {(archivedOpen || query) && (
               <>
                 {archivedPage.shown.map((s) => (
@@ -484,9 +494,11 @@ export function Sidebar({
           y={projectMenu.y}
           items={[
             { label: 'プロジェクトの設定', onClick: () => setPopup({ key: projectMenu.p.key, point: { x: projectMenu.x, y: projectMenu.y } }) },
-            projectMenu.p.hidden
+            ...(projectMenu.p.archived ? [] : [projectMenu.p.hidden
               ? { label: '再表示する', onClick: () => void setProjectHidden(projectMenu.p, false) }
-              : { label: '非表示にする', onClick: () => void setProjectHidden(projectMenu.p, true) },
+              : { label: '非表示にする', onClick: () => void setProjectHidden(projectMenu.p, true) }]),
+            { label: projectMenu.p.archived ? 'アーカイブを解除' : 'アーカイブ', onClick: () => void toggleArchive(projectMenu.p) },
+            { label: 'プロジェクトを削除', danger: true, onClick: () => void deleteProject(projectMenu.p) },
           ]}
           onClose={closeProjectMenu}
         />

@@ -2,7 +2,7 @@
 // プロジェクトは Hub の設定ファイルの folders の順に並べ、使う AI はプロジェクトごとに固定（folders の agent）。
 // 同じフォルダを Claude と Codex の両方のプロジェクトとして登録できるので、プロジェクトはフォルダと AI の組で見分ける。
 // 設定から外れたフォルダのセッションは、最後に「登録外」としてまとめる。
-// アーカイブしたセッションはプロジェクトに入れず、一覧の末尾の「アーカイブ済み」にまとめる（archivedSessions）。
+// 個別にしまった会話と登録外の会話は一覧末尾へ。アーカイブ中のプロジェクトは配下に会話をまとめる。
 // 非表示にしたプロジェクト（folders の hidden）は一覧に出さない。ただし、あなたの番・実行中のセッションがあれば、それだけを出す（listedProjects）。
 import type { AgentKind } from '@agentpwa/shared';
 import type { FolderEntry, HubInfo, ProjectColor, ProjectTag, SessionSummary } from '@agentpwa/hub/api';
@@ -21,6 +21,8 @@ export interface Project {
   viewerUrl?: string;
   /** 一覧に出さない（設定ファイルの folders の hidden）。もう使わないプロジェクト */
   hidden?: boolean;
+  machine?: string;
+  archived?: boolean;
   /** 設定ファイルの folders に入っているか（入っていなければ新しいセッションは始められない） */
   registered: boolean;
   /** 優先順位で並べ替え済み */
@@ -51,10 +53,11 @@ export function buildProjects(info: HubInfo | null, sessions: Record<string, Ses
   const map = new Map<string, Project>();
   for (const f of info?.folders ?? []) {
     const key = projectKey(f.path, f.agent);
-    map.set(key, { key, name: f.name, path: f.path, agent: f.agent, color: f.color, viewerUrl: f.viewerUrl, hidden: f.hidden, registered: true, sessions: [], waiting: 0 });
+    map.set(key, { key, name: f.name, path: f.path, agent: f.agent, color: f.color, viewerUrl: f.viewerUrl, hidden: f.hidden, machine: f.machine, archived: f.archived, registered: true, sessions: [], waiting: 0 });
   }
   const extra: Project[] = [];
-  for (const s of sortedSessions(sessions)) {
+  for (const s of sortedSessions(sessions, undefined, true)) {
+    if (s.archived && s.projectClosed !== 'archived') continue;
     const key = projectKey(s.cwd, s.agent);
     let p = map.get(key);
     if (!p) {
@@ -64,7 +67,7 @@ export function buildProjects(info: HubInfo | null, sessions: Record<string, Ses
     }
     if (!p.updatedAt || s.updatedAt > p.updatedAt) p.updatedAt = s.updatedAt;
     p.sessions.push(s);
-    if (s.rank <= 3) p.waiting++;
+    if (!s.archived && s.rank <= 3) p.waiting++;
   }
   const registered = [...map.values()].filter((p) => p.registered);
   extra.sort((a, b) => a.name.localeCompare(b.name));
@@ -117,6 +120,7 @@ export function listedProjects(projects: Project[]): { shown: Project[]; hiddenO
   const shown: Project[] = [];
   const hiddenOnly: Project[] = [];
   for (const p of projects) {
+    if (p.archived) continue;
     if (!p.hidden) {
       shown.push(p);
       continue;
@@ -136,7 +140,7 @@ export function hiddenSession(info: HubInfo | null, s: SessionSummary): boolean 
 /** アーカイブ済みのセッション（最近動いた順）。projectKey を渡すとそのプロジェクトのものだけ */
 export function archivedSessions(sessions: Record<string, SessionSummary>, key?: string): SessionSummary[] {
   return Object.values(sessions)
-    .filter((s) => s.archived && (!key || projectKey(s.cwd, s.agent) === key))
+    .filter((s) => s.archived && s.projectClosed !== 'archived' && (!key || projectKey(s.cwd, s.agent) === key))
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id));
 }
 

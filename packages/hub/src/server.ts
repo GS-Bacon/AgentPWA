@@ -1,3 +1,4 @@
+import { archiveProject, previewProject, trashProject, restoreProject } from './project-lifecycle.ts';
 // HTTP / WebSocket サーバー（Fastify）。
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
@@ -287,6 +288,7 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
       machine: config.machineName,
       user: req.tailscaleUser,
       folders: config.folders,
+      projectTrash: config.projectTrash?.map(({ id, path, machine, deletedAt }) => ({ id, path, machine, deletedAt })),
       agents: Object.fromEntries(AGENT_KINDS.map((a, i) => [a, { auth: auths[i], fake: opts.fakeAgents.includes(a), ...manager.features(a) }])) as HubInfo['agents'],
       usage: agentRecord((a) => manager.usageOf(a)),
       configPath: opts.configPath,
@@ -326,6 +328,7 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
    * プロジェクトの外でも、画像・HTML・Markdown など一般的な種類のファイルは開ける（files.ts の outsideAllowed）
    */
   function sessionFile(s: SessionSummary, p: string) {
+    if (s.projectClosed === 'removed') throw new HttpError(409, '登録がないプロジェクトです');
     const machine = findAllowedFolder(config, s.cwd, s.agent)?.machine;
     if (machine) return resolveProjectFile(s.cwd, p, [], machineFs(machine), { outside: true });
     return resolveProjectFile(s.cwd, p, extraViewerRoots(config), undefined, { outside: true });
@@ -425,6 +428,11 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
     manager.notifyConfigChanged();
     return result;
   });
+  // セッションとローカルプログラムからは全て不可（auth.ts の許可リスト外）。
+  app.post<{ Body: Parameters<typeof archiveProject>[2] }>('/api/projects/archive', (req) => archiveProject(projectDeps, manager, req.body));
+  app.post<{ Body: Parameters<typeof previewProject>[1] }>('/api/projects/delete-preview', (req) => previewProject(projectDeps, req.body));
+  app.post<{ Body: Parameters<typeof trashProject>[2] }>('/api/projects/trash', (req) => trashProject(projectDeps, manager, req.body));
+  app.post<{ Body: { id: string } }>('/api/projects/restore', (req) => restoreProject(projectDeps, req.body?.id));
   app.post('/api/projects', async (req) => createProject(projectDeps, (req.body ?? {}) as Partial<CreateProjectRequest>));
   // プロジェクトの並び順（設定ファイルの folders の順）。登録済みのプロジェクトをすべて、新しい順で受け取る
   app.put('/api/projects/order', async (req) => reorderProjects(projectDeps, (req.body as Partial<ReorderProjectsRequest> | undefined)?.projects));
@@ -531,6 +539,7 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
   // 入力欄の @ の候補（プロジェクトに結び付いた aidb の DB のレコードと、作業フォルダの下のファイルとフォルダ）
   app.get<{ Params: { id: string }; Querystring: { q?: string } }>('/api/sessions/:id/mentions', async (req): Promise<MentionItem[]> => {
     const s = manager.get(req.params.id);
+    if (s.projectClosed) return [];
     const q = String(req.query.q ?? '');
     // パスの形（/ を含む）で打っているときは、レコードは出さない
     const records = opts.refs && !/[\\/]/.test(q) ? opts.refs.mentions(s.cwd, q) : Promise.resolve([] as MentionItem[]);
@@ -550,6 +559,7 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
   // SSH 先のマシンのプロジェクトは扱わない。プロジェクトの外のファイル・フォルダも開ける（中身は返さない）
   app.post<{ Params: { id: string } }>('/api/sessions/:id/reveal', async (req) => {
     const s = manager.get(req.params.id);
+    if (s.projectClosed === 'removed') throw new HttpError(409, '登録がないプロジェクトです');
     if (findAllowedFolder(config, s.cwd, s.agent)?.machine) throw new HttpError(400, 'SSH 先のマシンのファイルは、エクスプローラーで開けません');
     if (!opts.reveal && !revealKind()) throw new HttpError(501, 'この PC ではファイルマネージャーを開けません');
     const b = (req.body ?? {}) as { path?: unknown };

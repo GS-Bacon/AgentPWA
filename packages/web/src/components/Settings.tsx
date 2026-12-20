@@ -1,4 +1,5 @@
 import { t } from '../lib/lang.ts';
+import { deleteProject, restoreProject, toggleArchive } from '../lib/projectActions.ts';
 // 設定（Hub の状態、認証、プロジェクト、表示）
 import { useEffect, useId, useState } from 'react';
 import { disablePush, enablePush, pushState, testPush, type PushState } from '../lib/push.ts';
@@ -627,7 +628,19 @@ export function Settings({ fullscreen, leave = () => {}, activeTab, onTabChange 
           </div>
           {(info?.folders ?? []).map((f, i, all) => (
             <Row key={`${f.agent}:${f.path}`} label={f.name}>
-              <ProjectSettings folder={f} index={i} count={all.length} leave={leave} />
+              <ProjectSettings folder={f} index={i} count={all.length} leave={f.archived ? undefined : leave} />
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 8 }}>
+                <button className="btn tap-44" onClick={() => void toggleArchive(f)}>{f.archived ? 'アーカイブを解除' : 'アーカイブ'}</button>
+                <button className="btn btn-danger tap-44" onClick={() => void deleteProject(f)}>プロジェクトを削除</button>
+              </div>
+            </Row>
+          ))}
+          {!!info?.projectTrash?.length && <h3 style={{ padding: '10px 16px', fontSize: 14 }}>プロジェクトのごみ箱</h3>}
+          {info?.projectTrash?.map((e) => (
+            <Row key={e.id} label={e.machine ?? 'このPC'}>
+              <span className="mono" style={{ fontSize: 12, overflowWrap: 'anywhere' }}>{e.path}</span>
+              <div className="muted">{new Date(e.deletedAt).toLocaleString()}</div>
+              <button className="btn tap-44" onClick={() => void restoreProject(e)}>元の場所に復元</button>
             </Row>
           ))}
           <details className="settings-help">
@@ -636,7 +649,7 @@ export function Settings({ fullscreen, leave = () => {}, activeTab, onTabChange 
             <p>並び順は全端末で共有します。上下のボタンか、PC・iPad の一覧でドラッグして変更できます。</p>
             <p>非表示でも会話は残ります。対応待ち・作業中の会話と検索結果には表示します。</p>
             <p>「# の候補」は入力欄で # を打つと表示されます。プロジェクトの AI にも変更を依頼できます。</p>
-            <p>その他の変更や削除は設定ファイルの folders を編集してください。保存すると Hub が読み直します。</p>
+            <p>アーカイブすると会話は閲覧専用になります。削除したフォルダは上のごみ箱から復元できます。</p>
           </details>
         </Section>
       ),

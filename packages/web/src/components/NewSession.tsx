@@ -62,9 +62,9 @@ export function NewSessionForm({
   // この画面で作ったプロジェクト。Hub から新しい folders が届くまでの間も選べるようにする
   const [created, setCreated] = useState<FolderEntry | null>(null);
   const [addingProject, setAddingProject] = useState(false);
-  const base = info?.folders ?? [];
+  const base = (info?.folders ?? []).filter((f) => !f.archived);
   const keyOf = (f: FolderEntry) => projectKey(f.path, f.agent);
-  const allFolders = created && !base.some((f) => keyOf(f) === keyOf(created)) ? [...base, created] : base;
+  const allFolders = created && !info?.folders.some((f) => keyOf(f) === keyOf(created)) ? [...base, created] : base;
   // 選んでいるプロジェクト（projectKey）。前回のプロジェクトでも、非表示にしたものは選ばない（そのプロジェクトの＋から開いたときは選ぶ）
   const [sel, setSel] = useState(() => {
     const want = initial ?? (last.cwd ? { path: last.cwd, agent: last.agent ?? DEFAULT_AGENT } : undefined);

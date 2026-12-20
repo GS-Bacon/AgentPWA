@@ -69,6 +69,7 @@ export interface SessionSummary {
   /** Driver のプロセスが動いているか */
   live: boolean;
   archived: boolean;
+  projectClosed?: 'archived' | 'removed';
   /** 何も書き込まれていない（空の）セッションか。空のまま画面で閉じると Hub が消す */
   empty: boolean;
   /** このセッションを作った AI のセッション（AI が Hub の API で作ったときだけ）。Web はこれを見て自動で開く */
@@ -113,6 +114,8 @@ export interface FolderEntry {
    * 省略時は false
    */
   hidden?: boolean;
+  /** 作業を停止して履歴だけを読める状態にする */
+  archived?: boolean;
   /** フォルダがあるマシン（設定ファイルの machines の id）。省略時は Hub と同じPC（docs/architecture.md の 6.2） */
   machine?: string;
   /**
@@ -270,7 +273,29 @@ export interface AgentInfo {
   fork: boolean;
 }
 
+export type ProjectTarget = Pick<FolderEntry, 'path' | 'machine' | 'agent'>;
+export interface ProjectDeletePreview {
+  path: string;
+  machineName: string;
+  folderName: string;
+  projects: Pick<FolderEntry, 'agent' | 'name'>[];
+  aidb: boolean;
+  git: 'none' | 'dirty' | 'clean' | 'unknown';
+  revision: string;
+}
+
+export interface TrashEntry {
+  id: string;
+  path: string;
+  machine?: string;
+  deletedAt: string;
+  identity: string;
+  folders: Partial<FolderEntry>[];
+  positions: number[];
+}
+
 export interface HubInfo {
+  projectTrash?: Pick<TrashEntry, 'id' | 'path' | 'machine' | 'deletedAt'>[];
   machine: string;
   /** Tailscale-User-Login（このPCから直接開いたときは undefined） */
   user?: string;

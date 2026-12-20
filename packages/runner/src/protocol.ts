@@ -133,6 +133,8 @@ export interface RunnerOps {
   remove: { args: { paths: string[] }; value: null };
   readText: { args: { path: string }; value: string | null };
   /** シンボリックリンクを解決した実パス（無ければ ENOENT） */
+  projectIdentity: { args: { path: string }; value: string };
+  moveProject: { args: import('./trash.ts').TrashMove; value: null };
   realpath: { args: { path: string }; value: string };
   stat: { args: { path: string }; value: StatValue };
   /** フォルダの中身（名前と種類） */

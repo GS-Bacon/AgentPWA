@@ -51,6 +51,7 @@ export async function saveMachine(deps: MachineConfigDeps, body: unknown): Promi
 /** マシンを外す。そのマシンのプロジェクトが残っていれば外せない */
 export async function deleteMachine(deps: MachineConfigDeps, id: string): Promise<void> {
   if (!(deps.config.machines ?? []).some((m) => m.id === id)) throw new HttpError(404, `マシンがありません: ${id}`);
+  if (deps.config.projectTrash?.some((e) => e.machine === id)) throw new HttpError(409, 'このマシンにごみ箱のプロジェクトが残っています');
   const used = deps.config.folders.filter((f) => f.machine === id);
   if (used.length > 0) throw new HttpError(409, `このマシンのプロジェクト（${used.map((f) => f.name).join('、')}）を先に外してください`);
   await editConfig(deps.configPath, (raw) => {

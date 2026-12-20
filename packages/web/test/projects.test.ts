@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { HubInfo, SessionSummary } from '@agentpwa/hub/api';
 import { api } from '../src/lib/api.ts';
 import { getState, handleServerMessage, moveProject } from '../src/lib/store.ts';
-import { sidebarGroups, listedProjects, projectDropIndex, type Project } from '../src/lib/projects.ts';
+import { archivedSessions, buildProjects, sidebarGroups, listedProjects, projectDropIndex, type Project } from '../src/lib/projects.ts';
 
 describe('プロジェクトのドラッグ', () => {
   it.each([
@@ -101,4 +101,18 @@ describe('listedProjects', () => {
     // hiddenOnly はセッションをすべて持つ
     expect(hiddenOnly[0].sessions).toHaveLength(1);
   });
+});
+
+it('アーカイブしたプロジェクトを非表示や個別のアーカイブと重複させない', () => {
+  const info = { folders: [{ name: 'p', path: '/p', agent: 'codex', archived: true, hidden: true }] } as HubInfo;
+  const sessions = {
+    a: { ...s('a', 3), agent: 'codex', cwd: '/p', archived: true, projectClosed: 'archived' },
+    b: { ...s('b', 6), agent: 'codex', cwd: '/b', archived: true },
+  } satisfies Record<string, SessionSummary>;
+  const all = buildProjects(info, sessions);
+  expect(all).toHaveLength(1);
+  expect(all[0].sessions.map((v) => v.id)).toEqual(['a']);
+  expect(all[0].waiting).toBe(0);
+  expect(listedProjects(all)).toEqual({ shown: [], hiddenOnly: [] });
+  expect(archivedSessions(sessions).map((v) => v.id)).toEqual(['b']);
 });
