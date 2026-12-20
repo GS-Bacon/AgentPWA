@@ -118,6 +118,9 @@ test('同時受付、競合の分離、検査失敗の切り分け、試行と�
   assert.equal(git(remote, 'show', 'main:ok'), 'good');
   assert.equal(git(remote, 'ls-tree', 'main', 'broken'), '');
   assert.equal(git(good, 'rev-parse', 'HEAD'), pass.source);
+  fs.writeFileSync(path.join(good, 'forgotten.ts'), 'untracked');
+  assert.match((await start(good)).notes[0], /未追跡/);
+  fs.unlinkSync(path.join(good, 'forgotten.ts'));
   fs.writeFileSync(path.join(good, 'ok'), 'dirty');
   assert.equal((await start(good)).result, 'failed');
 });

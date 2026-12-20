@@ -13,6 +13,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { shipDirectory, withShipLock } from './ship-queue.mjs';
+import { rememberBuild } from './deploy-guard.mjs';
 import { DATA_DIR, SHARED_PATHS, canEditNightFile, changedFiles, checkTree, ensureDeps, forbiddenTerms, git, gitTry, leaksInCommits, makeLogger, places } from './lib.mjs';
 
 export function prepareMergeTree(log) {
@@ -85,6 +86,7 @@ function integrateLocked({ todo, agent, branch, source = 'origin', review = fals
     log(`review: ${todo} → ${name}（${head.slice(0, 7)}）`);
     return { ok: true, commit: head, branch: name, files };
   }
+  rememberBuild(tree, head);
   const push = gitTry(tree, 'push', '-q', 'origin', `${head}:refs/heads/main`);
   if (push.code !== 0) return fail('origin main に push できない（main が先に進んだかもしれない）', push.err, files);
   log(`merged: ${todo}（${head.slice(0, 7)}）`);
