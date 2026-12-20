@@ -1,3 +1,4 @@
+import { aidbEnv } from './redact.ts';
 // aidb の Todo（docs/architecture.md の 5.2）。
 // - プロジェクトのフォルダと aidb の DB を結び付ける（設定ファイルの folders の aidb、無ければフォルダの .aidb を aidb の登録から探す）
 // - ブラウザからの読み書きを aidb サーバーへ中継する（トークンは Hub だけが持つ。結び付いた DB と決まったパスだけ）
@@ -58,12 +59,7 @@ export interface AidbHubOptions {
 export function startAidbServer(timeoutMs = 30_000): Promise<void> {
   return new Promise((resolve, reject) => {
     // aidb は npm の全体に入れたコマンド（Windows では aidb.cmd）なので、シェルを通して探す。引数は固定
-    const child = spawn('aidb start', { shell: true, windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
-    let stderr = '';
-    child.stderr?.setEncoding('utf8');
-    child.stderr?.on('data', (d: string) => {
-      if (stderr.length < 2000) stderr += d;
-    });
+    const child = spawn('aidb start', { shell: true, windowsHide: true, env: aidbEnv(), stdio: 'ignore' });
     const timer = setTimeout(() => child.kill(), timeoutMs);
     child.on('error', (e) => {
       clearTimeout(timer);
@@ -72,9 +68,8 @@ export function startAidbServer(timeoutMs = 30_000): Promise<void> {
     // close ではなく exit で終わりとみなす（起動したサーバーが出力の口を持ち続けても待たないように）
     child.on('exit', (code, signal) => {
       clearTimeout(timer);
-      child.stderr?.destroy();
       if (code === 0) resolve();
-      else reject(new Error(stderr.trim().split(/\r?\n/).slice(-3).join(' ') || `aidb start が終了コード ${code ?? signal} で終わりました`));
+      else reject(new Error(`aidb start が終了コード ${code ?? signal} で終わりました`));
     });
   });
 }

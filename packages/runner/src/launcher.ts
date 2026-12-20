@@ -52,8 +52,9 @@ export function envDiff(env: NodeJS.ProcessEnv, base: NodeJS.ProcessEnv = proces
   for (const [k, v] of Object.entries(env)) if (v !== undefined && base[k] !== v) set[k] = v;
   const unset = Object.keys(base).filter((k) => env[k] === undefined);
   // Hub の URL は、SSH 先では Runner の中継を指すので渡さない（Runner が入れる）
-  delete set.AGENTPWA_HUB_URL;
-  delete set.AGENTPWA_HUB_TOKEN;
+  for (const key of Object.keys(set)) {
+    if (/^(?:AGENTPWA_(?:HUB_URL|HUB_TOKEN|RUNNER_TOKEN)|AIDB_TOKEN)$/i.test(key)) delete set[key];
+  }
   return { set, unset };
 }
 

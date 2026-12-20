@@ -92,9 +92,12 @@ describe('Runner 経由の起動', () => {
 
   it('対応フラグを公開し、版と認証を SSH 先の起動役で検査する', async () => {
     vi.stubEnv('AGENTPWA_TEST_ENV', 'hub-value');
+    vi.stubEnv('AGENTPWA_HUB_TOKEN', 'PRIVATE_MARKER');
+    vi.stubEnv('ANTHROPIC_API_KEY', 'PRIVATE_MARKER');
     const { driver, run, spawn, command, processes } = setup();
     expect(SUPPORTS_LAUNCHER).toBe(true);
     expect(await driver.checkAuth()).toMatchObject({ ok: true, auth: 'subscription', version: 'codex-cli 0.171.0' });
+    expect(JSON.stringify([run.mock.calls, spawn.mock.calls])).not.toContain('PRIVATE_MARKER');
     expect(run).toHaveBeenCalledWith({ command, args: ['--version'], env: expect.objectContaining({ AGENTPWA_TEST_ENV: 'hub-value', PATH: process.env.PATH }) }, 10_000);
     expect(spawn).toHaveBeenCalledWith({ command, args: ['app-server', '--listen', 'stdio://'], cwd: undefined, env: expect.objectContaining({ AGENTPWA_TEST_ENV: 'hub-value' }) });
     expect(processes[0].exitCode).toBe(0);

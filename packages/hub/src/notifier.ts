@@ -1,3 +1,4 @@
+import { safeDiagnostic } from './redact.ts';
 // 通知（docs/architecture.md の 5.3）。知らせる出来事を見つけて、経路ごとに配る。
 // - 見つけるもの: セッションの許可待ち・質問・返答の終わり（未読）・エラーと、aidb の Todo（AidbHub の notify）
 // - 配る先: WebSocket の notice（画面の中のトーストと、Web Push を使わないブラウザの通知）、Web Push、Hub のPCのデスクトップ通知
@@ -87,6 +88,10 @@ function snap(s: SessionSummary): Snapshot {
   return { status: s.status, approvals: new Set(s.pendingApprovals.map((a) => a.requestId)), questions: new Set(s.pendingQuestions.map((q) => q.requestId)) };
 }
 
+function safeNotice(n: Notice): Notice {
+  return { ...n, title: safeDiagnostic(n.title), body: safeDiagnostic(n.body) };
+}
+
 const one = (s: string, n = 200) => {
   const t = s.replace(/\s+/g, ' ').trim();
   return t.length > n ? `${t.slice(0, n - 1)}…` : t;
@@ -115,7 +120,7 @@ export function detectNotices(prev: Snapshot | undefined, s: SessionSummary, las
   if (prev && prev.status !== 'error' && s.status === 'error') {
     out.push({ ...base, kind: 'error', title: `エラーで止まりました: ${s.title}`, body: s.statusReason ? `${where} · ${one(s.statusReason)}` : where });
   }
-  return out;
+  return out.map(safeNotice);
 }
 
 /** 少し待ってから、まだ知らせる意味があるか（許可が済んでいない・まだ未読か）を確かめる */
@@ -266,13 +271,13 @@ export class Notifier extends EventEmitter<NotifierEvents> {
 
 /** aidb の Todo の通知を Notice にする */
 export function todoNotice(n: { kind: 'question' | 'assigned'; db: string; id: string; title: string; assignee?: string }, target: { url: string; project: string }): Notice {
-  return {
+  return safeNotice({
     kind: 'todo',
     title: n.kind === 'question' ? `質問: ${n.title}` : `担当になりました: ${n.title}`,
     body: n.kind === 'question' ? `${target.project} · ${n.id}` : `${n.assignee} · ${target.project} · ${n.id}`,
     url: target.url,
     tag: `aidb:${n.db}:${n.id}:${n.kind}`,
-  };
+  });
 }
 
 export type { NoticeKind };

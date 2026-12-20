@@ -110,9 +110,9 @@ export function buildEnv(
   mode: 'replace' | 'merge' | undefined,
   unset: string[] = [],
 ): NodeJS.ProcessEnv {
-  if (env === undefined) return process.env;
-  if (mode === 'replace') return env;
-  const out: NodeJS.ProcessEnv = { ...process.env, ...env };
+  const out: NodeJS.ProcessEnv = env && mode === 'replace' ? { ...env } : { ...process.env, ...env };
+  // 中継用の鍵は spawnChild がチャンネルごとに発行する。親の鍵は引き継がない。
+  for (const k of Object.keys(out)) if (/^AGENTPWA_(?:HUB|RUNNER)_TOKEN$/i.test(k)) delete out[k];
   for (const k of unset) delete out[k];
   return out;
 }

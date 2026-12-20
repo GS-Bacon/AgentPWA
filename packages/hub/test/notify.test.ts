@@ -9,7 +9,7 @@ import type { Notice, SessionSummary } from '../src/api.ts';
 import { loadConfig } from '../src/config.ts';
 import { Store } from '../src/db.ts';
 import { DesktopNotifier, toastTag, toastXml } from '../src/desktop-notify.ts';
-import { detectNotices, isLocalClient, Notifier, Presence, PUSH_TTL } from '../src/notifier.ts';
+import { todoNotice, detectNotices, isLocalClient, Notifier, Presence, PUSH_TTL } from '../src/notifier.ts';
 import type { PushService, PushSubRecord } from '../src/push.ts';
 import { buildServer } from '../src/server.ts';
 import { SessionManager } from '../src/sessions.ts';
@@ -262,4 +262,13 @@ describe('設定の API', () => {
       await app.close();
     }
   });
+});
+
+it('通知の題名、コマンドと質問に含まれる資格情報を配信前に伏せる', () => {
+  const item = summary({title:'token=MARKER',pendingApprovals:[{...approval('a'),command:'example --token MARKER'}]});
+  const n = detectNotices(undefined, item);
+  expect(n).toHaveLength(1);
+  expect(JSON.stringify(n)).not.toContain('MARKER');
+  const todo = todoNotice({kind:'question',title:'password=MARKER',db:'demo',id:'T-1'}, {url:'#',project:'test'});
+  expect(todo.title).not.toContain('MARKER');
 });

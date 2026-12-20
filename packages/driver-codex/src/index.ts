@@ -24,17 +24,20 @@ export interface CodexDriverOptions {
 
 /** ChatGPT プランのログインだけで動かす Driver。 */
 export function createCodexDriver(options: CodexDriverOptions = {}): AgentDriver {
+  // 自身の認証判定は元の環境で行い、他の CLI と中継の鍵だけを子から外す。
+  const childEnv = () => Object.fromEntries(Object.entries(process.env).filter(([k]) =>
+    !/^(?:ANTHROPIC_API_KEY|ANTHROPIC_AUTH_TOKEN|CLAUDE_CODE_OAUTH_TOKEN|AGENTPWA_(?:HUB|RUNNER)_TOKEN|AIDB_TOKEN)$/i.test(k)));
   const command = options.codexPath ?? 'codex';
   const launcher = options.launcher;
   const local = !launcher || launcher.local === true;
   const targetPath = launcher ? launcher.os === 'windows' ? path.win32 : path.posix : path;
   return createDriver({
-    launch: (cwd) => launcher ? launcher.spawn({ command, args: ['app-server', '--listen', 'stdio://'], cwd, env: { ...process.env } }) : localLaunch(command, { ...process.env })(cwd),
+    launch: (cwd) => launcher ? launcher.spawn({ command, args: ['app-server', '--listen', 'stdio://'], cwd, env: childEnv() }) : localLaunch(command, childEnv())(cwd),
     version: launcher ? async () => {
-      const result = await launcher.run({ command, args: ['--version'], env: { ...process.env } }, 10_000);
+      const result = await launcher.run({ command, args: ['--version'], env: childEnv() }, 10_000);
       return result.code === 0 ? result.stdout.trim().match(/^codex-cli\s+[\w.+-]+/m)?.[0] : undefined;
     } : () => new Promise<string | undefined>((resolve) => {
-      execFile(command, ['--version'], { timeout: 10_000, windowsHide: true }, (error, stdout) => {
+      execFile(command, ['--version'], { timeout: 10_000, windowsHide: true, env: childEnv() }, (error, stdout) => {
         resolve(error ? undefined : stdout.trim().match(/^codex-cli\s+[\w.+-]+/m)?.[0]);
       });
     }),

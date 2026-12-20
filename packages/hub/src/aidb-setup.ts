@@ -1,3 +1,4 @@
+import { aidbEnv } from './redact.ts';
 // 利用者が選んだ登録済みローカルプロジェクトでだけ、公式 CLI の定型操作を行う。
 import fs from 'node:fs';
 import path from 'node:path';
@@ -29,7 +30,7 @@ export async function cli(args: string[], input?: string) {
   }
   try {
     const command = promisify(execFile)(win ? process.execPath : 'aidb', win ? [script, ...args] : args,
-      { windowsHide: true, timeout: 30000, encoding: 'utf8' });
+      { windowsHide: true, env: aidbEnv(), timeout: 30000, encoding: 'utf8' });
     command.child.stdin?.on('error', () => {});
     command.child.stdin?.end(input);
     const { stdout } = await command;

@@ -1,5 +1,7 @@
 // アクセスの許可（画面からの allowedUsers の編集）と、設定の自動設定。
 import fs from 'node:fs';
+import WebSocket from 'ws';
+import { once } from 'node:events';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -62,6 +64,25 @@ it('本人限定では別人を許可できず、既存の許可リストより�
     expect((await app.inject({ method: 'GET', url, headers: other })).statusCode).toBe(403);
   }
   expect((await app.inject({ method: 'POST', url: '/api/access/allow', headers: as('me@example.com'), payload: { login: 'friend@example.com' } })).statusCode).toBe(403);
+});
+
+it('許可を取り消すと接続済みの画面も切れ、以後の操作が拒否される', async () => {
+  const login = 'friend@example.com';
+  const owner = as('me@example.com', json);
+  await app.inject({method:'POST', url:'/api/access/allow', headers:owner, payload:{login}});
+  const base = (await app.listen({ port: 0, host: '127.0.0.1' })).replace(/^http/, 'ws');
+  const headers = as(login, {origin:'https://' + HOST});
+  const ws = new WebSocket(base + '/ws', {headers});
+  try {
+    await once(ws, 'open');
+    const closed = once(ws, 'close');
+    const revoked = await app.inject({method:'POST', url:'/api/access/revoke', headers:owner, payload:{login}});
+    expect(revoked.statusCode).toBe(200);
+    expect((await closed)[0]).toBe(1008);
+    for (const url of ['/api/sessions','/api/sessions/test/action','/api/projects/aidb']) {
+      expect((await app.inject({method:'POST', url, headers, payload:{}})).statusCode).toBe(403);
+    }
+  } finally { ws.terminate(); }
 });
 
 describe('許可されていないユーザー', () => {
