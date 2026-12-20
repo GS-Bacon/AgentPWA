@@ -1,7 +1,7 @@
 // iPad / Web の左の一覧: プロジェクト（作業フォルダ）ごとにセッションをまとめる。
 // AI はプロジェクトごとに固定なので、プロジェクト名の横のアイコンだけで示す。
 import { useCallback, useState } from 'react';
-import type { AgentKind } from '@agentpwa/shared';
+import { AGENT_KINDS, type AgentKind } from '@agentpwa/shared';
 import type { SessionSummary } from '@agentpwa/hub/api';
 import { getState, moveProject, needsAnswer, setProjectHidden, useStore, waitingCount } from '../lib/store.ts';
 import { sessionDetail } from '../lib/sessionOverview.ts';
@@ -370,7 +370,7 @@ export function Sidebar({
     <SideRow key={s.id} s={s} project={project} now={now} paneNo={paneNo.get(s.id)} selected={s.id === focusedSession}
       onOpen={() => update((l) => openSessionInNewPane(l, s.id))} onMenu={onMenu} />
   );
-  const usageAgents = (['claude', 'codex'] as AgentKind[]).filter((a) => usage[a].length > 0);
+  const usageAgents = AGENT_KINDS.filter((a) => usage[a].length > 0);
   const total = waitingCount(sessions);
   return (
     <aside style={{ width: 300, flex: 'none', background: 'var(--bg-muted)', display: 'flex', flexDirection: 'column', minHeight: 0 }}>

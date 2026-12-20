@@ -162,13 +162,12 @@ const NO_TAGS: ProjectTag[] = [];
 
 /**
  * セッションの入力欄の # の候補。そのプロジェクトに無ければ、同じフォルダの別の AI のプロジェクトの候補を使う
- * （どのプロジェクトでも両方の AI のセッションを作れるので）
+ * （どのプロジェクトでも複数の AI のセッションを作れるので）
  */
 export function projectTags(info: HubInfo | null, s: { cwd: string; agent: AgentKind }): ProjectTag[] {
   const own = folderOf(info, s.cwd, s.agent)?.tags;
   if (own?.length) return own;
-  const other: AgentKind = s.agent === 'claude' ? 'codex' : 'claude';
-  return folderOf(info, s.cwd, other)?.tags ?? NO_TAGS;
+  return info?.folders.find((f) => isFolder(f, s.cwd, f.agent) && f.tags?.length)?.tags ?? NO_TAGS;
 }
 
 /** このセッションのプロジェクトで「すべて自動」を選べるか（最終的な判定は Hub がする） */

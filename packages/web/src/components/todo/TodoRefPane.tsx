@@ -1,3 +1,4 @@
+import { DEFAULT_AGENT, type AgentKind } from '@agentpwa/shared';
 // 会話の中の Todo の番号（T-1S7Q など）から開く、Todo の詳細のペイン（docs/architecture.md の 5.2「会話の中の番号」）。
 // iPad / Web のペインと、iPhone の全画面で共通に使う。セッションごとに 1 枚で、同じセッションで別の番号を押すと中身が替わる。
 // - 番号の DB は、渡された DB（発言の @ID の DB）→ セッションのプロジェクトの DB → ほかの結び付いた DB の順に探す
@@ -170,11 +171,11 @@ export function TodoRefPane({
   };
 
   /** その DB のプロジェクト（このセッションのプロジェクトがその DB を使うならそれ、ほかは DB を結んだプロジェクト） */
-  const projectOf = (db: string): { cwd: string; agent: 'claude' | 'codex' } | null => {
+  const projectOf = (db: string): { cwd: string; agent: AgentKind } | null => {
     const { info: inf } = getState();
     if (session && sessionDb(inf, session) === db) return { cwd: session.cwd, agent: session.agent };
     const link = inf?.aidb?.links.find((l) => l.db === db);
-    return link ? { cwd: link.path, agent: folderByPath(inf, link.path)?.agent ?? 'claude' } : null;
+    return link ? { cwd: link.path, agent: folderByPath(inf, link.path)?.agent ?? DEFAULT_AGENT } : null;
   };
   /** Todo の一覧のペインで開く（その DB のプロジェクトで） */
   const openInList = () => {

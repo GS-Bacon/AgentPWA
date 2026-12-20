@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { DEFAULT_PERMISSION_MODE, EFFORT_LEVELS, PERMISSION_MODES, type AgentKind, type PermissionMode } from '@agentpwa/shared';
+import { AGENT_KINDS, DEFAULT_AGENT, agentRecord, isAgentKind, DEFAULT_PERMISSION_MODE, EFFORT_LEVELS, PERMISSION_MODES, type AgentKind, type PermissionMode } from '@agentpwa/shared';
 import type { AgentDefaults, DesktopNotifySettings, FolderEntry, MachineEntry, MachineOsName, NoticeKind, ProjectColor, ProjectTag } from './api.ts';
 
 export const MODEL_INVALID = 'モデル名が正しくありません（英数字と . _ - : [ ] だけ、100文字まで）';
@@ -13,18 +13,16 @@ export function isModelName(v: string): boolean {
   return /^[A-Za-z0-9._:[\]-]{1,100}$/.test(v);
 }
 
-const AGENTS: readonly AgentKind[] = ['claude', 'codex'];
-
 /**
  * 設定ファイルの agentDefaults を確かめて、両方の AI をそろえた形にする（空の値は省く）。
  * 誤りがあれば、その説明の文字列を返す。
  */
 export function normalizeAgentDefaults(value: unknown): Record<AgentKind, AgentDefaults> | string {
-  const out: Record<AgentKind, AgentDefaults> = { claude: {}, codex: {} };
+  const out: Record<AgentKind, AgentDefaults> = agentRecord(() => ({}));
   if (value === undefined || value === null) return out;
   if (typeof value !== 'object' || Array.isArray(value)) return 'agentDefaults は { "claude": { "model": …, "effort": … }, "codex": { … } } の形にしてください';
   for (const [agent, v] of Object.entries(value as Record<string, unknown>)) {
-    if (!AGENTS.includes(agent as AgentKind)) return `agentDefaults の AI は 'claude' か 'codex' にしてください: ${agent}`;
+    if (!isAgentKind(agent)) return `agentDefaults の AI は ${AGENT_KINDS.join(' / ')} にしてください: ${agent}`;
     if (v === undefined || v === null) continue;
     if (typeof v !== 'object' || Array.isArray(v)) return `agentDefaults.${agent} は { "model": …, "effort": … } の形にしてください`;
     const d = v as { model?: unknown; effort?: unknown; chrome?: unknown };
@@ -236,7 +234,7 @@ function defaults(configPath: string): HubConfig {
     projectRoots: [],
     codex: 'fake',
     dataDir: path.dirname(configPath),
-    agentDefaults: { claude: {}, codex: {} },
+    agentDefaults: agentRecord(() => ({})),
     machines: [],
   };
 }
@@ -341,7 +339,7 @@ function validate(c: HubConfig, file: string): HubConfig {
   if (errors.length) throw new Error(`設定ファイル ${file} の誤り:\n- ${errors.join('\n- ')}`);
   for (const f of c.folders ?? []) {
     const label = f.name ?? f.path;
-    if (f.agent !== undefined && f.agent !== 'claude' && f.agent !== 'codex') errors.push(`folders の agent は 'claude' か 'codex' にしてください: ${label}`);
+    if (f.agent !== undefined && !isAgentKind(f.agent)) errors.push(`folders の agent は ${AGENT_KINDS.join(' / ')} にしてください: ${label}`);
     if (f.allowFullAuto !== undefined && typeof f.allowFullAuto !== 'boolean') errors.push(`folders の allowFullAuto は true か false にしてください: ${label}`);
     if (f.defaultPermissionMode !== undefined && !PERMISSION_MODES.includes(f.defaultPermissionMode)) {
       errors.push(`folders の defaultPermissionMode は ${PERMISSION_MODES.map((m) => `'${m}'`).join(' / ')} のどれかにしてください: ${label}`);
@@ -371,8 +369,8 @@ function validate(c: HubConfig, file: string): HubConfig {
   const seen = new Set<string>();
   for (const f of c.folders ?? []) {
     // マシンが違っても、同じパスと AI の組は1つまで（セッションのフォルダからプロジェクトを1つに決めるため）
-    const key = `${f.agent ?? 'claude'}|${normFor(f.path, machineOsOf(c, f.machine))}`;
-    if (seen.has(key)) errors.push(`folders に同じフォルダと AI の組が2つあります: ${f.name ?? f.path}（${f.agent ?? 'claude'}）`);
+    const key = `${f.agent ?? DEFAULT_AGENT}|${normFor(f.path, machineOsOf(c, f.machine))}`;
+    if (seen.has(key)) errors.push(`folders に同じフォルダと AI の組が2つあります: ${f.name ?? f.path}（${f.agent ?? DEFAULT_AGENT}）`);
     seen.add(key);
   }
   if (errors.length) throw new Error(`設定ファイル ${file} の誤り:\n- ${errors.join('\n- ')}`);
@@ -380,7 +378,7 @@ function validate(c: HubConfig, file: string): HubConfig {
   c.folders = c.folders.map((f) => ({
     name: f.name || pathApiFor(machineOsOf(c, f.machine)).basename(f.path),
     path: normalizeMachinePath(f.path, machineOsOf(c, f.machine)),
-    agent: f.agent ?? 'claude',
+    agent: f.agent ?? DEFAULT_AGENT,
     allowFullAuto: f.allowFullAuto === true,
     defaultPermissionMode: f.defaultPermissionMode ?? DEFAULT_PERMISSION_MODE,
     ...(f.color ? { color: f.color } : {}),

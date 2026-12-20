@@ -1,6 +1,6 @@
 # AGENTS.md — Codex 向け作業ガイド
 
-このリポジトリは、Claude（Claude Code）と Codex で分担して開発します。**Claude 固有の作業だけを Claude に依頼します。** Codex に頼まれた共通機能の作業は、Codex が実装から検証まで行います。
+このリポジトリの PWA は Claude と Codex が共同で開発します。共通機能は依頼を受けた側が実装から検証・反映まで担当します。
 
 まず次の2つを読んでください。
 - [docs/architecture.md](docs/architecture.md) — 全体構成と担当表
@@ -9,8 +9,9 @@
 ## 担当範囲
 
 - 会話の開始時と再開時には、このファイルと `docs/architecture.md` の担当表で現在の分担を確認します。古い会話に残る「Codex は Driver のみ」という分担は廃止しました。
+- 共通機能は [担当表と実装方針](docs/architecture.md#2-ディレクトリと担当) を参照し、Claude で先行した操作・表示に合わせます。新しい AI でも同じ操作になるよう、共通の処理と全 AI 対象のテストを優先します。
 - Codex 用の Driver と表示部品、Web・Hub・Runner の共通機能、スクリプト、テスト、文書は Codex が直接変更できます。複数のパッケージにまたがる場合も、同じ作業として最後まで進めます。
-- Claude 用の Driver（`packages/driver-claude/**`）、Claude 専用の表示・認証・CLI 連携、`CLAUDE.md` など、Claude 固有の部分だけを Claude に依頼します。両方の AI に関係する場合も共通部分は Codex が対応します。
+- Claude 用の Driver（`packages/driver-claude/**`）、Claude 専用の表示・認証・CLI 連携、`CLAUDE.md` など、Claude 固有の部分だけを Claude に依頼します。共通部分は依頼を受けた側が対応します。
 
 `packages/shared/**` は共同管理です。変更は直接入れてよいですが、そのたびに docs/protocol.md の変更履歴に追記し、Claude 側の対応が要るものは docs/protocol.md の「Claude への依頼」か Todo（`agent` を `claude` にする）に書きます。
 

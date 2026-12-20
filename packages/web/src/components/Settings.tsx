@@ -2,7 +2,7 @@
 import { useEffect, useState } from 'react';
 import { disablePush, enablePush, pushState, testPush, type PushState } from '../lib/push.ts';
 import { enableSystemNotify, NOTICE_KINDS, NOTICE_LABEL, setNotifyPrefs, showSystemNotice, systemNotifyState, useNotifyPrefs, type SystemNotifyState } from '../lib/notify.ts';
-import { DEFAULT_PERMISSION_MODE, EFFORT_LEVELS, type AgentKind, type EffortLevel } from '@agentpwa/shared';
+import { AGENT_KINDS, DEFAULT_PERMISSION_MODE, EFFORT_LEVELS, type AgentKind, type EffortLevel } from '@agentpwa/shared';
 import type { FolderEntry, LocalRunnerStatus, MachineOsName, MachineStatus, NoticeKind, ProjectColor, ProjectTag } from '@agentpwa/hub/api';
 import { api } from '../lib/api.ts';
 import { askConfirm, changeAccess, moveProject, setAgentDefaults, setProjectColor, setProjectHidden, setProjectTags, setProjectViewerUrl, showInfo, showToast, useStore } from '../lib/store.ts';
@@ -712,7 +712,7 @@ export function Settings({ fullscreen }: { fullscreen?: boolean } = {}) {
       <AccessSection />
       <NotificationsSection />
       <Section title="エージェント">
-        {(['claude', 'codex'] as AgentKind[]).map((a) => {
+        {AGENT_KINDS.map((a) => {
           const ag = info?.agents[a];
           return (
             <Row key={a} label={AGENT_LABEL[a]}>

@@ -10,8 +10,21 @@
 
 export const PROTOCOL_VERSION = 20;
 
-/** エージェントの種類。UI ではタブ（Claude / Codex）の切り分けに使う。 */
-export type AgentKind = 'claude' | 'codex';
+/** 登録順が画面の表示順。表示名は保存済みのセッション間メッセージでも使うため、一意にして維持する。 */
+export const AGENT_LABEL = { claude: 'Claude', codex: 'Codex' } as const;
+export type AgentKind = keyof typeof AGENT_LABEL;
+export const AGENT_KINDS: readonly AgentKind[] = Object.keys(AGENT_LABEL) as AgentKind[];
+/** AI の指定がなかった旧設定・リンク用 */
+export const DEFAULT_AGENT: AgentKind = 'claude';
+
+export function isAgentKind(value: unknown): value is AgentKind {
+  return typeof value === 'string' && Object.hasOwn(AGENT_LABEL, value);
+}
+
+/** AI ごとに独立した初期値を用意する。 */
+export function agentRecord<T>(create: (agent: AgentKind) => T): Record<AgentKind, T> {
+  return Object.fromEntries(AGENT_KINDS.map((agent) => [agent, create(agent)])) as Record<AgentKind, T>;
+}
 
 /**
  * セッションの状態（Driver が報告する）。
@@ -91,14 +104,13 @@ export interface PeerSession {
 /** v13 からの受信メッセージの送り元。 */
 export type PeerMessageFrom = PeerSession;
 
-const PEER_AGENT_LABEL: Record<AgentKind, string> = { claude: 'Claude', codex: 'Codex' };
-const PEER_HEAD = /^\[AgentPWA\] セッション「([^\n]*)」（(Claude|Codex)、ID: ([A-Za-z0-9_-]+)）からのメッセージです。[^\n]*\n\n/;
+const PEER_HEAD = /^\[AgentPWA\] セッション「([^\n]*)」（([^、\n]+)、ID: ([A-Za-z0-9_-]+)）からのメッセージです。[^\n]*\n\n/;
 
 /** 送り元を先頭の段落に書いた本文を作る */
 export function formatPeerMessage(from: PeerMessageFrom, text: string): string {
   const title = from.title.replace(/\s+/g, ' ').trim() || '無題';
   return (
-    `[AgentPWA] セッション「${title}」（${PEER_AGENT_LABEL[from.agent]}、ID: ${from.sessionId}）からのメッセージです。` +
+    `[AgentPWA] セッション「${title}」（${AGENT_LABEL[from.agent]}、ID: ${from.sessionId}）からのメッセージです。` +
     `返事が要るときは、このセッション ID 宛てに送ってください。\n\n${text}`
   );
 }
@@ -107,7 +119,8 @@ export function formatPeerMessage(from: PeerMessageFrom, text: string): string {
 export function parsePeerMessage(text: string): { from: PeerMessageFrom; text: string } | null {
   const m = PEER_HEAD.exec(text);
   if (!m) return null;
-  const agent: AgentKind = m[2] === 'Codex' ? 'codex' : 'claude';
+  const agent = AGENT_KINDS.find((kind) => AGENT_LABEL[kind] === m[2]);
+  if (!agent) return null;
   return { from: { title: m[1], agent, sessionId: m[3] }, text: text.slice(m[0].length) };
 }
 

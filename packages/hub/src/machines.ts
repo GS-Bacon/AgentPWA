@@ -1,7 +1,7 @@
 // SSH でつなぐマシン（docs/architecture.md の 6.2、6.4）。
 // マシンごとに `ssh -T <host> -- agentpwa-runner attach` を1本張り、そのマシンで常駐する Runner に CLI を起動させる。
 // つながらなくても Hub は動き続け、裏でつなぎ直す。Runner のパッケージが無ければ、マシンは使えない（unavailable）。
-import type { AgentDriver, AgentKind } from '@agentpwa/shared';
+import { AGENT_KINDS, type AgentDriver, type AgentKind } from '@agentpwa/shared';
 import { createClaudeDriver } from '@agentpwa/driver-claude';
 import type * as RunnerModule from '@agentpwa/runner';
 import type { MachineEntry, MachineStatus } from './api.ts';
@@ -25,9 +25,7 @@ interface Conn {
   /** 設定が変わったかを見分ける */
   key: string;
   client: RunnerClient;
-  driver: AgentDriver;
-  /** Codex の Driver（Codex の Driver が起動役に対応していなければ undefined） */
-  codex?: AgentDriver;
+  drivers: Partial<Record<AgentKind, AgentDriver>>;
   fs: MachineFs;
   lastError?: string;
 }
@@ -167,8 +165,10 @@ export class MachineManager {
       entry: m,
       key: keyOf(m),
       client,
-      driver: createClaudeDriver({ launcher, attachments, ...(m.claudePath ? { claudePath: m.claudePath } : {}) }),
-      codex: this.codexMod?.createCodexDriver({ codexPath: m.codexPath || 'codex', launcher, attachments }),
+      drivers: {
+        claude: createClaudeDriver({ launcher, attachments, ...(m.claudePath ? { claudePath: m.claudePath } : {}) }),
+        codex: this.codexMod?.createCodexDriver({ codexPath: m.codexPath || 'codex', launcher, attachments }),
+      },
       fs: remoteFs(client, m),
     });
     client.on('ready', () => {
@@ -203,7 +203,7 @@ export class MachineManager {
   /** そのマシンの Driver（マシンが無い・その AI に対応していなければ undefined） */
   driverFor(machineId: string, agent: AgentKind): AgentDriver | undefined {
     const c = this.conns.get(machineId);
-    return agent === 'claude' ? c?.driver : c?.codex;
+    return c?.drivers[agent];
   }
 
   fsFor(machineId: string): MachineFs | undefined {
@@ -214,7 +214,7 @@ export class MachineManager {
   agentsOf(machineId: string): AgentKind[] {
     const c = this.conns.get(machineId);
     if (!c) return [];
-    return c.codex ? ['claude', 'codex'] : ['claude'];
+    return AGENT_KINDS.filter((agent) => c.drivers[agent]);
   }
 
   ready(machineId: string): boolean {

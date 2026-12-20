@@ -10,7 +10,7 @@
 | Hub | 共同 | セッション管理、イベント保存（SQLite）、既読管理、優先度の並べ替え、Web Push、認証 |
 | Web | 共同（固有の表示部品は各 AI が担当） | 一覧・ペイン表示・許可操作 |
 
-Hub と Web は `AgentKind` で表示を分けるだけで、エージェントの内部仕様には依存しません。
+Hub と Web は `AGENT_KINDS` を共通の一覧とし、操作の対応可否は Driver の機能情報で判断します。表示名は `AGENT_LABEL` に定義し、セッション間メッセージの過去の記録も同じ名前で読み取ります。
 
 ## 2. 状態遷移
 
@@ -356,3 +356,4 @@ SSH 先のマシンは、そのマシンで常駐する Runner（`packages/runne
 | 2026-12-13 | 17 | 選べるモデルの一覧（3.2）。`ModelInfo` と `AgentDriver.listModels`（任意）を追加。Hub は `GET /api/agents/:agent/models` で Web に渡し、Web はモデルの選択肢とモデルごとのエフォートの選択肢に使う。足しただけで、Codex 側は `model/list` から一覧を返す対応をお願いしたい（Codex への依頼） | Claude |
 | 2026-12-20 | 19 | Hub が送り元に保存する `peer_sent` を `SessionEvent` に追加（3.8）。`DriverEvent` と受信形式は従来通り。両 Driver とも変更不要。 | Codex |
 | 2026-12-20 | 20 | `message_delta` と `message` に任意の `phase` を追加。途中経過は `progress`、本文に残す回答や通知は `answer`。確定時の指定を優先し、不明な場合は省略できる。`progressMessageIds` は種類が不明な場合もツール開始とターンの区切りからまとめる対象を判定する。既存の Driver は変更不要。 | Codex |
+| 2026-12-20 | 20 | 共通の AI 一覧・表示名・識別子の判定を追加し、同じ一覧からセッション間メッセージの送信元を判定。既存の通信形式と Driver 契約は変更なし。 | Codex |

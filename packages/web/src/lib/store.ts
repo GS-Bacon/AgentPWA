@@ -1,7 +1,7 @@
 // 画面の状態（セッション一覧・イベント）と Hub との WebSocket 接続。
 // useSyncExternalStore で購読する小さなストア。
 import { useSyncExternalStore } from 'react';
-import type { AgentKind, EffortLevel, SessionEvent } from '@agentpwa/shared';
+import { agentRecord, type AgentKind, type EffortLevel, type SessionEvent } from '@agentpwa/shared';
 import type { AidbChange, AidbDbStatus, AidbViewPrefs, ClientMessage, CreateSessionRequest, HubInfo, Notice, ProjectColor, ProjectTag, ServerMessage, SessionSummary, UsageInfo } from '@agentpwa/hub/api';
 import { api } from './api.ts';
 import { logClientError, logClientPerf, webBuild } from './clientLog.ts';
@@ -56,7 +56,7 @@ let state: State = {
   sessions: {},
   events: {},
   older: {},
-  usage: { claude: [], codex: [] },
+  usage: agentRecord<UsageInfo[]>(() => []),
   toast: null,
   confirm: null,
   draft: null,

@@ -36,9 +36,10 @@ iPhone / iPad / Web から、Claude と Codex の複数セッションを同時�
 
 | パス | 内容 | 担当 |
 |---|---|---|
-| `packages/shared/` | 共通の型（[protocol.ts](../packages/shared/src/protocol.ts)） | **共同**（変更は合意制） |
+| `packages/shared/` | 共通の型（[protocol.ts](../packages/shared/src/protocol.ts)） | **共同**（変更履歴に記録） |
 | `packages/hub/` | サーバー本体（セッション管理、保存、配信、Push、認証） | 共同 |
 | `packages/web/` | PWA（React + Vite） | 共同 |
+| `packages/web/src/agents/claude/` | Claude 固有の表示部品（必要な場合のみ） | Claude |
 | `packages/web/src/agents/codex/` | Codex 固有の表示部品（差分ビューなど、必要な場合のみ） | Codex |
 | `packages/driver-claude/` | Claude CLI ヘッドレスの Driver | Claude |
 | `packages/driver-codex/` | Codex app-server の Driver | Codex |
@@ -46,8 +47,14 @@ iPhone / iPad / Web から、Claude と Codex の複数セッションを同時�
 | `scripts/` | 共通の開発・運用スクリプト | 共同 |
 | `docs/` | 設計文書 | 共同（自分の担当部分を書く） |
 
+### AI を追加するときと、共通機能を変えるとき
+
+- 操作や表示が異なる場合は、Claude で先行している画面を基準にそろえる。許可・質問・送信・中断・再開・通知は同じイベントと画面を使い、CLI の違いは Driver で吸収する。添付や巻き戻しなどの対応可否は Driver の機能情報で判断し、権限や認証の制約を保つ。
+- 新しい AI は shared の `AGENT_LABEL` に識別子と表示名を追加し、Hub の `main.ts` に Driver を登録する。SSH 対応時は `machines.ts` にも登録する。認証キャッシュの期限、モデルの予備候補、色・アイコンは型検査で不足を確認する。未対応の AI を別の Driver に渡さない。
+- 画面や API の列挙は `AGENT_KINDS`、外部入力の判定は `isAgentKind` を使う。共通テストは登録された全 AI に同じ操作を行い、結果を比較する。実 CLI の認証や再開などは Driver ごとにも確認する。
+
 運用のルール:
-- Codex は共通機能を直接修正し、Claude 固有の変更だけを Claude に依頼する。両方の AI が使う画面や処理も共通機能に含む。
+- Claude と Codex のどちらも共通機能を直接修正し、依頼を受けた側がテストと反映まで担当する。同じ課題を二重に進めず、別々の worktree で作業する。専用の Driver・表示・CLI 連携・作業ガイドだけは各担当に依頼する。
 - 自分の担当外のファイルは変更しない。必要な変更は、相手への依頼として Todo（aidb の DB `agentpwa`。docs/night-work.md）か PR の説明に書く。
 - `packages/shared/` は直接変えてよい。変えたら docs/protocol.md の変更履歴に追記し、相手側の対応が要るものは docs/protocol.md の依頼の節に書く。
 - ブランチ名の決まりはない（専用のブランチや PR を作らなくてよい）。
@@ -66,7 +73,7 @@ iPhone / iPad / Web から、Claude と Codex の複数セッションを同時�
 
 ## 4. 表示の優先順位
 
-1. 許可／承認待ち（`waiting_approval`）
+1. 許可待ち（`waiting_approval`）
 2. 質問待ち（`waiting_input`）
 3. 完了・未読（`idle` かつ未読。既読管理は Hub）と、「未読にする」で印を付けたもの（`idle` / `error` / `stopped`）
 4. 実行中（`running` / `starting`）

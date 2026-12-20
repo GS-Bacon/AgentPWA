@@ -30,8 +30,15 @@ export function places(base = path.dirname(SCRIPT_REPO)) {
   };
 }
 
-/** Codex の担当範囲（CLAUDE.md・AGENTS.md の担当表） */
-export const CODEX_PATHS = [/^packages\/driver-codex\//, /^packages\/web\/src\/agents\/codex\//, /^AGENTS\.md$/];
+/** 共通の開発箇所はどちらも担当できる。専用の Driver・表示・作業ガイドは各担当に限る。 */
+export function canEditNightFile(agent, file) {
+  if (agent !== 'claude' && agent !== 'codex') return false;
+  if (file === 'AGENTS.md') return agent === 'codex';
+  if (file === 'CLAUDE.md' || file.startsWith('.claude/')) return agent === 'claude';
+  const owner = /^(?:packages\/driver-|packages\/web\/src\/agents\/)([^/]+)\//.exec(file);
+  if (owner) return owner[1] === agent;
+  return /^(?:packages|scripts|docs)\//.test(file) || /^(?:README\.md|package(?:-lock)?\.json|tsconfig\.base\.json)$/.test(file);
+}
 /** 共同管理（夜は自動で取り込まない。変えるなら night-ask） */
 export const SHARED_PATHS = [/^packages\/shared\//];
 
@@ -242,9 +249,9 @@ export function leaksInCommits(tree, range, terms) {
 
 /** 変えたファイルの一覧（base..head） */
 export function changedFiles(tree, range) {
-  return gitTry(tree, 'diff', '--name-only', range.replace('..', '...'))
-    .out.split('\n')
-    .map((l) => l.trim())
+  // 改名でも移動前の担当を確認する。日本語や空白を含むパスもそのまま扱う。
+  return must('git', ['-C', tree, 'diff', '--name-only', '--no-renames', '-z', range.replace('..', '...')])
+    .split('\0')
     .filter(Boolean);
 }
 

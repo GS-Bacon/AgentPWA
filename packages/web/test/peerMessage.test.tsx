@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
-import { formatAidbRefs, formatPeerMessage, type SessionEvent } from '@agentpwa/shared';
+import { AGENT_KINDS, formatAidbRefs, formatPeerMessage, type SessionEvent } from '@agentpwa/shared';
 import type { SessionSummary } from '@agentpwa/hub/api';
 import { peerSummary } from '../src/components/PeerMessage.tsx';
 import { SentMessage, UserMessage } from '../src/components/UserMessage.tsx';
@@ -19,7 +19,7 @@ const text = '動作を確認しました。\n補足の内容です。';
 const props = { session, at, messageId: 'm', last: true, rewindable: false };
 
 describe('セッション間のメッセージ', () => {
-  it.each(['claude', 'codex'] as const)('%s との送受信を区別し、最初は要約だけ出す', (agent) => {
+  it.each(AGENT_KINDS)('%s との送受信を区別し、最初は要約だけ出す', (agent) => {
     const peer = { sessionId: 'other', title: '確認係', agent };
     const raw = formatAidbRefs(formatPeerMessage(peer, text), 'test');
     const received = renderToStaticMarkup(<UserMessage {...props} text={raw} />);

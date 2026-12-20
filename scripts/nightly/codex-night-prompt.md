@@ -11,7 +11,8 @@
 
 ## 1. 夜の決まり
 
-- **担当範囲の中だけを変える**: `packages/driver-codex/**`・`packages/web/src/agents/codex/**`・`AGENTS.md`。ほかのファイルを変えたブランチは取り込まれない。Claude 側の変更が要るなら、結果の `newTodos` に `agent: "claude"` で書く
+- `docs/architecture.md` 2章の担当表に従う。Web・Hub・Runner・スクリプト・テスト・文書は共通で、Codex が直接直せる。Claude 専用の変更は `newTodos` に `agent: "claude"` で書く。
+- `packages/shared/**` を変えたら `docs/protocol.md` の履歴に追記し、`uxChange: true`（朝に確認）にする。
 - Todo と GitHub には書かない（ネットワークも無い）。Todo の状態・コメント・取り込み・push は `run-night.mjs` が結果を見て行う
 - `npm install`・`npm ci` はしない（依存はスクリプトが入れてある）。新しい依存が要るなら、その Todo は `blocked` にする
 - 本番の Hub・Runner・`~/.agentpwa`・`~/.codex` の設定に触らない
@@ -21,7 +22,7 @@
 1. Todo と関係するコードを読み、直す。テストを足せるものは足す
 2. `npm run typecheck` と `npm test -w @agentpwa/driver-codex` を通す
    - ほかのパッケージの試験（`npm test` の全体）と Web のビルド・試験は、sandbox の中では動かない。sandbox の制限トークンでは `os.userInfo()` が `uv_os_get_passwd returned ENOMEM` になり（`node --import tsx` で動かす Hub の Runner の接続試験・Runner が、tsx の読み込みで落ちる）、作業フォルダの外の親フォルダが読めない（esbuild が `vite.config.ts` を解決できず、Vite と vitest が `Access is denied` で落ちる）。どちらも sandbox の外では通る（2026-12-13 に確かめた）ので、実装の回帰とは扱わない。流さなくてよい
-   - Web（`packages/web/src/agents/codex/**`）を変えたら、型は `npm run typecheck` で確かめる。ビルドと全体の試験は、取り込み（`integrate.mjs`）が sandbox の外で流す。落ちれば取り込まれずに朝の報告に出る
+   - 共通機能を変えたら、型は `npm run typecheck` で確かめる。ビルドと全体の試験は、取り込み（`integrate.mjs`）が sandbox の外で流す。落ちれば取り込まれずに朝の報告に出る
 3. **git の操作（branch・add・commit）はしない**（sandbox で `.git` に書けない）。変更は作業ツリーに残したまま終える。`run-night.mjs` が `night/<ID>` のブランチを作り、作業ツリーの変更を全部コミットする。だから、試しに作った一時ファイルは消しておく
 4. コミットのメッセージは結果の `commitMessage` に書く（日本語。1 行目に何をしたか、空行の後に理由）。**リポジトリは公開なので、メッセージとコードに、セッションの題・会話の文・プロジェクトの名前やタグ・個人のパス・ホスト名を書かない**（Todo の本文は非公開なので、そうしたことが書いてあることがある。写さない）
 
