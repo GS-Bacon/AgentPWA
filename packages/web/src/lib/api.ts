@@ -17,6 +17,7 @@ import type {
   ReorderProjectsRequest,
   SaveMachineRequest,
   SessionSummary,
+  SessionOutput,
   UpdateAgentDefaultsRequest,
   UpdateNotifyRequest,
   DesktopNotifySettings,
@@ -46,8 +47,11 @@ async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
 }
 
 export const api = {
+  outputs: (id: string) => req<SessionOutput[]>('GET', '/api/sessions/' + id + '/outputs'),
+  linkOutput: (id: string, path: string, db: string, todo: string) => req('POST','/api/sessions/' + id + '/outputs',{path, db, todo}),
   search: (id: string, q: string, kind: string, since: number, archived: boolean) =>
     req<{at: string; seq: number; path?: string; preview: string}[]>('POST', '/api/sessions/' + id + '/search', { q, kind, since, archived }),
+  projectNotes: (f: FolderEntry) => req<{name:string; text:string; truncated:boolean}[]>('GET','/api/project-notes?' + new URLSearchParams({path:f.path,agent:f.agent})),
   info: () => req<HubInfo>('GET', '/api/info'),
   sessions: () => req<SessionSummary[]>('GET', '/api/sessions'),
   /** after より後のイベントを古い順に最大 limit 件（Hub の上限は 5000 件。続きは after をずらして取る） */

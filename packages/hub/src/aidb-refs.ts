@@ -86,7 +86,7 @@ export class AidbRefs extends EventEmitter<{ refs: [db: string, ids: string[]] }
     return this.aidb.dbForPath(cwd);
   }
 
-  private describe(db: string): Promise<AidbDescribe | null> {
+  describe(db: string): Promise<AidbDescribe | null> {
     const c = this.describes.get(db);
     if (c && Date.now() - c.at < DESCRIBE_TTL_MS) return c.value;
     const value = this.aidb.call(db, 'GET', 'describe').then((r) => (r.status === 200 ? (r.body as AidbDescribe) : null));

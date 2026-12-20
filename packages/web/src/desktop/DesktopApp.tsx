@@ -61,7 +61,8 @@ import { setLater, setUnread } from '../lib/sessionActions.ts';
 import { actionOf, comboLabel, useShortcuts, type ShortcutAction } from '../lib/shortcuts.ts';
 import { SettingsPopup, type SettingsPoint } from './SettingsPopup.tsx';
 import type { SettingsTab } from '../components/Settings.tsx';
-import { AgentIcon, IconClock, IconClose, IconCloseOthers, IconPaneLock, IconPlus, IconSidebar } from '../components/Icons.tsx';
+import { Outputs, OUTPUTS } from '../components/Outputs.tsx';
+import { AgentIcon, IconFile, IconClock, IconClose, IconCloseOthers, IconPaneLock, IconPlus, IconSidebar } from '../components/Icons.tsx';
 
 /** ドロップ先の重ね表示の位置 */
 // 分割後のペインの形が分かるように、ペインの縁から少し内側に、新しいペインが入る半分を四角で示す
@@ -194,6 +195,7 @@ function PaneView({
   const workspace = useRef<HTMLDivElement>(null);
   const view = pane.view;
   const split = view?.split ?? 0.5;
+  const outputList = view?.path === OUTPUTS;
   // 別タブに出して閉じた、このセッションのビュワー（「ペインに戻す」）
   const popped = s ? layout.popped?.find((x) => x.sessionId === s.id) : undefined;
   // ペインを閉じて自動でフォーカスが移っただけのペイン（触るまで既読にしない）
@@ -346,10 +348,10 @@ function PaneView({
         {tag}
         {s ? (
           <>
+            <StatusDot s={s} now={now} />
             <PaneHeadInfo s={s} />
             {/* 権限モード・モデル・エフォートの切り替えは「⋯」メニューに入れる。すべて自動のときだけ印を出す */}
             <AutoWarn s={s} />
-            <StatusDot s={s} now={now} />
             <SessionMenu
               key={s.id}
               ref={sessionMenu}
@@ -361,6 +363,12 @@ function PaneView({
                 ...(s.archived ? [] : [{ label: '未読のまま閉じる', onClick: () => closeKeepUnread(pane.id) }]),
               ]}
             />
+            <button className="btn btn-ghost btn-icon-sm" aria-label="成果物" aria-expanded={outputList}
+              data-hover={outputList ? '成果物を閉じる' : '成果物を開く'}
+              style={outputList || view?.fromOutputs ? {color:'var(--link)',background:'var(--accent-bg)'} : undefined}
+              onClick={() => update(l => outputList ? closeViewer(l,pane.id) : openViewer(l,s.id,OUTPUTS))}>
+              <IconFile size={15}/>
+            </button>
             {!s.archived && (
               // 「後で読む」の印を付けて（既読にもなる）ペインを閉じる。印はこのセッションに送信・回答すると外れる
               <button
@@ -419,18 +427,21 @@ function PaneView({
                 onReset={() => update((l) => resizePreview(l, pane.id, 0.5))}
               />
               <div className="pane-preview" data-preview tabIndex={-1} aria-label="プレビュー" style={{ flex: `${1 - split} 1 0` }}>
-                <PreviewHeader
-                  path={view.path}
-                  controlsRef={setHeaderTarget}
-                  onClose={() => update((l) => closeViewer(l, pane.id))}
-                />
-                <FileViewer
-                  key={view.revision}
-                  sessionId={s.id}
-                  path={view.path}
-                  headerTarget={headerTarget}
-                  onPopOut={() => update((l) => popOutViewer(l, pane.id))}
-                />
+                {outputList ? <Outputs key={s.id} id={s.id} onClose={() => update(l => closeViewer(l,pane.id))}/> : <>
+                  <PreviewHeader
+                    path={view.path}
+                    controlsRef={setHeaderTarget}
+                    onBack={view.fromOutputs ? () => update(l => openViewer(l,s.id,OUTPUTS)) : undefined}
+                    onClose={() => update((l) => closeViewer(l, pane.id))}
+                  />
+                  <FileViewer
+                    key={view.revision}
+                    sessionId={s.id}
+                    path={view.path}
+                    headerTarget={headerTarget}
+                    onPopOut={() => update((l) => popOutViewer(l, pane.id))}
+                  />
+                </>}
               </div>
             </>
           )}
@@ -887,7 +898,7 @@ export function DesktopApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProp
 
   // プロジェクト横の＋: 画面を挟まずに、そのプロジェクトで（前回のモデルとエフォートで）始めてペインで開く
   const starting = useRef(false);
-  const startIn = async (project: ProjectRef) => {
+  const startIn = async (project: ProjectRef, job?: string) => {
     const folder = getState().info?.folders.find((f) => isFolder(f, project.path, project.agent));
     if (!folder) {
       setNewSession({ project });
@@ -896,7 +907,7 @@ export function DesktopApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProp
     if (starting.current) return;
     starting.current = true;
     try {
-      const s = await startSessionIn(folder);
+      const s = await startSessionIn(folder, job);
       if (s) showCreated(s.id);
     } finally {
       starting.current = false;
@@ -976,7 +987,7 @@ export function DesktopApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProp
               const sid = layout.panes.find((p) => p.id === layout.focused)?.sessionId;
               const s = sid ? sessions[sid] : undefined;
               setNewSession({ project: project ?? (s ? { path: s.cwd, agent: s.agent } : undefined) });
-            }} onStartIn={(project) => void startIn(project)} onViewer={(project, url) => void openProjectViewer(project, url)} archivedOpen={archivedOpen} setArchivedOpen={setArchivedOpen} onSettings={openSettings} />
+            }} onStartIn={startIn} onViewer={(project, url) => void openProjectViewer(project, url)} archivedOpen={archivedOpen} setArchivedOpen={setArchivedOpen} onSettings={openSettings} />
         ) : (
           <Rail layout={layout} update={sideUpdate} onSettings={openSettings} />
         )}

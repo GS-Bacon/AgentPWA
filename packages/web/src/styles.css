@@ -896,14 +896,33 @@ body.dragging iframe, body.dragging embed, body.dragging object { pointer-events
 .menu-info { padding: 6px 14px 8px; margin-bottom: 4px; border-bottom: 1px solid var(--border); display: flex; flex-direction: column; gap: 2px; font-size: 12px; max-width: 280px; white-space: normal; word-break: break-word; }
 
 /* ---- 使用量の詰めた表示（一覧の上）。1つの枠を1行にする ---- */
-.usage-compact { display: flex; flex-direction: column; gap: 2px; }
-.usage-line { display: grid; grid-template-columns: 14px 28px minmax(40px, 1fr) 32px 112px; align-items: center; gap: 6px; font-size: 11px; color: var(--fg-muted); line-height: 18px; }
-.usage-agent { display: inline-flex; }
-.usage-name { white-space: nowrap; }
-.usage-bar-thin { height: 4px; display: block; }
-.usage-bar-thin > span { display: block; height: 100%; }
-.usage-pct { text-align: right; font-variant-numeric: tabular-nums; }
-.usage-reset { font-variant-numeric: tabular-nums; }
+.usage-compact { display:flex; gap:6px; align-items:center; width:100%; background:none; border:0; padding:0; cursor:help; text-align:left; color:var(--fg-muted); font:11px/16px var(--mono); font-variant-numeric:tabular-nums; }
+.usage-owner { display:grid; flex:none; font-size:11px; line-height:16px; width:53px; }
+.usage-owner > span { white-space:nowrap; }
+.usage-lines { display:grid; flex:1; min-width:0; gap:1px; }
+.usage-line { display:flex; gap:4px; align-items:center; }
+.usage-line > .ellipsis { width:18px; }
+.usage-fill { position:relative; height:16px; flex:1; background:var(--btn-bg-hover); border-radius:0; }
+.usage-fill > span { display:block; height:100%; }
+.usage-fill b { position:absolute; inset:0; text-align:center; color:white; text-shadow:0 1px 2px #000,0 0 3px #000; }
+.usage-left,.usage-date { font-size:11px; line-height:16px; white-space:nowrap; }
+.session-sidebar { position:relative; container-type:inline-size; max-width:max(200px,100vw - 260px); }
+.session-sidebar input[type=search] { min-width:0; }
+.sidebar-resize { position:absolute; right:-4px; top:0; bottom:0; width:9px; cursor:col-resize; touch-action:none; z-index:4; }
+.sidebar-resize:hover::after,.sidebar-resize:active::after { content:''; position:absolute; inset:0 3px; background:var(--link); }
+@container (max-width:279px) { .usage-date { display:none; } }
+@container (max-width:234px) { .usage-left { display:none; } }
+.job-head { display:flex; align-items:center; padding:0 8px 0 18px; font-size:12px; }
+.job-head .project-toggle { font-size:12px; padding-block:5px; }
+.job-head b,.job-mode.btn { color:var(--teal); font-size:12px; }
+.job-head small { margin-left:auto; color:var(--fg-muted); }
+.job-group .srow { margin-left:12px; }
+.job-mode.btn { margin:0 12px; height:24px; }
+.session-choice { display:grid; grid-template-columns:78px minmax(0,1fr); align-items:center; padding:2px 12px; font-size:12px; }
+.session-choice select { font:inherit; color:var(--fg); background:var(--bg-inset); padding:3px; min-width:0; height:26px; border:1px solid var(--border); }
+.menu-wide:has(.session-choice) { width:258px; }
+@media (pointer:fine) { .menu-wide:has(.session-choice) > button { padding:6px 12px; font-size:12px; } }
+@media (pointer:coarse) { .session-choice select { height:40px; } }
 
 /* ---- aidb の Todo のペイン（docs/architecture.md の 5.2） ---- */
 .todo-root { position: relative; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; background: var(--bg); }
@@ -1099,3 +1118,25 @@ section[data-pane]:focus-visible { outline: none; }
 .project-edit-fields .project-value { flex-wrap: nowrap; }
 .project-edit-fields .project-value > .muted, .project-edit-fields .project-value > button { flex: none; }
 .project-edit-fields .project-value > button { margin-left: auto; }
+
+.menu .output-menu { display:flex; justify-content:space-between; align-items:center; }
+.session-outputs { flex:1; min-height:0; overflow:auto; container-type:inline-size; font-size:12px; }
+.output-row,.output-cap { display:flex; align-items:center; gap:6px; padding:0 8px; min-height:36px; border-bottom:1px solid var(--border-muted); }
+.output-cap { position:sticky; top:0; z-index:1; background:var(--bg-muted); color:var(--fg-muted); justify-content:space-between; }
+.output-cap .btn:not(.btn-icon) { font-size:12px; }
+.output-row:hover { background:var(--bg-muted); }
+.output-row button { background:none; color:var(--link); border:0; padding:0 3px; font-size:11px; min-height:32px; cursor:pointer; }
+.output-row button:disabled { color:var(--fg-faint); cursor:default; }
+.output-row .output-file { display:flex; align-items:center; gap:6px; flex:1; min-width:0; color:var(--fg); font-size:13px; }
+.output-file svg { color:var(--link); flex:none; }
+.output-row time { color:var(--fg-muted); font:11px var(--mono); }
+@container(max-width:320px){ .output-row time { display:none; } }
+@container(max-width:248px){ .output-row { display:grid; grid-template-columns:minmax(0,1fr) 26px; gap:0; } .output-row > button:last-child {grid-column:2;grid-row:1/3} .output-todo {padding-left:20px} .output-row button {min-height:24px} }
+@media(pointer:coarse){ .output-row button { min-height:44px; padding-inline:5px; } }
+
+.delivery { display:flex; flex-wrap:wrap; align-items:center; gap:6px; font-size:12px; color:var(--attention); }
+.settings .session-choice { grid-template-columns:minmax(0,1fr) minmax(0,1fr); }
+
+.project-notes { font-size:13px; margin:6px 0; }
+.project-notes summary { cursor:pointer; color:var(--link); }
+.project-notes pre { max-height:32vh; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; background:var(--bg-inset); padding:8px; }

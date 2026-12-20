@@ -7,6 +7,7 @@ import { api } from './api.ts';
 import { logClientError, logClientPerf, webBuild } from './clientLog.ts';
 
 export interface State {
+  outputJump?: {id: string; seq: number};
   connected: boolean;
   /** 一度でも接続できたか（最初の読み込み表示に使う） */
   ready: boolean;
@@ -450,6 +451,10 @@ export function onViewRequest(cb: (sessionId: string, target: string) => void): 
   return () => viewListeners.delete(cb);
 }
 
+export function jumpToOutput(outputJump?: State['outputJump']) {
+  set({outputJump});
+}
+
 let draftN = 0;
 
 /** セッションの入力欄に文を入れる（入力中の文は置き換える） */
@@ -466,9 +471,13 @@ export function clearDraft(n: number): void {
  * 画面から外した（ペインを閉じた・別のセッションに切り替えた・詳細画面から戻った）セッションが空なら、Hub に消してもらう。
  * 何も書き込まれていない「新しいセッション」を残さないため。
  */
+const protectsDraft = new Set<(id: string) => boolean>();
+export function protectDraft(check: (id: string) => boolean) {
+  protectsDraft.add(check);
+}
 export function discardIfEmpty(ids: Iterable<string>): void {
   for (const id of ids) {
-    if (state.sessions[id]?.empty) api.discard(id).catch(() => {});
+    if (state.sessions[id]?.empty && ![...protectsDraft].some(check => check(id))) api.discard(id).catch(() => {});
   }
 }
 
@@ -604,6 +613,7 @@ export function connect(): void {
     retry = 0;
   };
   sock.onmessage = (ev) => {
+    if (ws !== sock) return;
     try {
       onMessage(JSON.parse(String(ev.data)) as ServerMessage);
     } catch {
@@ -616,7 +626,7 @@ export function connect(): void {
     if (!downSince) downSince = Date.now();
     set({ connected: false });
     const delay = Math.min(10_000, 500 * 2 ** retry++);
-    setTimeout(connect, delay);
+    setTimeout(() => { if (!ws) connect(); }, delay);
   };
 }
 
@@ -627,6 +637,24 @@ if (typeof document !== 'undefined') {
       retry = 0;
       connect();
     }
+  });
+}
+
+// 端末が回線を切り替えると古い接続は OPEN のまま数分残る場合がある。
+if (typeof window !== 'undefined') {
+  const resume = () => {
+    if (!ws && !state.ready) return;
+    const old = ws;
+    retry = 0;
+    connect();
+    old?.close();
+  };
+  window.addEventListener('online', resume);
+  window.addEventListener('pageshow', e => { if (e.persisted) resume(); });
+  let backgroundAt = 0;
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) backgroundAt = Date.now();
+    else if (backgroundAt && Date.now()-backgroundAt > 30000 && ws?.readyState === WebSocket.OPEN) resume();
   });
 }
 

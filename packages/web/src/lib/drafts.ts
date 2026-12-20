@@ -3,7 +3,7 @@
 // 端末ごとに localStorage へ保存し、ページを読み直しても残す（ペインの並びと同じく端末ごと。端末をまたいでは共有しない）。
 // 同じセッションを2枚のペインで開いていれば、同じ下書きを見る。
 import { useSyncExternalStore } from 'react';
-import { getState, onSessionsClosed, subscribeState } from './store.ts';
+import { getState, onSessionsClosed, subscribeState, protectDraft, showToast } from './store.ts';
 
 const KEY = 'agentpwa.drafts.v1';
 /** 書き換えから保存までの待ち（打つたびに localStorage を書かない） */
@@ -20,6 +20,8 @@ interface Entry {
 
 const bySession = new Map<string, Entry>();
 const listeners = new Set<() => void>();
+protectDraft(id => bySession.has(id));
+let warned = false;
 
 function load(): void {
   try {
@@ -43,7 +45,8 @@ function save(): void {
     if (list.length === 0) localStorage.removeItem(KEY);
     else localStorage.setItem(KEY, JSON.stringify(Object.fromEntries(list)));
   } catch {
-    // 容量切れなどは諦める（画面の上の下書きは残る）
+    if (!warned) showToast('端末に下書きを保存できません。画面を閉じる前にコピーしてください');
+    warned = true;
   }
 }
 
@@ -54,7 +57,7 @@ function scheduleSave(): void {
 }
 
 /** 待っている保存をすぐ書く（ページを閉じる・裏に回るとき） */
-function flush(): void {
+export function flush(): void {
   if (!timer) return;
   clearTimeout(timer);
   save();

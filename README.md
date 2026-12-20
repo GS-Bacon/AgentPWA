@@ -211,4 +211,4 @@ Codex の Driver も同じように `npm run try -w @agentpwa/driver-codex` で�
 
 English browsers use English labels for first connection, New project, New session, permissions, sending, approval and recovery. To connect a phone, open Settings → Connect phone on the PC. For a database choose Basic or ask AI, review the draft and send it. Advanced preferences, table fields, some errors, CLI output and notifications can still appear in Japanese. Use Settings → Search across projects to find messages, tool file paths and connected records.
 
-[管理表の構造を共有する](docs/templates.md) · [個人版の実機確認手順](docs/acceptance.md)
+[案件・成果物・通信復帰・定期実行の使い方](docs/daily-use.md) · [管理表の構造を共有する](docs/templates.md) · [個人版の実機確認手順](docs/acceptance.md)

@@ -30,9 +30,9 @@ function loadLast(): { cwd?: string; agent?: AgentKind } {
  * 画面を挟まずに、そのプロジェクトでセッションを始める（プロジェクト横の＋）。
  * モデルとエフォートは設定の既定（Hub が補う）、権限モードはプロジェクトの既定。失敗したらお知らせを出して null
  */
-export async function startSessionIn(folder: FolderEntry): Promise<SessionSummary | null> {
+export async function startSessionIn(folder: FolderEntry, job?: string): Promise<SessionSummary | null> {
   try {
-    const s = await createSession({ cwd: folder.path, agent: folder.agent, permissionMode: folder.defaultPermissionMode ?? DEFAULT_PERMISSION_MODE });
+    const s = await createSession({ job, cwd: folder.path, agent: folder.agent, permissionMode: folder.defaultPermissionMode ?? DEFAULT_PERMISSION_MODE });
     try {
       localStorage.setItem(LAST_KEY, JSON.stringify({ cwd: folder.path, agent: folder.agent }));
     } catch {

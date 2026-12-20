@@ -7,6 +7,7 @@
 // presence（画面を見ているか・表示しているセッション・Web Push の endpoint）を Hub に送り、Hub はそれを見て Web Push を止める。
 // 画面が Hub とつながっている間は、出ている OS の通知のうち、ほかの端末で済んだものを閉じる（staleNotice.ts）。
 import { useEffect, useSyncExternalStore } from 'react';
+import { NoticeSchedule, readRules, allowedNotice, type NoticeRules } from '@agentpwa/hub/api';
 import type { Notice, NoticeKind } from '@agentpwa/hub/api';
 import { onPushEndpoint, openNoticeUrl, pushEndpoint, pushState, registration, setPushEvents } from './push.ts';
 import { isStaleNotice } from './staleNotice.ts';
@@ -25,6 +26,7 @@ export const NOTICE_LABEL: Record<NoticeKind, string> = {
 // ---- この端末の設定（端末ごと。localStorage） ----
 
 export interface NotifyPrefs {
+  rules?: NoticeRules;
   /** 画面の中のトースト */
   inApp: boolean;
   /** ブラウザの通知（Web Push を使わず、画面を開いている間だけ） */
@@ -41,6 +43,7 @@ function loadPrefs(): NotifyPrefs {
     const v = JSON.parse(localStorage.getItem(PREFS_KEY) ?? 'null') as Partial<NotifyPrefs> | null;
     if (!v) return DEFAULT_PREFS;
     return {
+      rules: readRules(v.rules),
       inApp: v.inApp !== false,
       system: v.system === true,
       events: Array.isArray(v.events) ? NOTICE_KINDS.filter((k) => v.events!.includes(k)) : [...NOTICE_KINDS],
@@ -68,7 +71,7 @@ export async function setNotifyPrefs(patch: Partial<NotifyPrefs>): Promise<void>
   }
   for (const l of prefListeners) l();
   schedulePresence();
-  if (patch.events && patch.events.join() !== before.join()) await setPushEvents(prefs.events);
+  if (patch.rules || patch.events && patch.events.join() !== before.join()) await setPushEvents(prefs.events,prefs.rules);
 }
 
 export function useNotifyPrefs(): NotifyPrefs {
@@ -231,7 +234,20 @@ export async function closeStaleNotifications(): Promise<void> {
 
 // ---- notice の受け取り ----
 
+const schedule = new NoticeSchedule();
 function handleNotice(n: Notice): void {
+  const allowed = (item: Notice) => {
+    const sessions = getState().sessions;
+    const session = item.sessionId ? sessions[item.sessionId] : undefined;
+    if (session && item.requestId && ![...session.pendingApprovals,...session.pendingQuestions].some(r => r.requestId === item.requestId)) return false;
+    return prefs.events.includes(item.kind) && !isStaleNotice(item,sessions,id => viewing.has(id) && isActive()) &&
+      allowedNotice(item,prefs.rules ?? {},session);
+  };
+  if (!allowed(n)) return;
+  schedule.submit('device',n,prefs.rules ?? {},allowed,deliverNotice);
+}
+
+function deliverNotice(n: Notice): void {
   if (!prefs.events.includes(n.kind)) return;
   if (isActive()) {
     if (n.sessionId && viewing.has(n.sessionId)) return;

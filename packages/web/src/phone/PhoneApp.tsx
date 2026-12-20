@@ -25,6 +25,7 @@ import { TodoCounts } from '../components/todo/TodoCounts.tsx';
 import { aidbDbFor } from '../lib/aidb.ts';
 import { onPushOpen, parseSessionUrl, parseTodoUrl } from '../lib/push.ts';
 import { requestTodoFocus } from '../lib/store.ts';
+import { Outputs, OUTPUTS } from '../components/Outputs.tsx';
 import { onOpenFile } from '../lib/viewer.ts';
 import { onOpenRef } from '../lib/aidbRefs.ts';
 import { AgentIcon, IconGear, IconGlobe, IconPlus, IconTodo, ProjectSwatch } from '../components/Icons.tsx';
@@ -507,10 +508,9 @@ function DetailScreen({ id, back }: { id: string; back: () => void }) {
       <header className="session-head" style={{ paddingTop: 'var(--safe-top)', ...projectHeadStyle(color) }}>
         <div className="session-head-row" style={{ height: 'var(--control-lg)', padding: '0 2px 0 0', gap: 4 }}>
           <BackButton large onClick={back} />
-          <AgentIcon agent={s.agent} size={12} />
+          <StatusDot s={s} now={now} />
           <h1 className="ellipsis" style={{ flex: '1 1 auto', fontSize: 13, fontWeight: 600 }}>{sessionHeading(s)}</h1>
           <SessionControls session={s} />
-          <StatusDot s={s} now={now} />
           <SessionMenu
             s={s}
             size={44}
@@ -643,13 +643,13 @@ export function PhoneApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProps)
   if (route.name === 'file') {
     return (
       <div className="vv-frame" style={{ display: 'flex', flexDirection: 'column', background: 'var(--bg)', paddingTop: 'var(--safe-top)', paddingBottom: 'var(--safe-bottom)' }}>
-        <FileViewer
+        {route.path === OUTPUTS ? <Outputs key={route.id} id={route.id} lead={<BackButton large onClick={back}/>} onAnswer={back}/> : <FileViewer
           sessionId={route.id}
           path={route.path}
           lead={
             <BackButton large onClick={back} />
           }
-        />
+        />}
       </div>
     );
   }

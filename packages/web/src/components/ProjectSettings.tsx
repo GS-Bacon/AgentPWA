@@ -1,4 +1,6 @@
 // 全体設定と左の一覧で共用するプロジェクトごとの設定。
+import { api } from '../lib/api.ts';
+import { aidbDbFor } from '../lib/aidb.ts';
 import { useId, useState } from 'react';
 import { DEFAULT_PERMISSION_MODE } from '@agentpwa/shared';
 import type { FolderEntry, ProjectColor, ProjectTag } from '@agentpwa/hub/api';
@@ -192,6 +194,23 @@ function ViewerUrlEditor({ folder }: { folder: FolderEntry }) {
   );
 }
 
+function ProjectNotes({folder}: {folder: FolderEntry}) {
+  const db = useStore(s => aidbDbFor(s.info,folder.path));
+  const [files,setFiles] = useState<Awaited<ReturnType<typeof api.projectNotes>>>();
+  const [error,setError] = useState('');
+  return <details className="project-notes" onToggle={e => {
+    if (!e.currentTarget.open) return;
+    setError('');
+    void api.projectNotes(folder).then(setFiles,e => setError(e.message));
+  }}>
+    <summary>AIへの指示・記録</summary>
+    <p>接続DB　{db ?? 'なし'}</p>
+    {error || (files ? files.length ? files.map(f => <details key={f.name}>
+      <summary>{f.name}{f.truncated && '（先頭64KB）'}</summary><pre>{f.text}</pre>
+    </details>) : '指示ファイルはありません' : '読み込み中…')}
+  </details>;
+}
+
 export function ProjectSettings({ folder: f, index, count, compact, leave }: { folder: FolderEntry; index: number; count: number; compact?: boolean; leave?: () => void }) {
   const machineName = useStore((s) => s.info?.machines?.find((m) => m.id === f.machine)?.name);
   return (
@@ -222,6 +241,7 @@ export function ProjectSettings({ folder: f, index, count, compact, leave }: { f
         <input type="checkbox" checked={f.hidden === true} onChange={(e) => void setProjectHidden(f, e.target.checked)} />
         一覧で非表示にする
       </label>
+      {!f.archived && <ProjectNotes key={f.agent+f.path} folder={f} />}
       <TagsEditor folder={f} />
       <ViewerUrlEditor folder={f} />
     </>

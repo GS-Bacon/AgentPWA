@@ -9,7 +9,7 @@ export interface Pane {
   /** 一括で閉じる操作と別の会話への差し替えから守る。個別に閉じる操作は妨げない。 */
   locked?: boolean;
   /** 同じペインの右側に出すプレビュー。split は会話側の幅の割合。 */
-  view?: { path: string; split?: number; revision?: number };
+  view?: { path: string; split?: number; revision?: number; fromOutputs?: boolean };
   /** aidb の Todo のペイン（docs/architecture.md の 5.2）。db は aidb の DB 名、path は開いたプロジェクトのフォルダ。このときの sessionId は null */
   todo?: { db: string; path: string; agent?: AgentKind };
   /**
@@ -39,6 +39,8 @@ export interface LayoutState {
   custom: CustomCol[];
   /** サイドバーを広げて表示するか */
   sidebarOpen: boolean;
+  sidebarWidth?: number;
+  groupedProjects?: string[];
   /** 一覧で畳んでいるプロジェクト（projectKey） */
   collapsed: string[];
   /**
@@ -108,8 +110,8 @@ export function restoreLayout(s: LayoutState): LayoutState {
   const panes = s.panes.filter((p) => p.sessionId ? keep.get(p.sessionId) === p : !p.view);
   for (const [sessionId, viewer] of views) {
     const host = keep.get(sessionId);
-    const { path, split, revision } = viewer.view!;
-    const merged = { id: host?.id ?? viewer.id, sessionId, locked: host?.locked || viewer.locked, view: { path, split, revision } };
+    const { path, split, revision, fromOutputs } = viewer.view!;
+    const merged = { id: host?.id ?? viewer.id, sessionId, locked: host?.locked || viewer.locked, view: { path, split, revision, ...(fromOutputs ? {fromOutputs} : {}) } };
     if (host) panes[panes.indexOf(host)] = merged;
     else panes.push(merged);
     if (viewer.id === focused && !viewer.sessionId) focused = previewFocus = merged.id;
@@ -155,7 +157,7 @@ export function settlePassiveFocus(prev: LayoutState, next: LayoutState): Layout
   if (!next.passiveFocus) return next;
   if (next.focused !== next.passiveFocus) return { ...next, passiveFocus: null };
   if (next.passiveFocus !== prev.passiveFocus || next === prev) return next;
-  const layoutOnly = next.custom !== prev.custom || next.sidebarOpen !== prev.sidebarOpen || next.collapsed !== prev.collapsed;
+  const layoutOnly = next.sidebarWidth !== prev.sidebarWidth || next.groupedProjects !== prev.groupedProjects || next.custom !== prev.custom || next.sidebarOpen !== prev.sidebarOpen || next.collapsed !== prev.collapsed;
   const closing = next.panes.length < prev.panes.length;
   return layoutOnly || closing ? next : { ...next, passiveFocus: null };
 }
@@ -236,7 +238,7 @@ export function openViewer(s0: LayoutState, sessionId: string, path: string): La
   const s = dismissPopped(s0, sessionId);
   const current = s.panes.some((p) => p.sessionId === sessionId) ? s : openSessionInNewPane(s, sessionId);
   const host = current.panes.find((p) => p.sessionId === sessionId)!;
-  const view = { ...host.view, path, revision: (host.view?.revision ?? 0) + 1 };
+  const view = { split: host.view?.split, ...(host.view?.path === 'agentpwa:outputs' && path !== 'agentpwa:outputs' ? {fromOutputs:true} : {}), path, revision: (host.view?.revision ?? 0) + 1 };
   const panes = current.panes.map((p) => p === host ? { ...p, view } : p);
   return { ...current, panes, focused: host.id, previewFocus: host.id };
 }

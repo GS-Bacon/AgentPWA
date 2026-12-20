@@ -11,7 +11,8 @@ import { filterCommands, useCommands } from '../lib/commands.ts';
 import { applyCompletion, filterTags, findTrigger, useMentions, type Trigger } from '../lib/completion.ts';
 import { projectTags } from '../lib/projects.ts';
 import { formatBytes, MAX_ATTACHMENTS, MAX_TOTAL_BYTES, nameForPasted, toAttachment, viewerNotes, type PendingFile } from '../lib/attachments.ts';
-import { addFiles, removePending, takeSent, usePending } from '../lib/pendingFiles.ts';
+import { useDelivery, deliver, checkDelivery, cancelDelivery } from '../lib/outbox.ts';
+import { addFiles, restoreFiles, removePending, takeSent, usePending } from '../lib/pendingFiles.ts';
 import { getDraftText, onDraftInserted, setDraftCaret, setDraftText, useDraftText } from '../lib/drafts.ts';
 import { historyOf, wantsHistory } from '../lib/inputHistory.ts';
 import { isSendEnter, isTouchDevice } from '../lib/keyboard.ts';
@@ -197,15 +198,15 @@ export function Composer({ session, files }: { session: SessionSummary; files: F
   const refLabel = refColl ? refColl.label || refColl.name : undefined;
   const found = archived ? null : findTrigger(text, Math.min(caret, text.length));
   const trigger: Trigger | null =
-    found && ((found.kind === 'command' && features?.commands === true) || found.kind === 'file' || (found.kind === 'tag' && tags.length > 0)) ? found : null;
+    found && (found.kind === 'command' || found.kind === 'file' || (found.kind === 'tag' && tags.length > 0)) ? found : null;
   const [dismissed, setDismissed] = useState<string | null>(null);
   const menuWanted = trigger !== null && dismissed !== text;
-  const commands = useCommands(session.id, menuWanted && trigger?.kind === 'command');
+  const commands = useCommands(session.id, !!features?.commands && menuWanted && trigger?.kind === 'command');
   const mentions = useMentions(session.id, menuWanted && trigger?.kind === 'file' ? trigger.query : null);
   const items: MenuItem[] = !menuWanted
     ? []
     : trigger.kind === 'command'
-      ? filterCommands(commands.list, trigger.query).map((c) => ({ key: c.name, value: c.name, label: `/${c.name}`, hint: c.argumentHint, desc: c.description }))
+      ? filterCommands(db ? [{ name: 'todo', description: '直前の課題や指定した内容をTodoに登録' }, ...commands.list.filter(c => c.name !== 'todo')] : commands.list, trigger.query).map((c) => ({ key: c.name, value: c.name, label: `/${c.name}`, hint: c.argumentHint, desc: c.description }))
       : trigger.kind === 'tag'
         ? filterTags(tags, trigger.query).map((t) => ({ key: t.name, value: t.name, label: `#${t.name}`, desc: t.description }))
         : mentions.list.map((m) =>
@@ -287,7 +288,15 @@ export function Composer({ session, files }: { session: SessionSummary; files: F
     return true;
   };
 
-  const canSend = (!!text.trim() || files.files.length > 0) && !busy && !archived;
+  const delivery = useDelivery(session.id);
+  const connected = useStore(s => s.connected);
+  const [restoring,setRestoring] = useState(true);
+  useEffect(() => {
+    let live = true;
+    void restoreFiles(session.id).then(() => { if (live) setRestoring(false); });
+    return () => {live = false;};
+  },[session.id]);
+  const canSend = !restoring && !delivery && (!!text.trim() || files.files.length > 0) && !busy && !archived;
 
   const send = async () => {
     if (!canSend) return;
@@ -303,16 +312,10 @@ export function Composer({ session, files }: { session: SessionSummary; files: F
       const total = attachments.reduce((n, a) => n + Math.floor((a.data.length * 3) / 4), 0);
       if (total > MAX_TOTAL_BYTES) throw new Error(`添付ファイルは合計 ${MAX_TOTAL_BYTES / 1024 / 1024}MB までです（いま ${formatBytes(total)}）`);
       const body = notes.text ? (text.trim() ? `${text.trimEnd()}\n\n${notes.text}` : notes.text) : text.trimEnd();
-      return api.action(session.id, attachments.length > 0 ? { type: 'send', text: body, attachments } : { type: 'send', text: text.trim() });
+      return deliver(session.id,text,sending.map(f => f.id),attachments.length ? body : text.trim(),attachments.length ? attachments : undefined);
     });
     setBusy(false);
-    if (ok) {
-      browse.current = null;
-      // 送信中に書き足した分は残す（送った文が先頭にそのまま残っていれば、それだけ外す）
-      const now = getDraftText(session.id);
-      setText(now === text ? '' : now.startsWith(text) ? now.slice(text.length).trimStart() : now);
-      files.sent(sending);
-    }
+    if (ok) browse.current = null;
   };
   const interrupt = () => run(() => api.action(session.id, { type: 'interrupt' }));
 
@@ -361,7 +364,14 @@ export function Composer({ session, files }: { session: SessionSummary; files: F
         </div>
       )}
       {starting && busy && <div className="note" role="status">準備ができ次第、送信します</div>}
-      <FileChips files={files.files} onRemove={files.remove} disabled={busy} />
+      {(delivery || !connected) && <div className="delivery" role="status">
+        {delivery === 'unknown' ? '受付結果が不明です。履歴を確認してください' : delivery === 'expired' ? '24時間経過したため自動送信を停止しました' :
+         delivery === 'checking' ? '受付結果を確認中' : delivery === 'sending' ? '送信中' : delivery ? '再接続後に送信します' : 'オフライン・下書きを端末に保存'}
+        {(delivery === 'checking' || delivery === 'unknown') && <button className="btn btn-sm" onClick={() => checkDelivery(session.id)}>再確認</button>}
+        {(delivery === 'queued' || delivery === 'checking' || delivery === 'unknown' || delivery === 'expired') &&
+          <button className="btn btn-sm" onClick={() => void cancelDelivery(session.id)}>{delivery === 'unknown' || delivery === 'checking' ? '自動送信を止める' : '取り消す'}</button>}
+      </div>}
+      <FileChips files={files.files} onRemove={files.remove} disabled={busy || !!delivery} />
       {db && <RefChips db={db} ids={refIds} session={session} flash={flashRef} disabled={busy || archived} onRemove={(id) => setText(removeRef(text, id))} />}
       <div className="composer-row">
         {canAttach && (
@@ -390,6 +400,7 @@ export function Composer({ session, files }: { session: SessionSummary; files: F
           value={text}
           placeholder={placeholder}
           disabled={archived}
+          readOnly={!!delivery && delivery !== 'sending'}
           style={{ fontSize: isTouch ? 16 : 14 }}
           aria-autocomplete="list"
           aria-expanded={menuOpen}

@@ -52,6 +52,7 @@ export class HttpError extends Error {
 
 /** aidb のレコードの参照を扱うもの（aidb-refs.ts の AidbRefs） */
 export interface AidbRefsHook {
+  dbOf?(cwd: string): string | undefined;
   expand(cwd: string, text: string): Promise<{ text: string; db?: string; ids: string[] }>;
   record(db: string, ids: string[], sessionId: string, first: boolean, at: string): void;
 }
@@ -150,7 +151,7 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
     for (const loaded of this.store.loadSessions()) {
       const rec = normalizeRecord(loaded);
       // 前回、何も書き込まれないまま残った空のセッションは消す
-      if (isEmptySession(rec)) {
+      if (isEmptySession(rec) && (rec.draftUntil ?? 0) <= Date.parse(this.now())) {
         this.store.deleteSession(rec.id);
         continue;
       }
@@ -602,6 +603,7 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
     if (model !== undefined && !isModelName(model)) throw new HttpError(400, MODEL_INVALID);
     if (req.effort !== undefined && !EFFORT_LEVELS.includes(req.effort)) throw new HttpError(400, 'エフォートが正しくありません');
     const effort = req.effort ?? defaults.effort;
+    const prompt = req.prompt && !parent && !from.localProgram ? this.todoCommand(cwd, req.prompt) : req.prompt;
     const timing = new StepTimer();
     // 起動結果まで待つ呼び出しでは、従来どおり認証失敗時にセッションを残さない。
     if (!req.background) {
@@ -625,11 +627,14 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
       started: Boolean(req.prompt?.trim() || req.title?.trim()),
       parentSessionId: parent?.id,
     });
+    if (req.job) rec.job = req.job;
+    // 端末が圏外のまま最初の指示を書いている可能性がある。明示的に閉じた場合の破棄は従来どおり。
+    if (req.background && !rec.started) rec.draftUntil = Date.parse(now) + 30 * 86400000;
     this.records.set(rec.id, rec);
     this.store.saveSession(rec);
     const initial = this.summary(rec);
     this.emit('session', initial);
-    const startup = this.startDriver(rec.id, { prompt: req.prompt?.trim(), authChecked: !req.background, timing }).finally(() => {
+    const startup = this.startDriver(rec.id, { prompt: prompt?.trim(), authChecked: !req.background, timing }).finally(() => {
       timing.lap('Driver の起動');
       timing.warnIfSlow(`セッションの作成（${agent}）`);
     });
@@ -701,6 +706,7 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
     if (action.type === 'send' && action.attachments?.length && !this.driverFor(rec.agent, rec.cwd)?.supportsAttachments) {
       throw new HttpError(400, `${rec.agent} のセッションでは、まだファイルを添付できません`);
     }
+    if (action.type === 'send' && !fromSessionId && !from.localProgram) action = { ...action, text: this.todoCommand(rec.cwd, action.text) };
     const first = isEmptySession(rec);
     const timing = new StepTimer();
     const pending = this.starting.get(id);
@@ -880,6 +886,7 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
       now,
       started: true,
     });
+    if (src.job) rec.job = src.job;
     this.records.set(rec.id, rec);
     this.store.saveSession(rec);
     // 会話の表示に要るものだけ写す（状態や断片は写さない）
@@ -931,6 +938,7 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
       next.started = true;
     }
     if (typeof patch.archived === 'boolean') next.archived = patch.archived;
+    if (patch.muteUntil !== undefined) next.muteUntil = patch.muteUntil || undefined;
     if (typeof patch.pinned === 'boolean') next.pinned = patch.pinned;
     if (patch.unread === true) next = markUnread(next);
     else if (patch.unread === false) next = markRead(next);
@@ -1029,6 +1037,21 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
     if (!auth.ok || auth.auth === 'api_key') throw new HttpError(409, auth.detail ?? '認証を確認できないため起動しません');
   }
 
+  private workGuide(rec: SessionRecord): string {
+    const db = this.refs?.dbOf?.(rec.cwd);
+    const tag = findAllowedFolder(this.config, rec.cwd, rec.agent)?.tags?.find(t => t.name.toLowerCase() === rec.job?.toLowerCase());
+    const context = rec.job ? '\nこの会話の案件は ' + JSON.stringify({ job: rec.job, name: tag?.description, db }) + ' です。開始・再開後もこの案件を対象にしてください。' : '';
+    return context + '\n作成した成果物を回答で渡すときは「成果物：[ファイル名](相対パス)」と書いてください。読み取っただけの資料や一時ファイルは含めません。';
+  }
+
+  private todoCommand(cwd: string, text: string): string {
+    if (!/^\/todo(?:\s|$)/.test(text)) return text;
+    const db = this.refs?.dbOf?.(cwd);
+    if (!db) throw new HttpError(400, 'このプロジェクトには AIDB が接続されていません');
+    return 'aidb の DB ' + db + ' の Todo に、重複を確認して次の課題を登録し、番号を返してください。\n' +
+      (text.slice(5).trim() || '直前の会話で挙がった未解決の課題。対象が不明なら登録前に確認してください。');
+  }
+
   private startDriver(id: string, creation?: { prompt?: string; authChecked: boolean; timing: StepTimer }): Promise<DriverSession> {
     const rec = this.mustGet(id);
     this.requireActive(rec);
@@ -1076,9 +1099,9 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
             initialPrompt: refs?.text,
             resumeToken: rec.resumeToken,
             // SSH 先では、Hub の API は Runner の中継（AGENTPWA_HUB_URL）を通し、合言葉（AGENTPWA_HUB_TOKEN）を付ける
-            hubGuide: remote
+            hubGuide: (remote
               ? buildHubGuide(process.env.AGENTPWA_HUB_URL ? '$AGENTPWA_HUB_URL' : undefined, id, rec.agent, { relayed: true })
-              : buildHubGuide(process.env.AGENTPWA_HUB_URL, id, rec.agent, { token: this.tokens.token(id) }),
+              : buildHubGuide(process.env.AGENTPWA_HUB_URL, id, rec.agent, { token: this.tokens.token(id) })) + this.workGuide(rec),
           },
           (ev) => {
             if (ev.type === 'error' && ev.fatal) fatalReported = true;

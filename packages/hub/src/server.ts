@@ -1,3 +1,5 @@
+import { readRules } from './notice-rules.ts';
+import { collectOutputs } from './outputs.ts';
 import { archiveProject, previewProject, trashProject, restoreProject } from './project-lifecycle.ts';
 // HTTP / WebSocket サーバー（Fastify）。
 import { EventEmitter } from 'node:events';
@@ -448,6 +450,25 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
   // AI ごとの既定のモデルとエフォート（設定ファイルの agentDefaults。UpdateAgentDefaultsRequest）
   app.patch('/api/agent-defaults', async (req) => updateAgentDefaults(projectDeps, req.body));
   // Hub のPCに直接出すデスクトップ通知（設定ファイルの desktopNotify。UpdateNotifyRequest）と、その試し
+  // プロジェクトの指示は指定のファイルだけを、既存のファイル境界内で表示する。
+  app.get<{ Querystring: {path: string; agent: string} }>('/api/project-notes', async req => {
+    const {path,agent} = req.query;
+    if (isRestricted(req) || typeof path !== 'string' || !isAgentKind(agent)) throw new HttpError(403,'画面から確認してください');
+    const folder = findAllowedFolder(config,path,agent);
+    if (!folder || folder.archived) throw new HttpError(404,'プロジェクトが見つかりません');
+    const notes: {name:string; text:string; truncated:boolean}[] = [];
+    for (const name of ['AGENTS.md','CLAUDE.md']) {
+      try {
+        const f = await resolveProjectFile(folder.path,name,[],folder.machine ? machineFs(folder.machine) : undefined);
+        const text = f.size ? (await f.fs.read(f.real,0,Math.min(f.size,65536)-1)).toString('utf8') : '';
+        notes.push({name,text,truncated:f.size > 65536});
+      } catch (err) {
+        if (!(err instanceof HttpError && err.status === 404)) throw err;
+      }
+    }
+    return notes;
+  });
+
   app.patch('/api/notify', async (req) => ({ desktop: await updateDesktopNotify(projectDeps, req.body) }));
   app.post('/api/notify/test-desktop', async () => {
     if (!opts.desktop?.available || !opts.notifier) throw new HttpError(503, 'このPCではデスクトップ通知を出せません（Hub が Windows で動いているときだけ使えます）');
@@ -470,7 +491,18 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
     // 省略時はプロジェクトの既定のモード。full_auto の可否は SessionManager が確かめる
     if (b.permissionMode !== undefined && !isMode(b.permissionMode)) throw new HttpError(400, '権限モードが正しくありません');
     if (b.effort !== undefined && !isEffort(b.effort)) throw new HttpError(400, 'エフォートが正しくありません');
+    let job: string | undefined;
+    if (b.job !== undefined) {
+      if (isRestricted(req) || typeof b.job !== 'string' || !b.job || b.job.length > 64 || /[\r\n]/.test(b.job)) throw new HttpError(400, '案件を確認してください');
+      const folder = findAllowedFolder(config, b.cwd!, b.agent);
+      const db = folder && opts.refs?.dbOf(folder.path);
+      const schema = db && opts.refs ? await opts.refs.describe(db).catch(() => null) : null;
+      const values = schema?.collections.flatMap(c => c.fields.job?.options ?? []) ?? [];
+      job = values.find(v => v === b.job) ?? folder?.tags?.find(t => t.name === b.job)?.name;
+      if (!job) throw new HttpError(400, 'プロジェクトの案件候補にありません');
+    }
     return manager.create({
+      job,
       background: !isRestricted(req) && b.background === true,
       agent: b.agent,
       cwd: b.cwd ?? '',
@@ -493,6 +525,7 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
     return manager.update(req.params.id, {
       title: typeof b.title === 'string' ? b.title : undefined,
       archived: typeof b.archived === 'boolean' ? b.archived : undefined,
+      muteUntil: typeof b.muteUntil === 'number' && Number.isSafeInteger(b.muteUntil) && b.muteUntil >= 0 ? b.muteUntil : undefined,
       pinned: typeof b.pinned === 'boolean' ? b.pinned : undefined,
       unread: typeof b.unread === 'boolean' ? b.unread : undefined,
       later: typeof b.later === 'boolean' ? b.later : undefined,
@@ -508,6 +541,48 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
       req.query.before === undefined ? undefined : Number(req.query.before)),
   );
 
+  // 成果物は一覧を開いたときだけ履歴から復元する。読み取りやプレビューの権限は通常のファイルと同じ。
+  // メニューを開くたびに長い履歴を読み直さない。紐づけと DB の設定は常に最新を使う。
+  const outputCache = new Map<string, {seq: number; db?: string; items: ReturnType<typeof collectOutputs>}>();
+  async function outputs(s: SessionSummary, db = opts.refs?.dbOf(s.cwd)) {
+    let entry = outputCache.get(s.id);
+    if (!entry || entry.seq !== s.lastSeq || entry.db !== db) {
+      entry = {seq: s.lastSeq, db, items: collectOutputs(s.cwd, manager.storage.searchable(s.id), db)};
+      outputCache.set(s.id, entry);
+      if (outputCache.size > 64) outputCache.delete(outputCache.keys().next().value!);
+    }
+    if (!db || !opts.refs) return entry.items;
+    const schema = entry.items.some(o => o.todo) ? await opts.refs.describe(db).catch(() => null) : null;
+    const prefixes = new Set(schema?.collections.filter(c => c.workflow || c.name === 'todo').map(c => c.prefix));
+    const links = manager.storage.outputLinks(s.id, db);
+    return entry.items.map(o => {
+      const inferred = o.todo && prefixes.has(o.todo.split('-')[0]) ? o.todo : undefined;
+      return {...o, todo: (links.get(o.path) ?? inferred) || undefined};
+    });
+  }
+  app.get<{ Params: { id: string } }>('/api/sessions/:id/outputs', async req => outputs(manager.get(req.params.id)));
+  app.post<{ Params: { id: string }; Body: { path: string; todo: string; db: string } }>('/api/sessions/:id/outputs', async req => {
+    const s = manager.get(req.params.id);
+    const { path: file, todo, db } = req.body ?? {};
+    if (!opts.aidb || !opts.refs || !db || opts.refs.dbOf(s.cwd) !== db || s.projectClosed ||
+        typeof todo !== 'string' || (todo && !/^[a-z0-9]+-[a-z0-9]+$/i.test(todo)) || !file) throw new HttpError(400, '成果物の登録先を確認してください');
+    if (todo) {
+      const schema = await opts.refs.describe(db);
+      const coll = schema?.collections.find(c => c.prefix === todo.split('-')[0]);
+      if (!coll || (!coll.workflow && coll.name !== 'todo') || (await opts.aidb.call(db,'GET','r/' + todo)).status !== 200)
+        throw new HttpError(400, '指定されたTodoが見つかりません');
+    }
+    const output = (await outputs(manager.get(s.id), db)).find(o => o.path === file);
+    if (!output) throw new HttpError(404, '成果物が見つかりません');
+    manager.storage.linkOutput(s.id, db, file, todo);
+    opts.refs.emit('refs', db, [todo, output.todo ?? ''].filter(Boolean));
+    return {ok: true};
+  });
+  app.get<{ Params: { id: string; token: string } }>('/api/sessions/:id/receipt/:token', async req => {
+    manager.get(req.params.id);
+    return { state: manager.storage.receipt(req.params.id, req.params.token) };
+  });
+
   app.post<{ Params: { id: string } }>('/api/sessions/:id/resume', async (req) => manager.resume(req.params.id));
   app.post<{ Params: { id: string } }>('/api/sessions/:id/stop', async (req) => manager.stop(req.params.id));
   app.post<{ Params: { id: string }; Body: { seq?: number } }>('/api/sessions/:id/read', async (req) =>
@@ -519,6 +594,14 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
     // セッションの AI と名乗らないこのPCのプログラムは send だけ（許可の承認・権限モードの変更などはユーザーだけ）
     const action = parseAction(req.body);
     if (isRestricted(req) && action.type !== 'send') throw new HttpError(403, 'AI・このPCのプログラムからは send だけを送れます（承認・回答・権限モードの変更などは AgentPWA の画面から）');
+    const token = (req.body as {sendId?: unknown}).sendId;
+    if (token !== undefined && !isRestricted(req) && action.type === 'send') {
+      if (typeof token !== 'string' || !/^[a-z0-9-]{20,64}$/i.test(token)) throw new HttpError(400,'送信IDが不正です');
+      const id = req.params.id;
+      manager.get(id);
+      const state = await manager.storage.deliverOnce(id, token, () => manager.action(id, action));
+      return {ok: state === 'accepted', state};
+    }
     await manager.action(req.params.id, action, callerSession(req), { localProgram: req.caller?.kind === 'local' });
     return { ok: true };
   });
@@ -666,7 +749,7 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
     if (!opts.push) throw pushOff();
     return { publicKey: opts.push.publicKey, subscribed: req.query.endpoint ? opts.push.has(req.query.endpoint) : false, devices: opts.push.list().length };
   });
-  app.post<{ Body: { subscription?: unknown; events?: unknown } }>('/api/push/subscribe', async (req) => {
+  app.post<{ Body: { subscription?: unknown; rules?: unknown; events?: unknown } }>('/api/push/subscribe', async (req) => {
     if (!opts.push) throw pushOff();
     const sub = checkSubscription(req.body?.subscription);
     if (typeof sub === 'string') throw new HttpError(400, sub);
@@ -677,16 +760,16 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
     const origin = header(req.headers.origin) ?? `https://${host}`;
     const ua = header(req.headers['user-agent']) ?? '';
     const label = /iPhone/.test(ua) ? 'iPhone' : /iPad|Macintosh.*Mobile/.test(ua) ? 'iPad' : /Android/.test(ua) ? 'Android' : /Windows/.test(ua) ? 'Windows' : /Mac/.test(ua) ? 'Mac' : 'ブラウザ';
-    opts.push.subscribe({ subscription: sub, origin: /^https:\/\//.test(origin) ? origin : `https://${host}`, user: req.tailscaleUser, label, createdAt: new Date().toISOString(), ...(events ? { events } : {}) });
+    opts.push.subscribe({ subscription: sub, rules: readRules(req.body.rules), origin: /^https:\/\//.test(origin) ? origin : `https://${host}`, user: req.tailscaleUser, label, createdAt: new Date().toISOString(), ...(events ? { events } : {}) });
     return { ok: true };
   });
   // この端末に届ける通知の種類を変える
-  app.post<{ Body: { endpoint?: unknown; events?: unknown } }>('/api/push/events', async (req) => {
+  app.post<{ Body: { endpoint?: unknown; rules?: unknown; events?: unknown } }>('/api/push/events', async (req) => {
     if (!opts.push) throw pushOff();
     if (typeof req.body?.endpoint !== 'string') throw new HttpError(400, 'endpoint を指定してください');
     const events = normalizeNoticeKinds(req.body.events, 'events');
     if (typeof events === 'string') throw new HttpError(400, events);
-    if (!opts.push.setEvents(req.body.endpoint, events)) throw new HttpError(404, 'この端末は通知に登録されていません');
+    if (!opts.push.setEvents(req.body.endpoint, events, req.body.rules === undefined ? undefined : readRules(req.body.rules))) throw new HttpError(404, 'この端末は通知に登録されていません');
     return { ok: true };
   });
   app.post<{ Body: { endpoint?: unknown } }>('/api/push/unsubscribe', async (req) => {
@@ -714,6 +797,17 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
       } catch {
         // 消えたセッション
       }
+    }
+    const extra = manager.storage.linkedSessions(req.params.db, req.params.id);
+    for (const sid of extra) {
+      if (out.some(r => r.session.id === sid)) continue;
+      const session = manager.get(sid);
+      out.push({ session, first: false, at: session.updatedAt });
+    }
+    for (const row of out) {
+      if (opts.refs.dbOf(row.session.cwd) !== req.params.db) continue;
+      const linked = (await outputs(row.session, req.params.db)).filter(o => o.todo === req.params.id);
+      if (linked.length) row.outputs = linked;
     }
     return { sessions: out };
   });
