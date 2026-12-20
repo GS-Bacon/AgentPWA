@@ -26,9 +26,9 @@ function Section({ title, children }: { title: string; children: React.ReactNode
 
 function Row({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <div style={{ display: 'flex', gap: 12, padding: '10px 16px', borderBottom: '1px solid var(--border)', alignItems: 'baseline' }}>
-      <span className="muted" style={{ width: 110, flex: 'none', fontSize: 13 }}>{label}</span>
-      <span style={{ flex: '1 1 auto', minWidth: 0, wordBreak: 'break-word' }}>{children}</span>
+    <div className="settings-row">
+      <span className="muted settings-label">{label}</span>
+      <span className="settings-value">{children}</span>
     </div>
   );
 }
@@ -83,6 +83,17 @@ function textToTags(text: string): ProjectTag[] {
   return out;
 }
 
+function EditActions({ busy, cancel, save }: { busy: boolean; cancel: () => void; save: () => void }) {
+  return (
+    <span className="edit-actions">
+      <button type="button" className="btn btn-sm" disabled={busy} onClick={cancel}>キャンセル</button>
+      <button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={save}>
+        {busy ? '保存中…' : '保存'}
+      </button>
+    </span>
+  );
+}
+
 /**
  * 入力欄の # の候補（設定ファイルの folders の tags）。1行1件で編集する。
  * そのプロジェクトの AI も Hub の API で書き換えられる（driver-claude の hub-guide.ts）
@@ -116,7 +127,12 @@ function TagsEditor({ folder }: { folder: FolderEntry }) {
     if (ok) setDraft(null);
   };
   return (
-    <span style={{ display: 'block', marginTop: 8 }}>
+    <span style={{ display: 'block', marginTop: 8 }} onKeyDown={(e) => {
+      if (e.key === 'Escape' && !e.nativeEvent.isComposing) {
+        e.preventDefault();
+        if (!busy) setDraft(null);
+      }
+    }}>
       <label className="muted" style={{ display: 'block', fontSize: 12, marginBottom: 4 }} htmlFor={`tags-${folder.agent}-${folder.path}`}>
         # の候補（1行に1件。「名前 説明」の形で、説明は省けます）
       </label>
@@ -129,15 +145,15 @@ function TagsEditor({ folder }: { folder: FolderEntry }) {
         value={draft}
         disabled={busy}
         onChange={(e) => setDraft(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing) return;
+          if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+            e.preventDefault();
+            void save();
+          }
+        }}
       />
-      <span style={{ display: 'flex', gap: 6, marginTop: 6 }}>
-        <button className="btn btn-primary btn-sm" disabled={busy} onClick={save}>
-          保存
-        </button>
-        <button className="btn btn-sm" disabled={busy} onClick={() => setDraft(null)}>
-          キャンセル
-        </button>
-      </span>
+      <EditActions busy={busy} cancel={() => setDraft(null)} save={save} />
     </span>
   );
 }
@@ -174,9 +190,14 @@ function ViewerUrlEditor({ folder }: { folder: FolderEntry }) {
     if (ok) setDraft(null);
   };
   return (
-    <span style={{ display: 'block', marginTop: 8 }}>
+    <span style={{ display: 'block', marginTop: 8 }} onKeyDown={(e) => {
+      if (e.key === 'Escape' && !e.nativeEvent.isComposing) {
+        e.preventDefault();
+        if (!busy) setDraft(null);
+      }
+    }}>
       <label className="muted" style={{ display: 'block', fontSize: 12, marginBottom: 4 }} htmlFor={id}>
-        ビュワーの URL（一覧のプロジェクトの行のボタンでペインに開くページ。空にすると外します）
+        ビュワーの URL（プロジェクトの「ビュワー」で開くページ。空にすると外します）
       </label>
       <input
         id={id}
@@ -191,14 +212,7 @@ function ViewerUrlEditor({ folder }: { folder: FolderEntry }) {
           if (e.key === 'Enter' && !e.nativeEvent.isComposing) void save();
         }}
       />
-      <span style={{ display: 'flex', gap: 6, marginTop: 6 }}>
-        <button className="btn btn-primary btn-sm" disabled={busy} onClick={save}>
-          保存
-        </button>
-        <button className="btn btn-sm" disabled={busy} onClick={() => setDraft(null)}>
-          キャンセル
-        </button>
-      </span>
+      <EditActions busy={busy} cancel={() => setDraft(null)} save={save} />
     </span>
   );
 }
@@ -462,7 +476,12 @@ function MachinesSection() {
         );
       })}
       {draft ? (
-        <div style={{ padding: '12px 16px', borderBottom: '1px solid var(--border)', display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 10 }}>
+        <div onKeyDown={(e) => {
+          if (e.key === 'Escape' && !e.nativeEvent.isComposing) {
+            e.preventDefault();
+            if (!busy) setDraft(null);
+          }
+        }} style={{ padding: '12px 16px', borderBottom: '1px solid var(--border)', display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 10 }}>
           <label className="field">
             ID（英数字と - _）
             <input className="input mono" value={draft.id} disabled={!!draft.editing} placeholder="例: ubuntu" onChange={(e) => set({ id: e.target.value })} />
@@ -495,26 +514,25 @@ function MachinesSection() {
             codex CLI の場所（省略時は Runner が探します。nvm で入れたものも見つかります）
             <input className="input mono" value={draft.codexPath} autoCapitalize="off" placeholder="例: /home/you/.nvm/versions/node/v22/bin/codex" onChange={(e) => set({ codexPath: e.target.value })} />
           </label>
-          <span style={{ gridColumn: '1 / -1', display: 'flex', gap: 8 }}>
+          <span className="edit-actions" style={{ gridColumn: '1 / -1' }}>
+            <button className="btn" disabled={busy} onClick={() => setDraft(null)}>キャンセル</button>
             <button className="btn btn-primary" disabled={busy || !draft.id.trim() || !draft.host.trim()} onClick={() => void save()}>
-              {busy ? '保存中…' : draft.editing ? '変更を保存' : 'マシンを足す'}
-            </button>
-            <button className="btn" onClick={() => setDraft(null)}>
-              やめる
+              {busy ? '保存中…' : draft.editing ? '保存' : 'マシンを追加'}
             </button>
           </span>
         </div>
       ) : (
         <div style={{ padding: '10px 16px', borderBottom: '1px solid var(--border)' }}>
           <button className="btn" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }} onClick={() => setDraft({ ...EMPTY_MACHINE })}>
-            <IconPlus size={14} /> マシンを足す
+            <IconPlus size={14} /> マシンを追加
           </button>
         </div>
       )}
-      <p className="muted" style={{ padding: '10px 16px', fontSize: 12 }}>
+      <details className="settings-help">
+        <summary>SSH 接続の準備</summary>
         SSH でつないだマシンでは、CLI がそのマシンで動きます（Codex は、Codex の Driver が対応している版のときだけ）。つなぐ前に、そのマシンに Node.js と Runner（packages/runner）を入れて常駐させ、claude にログインしておき、このPCから鍵だけで ssh
         できるようにしてください（初めてのホストは、ターミナルで一度 ssh してホスト鍵を登録します）。回線が切れても CLI は止まらず、つなぎ直すと続きから届きます。
-      </p>
+      </details>
     </Section>
   );
 }
@@ -596,7 +614,7 @@ function NotificationsSection() {
           画面を見ているとき、画面の上にトーストを出す
         </label>
         <span className="muted" style={note}>
-          ほかのセッションが許可や返事を待ったとき・返答が終わったときに出します。押すとそのセッションを開きます。オフにすると、Web Push に登録した端末では、画面を見ている間も Web Push で届きます。
+          ほかのセッションで許可や回答が必要なとき、または返答が終わったときに表示します。押すとそのセッションが開きます。オフにすると、Web Push に登録した端末では、画面を見ている間も Web Push で届きます。
         </span>
       </Row>
       <Row label="ブラウザの通知">
@@ -612,7 +630,7 @@ function NotificationsSection() {
                 試しに出す
               </button>
               <button className="btn" disabled={busy} onClick={() => void run(() => setNotifyPrefs({ system: false }), 'ブラウザの通知をやめました')}>
-                やめる
+                通知をオフにする
               </button>
             </span>
           </>
@@ -644,7 +662,7 @@ function NotificationsSection() {
                 試しに送る
               </button>
               <button className="btn" disabled={busy} onClick={() => void run(disablePush, '通知をやめました')}>
-                通知をやめる
+                通知をオフにする
               </button>
             </>
           )}
@@ -700,7 +718,8 @@ export function Settings({ fullscreen }: { fullscreen?: boolean } = {}) {
   const usage = useStore((s) => s.usage);
   const [adding, setAdding] = useState(false);
   return (
-    <div style={{ paddingBottom: 24 }}>
+    <div className="settings" style={{ paddingBottom: 24 }}>
+      <p className="settings-help">色や表示の切り替えはすぐに反映されます。入力内容は「保存」または「追加」で確定します。</p>
       <Section title="Hub">
         <Row label="接続">{connected ? <span className="st-running">● 接続中</span> : <span className="st-error">● 切断</span>}</Row>
         <Row label="マシン">{info?.machine ?? '—'}</Row>
@@ -763,28 +782,25 @@ export function Settings({ fullscreen }: { fullscreen?: boolean } = {}) {
             <ColorPalette name={f.name} value={f.color} onChange={(c) => setProjectColor(f, c)} />
             <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, marginTop: 8 }}>
               <input type="checkbox" checked={f.hidden === true} onChange={(e) => void setProjectHidden(f, e.target.checked)} />
-              一覧に出さない（もう使わないプロジェクト）
+              一覧で非表示にする
             </label>
             <TagsEditor folder={f} />
             <ViewerUrlEditor folder={f} />
           </Row>
         ))}
-        <p className="muted" style={{ padding: '10px 16px', fontSize: 12 }}>
-          画面から作れるのは、設定ファイルの projectRoots（ルートフォルダ）の下のフォルダだけです
-          {info?.projectRoots.length ? (
-            <>
-              （<span className="mono">{info.projectRoots.join(' / ')}</span>）
-            </>
-          ) : (
-            '（未設定のため、いまは画面から作れません）'
-          )}
-          。作ったプロジェクトは設定ファイルの folders に書き足されます。並び順は ↑↓（iPad / Web では一覧のプロジェクト名のドラッグでも）で変えられ、全端末で共有されます。色はパレットから選べます（ペインの上部と一覧が、その色で塗られます）。「一覧に出さない」にしたプロジェクトは、一覧と新しいセッションの候補から外れます（セッションは消えません。あなたの番・実行中のセッションと検索には出ます。iPad / Web では一覧の末尾の「非表示のプロジェクト」から開け、見出しの右クリック・長押しでも切り替えられます）。# の候補は、入力欄で # を打ったときに出ます（そのプロジェクトの AI に頼んで書き換えてもらうこともできます）。そのほかの変更・削除は、設定ファイルの folders を編集して保存します（Hub が自動で読み直します）。
-        </p>
+        <details className="settings-help">
+          <summary>プロジェクトの作成・並べ替え・非表示について</summary>
+          <p>作成できるルートフォルダ（projectRoots）は <span className="mono">{info?.projectRoots.join(' / ') || '未設定'}</span> です。</p>
+          <p>並び順は全端末で共有します。上下のボタンか、PC・iPad の一覧でドラッグして変更できます。</p>
+          <p>非表示でも会話は残ります。対応待ち・作業中の会話と検索結果には表示します。</p>
+          <p>「# の候補」は入力欄で # を打つと表示されます。プロジェクトの AI にも変更を依頼できます。</p>
+          <p>その他の変更や削除は設定ファイルの folders を編集してください。保存すると Hub が読み直します。</p>
+        </details>
       </Section>
       <MachinesSection />
       {/* iPhone（全画面の設定）にはペインが無いので出さない */}
       {!fullscreen && <ShortcutsSection />}
-      <Section title="表示">
+      {!fullscreen && <Section title="表示">
         <div style={{ padding: '10px 16px' }}>
           <button
             className="btn"
@@ -803,7 +819,7 @@ export function Settings({ fullscreen }: { fullscreen?: boolean } = {}) {
             ペインの並びを初期化
           </button>
         </div>
-      </Section>
+      </Section>}
       {adding && <NewProjectForm fullscreen={fullscreen} onClose={() => setAdding(false)} onCreated={() => setAdding(false)} />}
     </div>
   );

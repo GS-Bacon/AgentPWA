@@ -324,7 +324,7 @@ export function Composer({ session, files }: { session: SessionSummary; files: F
         ? '送信するとセッションを再開します…'
         : '送信すると新しく始めます…'
       : running
-        ? '実行中も追加の指示を送れます…'
+        ? '作業中も追加の指示を送れます…'
         : isTouch
           ? '指示を入力（改行2回で送信）…'
           : `指示を入力（${[features?.commands ? '/ でコマンド' : '', db && refLabel ? `@ でファイル・${refLabel}など` : '@ でファイル', tags.length > 0 ? '# で候補' : ''].filter(Boolean).join('、')}）…`;

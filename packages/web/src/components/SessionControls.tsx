@@ -45,7 +45,7 @@ function CombinedButton({ session: s, perm, disabled }: { session: SessionSummar
       {open && (
         <div className="menu menu-controls" role="menu" aria-label="権限モード・モデル・エフォート">
           <ControlsSection session={s} perm={perm} model={model} onPick={close} />
-          <div className="menu-foot">実行中でも切り替えられます</div>
+          <div className="menu-foot">作業中でも切り替えられます</div>
         </div>
       )}
     </div>

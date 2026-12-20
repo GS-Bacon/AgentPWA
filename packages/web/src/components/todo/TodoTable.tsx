@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { AidbCollection, AidbField, AidbRecord } from '@agentpwa/hub/api';
 import { fieldLabel, humanWritable, isDone, titleField, toInput } from '../../lib/aidb.ts';
 import { countBy, isQuestion, summaryField, valueColor, type DisplayItem } from '../../lib/aidbView.ts';
-import { FieldValue, LineInput, SelectOptions } from './fields.tsx';
+import { FieldValue, LineInput, LongInput, SelectOptions } from './fields.tsx';
 import { activateOnKey } from '../common.tsx';
 
 /** 列の幅の下限と上限（px。ドラッグで変えるとき） */
@@ -251,7 +251,15 @@ export function TodoTable({
                 return (
                   <td key={k} className={cls}>
                     {value}
-                    <LongPop value={v} label={label} onSave={(nv) => onSave(r, k, nv)} onClose={() => setEditing(null)} />
+                    <div className="todo-pop" onClick={(e) => e.stopPropagation()}>
+                      <LongInput
+                        value={v}
+                        label={label}
+                        onSave={(nv) => onSave(r, k, nv)}
+                        onClose={() => setEditing((e) => e?.id === r.id && e.key === k ? null : e)}
+                      />
+                      <small className="muted">欄を離れると保存 · Esc でキャンセル</small>
+                    </div>
                   </td>
                 );
               }
@@ -314,47 +322,6 @@ export function TodoTable({
         })}
       </tbody>
     </table>
-  );
-}
-
-/** 長い文をマスの上の小窓で直す（Ctrl+Enter か「保存」で保存、Esc でやめる） */
-function LongPop({ value, label, onSave, onClose }: { value: unknown; label: string; onSave: (v: unknown) => void; onClose: () => void }) {
-  const [text, setText] = useState(() => toInput(value));
-  const ref = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => {
-    ref.current?.focus();
-  }, []);
-  const save = () => {
-    onSave(text === '' ? null : text);
-    onClose();
-  };
-  return (
-    <div className="todo-pop" onClick={(e) => e.stopPropagation()}>
-      <textarea
-        ref={ref}
-        className="textarea"
-        aria-label={label}
-        value={text}
-        onChange={(e) => setText(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === 'Escape') {
-            e.preventDefault();
-            onClose();
-          } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
-            e.preventDefault();
-            save();
-          }
-        }}
-      />
-      <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6 }}>
-        <button className="btn btn-sm" onClick={onClose}>
-          やめる
-        </button>
-        <button className="btn btn-sm btn-primary" onClick={save}>
-          保存
-        </button>
-      </div>
-    </div>
   );
 }
 

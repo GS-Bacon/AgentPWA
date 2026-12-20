@@ -75,7 +75,7 @@ export function statusView(s: SessionSummary): StatusView {
       if (s.markedUnread) return { label: '未読', cls: 'st-unread' };
       return s.unread ? { label: '完了・未読', cls: 'st-unread' } : { label: 'アイドル', cls: 'st-idle' };
     case 'running':
-      return { label: '実行中', cls: 'st-running' };
+      return { label: '作業中', cls: 'st-running' };
     case 'starting':
       return { label: '起動中', cls: 'st-running' };
     case 'error':

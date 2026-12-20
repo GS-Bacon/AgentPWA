@@ -1,20 +1,11 @@
 // Todo などの詳細の「セッション」の欄: そのレコードを入力欄の @ID で参照したセッション（docs/architecture.md の 5.2「セッションからの参照」）。
 // 「ここから始めた」（最初の発言で参照した）と「参照」を分け、返答待ちを先頭、アーカイブは最後に出す。押すとそのセッションを開く。
 import { useEffect, useState } from 'react';
-import type { AidbRefSession, SessionSummary } from '@agentpwa/hub/api';
+import type { AidbRefSession } from '@agentpwa/hub/api';
 import { api } from '../../lib/api.ts';
 import { onAidbRefs, openSession, useStore } from '../../lib/store.ts';
-import { elapsed } from '../../lib/format.ts';
+import { elapsed, statusView } from '../../lib/format.ts';
 import { AgentIcon } from '../Icons.tsx';
-
-/** 状態の短い言葉と色 */
-function statusOf(s: SessionSummary): { label: string; color: string } {
-  if (s.archived) return { label: 'アーカイブ', color: 'var(--fg-faint)' };
-  if (s.rank === 1) return { label: '返答待ち', color: 'var(--attention)' };
-  if (s.status === 'running' || s.status === 'starting') return { label: '作業中', color: 'var(--running)' };
-  if (s.status === 'error') return { label: 'エラー', color: 'var(--danger)' };
-  return { label: '終わった', color: 'var(--fg-faint)' };
-}
 
 export function RefSessions({ db, id }: { db: string; id: string }) {
   const [list, setList] = useState<AidbRefSession[] | null>(null);
@@ -43,7 +34,7 @@ export function RefSessions({ db, id }: { db: string; id: string }) {
       </h3>
       <div className="todo-childlist">
         {rows.map((r) => {
-          const st = statusOf(r.session);
+          const st = r.session.archived ? { label: 'アーカイブ済み', cls: 'st-idle' } : statusView(r.session);
           return (
             <button
               key={r.session.id}
@@ -51,11 +42,11 @@ export function RefSessions({ db, id }: { db: string; id: string }) {
               onClick={() => openSession(r.session.id)}
               data-hover={`${r.session.title}\n${r.first ? 'この ID から始めたセッション' : 'この ID を参照したセッション'}`}
             >
-              <span className="todo-child-dot" style={{ background: st.color }} />
+              <span className={`todo-child-dot ${st.cls}`} style={{ background: 'currentColor' }} />
               <AgentIcon agent={r.session.agent} size={12} />
               <span className="ellipsis">{r.session.title}</span>
               <small className="muted" style={{ marginLeft: 'auto', flex: 'none' }}>
-                {r.first ? 'ここから始めた' : '参照'} · {st.label} · {elapsed(r.at)}前
+                {r.first ? 'ここから始めた' : '参照'} · <span className={st.cls}>{st.label}</span> · {elapsed(r.at)}前
               </small>
             </button>
           );

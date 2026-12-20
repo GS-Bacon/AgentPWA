@@ -223,7 +223,7 @@ export function TodoCreate({
     <>
       <div className="todo-detail-head">
         <span style={{ fontSize: 13, fontWeight: 600, flex: '1 1 auto' }}>新しい{c.label || c.name}</span>
-        <button className="btn btn-ghost btn-icon-sm" aria-label="やめる" data-hover="やめる" onClick={onClose}>
+        <button className="btn btn-ghost btn-icon-sm" aria-label="キャンセル" data-hover="キャンセル" onClick={onClose}>
           <IconClose size={14} />
         </button>
       </div>
@@ -250,7 +250,7 @@ export function TodoCreate({
         {error && <p style={{ color: 'var(--danger)', fontSize: 12 }}>{error}</p>}
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
           <button className="btn" onClick={onClose}>
-            やめる
+            キャンセル
           </button>
           <button
             className="btn btn-primary"

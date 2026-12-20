@@ -7,8 +7,8 @@ import type { SessionSummary } from '@agentpwa/hub/api';
 import { DEFAULT_AGENT, isAgentKind, type AgentKind } from '@agentpwa/shared';
 import { discardIfEmpty, onSessionCreatedByAgent, onSessionsClosed, onViewRequest, sortedSessions, useStore, waitingCount } from '../lib/store.ts';
 import type { ArchiveSectionProps } from '../App.tsx';
-import { elapsed, projectHeadStyle, shortPath, timeLabel } from '../lib/format.ts';
-import { archivedSessions, buildProjects, findProject, hiddenSession, listedProjects, useFolderColor, useProjectColor, type Project, type ProjectRef } from '../lib/projects.ts';
+import { elapsed, projectHeadStyle, shortPath, statusView, timeLabel } from '../lib/format.ts';
+import { archivedSessions, buildProjects, findProject, folderOf, hiddenSession, listedProjects, useFolderColor, useProjectColor, type Project, type ProjectRef } from '../lib/projects.ts';
 import { setLater } from '../lib/sessionActions.ts';
 import { ApprovalInline, useNow } from '../components/Requests.tsx';
 import { activateOnKey, ArchiveToggle, AutoWarn, BackButton, ConnState, EmptyState, PinMark, SessionMenu, sessionSwipeItems, ShowMoreButton, StatusDot, StatusLabel, useShowMore } from '../components/common.tsx';
@@ -16,7 +16,7 @@ import { CompactMark } from '../components/Compact.tsx';
 import { SessionControls } from '../components/SessionControls.tsx';
 import { ContextLine } from '../components/ContextMeter.tsx';
 import { SessionView } from '../components/SessionView.tsx';
-import { NewSessionForm } from '../components/NewSession.tsx';
+import { NewSessionForm, startSessionIn } from '../components/NewSession.tsx';
 import { FileViewer, Settings, TodoPane, TodoRefPane } from '../components/lazy.tsx';
 import { TodoCounts } from '../components/todo/TodoCounts.tsx';
 import { aidbDbFor } from '../lib/aidb.ts';
@@ -24,7 +24,7 @@ import { onPushOpen, parseSessionUrl, parseTodoUrl } from '../lib/push.ts';
 import { requestTodoFocus } from '../lib/store.ts';
 import { onOpenFile } from '../lib/viewer.ts';
 import { onOpenRef } from '../lib/aidbRefs.ts';
-import { AgentIcon, IconGear, IconPlus, IconTodo, ProjectSwatch } from '../components/Icons.tsx';
+import { AgentIcon, IconGear, IconGlobe, IconPlus, IconTodo, ProjectSwatch } from '../components/Icons.tsx';
 
 type Route =
   | { name: 'list'; project: string | null }
@@ -111,21 +111,20 @@ function PhoneRow({ s, now, onOpen, showProject }: { s: SessionSummary; now: num
       </article>
     );
   }
-  // 後で読むは、印を付けた後に返答が届いていれば未読の色にする
-  const dotColor = s.rank === 4 ? 'var(--running)' : s.rank === 5 ? (s.unread ? 'var(--unread)' : 'var(--fg-muted)') : s.status === 'error' ? 'var(--danger)' : 'var(--fg-faint)';
+  const status = statusView(s);
   return (
     <div className="row row-compact" onClick={onOpen} role="button" tabIndex={0} onKeyDown={activateOnKey(onOpen)}>
-      <span className="dot" style={{ color: dotColor }} aria-hidden="true">●</span>
+      <span className={`dot ${status.cls}`} aria-hidden="true">●</span>
       <div style={{ flex: '1 1 auto', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
         <span className="row-title ellipsis">{s.title}</span>
         <span className="muted ellipsis" style={{ fontSize: 12 }}>
           {s.rank === 4 ? (
             <>
               {showProject && <>{place} · </>}
-              <span className="mono">{s.activity ?? '作業中…'}</span>
+              <span className="mono">{s.activity ?? status.label + '…'}</span>
             </>
           ) : (
-            place
+            <>{place}{!s.archived && (s.status !== 'idle' || s.laterSince) && <span className={status.cls}> · {status.label}</span>}</>
           )}
         </span>
       </div>
@@ -282,12 +281,34 @@ function ListScreen({ projectKey, archivedOpen, setArchivedOpen, go }: ArchiveSe
   const [openId, setOpenId] = useState<string | null>(null);
   const projects = buildProjects(info, sessions);
   const project = projectKey ? findProject(projects, projectKey) : undefined;
-  // 非表示のプロジェクトはタブに出さない（開いているときと、あなたの番・実行中のセッションがあるときは出す）。
-  // 「すべて」にも、そのプロジェクトのセッションはあなたの番・実行中のものだけを出す
-  const tabs = listedProjects(projects).shown;
+  // 非表示のプロジェクトはタブに出さない（開いているときと、対応待ち・作業中のセッションがあるときは出す）。
+  // 「すべて」にも、そのプロジェクトのセッションは対応待ち・作業中のものだけを出す
+  const [search, setSearch] = useState('');
+  const [opening, setOpening] = useState(false);
+  const query = search.trim().toLowerCase();
+  const match = (s: SessionSummary) => !query || s.title.toLowerCase().includes(query) || s.folderName.toLowerCase().includes(query);
+  const tabs = query ? projects : listedProjects(projects).shown;
   if (project?.hidden && !tabs.some((p) => p.key === project.key)) tabs.push(project);
-  const list = project ? project.sessions : sortedSessions(sessions).filter((s) => !hiddenSession(info, s));
-  const archived = archivedSessions(sessions, project?.key);
+  const list = (project ? project.sessions : sortedSessions(sessions).filter((s) => query || !hiddenSession(info, s))).filter(match);
+  const archived = archivedSessions(sessions, project?.key).filter(match);
+
+  // 一覧からは添付先が未選択なので、PC でペインが空のときと同じく新規の会話に結び付ける。
+  const openViewer = async () => {
+    if (!project?.viewerUrl || opening) return;
+    const folder = folderOf(info, project.path, project.agent);
+    if (!folder) return;
+    const origin = location.hash;
+    setOpening(true);
+    const session = await startSessionIn(folder);
+    setOpening(false);
+    if (!session) return;
+    if (origin !== location.hash) {
+      discardIfEmpty([session.id]);
+      return;
+    }
+    go(`#/s/${session.id}`);
+    go(`#/f/${session.id}?path=${encodeURIComponent(project.viewerUrl)}`);
+  };
   const row = (s: SessionSummary) => (
     <SwipeRow
       key={s.id}
@@ -300,7 +321,7 @@ function ListScreen({ projectKey, archivedOpen, setArchivedOpen, go }: ArchiveSe
     </SwipeRow>
   );
   const total = waitingCount(sessions);
-  // ピン止めを先頭にまとめ、残りを「あなたの番 / 実行中 / 後で読む / アイドル」に分ける。アイドルとアーカイブ済みは多いと長いので、LIST_PAGE 件ずつ出す
+  // ピン止めを先頭にまとめ、残りを「対応待ち / 作業中 / 後で読む / アイドル」に分ける。アイドルとアーカイブ済みは多いと長いので、LIST_PAGE 件ずつ出す
   const pinned = list.filter((s) => s.pinned);
   const rest = list.filter((s) => !s.pinned);
   const mine = rest.filter((s) => s.rank <= 3);
@@ -333,7 +354,7 @@ function ListScreen({ projectKey, archivedOpen, setArchivedOpen, go }: ArchiveSe
                 {total > 0 && (
                   <>
                     {' · '}
-                    <span style={{ color: 'var(--attention)', fontWeight: 600 }}>{total} 件があなた待ち</span>
+                    <span style={{ color: 'var(--attention)', fontWeight: 600 }}>対応待ち {total} 件</span>
                   </>
                 )}{' '}
                 <ConnState />
@@ -350,6 +371,14 @@ function ListScreen({ projectKey, archivedOpen, setArchivedOpen, go }: ArchiveSe
       </header>
       <ProjectTabs projects={tabs} current={project ? project.key : null} total={total} go={go} />
       <main style={{ flex: '1 1 auto', overflowY: 'auto', minHeight: 0 }}>
+        <div className="phone-tools">
+          <input type="search" className="input" aria-label="セッションを検索" placeholder="セッションを検索" value={search} onChange={(e) => setSearch(e.target.value)} />
+          {project?.viewerUrl && (
+            <button className="btn btn-lg" disabled={opening} data-hover="新しいセッションでビュワーを開く" onClick={() => void openViewer()} aria-label={`${project.name} のビュワーを新しいセッションで開く`}>
+              <IconGlobe size={16} /> ビュワー
+            </button>
+          )}
+        </div>
         {project && todoDb && (
           <button
             className="todo-entry"
@@ -364,15 +393,15 @@ function ListScreen({ projectKey, archivedOpen, setArchivedOpen, go }: ArchiveSe
         {ready && list.length === 0 && (project || !projectKey) && (
           <EmptyState
             large
-            text={projects.length === 0 ? 'プロジェクトがまだありません' : 'セッションはまだありません'}
-            action={canCreate ? { label: '新しいセッションを始める', onClick: () => go(newHash) } : undefined}
+            text={query ? '一致するセッションがありません' : projects.length === 0 ? 'プロジェクトがまだありません' : 'セッションはまだありません'}
+            action={!query && canCreate ? { label: '新しいセッションを始める', onClick: () => go(newHash) } : undefined}
           />
         )}
         {pinned.length > 0 && <h2 className="list-heading">ピン止め · {pinned.length}</h2>}
         {pinned.map(row)}
-        {mine.length > 0 && <h2 className="list-heading">あなたの番 · {mine.length}</h2>}
+        {mine.length > 0 && <h2 className="list-heading">対応待ち · {mine.length}</h2>}
         {mine.map(row)}
-        {running.length > 0 && <h2 className="list-heading">実行中 · {running.length}</h2>}
+        {running.length > 0 && <h2 className="list-heading">作業中 · {running.length}</h2>}
         {running.map(row)}
         {later.length > 0 && <h2 className="list-heading">後で読む · {later.length}</h2>}
         {later.map(row)}
@@ -395,7 +424,7 @@ function ListScreen({ projectKey, archivedOpen, setArchivedOpen, go }: ArchiveSe
   );
 }
 
-/** Todo の画面。見出しはセッションの画面と同じ形（戻る 30px・プロジェクトの色） */
+/** Todo の画面。見出しはセッションの画面と同じ形（戻る 44px・プロジェクトの色） */
 function TodoScreen({ db, path, agent, back }: { db: string; path: string; agent?: AgentKind; back: () => void }) {
   const color = useFolderColor(path, agent);
   return (
@@ -412,7 +441,7 @@ function TodoScreen({ db, path, agent, back }: { db: string; path: string; agent
         path={path}
         agent={agent}
         lead={
-          <BackButton tap onClick={back} />
+          <BackButton large onClick={back} />
         }
       />
       <div style={{ flex: 'none', height: 'var(--safe-bottom)', background: 'var(--bg)' }} />
@@ -436,16 +465,15 @@ function DetailScreen({ id, back }: { id: string; back: () => void }) {
     <div className="vv-frame" style={{ display: 'flex', flexDirection: 'column', background: 'var(--bg)', paddingBottom: 'var(--safe-bottom)' }}>
       {/* 見出しは1行（戻る・概要・権限モードとエフォート・状態・メニュー）。下端の線がコンテキストの使用量 */}
       <header className="session-head" style={{ paddingTop: 'var(--safe-top)', ...projectHeadStyle(color) }}>
-        <div className="session-head-row" style={{ height: 30, padding: '0 2px 0 0', gap: 4 }}>
-          <BackButton tap onClick={back} />
+        <div className="session-head-row" style={{ height: 'var(--control-lg)', padding: '0 2px 0 0', gap: 4 }}>
+          <BackButton large onClick={back} />
           <AgentIcon agent={s.agent} size={12} />
           <h1 className="ellipsis" style={{ flex: '1 1 auto', fontSize: 13, fontWeight: 600 }}>{sessionHeading(s)}</h1>
           <SessionControls session={s} />
           <StatusDot s={s} now={now} />
           <SessionMenu
             s={s}
-            size={28}
-            tap
+            size={44}
             head={
               <>
                 <b style={{ whiteSpace: 'pre-line' }}>{sessionDetail(s)}</b>

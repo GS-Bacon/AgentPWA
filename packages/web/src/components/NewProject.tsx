@@ -1,6 +1,7 @@
 // 新しいプロジェクトの作成フォーム（iPhone は全画面、iPad / Web はダイアログ）。
 // 設定タブと新規セッションの開始画面から開く（docs/architecture.md の 6.3）。
 // マシンは、このPCと SSH のマシン（設定の machines）。作り方は「既存のフォルダを選ぶ」「新しいフォルダを作る」「git clone」。
+import { useDialog } from './useDialog.ts';
 import { useEffect, useRef, useState } from 'react';
 import { AGENT_KINDS, DEFAULT_AGENT, DEFAULT_PERMISSION_MODE, PERMISSION_MODES, type AgentKind, type PermissionMode } from '@agentpwa/shared';
 import type { DirListing, FolderEntry, MachineStatus } from '@agentpwa/hub/api';
@@ -344,6 +345,7 @@ export function NewProjectForm({
     </>
   );
 
+  const dialog = useDialog(onClose);
   const head = (
     <div className="dialog-head" style={fullscreen ? { paddingTop: 'calc(10px + var(--safe-top))' } : undefined}>
       <h2>新しいプロジェクト</h2>
@@ -363,7 +365,7 @@ export function NewProjectForm({
   // 新規セッションの画面（全画面 30 / ダイアログ 50）の上に重ねて開くことがあるので、その上にする。トースト（60）と確認（70）よりは下
   if (fullscreen) {
     return (
-      <div className="vv-frame" style={{ background: 'var(--bg)', display: 'flex', flexDirection: 'column', zIndex: 40 }}>
+      <div ref={dialog} className="vv-frame" role="dialog" aria-modal="true" aria-label="新しいプロジェクト" style={{ background: 'var(--bg)', display: 'flex', flexDirection: 'column', zIndex: 40 }}>
         {head}
         <div className="dialog-body">{body}</div>
         {foot}
@@ -372,7 +374,7 @@ export function NewProjectForm({
   }
   return (
     <div className="overlay" style={{ zIndex: 55 }} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="dialog" role="dialog" aria-modal="true" aria-label="新しいプロジェクト">
+      <div ref={dialog} className="dialog" role="dialog" aria-modal="true" aria-label="新しいプロジェクト">
         {head}
         <div className="dialog-body">{body}</div>
         {foot}

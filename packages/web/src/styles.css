@@ -57,6 +57,13 @@
   --tab-active: #f78166;
   /* ビュワーで開いた Web ページ・PDF の地（ページ側が背景を塗らないときに読めるように白） */
   --page-bg: #ffffff;
+  --control-sm: 28px;
+  --control: 36px;
+  --control-lg: 44px;
+  --space: 8px;
+  --gutter: 16px;
+  --label-size: 13px;
+  --note-size: 12px;
   --radius: 6px;
   /* 件数バッジ・ペインの番号・キーの印・インラインコードの角丸 */
   --radius-sm: 3px;
@@ -101,9 +108,9 @@ h1, h2, h3, p { margin: 0; }
 
 /* ---- ボタン・入力 ---- */
 .btn {
-  height: 36px; padding: 0 12px; border-radius: var(--radius);
+  height: var(--control); padding: 0 12px; border-radius: var(--radius);
   border: 1px solid var(--btn-border); background: var(--btn-bg); color: var(--fg);
-  font-weight: 500; font-size: 13px; cursor: pointer;
+  font-weight: 500; font-size: var(--label-size); cursor: pointer;
   display: inline-flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap;
 }
 .btn:hover:not(:disabled) { background: var(--btn-bg-hover); }
@@ -111,14 +118,14 @@ h1, h2, h3, p { margin: 0; }
 .btn-primary { background: var(--primary-bg); border-color: var(--primary-border); color: var(--primary-fg); font-weight: 600; }
 .btn-primary:hover:not(:disabled) { background: var(--primary-bg-hover); }
 .btn-danger { color: var(--danger); }
-.btn-lg { height: 44px; font-size: 14px; }
+.btn-lg { height: var(--control-lg); font-size: 14px; }
 .btn-attention { border-color: var(--attention-border); background: var(--attention-bg); color: var(--attention); font-weight: 600; }
 .btn-attention:hover:not(:disabled) { background: var(--attention-bg-hover); }
 .btn-ghost { border-color: transparent; background: transparent; color: var(--fg-muted); }
 .btn-ghost:hover:not(:disabled) { background: var(--btn-bg); color: var(--fg); }
 .btn-link { border: none; background: transparent; color: var(--link); font-weight: 500; height: 32px; padding: 0 4px; cursor: pointer; font-size: 13px; }
-.btn-icon { width: 36px; padding: 0; }
-.btn-icon-sm { width: 28px; height: 28px; padding: 0; }
+.btn-icon { width: var(--control); padding: 0; }
+.btn-icon-sm { width: var(--control-sm); height: var(--control-sm); padding: 0; }
 /* プロジェクトの色のパレット（設定画面）。選んでいる色は白い枠で示す */
 .color-swatch {
   width: 28px; height: 28px; padding: 0; border-radius: var(--radius); cursor: pointer;
@@ -505,6 +512,24 @@ kbd {
 
 /* ---- フォーム ---- */
 .form-section { display: flex; flex-direction: column; }
+.edit-actions, .phone-tools {
+  display: flex; align-items: center; gap: var(--space); justify-content: flex-end;
+}
+.edit-actions { flex-wrap: wrap; margin-top: var(--space); }
+.phone-tools { padding: var(--space) var(--gutter); border-bottom: 1px solid var(--border-muted); }
+.phone-tools .input { min-width: 0; flex: 1; height: var(--control-lg); }
+.settings-help { padding: 10px var(--gutter); font-size: var(--note-size); color: var(--fg-muted); overflow-wrap: anywhere; }
+.settings-help summary { cursor: pointer; color: var(--link); }
+.settings-help p { margin-top: var(--space); }
+.settings-row { display: flex; gap: 12px; padding: 10px var(--gutter); border-bottom: 1px solid var(--border); align-items: baseline; }
+.settings-label { width: 110px; flex: none; font-size: var(--label-size); overflow-wrap: anywhere; }
+.settings-value { flex: 1 1 auto; min-width: 0; word-break: break-word; }
+@media (max-width: 540px) {
+  .settings-row { flex-direction: column; gap: 4px; align-items: stretch; }
+  .settings-label { width: auto; }
+  .settings-value { flex: auto; }
+}
+
 .form-legend { padding: 14px 16px 6px; font-size: 12px; font-weight: 600; color: var(--fg-muted); }
 .choice {
   display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 6px 16px; border-bottom: 1px solid var(--border); cursor: pointer;
@@ -520,7 +545,7 @@ kbd {
 .dialog-head { padding: 10px 8px 10px 16px; background: var(--bg-muted); border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; }
 .dialog-head h2 { font-size: 15px; font-weight: 600; }
 .dialog-body { overflow-y: auto; overflow-x: hidden; flex: 1 1 auto; }
-.dialog-foot { padding: 12px 16px; border-top: 1px solid var(--border); background: var(--bg-muted); display: flex; gap: 8px; justify-content: flex-end; }
+.dialog-foot { padding: 12px var(--gutter); border-top: 1px solid var(--border); background: var(--bg-muted); display: flex; gap: 8px; justify-content: flex-end; }
 
 /* ---- メニュー ---- */
 .menu-wrap { position: relative; }
@@ -611,11 +636,6 @@ kbd {
 /* 空の表示（components/common.tsx の EmptyState）。.empty-inline はプロジェクトの中など、一覧の1行分で出すとき */
 .empty { padding: 32px 16px; text-align: center; color: var(--fg-muted); font-size: 13px; display: flex; flex-direction: column; gap: 10px; align-items: center; }
 .empty-inline { padding: 8px 28px; text-align: left; align-items: flex-start; font-size: 12px; border-bottom: 1px solid var(--border-muted); }
-/* iPhone の小さなボタン: 見た目の大きさは変えずに、押せる範囲を 44px 四方まで広げる */
-.tap-44 { position: relative; }
-.tap-44::after {
-  content: ''; position: absolute; left: 50%; top: 50%; width: max(100%, 44px); height: max(100%, 44px); transform: translate(-50%, -50%);
-}
 /* 戻るボタン（components/common.tsx の BackButton） */
 .btn-back { width: 30px; height: 30px; padding: 0; color: var(--fg); flex: none; }
 .btn-back-lg { width: 44px; height: 44px; }
@@ -654,7 +674,7 @@ section[data-pane]:focus { outline: none; }
 }
 
 /* ---- ファイルビュワー（docs/architecture.md の 5.1） ---- */
-.btn-sm { height: 28px; padding: 0 10px; font-size: 12px; }
+.btn-sm { height: var(--control-sm); padding: 0 10px; font-size: var(--note-size); }
 a.btn { text-decoration: none; }
 .viewer-head {
   flex: none; min-height: 44px; padding: 5px 4px 5px 8px; background: var(--bg-muted); border-bottom: 1px solid var(--border);
@@ -773,11 +793,8 @@ body.dragging iframe, body.dragging embed, body.dragging object { pointer-events
 .ctx-line > span { position: absolute; left: 0; top: 0; bottom: 0; }
 .head-btn { height: 22px; padding: 0 6px; font-size: 11px; gap: 3px; max-width: 100%; color: var(--fg-muted); }
 .pane-head .head-btn { height: 20px; }
-/* iPhone の見出し（30px）の切り替えボタン: 見た目は変えずに、押せる範囲を上下 44px まで広げる（.tap-44 と同じ） */
-.session-head:not(.pane-head) .head-btn { position: relative; }
-.session-head:not(.pane-head) .head-btn::after {
-  content: ''; position: absolute; left: 50%; top: 50%; width: max(100%, 44px); height: max(100%, 44px); transform: translate(-50%, -50%);
-}
+/* スマホの会話と Todo は戻る・メニューに合わせて見出しも 44px にする。 */
+.session-head:not(.pane-head) .head-btn { height: var(--control-lg); }
 .head-btn[data-full-auto] { color: var(--attention); border-color: var(--attention-border); background: var(--attention-bg); }
 .head-caret { font-size: 8px; color: var(--fg-muted); flex: none; }
 .pane-head .pane-tag { height: 18px; min-width: 18px; }
@@ -873,7 +890,7 @@ body.dragging iframe, body.dragging embed, body.dragging object { pointer-events
 /* select と date は本物の部品をマスに重ね、1回押せば開くようにする */
 .todo-native { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; border: none; font-size: 16px; }
 .todo-pop { position: absolute; z-index: 5; left: 0; top: 100%; width: max(100%, 320px); background: var(--bg-muted); border: 1px solid var(--border); padding: 6px; display: flex; flex-direction: column; gap: 6px; white-space: normal; }
-.todo-pop textarea { min-height: 120px; font-size: 13px; }
+.todo-pop textarea { min-height: 120px; font-size: var(--label-size); }
 .tone { display: inline-flex; align-items: center; gap: 6px; }
 .tone::before { content: ''; width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--tone, var(--fg-faint)); }
 /* ツリーとまとまり（段階2） */
@@ -977,3 +994,23 @@ select.todo-prop-input option { background: var(--bg-muted); color: var(--fg); }
 
 /* ペインそのものへフォーカスを移したとき（入力欄の無いペイン・確認待ちのペイン）は枠を出さない。フォーカス中のペインは番号の枠で示す */
 section[data-pane]:focus-visible { outline: none; }
+
+/* タッチ端末はボタン同士を重ねず、操作する行ごと広げる。 */
+@media (pointer: coarse), (max-width: 699px) {
+  .settings .btn, .settings .color-swatch, .dialog-head .btn, .dialog-foot .btn, .edit-actions .btn,
+  .menu button, .todo-tools .btn, .todo-detail-head .btn, .viewer-head .btn, .toast button,
+  .pane-head .btn-icon-sm, .pane-head .head-btn, .project-toggle, .todo-entry,
+  .btn-icon-sm, .btn-link, .todo-childitem {
+    min-height: var(--control-lg); min-width: var(--control-lg); box-sizing: border-box;
+  }
+  .settings input:not([type=checkbox],[type=radio]), .settings textarea, .settings select,
+  .todo-pop textarea, .todo-long textarea, .todo-qcard textarea, .phone-tools .input {
+    font-size: 16px !important;
+  }
+  .settings .select, .settings .input, .settings-help summary, .pane-head, .pane-head .session-head-row,
+  .viewer-head, .todo-head, .todo-detail-head, .srow { min-height: var(--control-lg); }
+  .settings-help summary { line-height: 1.6; padding-block: 12px; }
+  .menu { max-height: min(75dvh, 560px); overflow-y: auto; }
+  .menu button { display: flex; align-items: center; flex-shrink: 0; }
+  .desktop-actions .btn { min-height: var(--control-lg); min-width: var(--control-lg); }
+}

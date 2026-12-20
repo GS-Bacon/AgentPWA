@@ -102,7 +102,7 @@ export function LineInput({
           e.preventDefault();
           commit();
           (e.target as HTMLInputElement).blur();
-        } else if (e.key === 'Escape') {
+        } else if (e.key === 'Escape' && !e.nativeEvent.isComposing) {
           e.preventDefault();
           done.current = true;
           setText(toInput(value));
@@ -141,37 +141,49 @@ export function PropInput({ f, value, onSave, label, live }: { f: AidbField; val
   return <LineInput f={f} value={value} onSave={onSave} className="todo-prop-input" ariaLabel={label} live={live} />;
 }
 
-/** 長い文の入力（いつも見える入力欄。外に出たら保存する） */
-export function LongInput({ value, onSave, label, live }: { value: unknown; onSave: (v: unknown) => void; label: string; live?: boolean }) {
+/** 既存の長文は表・詳細・質問で共通。作成フォームでは親がまとめて保存する。 */
+export function LongInput({ value, onSave, label, live, onClose }: {
+  value: unknown;
+  onSave: (v: unknown) => void;
+  label: string;
+  live?: boolean;
+  onClose?: () => void;
+}) {
   const [text, setText] = useState(() => toInput(value));
   const focused = useRef(false);
-  const cancelled = useRef(false);
   useEffect(() => {
     if (!focused.current) setText(toInput(value));
   }, [value]);
+  const original = useRef(text);
+  const finish = (cancel: boolean) => {
+    if (!focused.current) return;
+    focused.current = false;
+    if (cancel) setText(toInput(value));
+    else if (!live && text !== original.current) onSave(text || null);
+    else if (!live) setText(toInput(value));
+    onClose?.();
+  };
   return (
     <textarea
       className="textarea"
       aria-label={label}
+      autoFocus={!!onClose}
       value={text}
-      onFocus={() => (focused.current = true)}
+      onFocus={() => {
+        focused.current = true;
+        original.current = text;
+      }}
       onChange={(e) => {
         setText(e.target.value);
-        if (live) onSave(e.target.value === '' ? null : e.target.value);
+        if (live) onSave(e.target.value || null);
       }}
-      onBlur={() => {
-        focused.current = false;
-        if (cancelled.current) {
-          cancelled.current = false;
-          return;
-        }
-        onSave(text === '' ? null : text);
-      }}
+      onBlur={() => finish(false)}
       onKeyDown={(e) => {
-        if (e.key === 'Escape') {
-          cancelled.current = true;
-          setText(toInput(value));
-          (e.target as HTMLTextAreaElement).blur();
+        if (live || e.nativeEvent.isComposing) return;
+        if (e.key === 'Escape' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) {
+          e.preventDefault();
+          finish(e.key === 'Escape');
+          e.currentTarget.blur();
         }
       }}
     />

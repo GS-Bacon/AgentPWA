@@ -1,10 +1,11 @@
 // 新しいセッションの作成フォーム（iPhone は全画面、iPad / Web はダイアログ）。
 // プロジェクト（作業フォルダと AI の組）を選んで始める。同じフォルダの Claude と Codex のプロジェクトは別の行に出る。
+import { useDialog } from './useDialog.ts';
 import { useState } from 'react';
 import { DEFAULT_AGENT, DEFAULT_PERMISSION_MODE, PERMISSION_MODES, type AgentKind, type EffortLevel, type PermissionMode } from '@agentpwa/shared';
 import type { FolderEntry, SessionSummary } from '@agentpwa/hub/api';
 import { createSession, showToast, useStore } from '../lib/store.ts';
-import { keepInitialPrompt } from '../lib/drafts.ts';
+import { getDraftText, keepInitialPrompt, setDraftText, useDraftText } from '../lib/drafts.ts';
 import { AGENT_COLOR, AGENT_LABEL, MODE_LABEL, MODE_NOTE } from '../lib/format.ts';
 import { confirmFullAuto } from '../lib/sessionActions.ts';
 import { EFFORT_LABEL, defaultEffortLabel, defaultModelOptionLabel, effortChoices, knownDefault, modelChoices } from '../lib/models.ts';
@@ -107,7 +108,10 @@ export function NewSessionForm({
     if (m === 'full_auto' && !(await confirmFullAuto())) return;
     setMode(m);
   };
-  const [prompt, setPrompt] = useState('');
+  // 別のプロジェクトや AI に書きかけの指示を送らないように、選択先ごとに保存する。
+  const draftKey = 'new:' + sel;
+  const prompt = useDraftText(draftKey);
+  const setPrompt = (text: string) => setDraftText(draftKey, text);
   const [busy, setBusy] = useState(false);
   // 既定が何になるか。設定の既定（agentDefaults）が無ければ、CLI の既定（既定で動いたセッションから覚えたもの）
   const configured = info?.agentDefaults?.[agent] ?? {};
@@ -136,6 +140,7 @@ export function NewSessionForm({
       } catch {
         /* noop */
       }
+      if (getDraftText(draftKey) === prompt) setDraftText(draftKey, '');
       onCreated(s);
     } catch (e) {
       showToast((e as Error).message);
@@ -233,11 +238,12 @@ export function NewSessionForm({
         </p>
       )}
       <label className="field" style={{ padding: '14px 16px 16px' }}>
-        最初の指示
+        最初の指示（プロジェクトごとに下書き保存）
         <textarea
           className="textarea"
           rows={4}
           placeholder="例: web/ に PWA の雛形を作って"
+          disabled={busy}
           value={prompt}
           style={{ fontSize: 16, fontWeight: 400, color: 'var(--fg)' }}
           onChange={(e) => setPrompt(e.target.value)}
@@ -252,6 +258,7 @@ export function NewSessionForm({
     </>
   );
 
+  const dialog = useDialog(onClose);
   const head = (
     <div className="dialog-head" style={fullscreen ? { paddingTop: 'calc(10px + var(--safe-top))' } : undefined}>
       <h2>新しいセッション</h2>
@@ -274,7 +281,7 @@ export function NewSessionForm({
   if (fullscreen) {
     return (
       <>
-        <div className="vv-frame" style={{ background: 'var(--bg)', display: 'flex', flexDirection: 'column', zIndex: 30 }}>
+        <div ref={dialog} className="vv-frame" role="dialog" aria-modal="true" aria-label="新しいセッション" style={{ background: 'var(--bg)', display: 'flex', flexDirection: 'column', zIndex: 30 }}>
           {head}
           <div className="dialog-body">{body}</div>
           {foot}
@@ -286,7 +293,7 @@ export function NewSessionForm({
   return (
     <>
       <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-        <div className="dialog" role="dialog" aria-modal="true" aria-label="新しいセッション">
+        <div ref={dialog} className="dialog" role="dialog" aria-modal="true" aria-label="新しいセッション">
           {head}
           <div className="dialog-body">{body}</div>
           {foot}

@@ -10,11 +10,22 @@ export function isActive(s: SessionSummary): boolean {
   return s.status === 'starting' || s.status === 'running' || s.status === 'waiting_approval' || s.status === 'waiting_input';
 }
 
-/** アーカイブする。確認は挟まず、画面下に「元に戻す」を数秒出す */
+/** 作業の停止は取り消せないので、アーカイブの解除と区別する。 */
 export async function archiveSession(id: string): Promise<void> {
+  const current = getState().sessions[id];
+  if (!current || current.archived) return;
+  if (isActive(current)) {
+    const ok = await askConfirm({
+      title: '作業を停止してアーカイブしますか？',
+      body: [current.title, 'アーカイブを解除しても作業は再開しません。続けるには、解除した後に指示を送ってください。'],
+      confirmLabel: '停止してアーカイブ',
+      danger: true,
+    });
+    if (!ok) return;
+  }
   const s = await run(() => api.update(id, { archived: true }));
   if (!s) return;
-  showUndo(`「${s.title}」をアーカイブしました`, () => void unarchiveSession(id));
+  showUndo(`「${s.title}」をアーカイブしました`, () => void unarchiveSession(id), 'アーカイブを解除');
 }
 
 /** アーカイブを解除する（セッションは止まったまま。送信すると続きから再開する） */
@@ -42,7 +53,7 @@ export async function deleteSession(id: string): Promise<void> {
   const s = getState().sessions[id];
   if (!s) return;
   const body = ['このセッションを削除します。元に戻せません'];
-  if (isActive(s)) body.push('実行中のセッションを止めます');
+  if (isActive(s)) body.push('作業を停止します');
   const ok = await askConfirm({ title: `「${s.title}」を削除`, body, confirmLabel: '削除', danger: true });
   if (!ok) return;
   const r = await run(() => api.remove(id));
