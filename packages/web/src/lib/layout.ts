@@ -8,8 +8,8 @@ export interface Pane {
   sessionId: string | null;
   /** 一括で閉じる操作と別の会話への差し替えから守る。個別に閉じる操作は妨げない。 */
   locked?: boolean;
-  /** ビュワーのペイン（docs/architecture.md の 5.1）。このときの sessionId は null */
-  view?: { sessionId: string; path: string };
+  /** 同じペインの右側に出すプレビュー。split は会話側の幅の割合。 */
+  view?: { path: string; split?: number; revision?: number };
   /** aidb の Todo のペイン（docs/architecture.md の 5.2）。db は aidb の DB 名、path は開いたプロジェクトのフォルダ。このときの sessionId は null */
   todo?: { db: string; path: string; agent?: AgentKind };
   /**
@@ -34,6 +34,8 @@ export interface CustomCol {
 export interface LayoutState {
   panes: Pane[];
   focused: string | null;
+  /** プレビュー側の操作中は会話の既読・承認を行わない。 */
+  previewFocus?: string | null;
   custom: CustomCol[];
   /** サイドバーを広げて表示するか */
   sidebarOpen: boolean;
@@ -46,16 +48,15 @@ export interface LayoutState {
   passiveFocus?: string | null;
   /**
    * 「新しいタブで開く」で別タブに出して閉じたビュワーのペイン（docs/architecture.md の 5.1）。セッションごとに 1 つ。
-   * そのセッションのペインの入力欄の上に「ペインに戻す」を出し、押すと slot の位置に戻す。
+   * 入力欄の上に「ペインに戻す」を出し、押すと会話の右側に戻す。
    */
   popped?: PoppedView[];
 }
 
-/** 別タブに出して閉じたビュワー。slot は閉じる前の位置（near のペインの zone の側に、weight の大きさで戻す） */
 export interface PoppedView {
   sessionId: string;
   path: string;
-  slot?: { near: string; zone: Exclude<DropZone, 'center'>; weight: number };
+  split?: number;
 }
 
 /** 覚えておく「戻す」の数の上限（古いものから捨てる） */
@@ -86,12 +87,34 @@ function load(): LayoutState {
     if (raw) {
       // 以前の保存データにある mode（1列・2列…の切り替え）は使わない
       const { mode: _mode, ...s } = JSON.parse(raw) as LayoutState & { mode?: unknown };
-      if (Array.isArray(s.panes) && s.panes.length > 0) return syncCustom({ ...s, collapsed: Array.isArray(s.collapsed) ? s.collapsed : [] });
+      if (Array.isArray(s.panes) && s.panes.length > 0) return restoreLayout(s);
     }
   } catch {
     /* 読めなければ初期状態 */
   }
   return initial();
+}
+
+/** 旧版の独立したビュワーと重複した会話をまとめる。会話を閉じていた場合はビュワーの位置を使う。 */
+export function restoreLayout(s: LayoutState): LayoutState {
+  const keep = new Map<string, Pane>();
+  const views = new Map<string, Pane>();
+  for (const p of s.panes) {
+    if (p.sessionId && (!keep.has(p.sessionId) || p.id === s.focused)) keep.set(p.sessionId, p);
+    const sid = p.sessionId ?? (p.view as { sessionId?: string } | undefined)?.sessionId;
+    if (sid && p.view) views.set(sid, p);
+  }
+  let { focused, previewFocus } = s;
+  const panes = s.panes.filter((p) => p.sessionId ? keep.get(p.sessionId) === p : !p.view);
+  for (const [sessionId, viewer] of views) {
+    const host = keep.get(sessionId);
+    const { path, split, revision } = viewer.view!;
+    const merged = { id: host?.id ?? viewer.id, sessionId, locked: host?.locked || viewer.locked, view: { path, split, revision } };
+    if (host) panes[panes.indexOf(host)] = merged;
+    else panes.push(merged);
+    if (viewer.id === focused && !viewer.sessionId) focused = previewFocus = merged.id;
+  }
+  return syncCustom({ ...s, panes, focused, previewFocus, collapsed: Array.isArray(s.collapsed) ? s.collapsed : [] });
 }
 
 /** custom の木を panes に合わせる（無いペインは右に列を足し、消えたペインは取り除く）。 */
@@ -108,7 +131,8 @@ export function syncCustom(s: LayoutState): LayoutState {
   const order = new Map(custom.flatMap((c) => c.rows.map((r) => r.paneId)).map((id, i) => [id, i]));
   const panes = [...s.panes].sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
   const focused = s.focused && ids.has(s.focused) ? s.focused : panes[0]?.id ?? null;
-  return { ...s, panes, custom, focused };
+  const previewFocus = s.previewFocus === focused && panes.some((p) => p.id === focused && p.view) ? focused : null;
+  return { ...s, panes, custom, focused, previewFocus };
 }
 
 export function useLayout(): [LayoutState, (fn: (s: LayoutState) => LayoutState) => void] {
@@ -173,21 +197,22 @@ export function closeOtherPanes(s: LayoutState, paneId: string): LayoutState {
 
 export function setPaneSession(s: LayoutState, paneId: string, sessionId: string | null): LayoutState {
   if (s.panes.find((p) => p.id === paneId)?.locked) return s;
-  return { ...s, panes: s.panes.map((p) => (p.id === paneId ? { id: p.id, sessionId } : p)), focused: paneId };
+  return { ...s, panes: s.panes.map((p) => (p.id === paneId ? { id: p.id, sessionId } : p)), focused: paneId, previewFocus: null };
 }
 
-/**
- * セッションを開く（一覧・次の未読へ・通知）: 既にどこかのペインにあればそこへ移る。
- * なければ新しいペインで開く（フォーカス中のペインの右に足す）。フォーカス中のペインが空なら、そこに表示する。
- */
+/** 一覧・新規・通知から開くときは、既に表示中でも会話とプレビューをまとめて右端へ移す。 */
 export function openSessionInNewPane(s: LayoutState, sessionId: string): LayoutState {
   const existing = s.panes.find((p) => p.sessionId === sessionId);
-  if (existing) return { ...s, focused: existing.id };
-  const target = s.panes.find((p) => p.id === s.focused);
-  if (target && isEmptyPane(target)) return setPaneSession(s, target.id, sessionId);
-  const p: Pane = { id: newId(), sessionId };
-  const custom = target ? insertAt(s.custom, p.id, target.id, 'right') : s.custom;
-  return { ...s, panes: [...s.panes, p], custom, focused: p.id };
+  const empty = s.panes.find((p) => p.id === s.focused && isEmptyPane(p));
+  const pane = existing ?? { id: empty?.id ?? newId(), sessionId };
+  const col = s.custom.find((c) => c.rows.some((r) => r.paneId === pane.id));
+  // 1枚だけなら列のキーを保ち、入力欄やスクロール位置を維持する。
+  const custom = col?.rows.length === 1
+    ? [...s.custom.filter((c) => c !== col), col]
+    : [...(col ? detach(s.custom, pane.id) : s.custom),
+       { id: newId('c'), weight: avgWeight(s.custom), rows: [{ paneId: pane.id, weight: 1 }] }];
+  const panes = [...s.panes.filter((p) => p.id !== pane.id), pane];
+  return { ...s, panes, custom, focused: pane.id, passiveFocus: null, previewFocus: null };
 }
 
 /** 境界をドラッグしたときの重み調整（i と i+1 の間） */
@@ -206,64 +231,54 @@ export function resizeWeights<T extends { weight: number }>(items: T[], i: numbe
   return out;
 }
 
-/**
- * ファイルをビュワーのペインで開く。同じセッションのビュワーのペインがあれば中身を差し替える（ペインを増やし続けない）。
- * なければ、そのセッションのペインの右に列を足して置く。フォーカスはビュワーに移す。
- */
+/** 会話の位置は変えず、その右側で開く。同じパスの再表示でも内容を読み直す。 */
 export function openViewer(s0: LayoutState, sessionId: string, path: string): LayoutState {
-  // ペインに出すので、別タブに出した印（「ペインに戻す」）は要らなくなる
   const s = dismissPopped(s0, sessionId);
-  const existing = s.panes.find((p) => p.view?.sessionId === sessionId);
-  if (existing) {
-    return { ...s, panes: s.panes.map((p) => (p.id === existing.id ? { ...p, view: { sessionId, path } } : p)), focused: existing.id };
-  }
-  const p: Pane = { id: newId(), sessionId: null, view: { sessionId, path } };
-  const src = s.panes.find((x) => x.sessionId === sessionId);
-  const custom = src ? insertAt(s.custom, p.id, src.id, 'right') : s.custom;
-  return { ...s, panes: [...s.panes, p], custom, focused: p.id };
+  const current = s.panes.some((p) => p.sessionId === sessionId) ? s : openSessionInNewPane(s, sessionId);
+  const host = current.panes.find((p) => p.sessionId === sessionId)!;
+  const view = { ...host.view, path, revision: (host.view?.revision ?? 0) + 1 };
+  const panes = current.panes.map((p) => p === host ? { ...p, view } : p);
+  return { ...current, panes, focused: host.id, previewFocus: host.id };
 }
 
-/**
- * ビュワーのペインを別タブに出したので閉じる。閉じる前の位置を覚え、そのセッションに「ペインに戻す」を出す。
- * 位置は、同じ列にほかのペインがあれば上（無ければ下）のペイン、列に 1 枚だけなら左（無ければ右）の列を基準にする。
- */
+export function closeViewer(s: LayoutState, paneId: string): LayoutState {
+  const panes = s.panes.map((p) => p.id === paneId ? { ...p, view: undefined } : p);
+  return { ...s, panes, previewFocus: s.previewFocus === paneId ? null : s.previewFocus };
+}
+
+export function resizePreview(s: LayoutState, paneId: string, split: number): LayoutState {
+  const panes = s.panes.map((p) => p.id === paneId && p.view
+    ? { ...p, view: { ...p.view, split: Math.max(0.12, Math.min(0.88, split)) } } : p);
+  return { ...s, panes };
+}
+
+/** 上下に分割された列でも、プレビューを含む列は通常の2列分を割り当てる。 */
+export function columnSpans(s: LayoutState): number[] {
+  const paired = new Set(s.panes.filter((p) => p.view).map((p) => p.id));
+  return s.custom.map((c) => c.rows.some((r) => paired.has(r.paneId)) ? 2 : 1);
+}
+
+export function resizeColumns(s: LayoutState, index: number, delta: number): LayoutState {
+  const spans = columnSpans(s);
+  const widths = s.custom.map((c, i) => ({ weight: c.weight * spans[i] }));
+  const resized = resizeWeights(widths, index, delta);
+  return { ...s, custom: s.custom.map((c, i) => ({ ...c, weight: resized[i].weight / spans[i] })) };
+}
+
 export function popOutViewer(s: LayoutState, paneId: string): LayoutState {
   const pane = s.panes.find((p) => p.id === paneId);
-  if (!pane?.view) return s;
-  let slot: PoppedView['slot'];
-  const ci = s.custom.findIndex((c) => c.rows.some((r) => r.paneId === paneId));
-  const col = s.custom[ci];
-  if (col) {
-    const ri = col.rows.findIndex((r) => r.paneId === paneId);
-    if (col.rows.length > 1) {
-      const up = col.rows[ri - 1];
-      slot = up ? { near: up.paneId, zone: 'bottom', weight: col.rows[ri].weight } : { near: col.rows[ri + 1].paneId, zone: 'top', weight: col.rows[ri].weight };
-    } else {
-      const left = s.custom[ci - 1];
-      const right = s.custom[ci + 1];
-      if (left) slot = { near: left.rows[0].paneId, zone: 'right', weight: col.weight };
-      else if (right) slot = { near: right.rows[0].paneId, zone: 'left', weight: col.weight };
-    }
-  }
-  const { sessionId, path } = pane.view;
-  const closed = closePane(s, paneId);
-  const popped = [...(s.popped ?? []).filter((x) => x.sessionId !== sessionId), { sessionId, path, slot }].slice(-POPPED_MAX);
-  return { ...closed, popped };
+  if (!pane?.view || !pane.sessionId) return s;
+  const { path, split } = pane.view;
+  const popped = [...(s.popped ?? []).filter((x) => x.sessionId !== pane.sessionId),
+    { sessionId: pane.sessionId, path, split }].slice(-POPPED_MAX);
+  return { ...closeViewer(s, paneId), popped };
 }
 
-/** 別タブに出したビュワーを、閉じる前の位置に戻す（基準のペインが無くなっていれば、そのセッションのペインの右に置く） */
 export function restorePopped(s: LayoutState, sessionId: string): LayoutState {
   const entry = s.popped?.find((x) => x.sessionId === sessionId);
   if (!entry) return s;
-  const slot = entry.slot && s.panes.some((p) => p.id === entry.slot?.near) ? entry.slot : undefined;
-  if (!slot || s.panes.some((p) => p.view?.sessionId === sessionId)) return openViewer(s, sessionId, entry.path);
-  const p: Pane = { id: newId(), sessionId: null, view: { sessionId, path: entry.path } };
-  const custom = insertAt(s.custom, p.id, slot.near, slot.zone).map((c) =>
-    slot.zone === 'left' || slot.zone === 'right'
-      ? c.rows.length === 1 && c.rows[0].paneId === p.id ? { ...c, weight: slot.weight } : c
-      : { ...c, rows: c.rows.map((r) => (r.paneId === p.id ? { ...r, weight: slot.weight } : r)) },
-  );
-  return { ...dismissPopped(s, sessionId), panes: [...s.panes, p], custom, focused: p.id };
+  const next = openViewer(s, sessionId, entry.path);
+  return entry.split ? resizePreview(next, next.focused!, entry.split) : next;
 }
 
 /** 「ペインに戻す」を消す（ペインには戻さない） */
@@ -401,8 +416,10 @@ export function dropSession(s: LayoutState, sessionId: string, targetId: string,
   if (zone === 'center') {
     if (!canDropSessionAtCenter(s, sessionId, targetId)) return s;
     if (existing?.id === targetId) return { ...s, focused: targetId };
-    const cleared = { ...s, panes: s.panes.map((p) => (p.sessionId === sessionId ? { ...p, sessionId: null } : p)) };
-    return setPaneSession(cleared, targetId, sessionId);
+    const cleared = { ...s, panes: s.panes.map((p) => (p.sessionId === sessionId ? { id: p.id, sessionId: null } : p)) };
+    const next = setPaneSession(cleared, targetId, sessionId);
+    if (!existing?.view) return next;
+    return { ...next, panes: next.panes.map((p) => p.id === targetId ? { ...p, view: existing.view } : p) };
   }
   if (existing) return movePane(s, existing.id, targetId, zone);
   const p: Pane = { id: newId(), sessionId };
