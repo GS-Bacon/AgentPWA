@@ -14,22 +14,35 @@ const rows = (list: DriverEvent[], running = false) => {
 };
 
 describe('会話の作業詳細', () => {
-  it('初期状態では本文を描画せず、失敗があるときだけ件数を残す', () => {
-    const render = (n: number) => renderToStaticMarkup(<WorkDetails failed={n} cwd="">途中の文章</WorkDetails>);
+  it('完了したツールがなくても経過か失敗件数を残し、本文は描画しない', () => {
+    const render = (n: number) => renderToStaticMarkup(<WorkDetails done={0} failed={n} cwd="">途中の文章</WorkDetails>);
     expect(render(0)).toContain('aria-expanded="false"');
     expect(render(0)).toContain('<span class="sr-only">作業詳細</span>');
-    expect(render(0)).not.toMatch(/途中の文章|失敗/);
+    expect(render(0)).toContain('作業経過');
+    expect(render(0)).not.toMatch(/途中の文章|失敗|完了/);
     expect(render(2)).toContain('ツール失敗 2件');
+    expect(render(2)).not.toMatch(/作業経過|完了/);
+  });
+
+  it('次の依頼でプレビューが消えても、正常終了したツールを重複なく数えて表示する', () => {
+    const [work] = rows([
+      tool('1', 'running'), tool('1'), message('途中', 'progress'), tool('2'),
+      message('回答', 'answer'), { type: 'message', role: 'user', messageId: 'u', text: '次' },
+    ]);
+    if (work.kind !== 'work') throw new Error('作業詳細がない');
+    const html = renderToStaticMarkup(<WorkDetails done={work.done} failed={work.failed} previewText={work.previewText} previewTool={work.previewTool} cwd="">詳細本文</WorkDetails>);
+    expect(html).toContain('<span>ツール完了 2件</span>');
+    expect(html).not.toMatch(/途中|詳細本文|失敗|Read/);
   });
 
   it('最後の1文だけを、長い場合も配信途中でも省略せずに出す', () => {
     const render = (text: string) => renderToStaticMarkup(
-      <WorkDetails failed={0} previewText={text} cwd="">詳細本文</WorkDetails>,
+      <WorkDetails done={1} failed={0} previewText={text} cwd="">詳細本文</WorkDetails>,
     );
     const latest = '結果を' + '順番に'.repeat(40) + '確認します。';
     const html = render('前の経過です。' + latest + '\n');
     expect(html).toContain(`<span class="work-text">${latest}</span>`);
-    expect(html).not.toContain('前の経過');
+    expect(html).not.toMatch(/前の経過|ツール完了/);
     expect(render('変更しました。次に v1.2 を確認')).toContain('>次に v1.2 を確認</span>');
   });
 
@@ -45,7 +58,7 @@ describe('会話の作業詳細', () => {
       const [work] = rows(list, true);
       if (work.kind !== 'work') throw new Error('作業詳細がない');
       return renderToStaticMarkup(
-        <WorkDetails failed={work.failed} previewText={work.previewText} previewTool={work.previewTool} cwd="">詳細本文</WorkDetails>,
+        <WorkDetails done={work.done} failed={work.failed} previewText={work.previewText} previewTool={work.previewTool} cwd="">詳細本文</WorkDetails>,
       );
     };
     const html = render();

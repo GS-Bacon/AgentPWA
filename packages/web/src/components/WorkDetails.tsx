@@ -4,6 +4,7 @@ import type { ToolItem } from '../lib/transcript.ts';
 import { IconChevron } from './Icons.tsx';
 
 interface Props {
+  done: number;
   failed: number;
   previewText?: string;
   previewTool?: ToolItem;
@@ -34,8 +35,9 @@ function ToolPreview({ tool, cwd }: { tool: ToolItem; cwd: string }) {
 }
 
 /** 本文を開くまで Markdown やツール出力を描画しない。追記されても開閉状態は維持する。 */
-export function WorkDetails({ failed, previewText, previewTool, cwd, children }: Props) {
+export function WorkDetails({ done, failed, previewText, previewTool, cwd, children }: Props) {
   const [open, setOpen] = useState(false);
+  const showSummary = open || (!previewText && !previewTool);
   return (
     <div className="work-details">
       <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
@@ -43,13 +45,13 @@ export function WorkDetails({ failed, previewText, previewTool, cwd, children }:
           <IconChevron size={13} />
           <span className="sr-only">作業詳細</span>
         </span>
-        {(failed > 0 || (!open && (previewText || previewTool))) && (
-          <span className="work-preview">
-            {failed > 0 && <span className="note-error">ツール失敗 {failed}件</span>}
-            {!open && previewText && <span className="work-text">{latestSentence(previewText)}</span>}
-            {!open && previewTool && <ToolPreview tool={previewTool} cwd={cwd} />}
-          </span>
-        )}
+        <span className="work-preview">
+          {showSummary && done > 0 && <span>ツール完了 {done}件</span>}
+          {showSummary && !done && !failed && <span>作業経過</span>}
+          {failed > 0 && <span className="note-error">ツール失敗 {failed}件</span>}
+          {!open && previewText && <span className="work-text">{latestSentence(previewText)}</span>}
+          {!open && previewTool && <ToolPreview tool={previewTool} cwd={cwd} />}
+        </span>
       </button>
       {open && <div className="work-entries">{children}</div>}
     </div>

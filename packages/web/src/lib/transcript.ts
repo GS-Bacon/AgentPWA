@@ -34,7 +34,7 @@ export type Item =
       rewindable: boolean;
     }
   | WorkEntry
-  | { kind: 'work'; key: string; entries: WorkEntry[]; failed: number; previewText?: string; previewTool?: ToolItem }
+  | { kind: 'work'; key: string; entries: WorkEntry[]; done: number; failed: number; previewText?: string; previewTool?: ToolItem }
   | { kind: 'approval'; key: string; req: ApprovalEv; at: string; decision?: ApprovalDecision }
   | { kind: 'question'; key: string; req: QuestionEv; at: string; resolved: boolean }
   /** サブエージェントを起動した行（中身はサブペインに出す。状態は SubagentInfo を見る） */
@@ -326,11 +326,14 @@ export function buildItems(events: SessionEvent[], opts: { inner?: boolean; suba
     }
     const previous = rows.at(-1);
     const work: Work = previous?.kind === 'work'
-      ? previous : { kind: 'work', key: 'w' + item.key, entries: [], failed: 0 };
+      ? previous : { kind: 'work', key: 'w' + item.key, entries: [], done: 0, failed: 0 };
     if (previous !== work) rows.push(work);
     work.entries.push(item);
     if (item.kind === 'tools') {
-      work.failed += item.tools.filter((t) => t.state === 'failed').length;
+      for (const tool of item.tools) {
+        if (tool.state === 'done') work.done++;
+        if (tool.state === 'failed') work.failed++;
+      }
       latestTool = { row: work, tool: item.tools[item.tools.length - 1] };
     } else if (item.text.trim()) latestText = { row: work, text: item.text };
   }

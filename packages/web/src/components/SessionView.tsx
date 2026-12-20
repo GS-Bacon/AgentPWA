@@ -143,7 +143,7 @@ function ItemViewImpl({ item, session, focused, lastUser = false, answerRef }: I
       return <PathMarkdown text={item.text} sessionId={session.id} ref={answerRef} />;
     case 'work':
       return (
-        <WorkDetails key={session.id} failed={item.failed} previewText={item.previewText} previewTool={item.previewTool} cwd={session.cwd}>
+        <WorkDetails key={session.id} done={item.done} failed={item.failed} previewText={item.previewText} previewTool={item.previewTool} cwd={session.cwd}>
           {item.entries.map((entry) => <ItemView key={entry.key} item={entry} session={session} focused={focused} />)}
         </WorkDetails>
       );
