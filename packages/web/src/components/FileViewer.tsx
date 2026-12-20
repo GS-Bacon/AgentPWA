@@ -289,7 +289,7 @@ export function FileViewer({
   onPopOut?: () => void;
   /** 別のウィンドウのビュワー（App.tsx の StandaloneViewer）。「新しいタブで開く」は出さない */
   standalone?: boolean;
-  /** 会話の共通ヘッダー内に操作ボタンだけを出す。null は取り付け待ち。 */
+  /** iPad / Web ではプレビュー専用の見出しに操作ボタンを出す。null は取り付け待ち。 */
   headerTarget?: HTMLElement | null;
 }) {
   const session = useStore((s) => s.sessions[sessionId]);

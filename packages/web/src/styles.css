@@ -693,31 +693,42 @@ section[data-pane]:focus { outline: none; }
    ほかのペインは中身だけを少し暗くする。見出し（返答待ちの黄色い線・状態）は暗くしない */
 .pane-focused::after { content: ''; position: absolute; inset: 0; border: 2px solid var(--link); pointer-events: none; z-index: 4; }
 .pane-tag.pane-tag-on { background: var(--link); border-color: var(--link); color: #ffffff; }
-.pane-dim > :not(header, .viewer, .todo-root, .pane-flash),
-.pane-dim > .viewer > :not(.viewer-head),
+.pane-dim > :not(header, .pane-workspace, .todo-root, .pane-flash),
+.pane-dim .pane-conversation, .pane-dim .pane-preview > .viewer,
 .pane-dim .todo-root > :not(.todo-top),
 .pane-dim .todo-top > :not(.todo-head) { opacity: 0.7; }
 
-/* 会話とそのプレビューで1つの見出し・枠を共有。内側の境界だけを細くする。 */
+/* 会話とプレビューを共通の見出しと枠でまとめ、その下の右側だけにプレビューの操作を置く。 */
 .pane-workspace { display: flex; flex: 1 1 0; min-height: 0; min-width: 0; }
 .pane-conversation, .pane-preview { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
 .pane-pair .pane-conversation, .pane-preview { min-width: 160px; }
 .pane-preview:focus { outline: none; }
-.pane-pair .pane-head { container-type: inline-size; }
-.pane-pair .pane-head-info { flex: 0 1 auto; max-width: 38%; }
-.pane-pair .pane-head-info > .muted { display: none; }
-.preview-head, .preview-controls, .preview-file { display: flex; align-items: center; }
-.preview-head { flex: 1 1 auto; gap: 5px; min-width: 0; color: var(--fg-muted); }
-.preview-controls { flex: none; }
-.preview-file { background: var(--accent-bg); border-radius: var(--radius); min-width: 0; }
-.preview-file .btn.mono { min-width: 0; font-size: 12px; padding: 0 4px 0 7px; height: 24px; color: var(--fg); }
-.preview-file .btn-icon-sm { flex: none; }
+.pane-preview { container-type: inline-size; }
+.viewer-head.preview-head { min-height: 0; gap: 3px; padding: 1px 3px 1px 5px; }
+.preview-head .preview-file {
+  min-width: 0; height: var(--control-sm); padding: 0 4px; font-size: 12.5px; font-weight: 600; color: var(--fg);
+}
+.preview-file svg { flex: none; color: var(--fg-muted); }
+.preview-controls { display: flex; gap: 3px; margin-left: auto; }
+.preview-controls, .preview-head .btn-icon { flex: none; }
 .pane-focused.pane-pair:not(.preview-active) .pane-head-info h2,
 .pane-focused.preview-active .preview-file .ellipsis { text-decoration: underline 2px var(--link); text-underline-offset: 3px; }
-@container (max-width: 640px) {
-  .pane-pair .session-head-row { gap: 2px !important; }
-  .pane-pair .pane-head-info { max-width: 23%; }
-  .preview-head { gap: 2px; }
+/* 極端に狭いときも右上の × を残し、収まらない操作だけを次の行に送る。 */
+@container (max-width: 235px) {
+  .viewer-head.preview-head { flex-wrap: wrap; gap: 0; }
+  .preview-head .preview-file { max-width: calc(100% - var(--control)); }
+  .preview-head .btn-icon { margin-left: auto; }
+  .preview-controls { order: 1; flex-basis: 100%; justify-content: flex-end; }
+}
+@media (pointer: coarse), (max-width: 699px) {
+  .pane-preview { min-width: 184px; }
+  .viewer-head.preview-head, .preview-controls { gap: 0; }
+  @container (max-width: 300px) {
+    .viewer-head.preview-head { flex-wrap: wrap; }
+    .preview-head .preview-file { max-width: calc(100% - var(--control-lg)); }
+    .preview-head .btn-icon { margin-left: auto; }
+    .preview-controls { order: 1; flex-basis: 100%; justify-content: flex-end; }
+  }
 }
 
 /* ---- ファイルビュワー（docs/architecture.md の 5.1） ---- */
