@@ -5,7 +5,7 @@ import { AGENT_KINDS, type AgentKind } from '@agentpwa/shared';
 import type { SessionSummary } from '@agentpwa/hub/api';
 import { getState, moveProject, needsAnswer, setProjectHidden, useStore, waitingCount } from '../lib/store.ts';
 import { sessionDetail } from '../lib/sessionOverview.ts';
-import { AGENT_LABEL, elapsed, timeLabel } from '../lib/format.ts';
+import { AGENT_LABEL, PROJECT_COLOR_VAR, elapsed, statusView, timeLabel } from '../lib/format.ts';
 import { openSessionInNewPane, openTodo, type LayoutState } from '../lib/layout.ts';
 import { aidbDbFor } from '../lib/aidb.ts';
 import { TodoCounts } from '../components/todo/TodoCounts.tsx';
@@ -41,18 +41,19 @@ type OnMenu = (id: string, x: number, y: number) => void;
 /** プロジェクトの見出しの右クリック・長押しでメニューを開く */
 type OnProjectMenu = (p: Project, x: number, y: number) => void;
 
+/** 固定グループでは「後で読む」の印よりも元の状態を示す。 */
+function summaryStatus(s: SessionSummary) {
+  if (s.status === 'idle') return s.unread ? { label: '未読', cls: 'st-unread' } : { label: '既読', cls: 'st-idle' };
+  if (s.status === 'running') return { label: '進行中', cls: 'st-running' };
+  return statusView(s.laterSince ? { ...s, laterSince: undefined } : s);
+}
+
 function SideRow({ s, project, paneNo, selected, now, onOpen, onMenu }: { s: SessionSummary; project?: Project; paneNo?: number; selected: boolean; now: number; onOpen: () => void; onMenu: OnMenu }) {
   const longPress = useLongPress((x, y) => onMenu(s.id, x, y));
-  const detail = sessionDetail(s);
-  const sub = project ? (
-    <span className="srow-sub summary-sub muted">
-      {s.rank <= 4 ? <StatusLabel s={s} /> :
-        s.unread && <span className="st st-unread">● 未読</span>}
-      <ProjectSwatch color={project.color} />
-      <span className="ellipsis">{project.name}</span>
-      · <time>{timeLabel(s, now)}</time>
-    </span>
-  ) : s.archived ? (
+  const overview = sessionDetail(s);
+  const status = project && summaryStatus(s);
+  const detail = project && status ? `${project.name} · ${status.label}` : undefined;
+  const sub = project ? null : s.archived ? (
     <span className="srow-sub ellipsis muted">
       {s.folderName} · {elapsed(s.updatedAt, now)}
     </span>
@@ -74,7 +75,7 @@ function SideRow({ s, project, paneNo, selected, now, onOpen, onMenu }: { s: Ses
     null;
   return (
     <div
-      className={`srow${s.rank === 1 ? ' srow-attention' : ''}${selected ? ' selected' : ''}`}
+      className={`srow${project ? ' summary-row' : ''}${s.rank === 1 ? ' srow-attention' : ''}${selected ? ' selected' : ''}`}
       draggable={!project}
       onDragStart={(e) => {
         e.dataTransfer.setData(DRAG_TYPE, s.id);
@@ -103,9 +104,11 @@ function SideRow({ s, project, paneNo, selected, now, onOpen, onMenu }: { s: Ses
           onMenu(s.id, r.left + 24, r.bottom);
         }
       }}
-      data-hover={sub ? detail : `${detail}\n${s.status === 'stopped' ? '停止' : 'アイドル'} · ${elapsed(s.updatedAt, now)}`}
-      style={{ paddingLeft: selected ? 26 : 28 }}
+      data-hover={detail ? `${overview}\n${detail} · ${timeLabel(s, now)}` :
+        sub ? overview : `${overview}\n${s.status === 'stopped' ? '停止' : 'アイドル'} · ${elapsed(s.updatedAt, now)}`}
+      style={project ? { borderLeftColor: project.color ? PROJECT_COLOR_VAR[project.color] : 'var(--border)' } : { paddingLeft: selected ? 26 : 28 }}
     >
+      {status && <span className={`summary-dot ${status.cls}`} aria-hidden="true" />}
       {!project && (s.rank === 4 || s.rank === 6 || s.archived) && (
         <span className="dot" style={{ color: s.rank === 4 ? 'var(--running)' : s.status === 'error' ? 'var(--danger)' : 'var(--fg-faint)' }} aria-hidden="true">
           ●
@@ -113,13 +116,15 @@ function SideRow({ s, project, paneNo, selected, now, onOpen, onMenu }: { s: Ses
       )}
       <span className="srow-main">
         <span className="srow-title ellipsis" style={s.rank === 6 ? { fontWeight: 500 } : undefined}>{s.title}</span>
+        {detail && <span className="sr-only">{detail}</span>}
         {sub}
       </span>
-      <PinMark s={s} />
+      <PinMark s={project ? { pinned: s.pinned } : s} />
       <AutoWarn s={s} />
       <CompactMark s={s} />
+      {project && <time className="muted">{timeLabel(s, now)}</time>}
       {paneNo && (
-        <span className="pane-tag" data-hover={`ペイン${paneNo}で表示中`} aria-label={`ペイン${paneNo}で表示中`}>
+        <span className={project && selected ? 'pane-tag pane-tag-on' : 'pane-tag'} data-hover={`ペイン${paneNo}で表示中`} aria-label={`ペイン${paneNo}で表示中`}>
           {paneNo}
         </span>
       )}
@@ -135,7 +140,7 @@ function SummaryGroup({ later, entries, collapsed, toggle, row }: {
   toggle: () => void;
   row: (entry: SidebarEntry) => React.ReactNode;
 }) {
-  const title = later ? '後で読む' : '作業中・対応待ち';
+  const title = later ? '後で読む' : '確認・未読・進行中';
   return (
     <section aria-label={title}>
       <div className="summary-head">

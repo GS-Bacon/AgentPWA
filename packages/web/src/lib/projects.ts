@@ -89,12 +89,18 @@ export function sidebarGroups(projects: Project[]) {
       if (session.rank <= 4) active.push(entry);
     }
   }
-  // 進行中、未読、確認（許可・質問）の順。各状態では待ちが長いものから出す。
-  const order = (s: SessionSummary) => s.rank === 4 ? 0 : s.rank === 3 ? 1 : s.rank + 1;
+  // Hub の順位どおり確認（許可・質問）、未読、進行中の順。同じ状態では待ちが長いものから出す。
   active.sort(({ session: a }, { session: b }) =>
-    order(a) - order(b) || a.statusSince.localeCompare(b.statusSince) || a.id.localeCompare(b.id));
+    a.rank - b.rank || a.statusSince.localeCompare(b.statusSince) || a.id.localeCompare(b.id));
+  // 後で読むは許可待ちを除き一律で順位 5。元の状態で同じ並びにし、既読は末尾に置く。
+  const laterOrder = (s: SessionSummary) => {
+    if (s.status === 'waiting_approval' || s.status === 'waiting_input') return 0;
+    if (s.unread) return 1;
+    if (s.status === 'running' || s.status === 'starting') return 2;
+    return 3;
+  };
   later.sort(({ session: a }, { session: b }) =>
-    (a.laterSince ?? '').localeCompare(b.laterSince ?? '') || a.id.localeCompare(b.id));
+    laterOrder(a) - laterOrder(b) || (a.laterSince ?? '').localeCompare(b.laterSince ?? '') || a.id.localeCompare(b.id));
   return { later, active };
 }
 
