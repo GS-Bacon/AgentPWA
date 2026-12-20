@@ -109,7 +109,7 @@ function PhoneRow({ s, now, onOpen, showProject }: { s: SessionSummary; now: num
       </article>
     );
   }
-  // あとで返信は、印を付けた後に返答が届いていれば未読の色にする
+  // 後で読むは、印を付けた後に返答が届いていれば未読の色にする
   const dotColor = s.rank === 4 ? 'var(--running)' : s.rank === 5 ? (s.unread ? 'var(--unread)' : 'var(--fg-muted)') : s.status === 'error' ? 'var(--danger)' : 'var(--fg-faint)';
   return (
     <div className="row row-compact" onClick={onOpen} role="button" tabIndex={0} onKeyDown={activateOnKey(onOpen)}>
@@ -298,7 +298,7 @@ function ListScreen({ projectKey, archivedOpen, setArchivedOpen, go }: ArchiveSe
     </SwipeRow>
   );
   const total = waitingCount(sessions);
-  // ピン止めを先頭にまとめ、残りを「あなたの番 / 実行中 / あとで返信 / アイドル」に分ける。アイドルとアーカイブ済みは多いと長いので、LIST_PAGE 件ずつ出す
+  // ピン止めを先頭にまとめ、残りを「あなたの番 / 実行中 / 後で読む / アイドル」に分ける。アイドルとアーカイブ済みは多いと長いので、LIST_PAGE 件ずつ出す
   const pinned = list.filter((s) => s.pinned);
   const rest = list.filter((s) => !s.pinned);
   const mine = rest.filter((s) => s.rank <= 3);
@@ -372,7 +372,7 @@ function ListScreen({ projectKey, archivedOpen, setArchivedOpen, go }: ArchiveSe
         {mine.map(row)}
         {running.length > 0 && <h2 className="list-heading">実行中 · {running.length}</h2>}
         {running.map(row)}
-        {later.length > 0 && <h2 className="list-heading">あとで返信 · {later.length}</h2>}
+        {later.length > 0 && <h2 className="list-heading">後で読む · {later.length}</h2>}
         {later.map(row)}
         {idle.length > 0 && <h2 className="list-heading">アイドル · {idle.length}</h2>}
         {idlePage.shown.map(row)}
@@ -450,7 +450,7 @@ function DetailScreen({ id, back }: { id: string; back: () => void }) {
                 <span className="muted">{s.folderName}{s.machine ? ` · ${s.machine}` : ''}</span>
               </>
             }
-            extra={s.archived || s.laterSince ? undefined : [{ label: 'あとで返信にして戻る', onClick: () => void setLater(s.id, true).then(back) }]}
+            extra={s.archived || s.laterSince ? undefined : [{ label: '後で読むに追加して戻る', onClick: () => void setLater(s.id, true).then(back) }]}
           />
         </div>
         <ContextLine session={s} />

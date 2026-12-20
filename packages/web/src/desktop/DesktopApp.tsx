@@ -357,12 +357,12 @@ function PaneView({
               ]}
             />
             {!s.archived && (
-              // 「あとで返信」の印を付けて（既読にもなる）ペインを閉じる。印はこのセッションに送信・回答すると外れる
+              // 「後で読む」の印を付けて（既読にもなる）ペインを閉じる。印はこのセッションに送信・回答すると外れる
               <button
                 className="btn btn-ghost btn-icon-sm"
-                aria-label="あとで返信にして閉じる"
+                aria-label="後で読むに追加して閉じる"
                 data-close-pane
-                data-hover="あとで返信にして閉じる"
+                data-hover="後で読むに追加して閉じる"
                 onClick={() => {
                   void setLater(s.id, true);
                   update((l) => closePane(l, pane.id));

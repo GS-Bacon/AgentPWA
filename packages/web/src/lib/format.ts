@@ -63,8 +63,8 @@ export interface StatusView {
 }
 
 export function statusView(s: SessionSummary): StatusView {
-  // 「あとで返信」の印があるもの（許可待ちを除く）。印を付けた後に返答が届いていれば未読も添える
-  if (s.laterSince && s.status !== 'waiting_approval') return s.unread ? { label: 'あとで返信・未読', cls: 'st-unread' } : { label: 'あとで返信', cls: 'st-later' };
+  // 「後で読む」の印があるもの（許可待ちを除く）。印を付けた後に返答が届いていれば未読も添える
+  if (s.laterSince && s.status !== 'waiting_approval') return s.unread ? { label: '後で読む・未読', cls: 'st-unread' } : { label: '後で読む', cls: 'st-later' };
   switch (s.status) {
     case 'waiting_approval':
       return { label: s.agent === 'codex' ? '承認待ち' : '許可待ち', cls: 'st-approval' };

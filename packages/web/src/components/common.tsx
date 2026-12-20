@@ -51,12 +51,12 @@ export interface MenuItem {
   danger?: boolean;
 }
 
-/** ピン止め・未読・あとで返信の切り替え（アーカイブ済みには出さない） */
+/** ピン止め・未読・後で読むの切り替え（アーカイブ済みには出さない） */
 function toggleItems(s: SessionSummary): MenuItem[] {
   return [
     s.pinned ? { label: 'ピン止めを外す', onClick: () => void setPinned(s.id, false) } : { label: 'ピン止め', onClick: () => void setPinned(s.id, true) },
     s.unread ? { label: '既読にする', onClick: () => void setUnread(s.id, false) } : { label: '未読にする', onClick: () => void setUnread(s.id, true) },
-    s.laterSince ? { label: 'あとで返信を外す', onClick: () => void setLater(s.id, false) } : { label: 'あとで返信', onClick: () => void setLater(s.id, true) },
+    s.laterSince ? { label: '後で読むから外す', onClick: () => void setLater(s.id, false) } : { label: '後で読むに追加', onClick: () => void setLater(s.id, true) },
   ];
 }
 
@@ -264,12 +264,12 @@ export function ShowMoreButton({ rest, onClick, className = 'show-more' }: { res
   );
 }
 
-/** ピン止めと「あとで返信」の印（一覧の行） */
+/** ピン止めと「後で読む」の印（一覧の行） */
 export function PinMark({ s }: { s: Pick<SessionSummary, 'pinned' | 'laterSince'> }) {
   return (
     <>
       {s.laterSince && (
-        <span className="pin-mark" role="img" data-hover="あとで返信" aria-label="あとで返信">
+        <span className="pin-mark" role="img" data-hover="後で読む" aria-label="後で読む">
           <IconClock size={12} />
         </span>
       )}

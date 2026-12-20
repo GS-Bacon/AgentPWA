@@ -71,6 +71,33 @@ export function buildProjects(info: HubInfo | null, sessions: Record<string, Ses
   return [...registered, ...extra];
 }
 
+export interface SidebarEntry {
+  project: Project;
+  session: SessionSummary;
+}
+
+/** プロジェクト横断の2つのグループ。元のプロジェクトにも同じ行を残す。 */
+export function sidebarGroups(projects: Project[]) {
+  const later: SidebarEntry[] = [];
+  const active: SidebarEntry[] = [];
+  for (const project of projects) {
+    for (const session of project.sessions) {
+      if (session.archived || session.rank === 6) continue;
+      const entry = { project, session };
+      // 許可待ちは「後で読む」に入れても確認を見落とさないよう両方に出す。
+      if (session.laterSince) later.push(entry);
+      if (session.rank <= 4) active.push(entry);
+    }
+  }
+  // 進行中、未読、確認（許可・質問）の順。各状態では待ちが長いものから出す。
+  const order = (s: SessionSummary) => s.rank === 4 ? 0 : s.rank === 3 ? 1 : s.rank + 1;
+  active.sort(({ session: a }, { session: b }) =>
+    order(a) - order(b) || a.statusSince.localeCompare(b.statusSince) || a.id.localeCompare(b.id));
+  later.sort(({ session: a }, { session: b }) =>
+    (a.laterSince ?? '').localeCompare(b.laterSince ?? '') || a.id.localeCompare(b.id));
+  return { later, active };
+}
+
 /** 非表示のプロジェクトでも一覧に出すセッション（あなたの番・実行中）。見落とすと困るので隠さない */
 export function shownWhenHidden(s: SessionSummary): boolean {
   return s.rank <= 4;

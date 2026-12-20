@@ -9,11 +9,11 @@ import { AGENT_LABEL, elapsed, timeLabel } from '../lib/format.ts';
 import { openSessionInNewPane, openTodo, type LayoutState } from '../lib/layout.ts';
 import { aidbDbFor } from '../lib/aidb.ts';
 import { TodoCounts } from '../components/todo/TodoCounts.tsx';
-import { archivedSessions, buildProjects, listedProjects, projectKey, type Project, type ProjectRef } from '../lib/projects.ts';
+import { archivedSessions, buildProjects, listedProjects, projectKey, sidebarGroups, type Project, type ProjectRef, type SidebarEntry } from '../lib/projects.ts';
 import { useNow } from '../components/Requests.tsx';
 import { ArchiveToggle, AutoWarn, ConnState, ContextMenu, EmptyState, PinMark, sessionMenuItems, ShowMoreButton, StatusLabel, UsageCompact, useLongPress, useShowMore } from '../components/common.tsx';
 import { CompactMark } from '../components/Compact.tsx';
-import { AgentIcon, IconGear, IconGlobe, IconKeyboard, IconPlus, IconTodo, ProjectSwatch } from '../components/Icons.tsx';
+import { AgentIcon, IconClock, IconGear, IconGlobe, IconKeyboard, IconPaneLock, IconPlus, IconSidebar, IconTodo, ProjectSwatch } from '../components/Icons.tsx';
 import { comboLabel, useShortcuts } from '../lib/shortcuts.ts';
 
 export const DRAG_TYPE = 'application/x-agentpwa-session';
@@ -41,9 +41,18 @@ type OnMenu = (id: string, x: number, y: number) => void;
 /** プロジェクトの見出しの右クリック・長押しでメニューを開く */
 type OnProjectMenu = (p: Project, x: number, y: number) => void;
 
-function SideRow({ s, paneNo, selected, now, onOpen, onMenu }: { s: SessionSummary; paneNo?: number; selected: boolean; now: number; onOpen: () => void; onMenu: OnMenu }) {
+function SideRow({ s, project, paneNo, selected, now, onOpen, onMenu }: { s: SessionSummary; project?: Project; paneNo?: number; selected: boolean; now: number; onOpen: () => void; onMenu: OnMenu }) {
   const longPress = useLongPress((x, y) => onMenu(s.id, x, y));
-  const sub = s.archived ? (
+  const sub = project ? (
+    <span className="srow-sub summary-sub muted">
+      {s.rank === 4 ? <span className="st st-running">● 進行中</span> :
+        s.rank <= 3 ? <StatusLabel s={s} /> :
+        s.unread && <span className="st st-unread">● 未読</span>}
+      <ProjectSwatch color={project.color} />
+      <span className="ellipsis">{project.name}</span>
+      · <time>{timeLabel(s, now)}</time>
+    </span>
+  ) : s.archived ? (
     <span className="srow-sub ellipsis muted">
       {s.folderName} · {elapsed(s.updatedAt, now)}
     </span>
@@ -64,7 +73,7 @@ function SideRow({ s, paneNo, selected, now, onOpen, onMenu }: { s: SessionSumma
   return (
     <div
       className={`srow${s.rank === 1 ? ' srow-attention' : ''}${selected ? ' selected' : ''}`}
-      draggable
+      draggable={!project}
       onDragStart={(e) => {
         e.dataTransfer.setData(DRAG_TYPE, s.id);
         e.dataTransfer.effectAllowed = 'copyMove';
@@ -95,7 +104,7 @@ function SideRow({ s, paneNo, selected, now, onOpen, onMenu }: { s: SessionSumma
       data-hover={sub ? s.title : `${s.title}\n${s.status === 'stopped' ? '停止' : 'アイドル'} · ${elapsed(s.updatedAt, now)}`}
       style={{ paddingLeft: selected ? 26 : 28 }}
     >
-      {(s.rank === 4 || s.rank === 6 || s.archived) && (
+      {!project && (s.rank === 4 || s.rank === 6 || s.archived) && (
         <span className="dot" style={{ color: s.rank === 4 ? 'var(--running)' : s.status === 'error' ? 'var(--danger)' : 'var(--fg-faint)' }} aria-hidden="true">
           ●
         </span>
@@ -113,6 +122,33 @@ function SideRow({ s, paneNo, selected, now, onOpen, onMenu }: { s: SessionSumma
         </span>
       )}
     </div>
+  );
+}
+
+/** プロジェクトの並べ替え・設定の対象にしない、一覧先頭の固定グループ。 */
+function SummaryGroup({ later, entries, collapsed, toggle, row }: {
+  later: boolean;
+  entries: SidebarEntry[];
+  collapsed: boolean;
+  toggle: () => void;
+  row: (entry: SidebarEntry) => React.ReactNode;
+}) {
+  const title = later ? '後で読む' : '進行中・未読・確認';
+  return (
+    <section aria-label={title}>
+      <div className="summary-head">
+        <button className="project-toggle" aria-expanded={!collapsed} onClick={toggle}>
+          <span className={`disclosure${collapsed ? '' : ' open'}`} aria-hidden="true">▸</span>
+          {later ? <IconClock size={15} /> : <IconSidebar size={15} />}
+          <span className="ellipsis">{title}</span>
+          <small className="muted">{entries.length}</small>
+          <span className="summary-lock muted" data-hover="並べ替え不可" aria-label="並べ替え不可">
+            <IconPaneLock locked size={13} />
+          </span>
+        </button>
+      </div>
+      {!collapsed && (entries.length ? entries.map(row) : <EmptyState inline text="該当するセッションはありません" />)}
+    </section>
   );
 }
 
@@ -303,16 +339,20 @@ export function Sidebar({
   let projects = listed.shown;
   if (query) {
     projects = projects
-      .map((p) => ({ ...p, sessions: p.sessions.filter((s) => s.title.toLowerCase().includes(query)) }))
+      .map((p) => p.name.toLowerCase().includes(query) ? p : { ...p, sessions: p.sessions.filter((s) => s.title.toLowerCase().includes(query)) })
       .filter((p) => p.sessions.length > 0 || p.name.toLowerCase().includes(query));
     archived = archived.filter((s) => s.title.toLowerCase().includes(query));
   }
+  const summaries = sidebarGroups(query ? projects : all);
+  const toggleGroup = (key: string) => update((l) => ({
+    ...l, collapsed: l.collapsed.includes(key) ? l.collapsed.filter((k) => k !== key) : [...l.collapsed, key],
+  }));
   const group = (p: Project) => (
     <ProjectGroup
       key={p.key}
       p={p}
       collapsed={!query && collapsed.has(p.key)}
-      toggle={() => update((l) => ({ ...l, collapsed: l.collapsed.includes(p.key) ? l.collapsed.filter((k) => k !== p.key) : [...l.collapsed, p.key] }))}
+      toggle={() => toggleGroup(p.key)}
       onNew={onStartIn}
       onViewer={onViewer}
       layout={layout}
@@ -325,6 +365,10 @@ export function Sidebar({
   const paneNo = new Map(layout.panes.map((x, i) => [x.sessionId, i + 1]));
   const focusedSession = layout.panes.find((x) => x.id === layout.focused)?.sessionId;
   const archivedPage = useShowMore(archived, (s) => paneNo.has(s.id));
+  const summaryRow = ({ session: s, project }: SidebarEntry) => (
+    <SideRow key={s.id} s={s} project={project} now={now} paneNo={paneNo.get(s.id)} selected={s.id === focusedSession}
+      onOpen={() => update((l) => openSessionInNewPane(l, s.id))} onMenu={onMenu} />
+  );
   const usageAgents = (['claude', 'codex'] as AgentKind[]).filter((a) => usage[a].length > 0);
   const total = waitingCount(sessions);
   return (
@@ -352,6 +396,10 @@ export function Sidebar({
         </button>
       </div>
       <div style={{ flex: '1 1 auto', overflowY: 'auto', minHeight: 0 }}>
+        {(['later', 'active'] as const).map((key) => (
+          <SummaryGroup key={key} later={key === 'later'} entries={summaries[key]} row={summaryRow}
+            collapsed={collapsed.has(key)} toggle={() => toggleGroup(key)} />
+        ))}
         {projects.length === 0 &&
           hiddenOnly.length === 0 &&
           (query ? (
