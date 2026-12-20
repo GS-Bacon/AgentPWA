@@ -7,11 +7,13 @@ export interface TextPromptOptions {
   /** 入力欄の見出し（読み上げにも使う） */
   label: string;
   initial?: string;
+  body?: string[];
+  requiredValue?: string;
   confirmLabel?: string;
 }
 
 export interface TextPromptRequest extends TextPromptOptions {
-  /** 確定した文字（前後の空白を除く）。キャンセル・空なら null */
+  /** 確定した文字（照合する場合以外は前後の空白を除く）。キャンセル・空なら null */
   resolve: (value: string | null) => void;
 }
 
@@ -31,7 +33,7 @@ export function askText(opts: TextPromptOptions): Promise<string | null> {
       ...opts,
       resolve: (value) => {
         set(null);
-        const v = value?.trim();
+        const v = opts.requiredValue ? value : value?.trim();
         resolve(v ? v : null);
       },
     });

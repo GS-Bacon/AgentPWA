@@ -1,3 +1,4 @@
+import { projectIdentity, moveProjectFolder, type TrashMove } from './trash.ts';
 // Runner 本体: そのマシンの中からだけつなげる口で待ち受け、Hub の代わりに CLI を起動して入出力を中継する。
 //
 // - Hub とのつながりは1本だけ。新しい Hub がつないだら、前のつながりは切る。
@@ -310,6 +311,12 @@ export class RunnerServer {
       case 'writeTemp':
         // 続けて届く指示（添付ファイルのパスを書いたもの）より先に書き終える
         this.now(id, () => writeTempSync(args as { sessionId: string; sub: string; name: string; data: string }));
+        return;
+      case 'projectIdentity':
+        this.now(id, () => projectIdentity((args as { path: string }).path));
+        return;
+      case 'moveProject':
+        this.now(id, () => moveProjectFolder(args as TrashMove));
         return;
       case 'realpath':
         this.reply(id, () => realpathOp(args as { path: string }));

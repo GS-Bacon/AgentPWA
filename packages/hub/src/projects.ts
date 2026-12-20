@@ -76,6 +76,7 @@ export async function resolveInsideRoots(config: HubConfig, p: string, t: FsTarg
   const api = t.fs.path;
   if (typeof p !== 'string' || !api.isAbsolute(p)) throw new HttpError(400, 'フォルダは絶対パスで指定してください');
   const real = await realDir(t, t.machine ? api.normalize(p) : path.resolve(p));
+  if (/(^|[\\/])\.agentpwa-trash-/i.test(real)) throw new HttpError(403, 'ごみ箱の中は登録できません');
   const root = (await realRoots(t)).find((r) => isInside(r.real, real, api, t.fs.caseInsensitive));
   if (!root) throw new HttpError(403, `ルートフォルダの外のフォルダは使えません: ${p}`);
   return { real, root: root.real };
@@ -161,6 +162,12 @@ export function targetOf(deps: Pick<ProjectDeps, 'config' | 'targetFor'>, machin
 // 設定ファイルへの書き込みを1件ずつにする
 let queue: Promise<unknown> = Promise.resolve();
 
+export function inConfigQueue<T>(fn: () => Promise<T>): Promise<T> {
+  const run = queue.then(fn);
+  queue = run.catch(() => undefined);
+  return run;
+}
+
 export function createProject(deps: ProjectDeps, body: Partial<CreateProjectRequest>): Promise<FolderEntry> {
   const run = queue.then(() => doCreate(deps, body));
   queue = run.catch(() => undefined);
@@ -180,15 +187,23 @@ async function doCreate(deps: ProjectDeps, b: Partial<CreateProjectRequest>): Pr
   const api = t.fs.path;
   if (!(await deps.agentAvailable(b.agent, t.machine))) throw new HttpError(400, `${b.agent} はこのマシンで使えません（CLI が無いか、ログインしていません）`);
 
+  const checkReserved = (dir: string) => {
+    if (/^\.agentpwa-trash-/i.test(api.basename(dir)) || config.projectTrash?.some((e) =>
+      e.machine === t.machine && api.relative(e.path, dir) === '')) {
+      throw new HttpError(409, 'ごみ箱にあるプロジェクトを先に復元してください');
+    }
+  };
   let dir: string;
   if (b.mode === 'existing') {
     dir = (await resolveInsideRoots(config, b.path, t)).real;
+    checkReserved(dir);
   } else {
     if (b.mode === 'clone' && !validCloneUrl(b.url)) throw new HttpError(400, 'clone する URL が正しくありません（https:// か git@host:path の形）');
     const folderName = typeof b.folderName === 'string' && b.folderName ? b.folderName : b.mode === 'clone' ? cloneFolderName(b.url as string) : '';
     if (!validFolderName(folderName)) throw new HttpError(400, `フォルダ名に使えない文字が含まれています: ${folderName}`);
     const parent = (await resolveInsideRoots(config, b.path, t)).real;
     dir = api.join(parent, folderName);
+    checkReserved(dir);
     if (findAllowedFolder(config, dir, b.agent)) throw new HttpError(409, `すでに ${b.agent} のプロジェクトとして登録済みです: ${dir}`);
     if (b.mode === 'clone') {
       // clone は、無いフォルダに作らせる（既にあれば失敗させる）
@@ -460,7 +475,7 @@ export function editConfig(configPath: string, fn: (raw: Record<string, unknown>
 }
 
 /** 設定ファイルを書き換える。一時ファイルに書いてから置き換える */
-async function writeConfig(configPath: string, raw: Record<string, unknown>): Promise<void> {
+export async function writeConfig(configPath: string, raw: Record<string, unknown>): Promise<void> {
   const tmp = `${configPath}.${process.pid}.tmp`;
   await fs.promises.writeFile(tmp, JSON.stringify(raw, null, 2) + '\n');
   await fs.promises.rename(tmp, configPath);

@@ -75,9 +75,13 @@ Hub の説明には両エージェント共通で作業中の逐次報告を減�
 
 使用量は 0 以上の安全な整数、上限は正の安全な整数だけを扱います。ターン完了後に届く通知や、圧縮で減った値も現在値として送り直します。通常の検証はモックで行い、推論や本番セッションの再開は実行していません。夜間のネットワーク制限のため、公式オンライン文書の再取得は行わず、既存の仕様書と手元の CLI の生成型で確認しました。
 
-### 会話の圧縮の確認（2026-12-12）
+### 会話の自動圧縮（2026-12-20）
 
-**codex-cli 0.176.0-alpha.10.1 / Windows** の `app-server generate-ts --experimental` と、[公式 app-server 仕様](https://developers.openai.com/codex/app-server/)で照合しました。生成型の `ThreadItem` にある `contextCompaction` は `id` だけを持ち、旧 `ContextCompactedNotification`（`thread/compacted`）は `threadId` / `turnId` だけを持ちます。`trigger` / `preTokens` / `postTokens` / `summary` は推測せず省略します。
+Codex 標準の作業中の自動圧縮に加えて、回答後に使用可能な文脈の **80% 以上**を使っていれば Codex が自動で圧縮します。[圧縮の設定](https://developers.openai.com/codex/config-reference/)のうち、`config/read` で `model_post_turn_compact_threshold_percent` が `null` かつ `model_auto_compact_token_limit` が未設定の場合だけ、`thread/start` と `thread/resume` の `config` に `model_post_turn_compact_threshold_percent: 80` を渡します。項目のない旧版や、明示的な無効化（0）を含む既存のしきい値はそのまま使います。設定ファイルは変更しません。
+
+Driver は手動の [`thread/compact/start`](https://developers.openai.com/codex/app-server/) を発行せず、届いた圧縮を `trigger: 'auto'` として扱います。圧縮の開始直前と完了直前の同じターンの `tokenUsage.last.totalTokens` を使い、後者は減少を確認できたときだけ表示します。要約本文は通知に含まれません。
+
+**codex-cli 0.179.0-alpha.5.1 / Windows** の生成型と、実際の app-server にローカルでテスト用の応答を返して動作を確認しました。使用可能な上限が 95,000 の場合、75,999 では圧縮せず、76,000 では新規・再開とも回答後に `contextCompaction` が開始・完了し、その後にターンが完了しました。
 
 項目の開始・完了を優先し、旧通知が前後に届いても区切りを重複させません。開始通知が無い場合は完了だけを送ります。圧縮中にターンが終わる、中断される、セッションが停止する、またはプロセスが終了する場合は、同じ ID で `failed` と理由を送り、完了・失敗から running へ戻しません。子エージェントのスレッドの圧縮は本流の区切りにしません。app-server のモックで開始・完了・旧通知との混在・中断・停止・プロセス終了を検証しました。実推論で圧縮を発生させる確認は行っていません。
 

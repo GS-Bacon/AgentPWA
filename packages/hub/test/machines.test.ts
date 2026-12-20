@@ -1,3 +1,6 @@
+import { Store } from '../src/db.ts';
+import { SessionManager } from '../src/sessions.ts';
+import { previewProject, trashProject, restoreProject } from '../src/project-lifecycle.ts';
 // SSH のマシン（MachineManager）の結合テスト。ssh の代わりに、Runner の attach を直接起動するコマンドを通り道にする。
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -83,6 +86,23 @@ async function setup(opts: { codexModule?: CodexDriverModule | null; codexPath?:
 }
 
 describe('SSH のマシン', () => {
+  it('Runner を通してごみ箱へ移動し同じマシンで復元する', async () => {
+    const { config, configPath, machines, work } = await setup();
+    const store = new Store(':memory:');
+    cleanups.push(() => store.close());
+    const manager = new SessionManager(store, new Map(), config);
+    const d = {
+      config, configPath, onChanged: () => manager.notifyConfigChanged(), agentAvailable: async () => true,
+      targetFor: (id: string) => ({ fs: machines.fsFor(id)!, roots: [work], machine: id }),
+    };
+    const ref = config.folders[0];
+    const p = await previewProject(d, ref);
+    await trashProject(d, manager, { ...ref, revision: p.revision, confirm: p.folderName });
+    expect(fs.existsSync(ref.path)).toBe(false);
+    await restoreProject(d, config.projectTrash![0].id);
+    expect(fs.readFileSync(path.join(ref.path, 'hello.txt'), 'utf8')).toBe('こんにちは remote');
+  }, 30000);
+
   it('ssh の引数は BatchMode と ServerAlive を付け、host の後ろに Runner の attach を置く', () => {
     const m: MachineEntry = { id: 'u', name: 'u', host: 'ubuntu', os: 'linux', sshArgs: ['-p', '2222'] };
     expect(sshArgs(m)).toEqual([

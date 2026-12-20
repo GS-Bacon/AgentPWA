@@ -7,6 +7,7 @@ import { DEFAULT_PERMISSION_MODE, EFFORT_LEVELS, PERMISSION_MODES, formatPeerMes
 import type { CreateSessionRequest, DeleteSessionResult, SessionSummary, UpdateSessionRequest, UsageInfo } from './api.ts';
 import { findAllowedFolder, isModeAllowed, isModelName, projectDefaultMode, MODEL_INVALID, type HubConfig } from './config.ts';
 import { buildHubGuide } from './hub-guide.ts';
+import type { FolderEntry } from './api.ts';
 import { StepTimer } from './hub-log.ts';
 import { SessionTokens } from './session-token.ts';
 import { EVENTS_PAGE, type Store } from './db.ts';
@@ -159,12 +160,15 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
       }
       rec.lastSeq = Math.max(rec.lastSeq, this.store.maxSeq(rec.id));
       this.records.set(rec.id, rec);
+      const closed = this.projectState(rec);
+      if (closed) this.closed.set(rec.id, closed);
       const fix = recoverAfterRestart(rec);
       if (fix) {
         this.record(rec.id, { type: 'status', status: fix.status, reason: fix.reason });
         // status のイベントで印は外れるので、記録した後に付ける
-        if (fix.autoResume) this.patchRecord(rec.id, { autoResume: true });
+        if (fix.autoResume && !closed) this.patchRecord(rec.id, { autoResume: true });
       }
+      if (closed) this.cancelAutoResume(rec.id);
     }
   }
 
@@ -239,6 +243,59 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
     this.emit('session', this.summary(next));
   }
 
+  /** プロジェクトの状態は個別のアーカイブとは別に扱う。解除しても元々しまっていた会話は開かない。 */
+  private changing = new Set<FolderEntry>();
+  private closed = new Map<string, SessionSummary['projectClosed']>();
+
+  private isChanging(folder: FolderEntry): boolean {
+    return [...this.changing].some((f) => f.agent === folder.agent && f.machine === folder.machine && f.path === folder.path);
+  }
+
+  private projectState(rec: SessionRecord): SessionSummary['projectClosed'] {
+    const f = findAllowedFolder(this.config, rec.cwd, rec.agent);
+    return !f ? 'removed' : f.archived ? 'archived' : undefined;
+  }
+
+  private requireActive(rec: SessionRecord): void {
+    const f = findAllowedFolder(this.config, rec.cwd, rec.agent);
+    if (!f || f.archived || this.isChanging(f)) throw new HttpError(409, 'プロジェクトが利用できません。設定で登録・アーカイブ状態を確認してください');
+  }
+
+  /** 対象を先にロック。起動中の Driver も停止を待ち、失敗したら移動しない。 */
+  async changeProjects(folders: FolderEntry[], change: () => Promise<void>): Promise<void> {
+    const matches = (r: SessionRecord) => {
+      const f = findAllowedFolder(this.config, r.cwd, r.agent);
+      return f && this.isChanging(f);
+    };
+    for (const f of folders) this.changing.add(f);
+    try {
+      for (const rec of this.records.values()) {
+        if (matches(rec) && (this.starting.has(rec.id) || this.live.has(rec.id))) await this.halt(rec.id);
+      }
+      await change();
+    } finally {
+      for (const f of folders) this.changing.delete(f);
+    }
+  }
+
+  /** 手動の設定変更も全端末へ反映。起動時は最初の一覧に状態を含める。 */
+  private syncProjectState(): void {
+    for (const rec of this.records.values()) {
+      const state = this.projectState(rec);
+      if (this.closed.get(rec.id) === state) continue;
+      if (state) {
+        this.closed.set(rec.id, state);
+        this.cancelAutoResume(rec.id);
+        if (this.live.has(rec.id) || this.starting.has(rec.id)) {
+          void this.halt(rec.id).catch((e) => console.error('[hub] プロジェクトの停止失敗', e));
+        }
+      } else {
+        this.closed.delete(rec.id);
+      }
+      this.emit('session', this.summary(rec));
+    }
+  }
+
   // ---- 参照 ----
 
   /** 保存先（ビュワーの HTML が残すデータを server.ts から読み書きするのに使う） */
@@ -276,6 +333,7 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
    */
   async commands(id: string): Promise<SlashCommand[]> {
     const rec = this.mustGet(id);
+    if (this.projectState(rec)) return [];
     const driver = this.driverFor(rec.agent, rec.cwd);
     if (!driver?.listCommands) return [];
     const key = `${rec.agent}|${rec.cwd}`;
@@ -312,7 +370,7 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
     const inflight = this.modelLoads.get(agent);
     if (inflight) return inflight;
     // CLI を起動する作業フォルダ: その AI のこのPCのプロジェクトのどれか（無ければホームフォルダ）
-    const cwd = this.config.folders.find((f) => f.agent === agent && !f.machine)?.path ?? os.homedir();
+    const cwd = this.config.folders.find((f) => f.agent === agent && !f.machine && !f.archived)?.path ?? os.homedir();
     const p = driver
       .listModels(cwd)
       .then((list) => {
@@ -483,6 +541,7 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
 
   /** 設定ファイルが読み直されたことを Web に知らせる */
   notifyConfigChanged(): void {
+    this.syncProjectState();
     // 認証の結果は消さずに期限切れにする（画面の表示は前の結果をすぐ使い、裏で取り直す。セッションの起動前は取り直しを待つ）
     for (const [k, v] of this.authCache) this.authCache.set(k, { at: 0, value: v.value });
     this.authLoads.clear();
@@ -520,6 +579,7 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
       if (req.agent && findAllowedFolder(this.config, cwd)) throw new HttpError(403, `このフォルダは ${req.agent} のプロジェクトとして登録されていません`);
       throw new HttpError(403, 'このフォルダは許可リストに入っていません');
     }
+    if (folder.archived || this.isChanging(folder)) throw new HttpError(409, 'プロジェクトを利用できません');
     const agent = folder.agent;
     const driver = this.driverFor(agent, folder.path);
     if (!driver) {
@@ -547,6 +607,8 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
     if (!req.background) {
       await this.requireAuth(agent, folder.path);
       timing.lap('認証');
+      const current = findAllowedFolder(this.config, cwd, agent);
+      if (!current || current.archived || current.machine !== folder.machine || this.isChanging(folder)) throw new HttpError(409, 'プロジェクトの設定が変わりました');
     }
     const now = this.now();
     const rec = newRecord({
@@ -583,6 +645,7 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
   /** 止まっているセッションを再開する（resume_token があれば続きから）。 */
   async resume(id: string): Promise<SessionSummary> {
     const rec = this.mustGet(id);
+    this.requireActive(rec);
     if (rec.archived) throw new HttpError(409, 'アーカイブ済みのセッションです。アーカイブを解除してから再開してください');
     await this.ensureLive(id);
     return this.get(id);
@@ -617,6 +680,7 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
    */
   async action(id: string, action: UserAction, fromSessionId?: string, from: { localProgram?: boolean } = {}): Promise<void> {
     const rec = this.mustGet(id);
+    this.requireActive(rec);
     if (!fromSessionId && from.localProgram) {
       if (action.type !== 'send') throw new HttpError(403, 'このPCのプログラム（セッションの外）からは send だけを送れます');
       if (action.attachments?.length) throw new HttpError(403, 'このPCのプログラム（セッションの外）からはファイルを添付できません');
@@ -676,6 +740,7 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
       timing.lap('Driver の起動');
     }
     try {
+      this.requireActive(rec);
       await s.send(action);
     } catch (e) {
       throw new HttpError(409, (e as Error).message);
@@ -785,6 +850,7 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
    */
   async fork(id: string, messageId: string): Promise<SessionSummary> {
     const src = this.mustGet(id);
+    this.requireActive(src);
     const driver = this.driverFor(src.agent, src.cwd);
     if (!driver?.forkToken) throw new HttpError(400, `${src.agent} のセッションはフォークできません`);
     if (!src.resumeToken) throw new HttpError(409, 'フォークできる会話がありません');
@@ -800,6 +866,7 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
     } catch (e) {
       throw new HttpError(409, `フォークできませんでした: ${(e as Error).message}`);
     }
+    this.requireActive(src);
     const now = this.now();
     const rec = newRecord({
       id: randomUUID(),
@@ -854,6 +921,7 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
   async update(id: string, patch: UpdateSessionRequest): Promise<SessionSummary> {
     const first = this.mustGet(id);
     if (patch.archived === true) this.cancelAutoResume(id);
+    if (patch.archived === false) this.requireActive(first);
     if (patch.archived === true && !first.archived) await this.halt(id);
     const rec = this.mustGet(id);
     let next: SessionRecord = { ...rec };
@@ -890,11 +958,12 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
     await this.halt(id);
     const rec = this.mustGet(id);
     this.records.delete(id);
+    this.closed.delete(id);
     this.live.delete(id);
     this.store.deleteSession(id);
     this.emit('removed', id);
     const driver = this.driverFor(rec.agent, rec.cwd);
-    if (driver?.deleteHistory && rec.resumeToken) {
+    if (!this.projectState(rec) && driver?.deleteHistory && rec.resumeToken) {
       try {
         await driver.deleteHistory({ cwd: rec.cwd, resumeToken: rec.resumeToken });
       } catch (e) {
@@ -942,7 +1011,9 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
   private summary(rec: SessionRecord): SessionSummary {
     // SSH 先のマシンのプロジェクトなら、そのマシンの表示名
     const machine = this.remoteMachineOf(rec.agent, rec.cwd)?.name ?? this.config.machineName;
-    return toSummary(rec, { machine, live: this.live.has(rec.id) });
+    const summary = toSummary(rec, { machine, live: this.live.has(rec.id) });
+    const projectClosed = this.projectState(rec);
+    return projectClosed ? { ...summary, archived: true, projectClosed } : summary;
   }
 
   private async ensureLive(id: string): Promise<DriverSession> {
@@ -960,6 +1031,7 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
 
   private startDriver(id: string, creation?: { prompt?: string; authChecked: boolean; timing: StepTimer }): Promise<DriverSession> {
     const rec = this.mustGet(id);
+    this.requireActive(rec);
     const driver = this.driverFor(rec.agent, rec.cwd);
     const remote = this.remoteMachineOf(rec.agent, rec.cwd);
     if (!driver) throw new HttpError(400, remote ? `マシン「${remote.name}」では ${rec.agent} をまだ使えません` : `${rec.agent} の Driver がありません`);
@@ -992,6 +1064,7 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
       let fatalReported = false;
       let session: DriverSession;
       try {
+        this.requireActive(rec);
         session = await driver.start(
           {
             sessionId: id,

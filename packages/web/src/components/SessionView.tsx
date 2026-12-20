@@ -458,10 +458,12 @@ export function SessionView({
       )}
       {session.archived && (
         <div className="banner banner-info">
+          {session.projectClosed ? <span>{session.projectClosed === 'removed' ? '登録解除済みのプロジェクトです' : 'アーカイブ済みのプロジェクトです'}（閲覧のみ）</span> : <>
           <span>アーカイブ済みのセッションです（読むことはできます）</span>
           <button className="btn" style={{ height: 28 }} onClick={() => void unarchiveSession(session.id)}>
             アーカイブを解除
           </button>
+          </>}
         </div>
       )}
       {session.status === 'stopped' && !session.archived && (

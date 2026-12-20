@@ -131,7 +131,7 @@ export function ProjectEditor({ folders }: { folders: FolderEntry[] }) {
                   <AgentIcon agent={f.agent} />
                   <span className="ellipsis">{f.name}</span>
                   <ProjectSwatch color={f.color} />
-                  {f.hidden && <small className="muted">非表示</small>}
+                  {f.archived ? <small className="muted">保管中</small> : f.hidden && <small className="muted">非表示</small>}
                   <IconGear size={15} />
                 </button>
               </div>

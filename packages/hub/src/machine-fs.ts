@@ -1,3 +1,4 @@
+import { projectIdentity, moveProjectFolder, type TrashMove } from '@agentpwa/runner';
 // マシンのファイル操作（プロジェクトの作成とファイルビュワー用）。
 // このPCは Hub が直接、SSH 先は Runner に頼んで行う（docs/architecture.md の 6.3、6.7）。
 // パスの確認（ルートの外に出ていないか）は、そのマシンで解決した実パスで行う。
@@ -23,6 +24,8 @@ export interface MachineFs {
   readonly caseInsensitive: boolean;
   /** SSH 先か（ファイルビュワーで、Google ドライブなどこのPCのフォルダを使わない） */
   readonly remote: boolean;
+  projectIdentity(p: string): Promise<string>;
+  moveProject(a: TrashMove): Promise<null>;
   realpath(p: string): Promise<string>;
   stat(p: string): Promise<StatInfo>;
   readdir(p: string): Promise<{ name: string; type: 'file' | 'dir' | 'symlink' | 'other' }[]>;
@@ -40,6 +43,8 @@ export const localFs: MachineFs = {
   path,
   caseInsensitive: process.platform === 'win32',
   remote: false,
+  async projectIdentity(p) { return projectIdentity(p); },
+  async moveProject(a) { return moveProjectFolder(a); },
   realpath: (p) => fs.promises.realpath(p),
   async stat(p) {
     const st = await fs.promises.stat(p);
@@ -90,6 +95,14 @@ export function remoteFs(client: RunnerClient, m: MachineEntry): MachineFs {
     path: api,
     caseInsensitive: m.os === 'windows',
     remote: true,
+    async projectIdentity(p) {
+      need();
+      return client.request('projectIdentity', { path: p });
+    },
+    async moveProject(a) {
+      need();
+      return client.request('moveProject', a);
+    },
     async realpath(p) {
       need();
       return client.request('realpath', { path: p });

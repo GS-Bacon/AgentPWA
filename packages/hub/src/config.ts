@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { AGENT_KINDS, DEFAULT_AGENT, agentRecord, isAgentKind, DEFAULT_PERMISSION_MODE, EFFORT_LEVELS, PERMISSION_MODES, type AgentKind, type PermissionMode } from '@agentpwa/shared';
-import type { AgentDefaults, DesktopNotifySettings, FolderEntry, MachineEntry, MachineOsName, NoticeKind, ProjectColor, ProjectTag } from './api.ts';
+import type { TrashEntry, AgentDefaults, DesktopNotifySettings, FolderEntry, MachineEntry, MachineOsName, NoticeKind, ProjectColor, ProjectTag } from './api.ts';
 
 export const MODEL_INVALID = 'モデル名が正しくありません（英数字と . _ - : [ ] だけ、100文字まで）';
 
@@ -117,6 +117,7 @@ export interface HubConfig {
   allowLocalhost: boolean;
   /** セッションを起動してよいフォルダ（許可リスト）。画面から作ったプロジェクトもここに書き足す */
   folders: FolderEntry[];
+  projectTrash?: TrashEntry[];
   /** 画面からプロジェクトを作ってよいルートフォルダ（絶対パス）。空なら画面からは作れない */
   projectRoots: string[];
   /** プロジェクトのフォルダのほかに、ファイルビュワーで開いてよいフォルダ（絶対パス）。パソコン版 Google ドライブは自動で加わる */
@@ -313,6 +314,13 @@ function validate(c: HubConfig, file: string): HubConfig {
     else machines.push(m);
   }
   c.machines = machines;
+  if (c.projectTrash !== undefined && (!Array.isArray(c.projectTrash) || c.projectTrash.some((e) =>
+    !e || typeof e.path !== 'string' || !/^[a-f0-9-]{36}$/.test(e.id) || typeof e.identity !== 'string'
+    || !Array.isArray(e.folders) || e.folders.length === 0 || !Array.isArray(e.positions) || e.positions.length !== e.folders.length
+    || !e.positions.every(Number.isSafeInteger) || e.folders.some((f) => typeof f?.path !== 'string'
+      || (f.machine || 'local') !== (e.machine || 'local') || normFor(f.path, machineOsOf(c, e.machine)) !== normFor(e.path, machineOsOf(c, e.machine)))))) {
+    errors.push('プロジェクトのごみ箱の記録が不正です');
+  }
   // 知らないマシンのプロジェクトは警告して除く
   if (Array.isArray(c.folders)) {
     c.folders = c.folders.filter((f) => {
@@ -364,6 +372,7 @@ function validate(c: HubConfig, file: string): HubConfig {
       if (u === null) errors.push(`folders の viewerUrl は http(s) の URL にしてください: ${label}`);
       else f.viewerUrl = u;
     }
+    if (f.archived !== undefined && typeof f.archived !== 'boolean') errors.push('folders の archived は true か false にしてください');
     if (f.hidden !== undefined && typeof f.hidden !== 'boolean') errors.push(`folders の hidden は true か false にしてください: ${label}`);
     if (f.aidb !== undefined && (typeof f.aidb !== 'object' || f.aidb === null || typeof f.aidb.db !== 'string' || !AIDB_DB_NAME.test(f.aidb.db))) {
       errors.push(`folders の aidb は { "db": "<aidb の DB 名>" } の形にしてください: ${label}`);
@@ -391,6 +400,7 @@ function validate(c: HubConfig, file: string): HubConfig {
     ...(f.color ? { color: f.color } : {}),
     ...(f.tags?.length ? { tags: f.tags } : {}),
     ...(f.viewerUrl ? { viewerUrl: f.viewerUrl } : {}),
+    ...(f.archived === true ? { archived: true } : {}),
     ...(f.hidden === true ? { hidden: true } : {}),
     ...(f.machine && f.machine !== 'local' ? { machine: f.machine } : {}),
     ...(f.aidb ? { aidb: { db: f.aidb.db } } : {}),
@@ -487,6 +497,7 @@ export function watchConfig(file: string, config: HubConfig, onChange: (changed:
       // Hub 自身が書き込んで、すでに反映してあるときは、各端末へもう一度知らせない（onChange の changed が false）
       const changed = reloadableKey(next) !== reloadableKey(config);
       config.folders = next.folders;
+      config.projectTrash = next.projectTrash;
       config.projectRoots = next.projectRoots;
       config.allowedUsers = next.allowedUsers;
       config.personalOnly = next.personalOnly;
@@ -523,10 +534,10 @@ function readText(file: string): string | null {
 
 /** 再起動なしで反映する項目を、キーの順によらない文字列にする（読み直しで中身が変わったかを比べる） */
 function reloadableKey(c: HubConfig): string {
-  return stableJson([c.folders, c.projectRoots, c.allowedUsers, c.personalOnly, c.ownerLogin, c.allowLocalhost, c.machineName, c.agentDefaults, c.machines, c.aidb, c.desktopNotify, c.viewerRoots]);
+  return stableJson([c.projectTrash, c.folders, c.projectRoots, c.allowedUsers, c.personalOnly, c.ownerLogin, c.allowLocalhost, c.machineName, c.agentDefaults, c.machines, c.aidb, c.desktopNotify, c.viewerRoots]);
 }
 
-function stableJson(v: unknown): string {
+export function stableJson(v: unknown): string {
   return JSON.stringify(v, (_k, x: unknown) =>
     x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x as Record<string, unknown>).filter(([, y]) => y !== undefined).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) : x,
   );

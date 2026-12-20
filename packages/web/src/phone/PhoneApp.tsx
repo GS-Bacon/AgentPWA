@@ -1,4 +1,5 @@
 import { t } from '../lib/lang.ts';
+import { toggleArchive } from '../lib/projectActions.ts';
 // iPhone: 下部タブ（セッション / 設定）と、上部のプロジェクトのタブ（すべて / プロジェクト…）。
 // AI はプロジェクトごとに固定なので、プロジェクトのタブの横のアイコンで示す。
 // セッションの詳細へは1画面ずつ遷移する。
@@ -281,7 +282,9 @@ function ListScreen({ projectKey, archivedOpen, setArchivedOpen, go }: ArchiveSe
   const ready = useStore((s) => s.ready);
   const now = useNow();
   const [openId, setOpenId] = useState<string | null>(null);
+  const [archiveProjectsOpen, setArchiveProjectsOpen] = useState(false);
   const projects = buildProjects(info, sessions);
+  const archivedProjects = projects.filter((p) => p.archived);
   const project = projectKey ? findProject(projects, projectKey) : undefined;
   // 非表示のプロジェクトはタブに出さない（開いているときと、対応待ち・作業中のセッションがあるときは出す）。
   // 「すべて」にも、そのプロジェクトのセッションは対応待ち・作業中のものだけを出す
@@ -290,13 +293,13 @@ function ListScreen({ projectKey, archivedOpen, setArchivedOpen, go }: ArchiveSe
   const query = search.trim().toLowerCase();
   const match = (s: SessionSummary) => !query || s.title.toLowerCase().includes(query) || s.folderName.toLowerCase().includes(query);
   const tabs = query ? projects : listedProjects(projects).shown;
-  if (project?.hidden && !tabs.some((p) => p.key === project.key)) tabs.push(project);
+  if ((project?.hidden || project?.archived) && !tabs.some((p) => p.key === project.key)) tabs.push(project);
   const list = (project ? project.sessions : sortedSessions(sessions).filter((s) => query || !hiddenSession(info, s))).filter(match);
   const archived = archivedSessions(sessions, project?.key).filter(match);
 
   // 一覧からは添付先が未選択なので、PC でペインが空のときと同じく新規の会話に結び付ける。
   const openViewer = async () => {
-    if (!project?.viewerUrl || opening) return;
+    if (!project?.viewerUrl || project.archived || opening) return;
     const folder = folderOf(info, project.path, project.agent);
     if (!folder) return;
     const origin = location.hash;
@@ -326,19 +329,19 @@ function ListScreen({ projectKey, archivedOpen, setArchivedOpen, go }: ArchiveSe
   // ピン止めを先頭にまとめ、残りを「対応待ち / 作業中 / 後で読む / アイドル」に分ける。アイドルとアーカイブ済みは多いと長いので、LIST_PAGE 件ずつ出す
   const pinned = list.filter((s) => s.pinned);
   const rest = list.filter((s) => !s.pinned);
-  const mine = rest.filter((s) => s.rank <= 3);
-  const running = rest.filter((s) => s.rank === 4);
-  const later = rest.filter((s) => s.rank === 5);
-  const idle = rest.filter((s) => s.rank === 6);
+  const mine = rest.filter((s) => !s.archived && s.rank <= 3);
+  const running = rest.filter((s) => !s.archived && s.rank === 4);
+  const later = rest.filter((s) => !s.archived && s.rank === 5);
+  const idle = rest.filter((s) => s.archived || s.rank === 6);
   const idlePage = useShowMore(idle);
   const archivedPage = useShowMore(archived);
   const newHash = project ? `#/new?cwd=${encodeURIComponent(project.path)}&agent=${project.agent}` : '#/new';
   // aidb の Todo（docs/architecture.md の 5.2）。DB が結び付いたプロジェクトでは、一覧の先頭に「Todo n・? m」の行を出す
-  const todoDb = project?.registered ? aidbDbFor(info, project.path) : undefined;
-  const canCreate = !project || project.registered;
+  const todoDb = project?.registered && !project.archived ? aidbDbFor(info, project.path) : undefined;
+  const canCreate = !project || (project.registered && !project.archived);
   const dbStatus = useStore(s => s.aidb);
   const todos = uniqueTodos(tabs.flatMap(p => {
-    const db = p.registered && aidbDbFor(info, p.path);
+    const db = p.registered && !p.archived && aidbDbFor(info, p.path);
     return db ? [{ db, p, questions: dbStatus[db]?.questions ?? 0 }] : [];
   }));
   const todoRow = ({ db, p, questions }: typeof todos[number]) => (
@@ -389,7 +392,7 @@ function ListScreen({ projectKey, archivedOpen, setArchivedOpen, go }: ArchiveSe
       <main style={{ flex: '1 1 auto', overflowY: 'auto', minHeight: 0 }}>
         <div className="phone-tools">
           <input type="search" className="input" aria-label={t("セッションを検索", "Search sessions")} placeholder={t("セッションを検索", "Search sessions")} value={search} onChange={(e) => setSearch(e.target.value)} />
-          {project?.viewerUrl && (
+          {project?.viewerUrl && !project.archived && (
             <button className="btn btn-lg" disabled={opening} data-hover="新しいセッションでビュワーを開く" onClick={() => void openViewer()} aria-label={`${project.name} のビュワーを新しいセッションで開く`}>
               <IconGlobe size={16} /> ビュワー
             </button>
@@ -407,6 +410,7 @@ function ListScreen({ projectKey, archivedOpen, setArchivedOpen, go }: ArchiveSe
             {todos.filter(t => !t.questions).map(todoRow)}
           </details>}
         </>}
+        {project?.archived && <button className="btn btn-lg" style={{ margin: 12 }} onClick={() => void toggleArchive(project)}>アーカイブを解除</button>}
         {project && todoDb && (
           <button
             className="todo-entry"
@@ -433,12 +437,20 @@ function ListScreen({ projectKey, archivedOpen, setArchivedOpen, go }: ArchiveSe
         {running.map(row)}
         {later.length > 0 && <h2 className="list-heading">後で読む · {later.length}</h2>}
         {later.map(row)}
-        {idle.length > 0 && <h2 className="list-heading">アイドル · {idle.length}</h2>}
+        {idle.length > 0 && <h2 className="list-heading">{project?.archived ? '会話履歴' : 'アイドル'} · {idle.length}</h2>}
         {idlePage.shown.map(row)}
         <ShowMoreButton rest={idlePage.rest} onClick={idlePage.more} className="show-more show-more-lg" />
+        {!project && archivedProjects.length > 0 && <>
+          <ArchiveToggle large label="アーカイブ済みのプロジェクト" open={archiveProjectsOpen} count={archivedProjects.length} onToggle={() => setArchiveProjectsOpen(!archiveProjectsOpen)} />
+          {archiveProjectsOpen && archivedProjects.map((p) => (
+            <button key={p.key} className="todo-entry" style={{ minHeight: 44, padding: '0 16px', gap: 8 }} onClick={() => go('#/p/' + encodeURIComponent(p.key))}>
+              <AgentIcon agent={p.agent} /><span className="ellipsis">{p.name}</span>
+            </button>
+          ))}
+        </>}
         {archived.length > 0 && (
           <>
-            <ArchiveToggle large open={archivedOpen} count={archived.length} onToggle={() => setArchivedOpen(!archivedOpen)} />
+            <ArchiveToggle large label="アーカイブ済みのセッション" open={archivedOpen} count={archived.length} onToggle={() => setArchivedOpen(!archivedOpen)} />
             {archivedOpen && (
               <>
                 {archivedPage.shown.map(row)}

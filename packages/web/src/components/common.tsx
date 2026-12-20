@@ -65,6 +65,7 @@ function toggleItems(s: SessionSummary): MenuItem[] {
 
 /** アーカイブ（解除）と削除 */
 function closeItems(s: SessionSummary): MenuItem[] {
+  if (s.projectClosed) return [{ label: '削除', onClick: () => void deleteSession(s.id), danger: true }];
   return [
     s.archived ? { label: 'アーカイブを解除', onClick: () => void unarchiveSession(s.id) } : { label: 'アーカイブ', onClick: () => void archiveSession(s.id) },
     { label: '削除', onClick: () => void deleteSession(s.id), danger: true },
@@ -465,13 +466,14 @@ function TextDialog() {
         style={{ width: 'min(420px, 100%)' }}
         onSubmit={(e) => {
           e.preventDefault();
-          p.resolve(value);
+          if (!p.requiredValue || p.requiredValue === value) p.resolve(value);
         }}
       >
         <div className="dialog-head" style={{ padding: '12px 16px' }}>
           <h2 id="text-prompt-title" className="ellipsis">{p.title}</h2>
         </div>
         <div className="dialog-body" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 6 }}>
+          {p.body?.map((line, i) => <p key={i} style={{ fontSize: 14, overflowWrap: 'anywhere' }}>{line}</p>)}
           <label htmlFor="text-prompt-input" className="muted" style={{ fontSize: 12 }}>
             {p.label}
           </label>
@@ -481,7 +483,7 @@ function TextDialog() {
           <button type="button" className="btn" onClick={() => p.resolve(null)}>
             キャンセル
           </button>
-          <button type="submit" className="btn btn-primary" disabled={!value.trim()}>
+          <button type="submit" className={p.requiredValue ? 'btn btn-danger' : 'btn btn-primary'} disabled={p.requiredValue ? value !== p.requiredValue : !value.trim()}>
             {p.confirmLabel ?? 'OK'}
           </button>
         </div>

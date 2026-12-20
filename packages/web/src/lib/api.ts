@@ -1,6 +1,7 @@
 // Hub の REST API
 import type { AgentKind, ModelInfo, SessionEvent, SlashCommand, UserAction } from '@agentpwa/shared';
 import type {
+  ProjectTarget, ProjectDeletePreview,
   AccessInfo,
   AidbRefSession,
   CreateProjectRequest,
@@ -89,6 +90,10 @@ export const api = {
   /** プロジェクトを作る（Hub が設定ファイルの folders に書き足す） */
   phoneConnection: () => req<{url?: string; message: string}>('GET', '/api/phone-connection'),
   prepareDb: (path: string, template: string) => req<{db: string}>('POST', '/api/projects/aidb', { path, template }),
+  archiveProject: (body: ProjectTarget & { archived: boolean }) => req<{ ok: true }>('POST', '/api/projects/archive', body),
+  previewDelete: (body: ProjectTarget) => req<ProjectDeletePreview>('POST', '/api/projects/delete-preview', body),
+  trashProject: (body: ProjectTarget & { confirm: string; revision: string }) => req<{ ok: true }>('POST', '/api/projects/trash', body),
+  restoreProject: (id: string) => req<{ ok: true }>('POST', '/api/projects/restore', { id }),
   createProject: (body: CreateProjectRequest) => req<FolderEntry>('POST', '/api/projects', body),
   /** プロジェクトの並び順を変える（登録済みのプロジェクトのパスを、すべて新しい順で渡す） */
   reorderProjects: (body: ReorderProjectsRequest) => req<FolderEntry[]>('PUT', '/api/projects/order', body),
