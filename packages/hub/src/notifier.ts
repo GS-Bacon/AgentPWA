@@ -8,6 +8,7 @@ import { EventEmitter } from 'node:events';
 import os from 'node:os';
 import type { SessionEvent } from '@agentpwa/shared';
 import type { DesktopNotifySettings, Notice, NoticeKind, SessionSummary } from './api.ts';
+import { NoticeSchedule, allowedNotice } from './notice-rules.ts';
 import type { DesktopNotifier } from './desktop-notify.ts';
 import type { PushService } from './push.ts';
 
@@ -106,12 +107,12 @@ export function detectNotices(prev: Snapshot | undefined, s: SessionSummary, las
   for (const a of s.pendingApprovals) {
     if (prev?.approvals.has(a.requestId)) continue;
     const what = a.command ? one(a.command, 120) : a.title;
-    out.push({ ...base, kind: 'approval', title: `許可を待っています: ${s.title}`, body: `${where} · ${what}` });
+    out.push({ ...base, requestId:a.requestId, kind: 'approval', title: `許可を待っています: ${s.title}`, body: `${where} · ${what}` });
   }
   // 「あとで返信」の印を付けたものは、質問・返答の終わりを知らせない（docs/architecture.md の 4。許可待ちとエラーは知らせる）
   for (const q of s.laterSince ? [] : s.pendingQuestions) {
     if (prev?.questions.has(q.requestId)) continue;
-    out.push({ ...base, kind: 'question', title: `質問: ${s.title}`, body: `${where} · ${one(q.prompt)}` });
+    out.push({ ...base, requestId:q.requestId, kind: 'question', title: `質問: ${s.title}`, body: `${where} · ${one(q.prompt)}` });
   }
   const wasRunning = prev?.status === 'running' || prev?.status === 'starting';
   if (wasRunning && s.status === 'idle' && s.unread && !s.laterSince) {
@@ -181,6 +182,7 @@ export interface NotifierEvents {
 }
 
 export class Notifier extends EventEmitter<NotifierEvents> {
+  private schedule = new NoticeSchedule();
   private prev = new Map<string, Snapshot>();
   private lastText = new Map<string, string>();
   private timers = new Set<NodeJS.Timeout>();
@@ -210,12 +212,7 @@ export class Notifier extends EventEmitter<NotifierEvents> {
     const notices = detectNotices(prev, s, this.lastText.get(s.id));
     for (const n of notices) {
       // 新しく出た許可・質問の ID（待ったあとに、まだ残っているかを確かめる）
-      const requestId =
-        n.kind === 'approval'
-          ? s.pendingApprovals.find((a) => !prev?.approvals.has(a.requestId))?.requestId
-          : n.kind === 'question'
-            ? s.pendingQuestions.find((q) => !prev?.questions.has(q.requestId))?.requestId
-            : undefined;
+      const requestId = n.requestId;
       this.later(() => {
         let cur: SessionSummary;
         try {
@@ -223,7 +220,7 @@ export class Notifier extends EventEmitter<NotifierEvents> {
         } catch {
           return; // 消えた
         }
-        if (!stillRelevant(n, cur, requestId)) return;
+        if (!stillRelevant(n, cur, requestId) || (cur.muteUntil ?? 0) > Date.now()) return;
         if (this.opts.presence.viewing(s.id)) return;
         void this.dispatch(n);
       });
@@ -247,8 +244,28 @@ export class Notifier extends EventEmitter<NotifierEvents> {
       for (const rec of push.list()) {
         if (rec.events && !rec.events.includes(n.kind)) continue;
         // 画面を見ている端末は、画面の中のトーストで知らせる
-        if (presence.endpointActive(rec.subscription.endpoint)) continue;
-        tasks.push(push.sendTo(rec, { title: n.title, body: n.body, url: n.url, tag: n.tag, kind: n.kind }, { ttl: PUSH_TTL[n.kind], urgency: n.kind === 'done' ? 'normal' : 'high' }));
+        const endpoint = rec.subscription.endpoint;
+        const rules = rec.rules ?? {};
+        // 待ち時間中に画面を閉じた場合にも備え、遅延分は配信直前にもう一度判定する。
+        const delayed = (rules.batch && n.kind === 'done') || (rules.repeat && (n.kind === 'approval' || n.kind === 'question'));
+        if (!delayed && presence.endpointActive(endpoint)) continue;
+        const valid = (notice: Notice) => {
+          const latest = push.find(endpoint);
+          if (!latest || latest.events && !latest.events.includes(notice.kind) || presence.endpointActive(endpoint)) return false;
+          try {
+            const s = notice.sessionId ? this.opts.source.get(notice.sessionId) : undefined;
+            return (!s || !presence.viewing(s.id) && stillRelevant(notice,s,notice.requestId) && (!s.laterSince || notice.kind === 'approval')) &&
+              allowedNotice(notice,latest.rules ?? {},s);
+          } catch { return false; }
+        };
+        if (!allowedNotice(n,rules,n.sessionId && rec.rules ? this.opts.source.get(n.sessionId) : undefined)) continue;
+        this.schedule.submit(endpoint,n,rules,valid,notice => {
+          if (presence.endpointActive(endpoint)) return;
+          const {title, body, url, tag, kind} = notice;
+          const p = push.sendTo(rec, {title,body,url,tag,kind}, {ttl:PUSH_TTL[kind],urgency:kind === 'done' ? 'normal':'high'});
+          tasks.push(p);
+          void p.catch(() => {});
+        });
       }
     }
     const ds = this.opts.desktopSettings();
@@ -264,6 +281,7 @@ export class Notifier extends EventEmitter<NotifierEvents> {
   }
 
   close(): void {
+    this.schedule.close();
     for (const t of this.timers) clearTimeout(t);
     this.timers.clear();
   }

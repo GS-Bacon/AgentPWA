@@ -1,4 +1,5 @@
 // 小さな共通部品
+import { OutputMenu } from './Outputs.tsx';
 import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AGENT_LABEL, type AgentKind } from '@agentpwa/shared';
@@ -10,7 +11,7 @@ import { archiveSession, deleteSession, setLater, setPinned, setUnread, unarchiv
 import { askText, useTextPrompt } from '../lib/textPrompt.ts';
 import { elapsed, resetLabel, statusView } from '../lib/format.ts';
 import { AgentIcon, IconBack, IconClock, IconMore, IconPin } from './Icons.tsx';
-import { HoverCardHost } from './HoverCard.tsx';
+import { HoverCard, HoverCardHost } from './HoverCard.tsx';
 import { useDialog } from './useDialog.ts';
 
 export function StatusLabel({ s, withTime, now }: { s: SessionSummary; withTime?: boolean; now?: number }) {
@@ -169,6 +170,7 @@ export function SessionMenu({
   const controls = anchor && (
     <>
       {head && <div className="menu-info">{head}</div>}
+      <OutputMenu s={s} close={close} />
       {top?.(close)}
     </>
   );
@@ -178,7 +180,7 @@ export function SessionMenu({
         <IconMore size={size < 32 ? 16 : undefined} />
       </button>
       {anchor === 'button' ? (
-        <div className={top ? 'menu menu-wide' : 'menu'} role="menu">
+        <div className="menu menu-wide" role="menu">
           {controls}
           <MenuButtons items={items} close={close} />
         </div>
@@ -334,37 +336,48 @@ export function usageColor(percent: number): string {
 /** 枠の短い名前（5時間 / 週） */
 function usageShortLabel(u: UsageInfo): string {
   const m = u.windowMinutes;
-  if (m === 300 || (m === undefined && /5\s*時間|5h|five/i.test(u.label))) return '5時間';
-  if (m === 10080 || (m === undefined && /週|week/i.test(u.label))) return '週';
+  if (m === 300 || (m === undefined && /5\s*時間|5h|five/i.test(u.label))) return '5h';
+  if (m === 10080 || (m === undefined && /週|week/i.test(u.label))) return '1w';
   return u.label;
 }
 
-/**
- * 一覧の上の詰めた表示。1つの枠を1行（「5時間 ▬▬▬ 15% あと2時間 · 15:30」）にし、AI のアイコンを先頭に添える。
- */
+/** 使用率は棒の内側、リセットの詳細はホバーまたはタップで確認できる。 */
 export function UsageCompact({ agent, usage, now }: { agent: AgentKind; usage: UsageInfo[]; now?: number }) {
-  if (usage.length === 0) return null;
-  return (
-    <div className="usage-compact">
-      {usage.map((raw, i) => {
-        const u = usageSnapshot(raw, now ?? Date.now());
-        const p = u.percent ?? 0;
-        const color = usageColor(p);
-        const reset = resetLabel(u.resetsAt, now);
-        return (
-          <div key={u.label} className="usage-line" data-hover={`${u.label}: ${u.percent !== undefined ? `${u.percent}%` : '不明'}${reset ? ` · ${reset.full}` : ''}`}>
-            <span className="usage-agent">{i === 0 && <AgentIcon agent={agent} size={12} />}</span>
-            <span className="usage-name">{usageShortLabel(u)}</span>
-            <span className="usage-bar usage-bar-thin">
-              <span style={{ width: `${Math.min(100, p)}%`, background: color }} />
-            </span>
-            <span className="usage-pct" style={{ color: u.percent !== undefined ? color : 'var(--fg)' }}>{u.percent !== undefined ? `${u.percent}%` : '—'}</span>
-            <span className="usage-reset ellipsis">{u.expired ? '更新待ち' : reset?.short ?? ''}</span>
-          </div>
-        );
-      })}
-    </div>
-  );
+  const sessions = useStore(s => s.sessions);
+  const [touch, setTouch] = useState<DOMRect | null>(null);
+  const ref = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!touch) return;
+    const close = () => setTouch(null);
+    const timer = setTimeout(close, 6000);
+    document.addEventListener('pointerdown', close);
+    document.addEventListener('scroll', close, true);
+    return () => { clearTimeout(timer); document.removeEventListener('pointerdown', close); document.removeEventListener('scroll', close, true); };
+  }, [touch]);
+  if (!usage.length) return null;
+  const own = Object.values(sessions).filter(s => !s.archived && s.agent === agent);
+  const running = own.filter(s => s.status === 'running').length;
+  const rows = usage.map(raw => usageSnapshot(raw, now ?? Date.now()));
+  const detail = [AGENT_LABEL[agent] + '　作業中 ' + running + '　確認待ち ' + own.filter(s => s.rank <= 3).length,
+    ...rows.map(u => [u.label, u.percent === undefined ? '不明' : '残り ' + Math.max(0, 100 - Math.round(u.percent)) + '%', resetLabel(u.resetsAt, now)?.full].filter(Boolean).join(' · '))].join('\n');
+  return <>
+    <button className="usage-compact" ref={ref} data-hover={detail} aria-label={detail}
+      onPointerUp={e => { if (e.pointerType === 'touch') setTouch(e.currentTarget.getBoundingClientRect()); }}>
+      <span className="usage-owner"><span><AgentIcon agent={agent} size={11}/> {AGENT_LABEL[agent]}</span>
+        <span><span className="st-running">●</span> {running}</span></span>
+      <span className="usage-lines">{rows.map((u,i) => {
+        const [left, date] = (resetLabel(u.resetsAt, now)?.short ?? '').replace(/^あと/, '').split(' · ');
+        return <span className="usage-line" key={i}>
+          <span className="ellipsis">{usageShortLabel(u)}</span>
+          <span className="usage-fill"><span style={{width: Math.min(100, u.percent ?? 0) + '%', background: usageColor(u.percent ?? 0)}}/>
+            <b>{u.percent === undefined ? '—' : Math.round(u.percent)}</b></span>
+          <span className="usage-left">{u.expired ? '更新待ち' : left}</span>
+          <span className="usage-date">{date}</span>
+        </span>;
+      })}</span>
+    </button>
+    {touch && <HoverCard anchor={touch}><div className="hover-card-text">{detail}</div></HoverCard>}
+  </>;
 }
 
 export function UsageBars({ usage, now }: { usage: UsageInfo[]; now?: number }) {

@@ -28,11 +28,15 @@ export interface SessionRecord {
   archived: boolean;
   /**
    * 一度でも書き込まれたか（最初の指示・送信・名前の変更）。false のままのセッションは「空」とみなし、
-   * 画面で閉じたときや Hub の起動時に消す。古い記録には無いので、読み込み時に補う（normalizeRecord）
+   * 画面で閉じたときや保護期間後の Hub 起動時に消す。古い記録には無いので、読み込み時に補う（normalizeRecord）
    */
   started: boolean;
+  /** 画面から作った会話は、この時刻まで再起動時の空会話の削除を保留する。本文・添付は端末内。 */
+  draftUntil?: number;
   /** ピン止め（一覧の先頭に出す）。古い記録には無い */
   pinned?: boolean;
+  job?: string;
+  muteUntil?: number;
   /** ユーザーが「未読にする」で付けた印。既読にすると外れる。古い記録には無い */
   markedUnread?: boolean;
   /** ユーザーが「あとで返信」の印を付けた時刻。ユーザーが送信・回答する、外す、「未読にする」で外れる。古い記録には無い */
@@ -347,6 +351,8 @@ export function toSummary(rec: SessionRecord, extra: { machine: string; live: bo
     unread: isUnread(rec),
     markedUnread: Boolean(rec.markedUnread),
     pinned: Boolean(rec.pinned),
+    ...(rec.job ? { job: rec.job } : {}),
+    ...(rec.muteUntil ? { muteUntil: rec.muteUntil } : {}),
     laterSince: rec.laterSince,
     rank: rankOf(rec),
     resumable: Boolean(rec.resumeToken),

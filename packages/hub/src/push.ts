@@ -16,6 +16,7 @@ export interface PushSubscriptionJson {
 
 /** Hub に残す、端末の登録 */
 export interface PushSubRecord {
+  rules?: import('./notice-rules.ts').NoticeRules;
   subscription: PushSubscriptionJson;
   /** VAPID の sub（PWA のオリジン。例 https://pc.example.ts.net） */
   origin: string;
@@ -164,10 +165,10 @@ export class PushService {
   }
 
   /** 届ける通知の種類を変える。登録が無ければ false */
-  setEvents(endpoint: string, events: NoticeKind[]): boolean {
+  setEvents(endpoint: string, events: NoticeKind[], rules?: import('./notice-rules.ts').NoticeRules): boolean {
     const rec = this.find(endpoint);
     if (!rec) return false;
-    this.subscribe({ ...rec, events });
+    this.subscribe({ ...rec, events, rules: rules ?? rec.rules });
     return true;
   }
 

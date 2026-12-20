@@ -2,6 +2,7 @@ import { t } from '../lib/lang.ts';
 import { deleteProject, restoreProject, toggleArchive } from '../lib/projectActions.ts';
 // 設定（Hub の状態、認証、プロジェクト、表示）
 import { useEffect, useId, useState } from 'react';
+import type { NoticeRules } from '@agentpwa/hub/api';
 import { disablePush, enablePush, pushState, testPush, type PushState } from '../lib/push.ts';
 import { enableSystemNotify, NOTICE_KINDS, NOTICE_LABEL, setNotifyPrefs, showSystemNotice, systemNotifyState, useNotifyPrefs, type SystemNotifyState } from '../lib/notify.ts';
 import { AGENT_KINDS, EFFORT_LEVELS, type AgentKind, type EffortLevel } from '@agentpwa/shared';
@@ -422,6 +423,9 @@ function NotificationsSection() {
     }, done);
   const btnRow = { display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap' } as const;
   const note = { display: 'block', fontSize: 12, marginTop: 4 } as const;
+  const rules = prefs.rules ?? {};
+  const setRules = (patch: NoticeRules) => void run(() => setNotifyPrefs({rules:{...rules,...patch}}));
+  const quiet = rules.quiet;
   const testSystem = () => showSystemNotice({ title: 'AgentPWA の通知の試し', body: 'ブラウザの通知が届きます', url: '/', tag: 'agentpwa-test' });
   return (
     <Section title="通知">
@@ -430,6 +434,48 @@ function NotificationsSection() {
         <span className="muted" style={note}>
           この端末の、画面の中のトースト・ブラウザの通知・Web Push に使います。見ているセッションの出来事は知らせません。
         </span>
+      </Row>
+      <Row label="完了通知">
+        <select className="select" value={rules.batch ?? 0} onChange={e => setRules({batch:Number(e.target.value)})}>
+          <option value={0}>すぐ通知</option>
+          {[5,15,30].map(n => <option key={n} value={n}>{n}分ごとにまとめる</option>)}
+        </select>
+      </Row>
+      <Row label="確認待ち">
+        <select className="select" value={rules.repeat ?? 0} onChange={e => setRules({repeat:Number(e.target.value)})}>
+          <option value={0}>再通知しない</option>
+          {[15,30,60].map(n => <option key={n} value={n}>{n}分後に一度だけ再通知</option>)}
+        </select>
+        <span className="muted" style={note}>他の端末で回答済みなら再通知しません。</span>
+      </Row>
+      <Row label="おやすみ時間">
+        <label><input type="checkbox" checked={!!quiet} onChange={e => setRules({quiet:e.target.checked ? {
+          start:'22:00',end:'07:00',bypass:false,zone:Intl.DateTimeFormat().resolvedOptions().timeZone
+        } : undefined})}/>有効</label>
+        {quiet && <div style={btnRow}>
+          <input type="time" className="input" aria-label="開始" value={quiet.start} onChange={e => { if(e.target.value) setRules({quiet:{...quiet,start:e.target.value}}); }}/>
+          <input type="time" className="input" aria-label="終了" value={quiet.end} onChange={e => { if(e.target.value) setRules({quiet:{...quiet,end:e.target.value}}); }}/>
+          <label><input type="checkbox" checked={quiet.bypass} onChange={e => setRules({quiet:{...quiet,bypass:e.target.checked}})}/>許可待ちと質問は通知する</label>
+        </div>}
+      </Row>
+      <Row label="プロジェクト別">
+        <details><summary>この端末での通知を変更</summary>
+          {info?.folders.filter(f => !f.archived).map(f => {
+            const k = f.agent + ':' + f.path;
+            return <label className="session-choice" key={k}><span className="ellipsis" data-hover={f.path}>{f.name}（{f.agent}）</span>
+              <select value={rules.projects?.[k] ?? ''} onChange={e => {
+                const projects = {...rules.projects};
+                if (e.target.value) projects[k] = e.target.value as 'off'|'important';
+                else delete projects[k];
+                setRules({projects});
+              }}>
+                <option value="">端末設定に従う</option>
+                <option value="important">許可・質問・エラーのみ</option>
+                <option value="off">通知しない</option>
+              </select>
+            </label>;
+          })}
+        </details>
       </Row>
       <Row label="画面の中">
         <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13 }}>
@@ -475,7 +521,7 @@ function NotificationsSection() {
         <span className={state === 'on' ? 'st-running' : undefined}>{state ? label[state] : '確かめています…'}</span>
         <span style={btnRow}>
           {state === 'off' && (
-            <button className="btn btn-primary" disabled={busy} onClick={() => void run(() => enablePush(prefs.events), '通知を受けるようにしました')}>
+            <button className="btn btn-primary" disabled={busy} onClick={() => void run(() => enablePush(prefs.events,prefs.rules), '通知を受けるようにしました')}>
               通知を受ける
             </button>
           )}

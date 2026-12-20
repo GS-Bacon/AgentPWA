@@ -2,7 +2,7 @@
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { SessionSummary } from '@agentpwa/hub/api';
 import { api } from '../lib/api.ts';
-import { getState, loadEvents, loadOlder, retainEvents, run, useStore, useThrottledStore } from '../lib/store.ts';
+import { jumpToOutput, showToast, getState, loadEvents, loadOlder, retainEvents, run, useStore, useThrottledStore } from '../lib/store.ts';
 import { useViewingSession } from '../lib/notify.ts';
 import { relPath } from '../lib/format.ts';
 import { captureHistoryPosition, watchHistoryStart } from '../lib/historyScroll.ts';
@@ -140,7 +140,7 @@ function ItemViewImpl({ item, session, focused, lastUser = false, answerRef }: I
         />
       );
     case 'assistant':
-      return <PathMarkdown text={item.text} sessionId={session.id} ref={answerRef} />;
+      return <PathMarkdown answerKey={item.key} text={item.text} sessionId={session.id} ref={answerRef} />;
     case 'work':
       return (
         <WorkDetails key={session.id} done={item.done} failed={item.failed} previewText={item.previewText} previewTool={item.previewTool} cwd={session.cwd}>
@@ -385,6 +385,28 @@ export function SessionView({
     return getState().events[session.id]?.[0]?.seq !== first || !getState().older[session.id];
   }, [session.id, first]);
   const stick = useRef(true);
+  const jump = useStore(s => s.outputJump?.id === session.id ? s.outputJump : undefined);
+  useEffect(() => {
+    if (!jump || first === undefined || !events) return;
+    if (jump.seq < first && older) {
+      void loadOlder(session.id).then(() => {
+        if (getState().outputJump === jump && getState().events[session.id]?.[0]?.seq === first) {
+          jumpToOutput();
+          showToast('以前の回答を取得できませんでした');
+        }
+      });
+      return;
+    }
+    const msg = events.find(e => e.seq === jump.seq);
+    const start = msg?.type === 'message' ? events.find(e => e.type === 'message_delta' && e.messageId === msg.messageId) : undefined;
+    const node = scroller.current?.querySelector<HTMLElement>('[data-answer="a' + (start?.seq ?? jump.seq) + '"]');
+    if (node) {
+      stick.current = false;
+      node.scrollIntoView({block:'center'});
+      node.animate?.([{background:'var(--accent-bg)'},{background:'transparent'}],1800);
+    } else showToast('元の回答が見つかりません');
+    jumpToOutput();
+  }, [jump, first, older, events, session.id]);
   useLayoutEffect(() => {
     stick.current = true;
     anchor.current = null;

@@ -58,10 +58,11 @@ export function remarkRefs(prefixes: ReadonlySet<string>) {
 /** 手元のファイルへのリンクと Todo の番号は、そのまま残す（既定の変換はドライブ文字のパスを空にしてしまう） */
 const urlTransform = (url: string) => (url.startsWith(REF_SCHEME) || linkToFilePath(url) !== null ? url : defaultUrlTransform(url));
 
-export const PathMarkdown = memo(function PathMarkdown({ text, sessionId, className = 'msg-assistant', ref }: {
+export const PathMarkdown = memo(function PathMarkdown({ text, sessionId, answerKey, className = 'msg-assistant', ref }: {
   text: string;
   sessionId: string;
   className?: string;
+  answerKey?: string;
   ref?: React.Ref<HTMLDivElement>;
 }) {
   const prefixes = useRefPrefixes();
@@ -126,7 +127,7 @@ export const PathMarkdown = memo(function PathMarkdown({ text, sessionId, classN
     [sessionId, prefixKey],
   );
   return (
-    <div className={className} ref={ref}>
+    <div className={className} ref={ref} data-answer={answerKey}>
       <ReactMarkdown remarkPlugins={plugins} components={components} urlTransform={urlTransform}>{text}</ReactMarkdown>
     </div>
   );

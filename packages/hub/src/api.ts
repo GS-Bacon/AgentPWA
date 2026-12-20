@@ -1,4 +1,4 @@
-// Hub ⇔ Web の API で使う型（Web からは `import type` だけで参照する）。
+// Hub ⇔ Web の API で使う型（通知の判定だけ Web と実装を共有する）。
 // Driver との契約（@agentpwa/shared）とは別に、Hub が Web に見せる形をここで決める。
 import type { AgentKind, AuthCheck, DriverEvent, EffortLevel, PermissionMode, SessionEvent, SessionStatus } from '@agentpwa/shared';
 
@@ -31,7 +31,16 @@ export interface SessionOverview {
   reply?: string;
 }
 
+export interface SessionOutput {
+  path: string;
+  at: string;
+  answer?: number;
+  todo?: string;
+}
+
 export interface SessionSummary {
+  job?: string;
+  muteUntil?: number;
   overview?: SessionOverview;
   id: string;
   agent: AgentKind;
@@ -343,7 +352,10 @@ export type NoticeKind = 'approval' | 'question' | 'done' | 'error' | 'todo';
 export const NOTICE_KINDS: readonly NoticeKind[] = ['approval', 'question', 'done', 'error', 'todo'];
 
 /** Hub が見つけた、知らせる出来事。WebSocket の notice・Web Push・デスクトップ通知で同じものを配る */
+export { NoticeSchedule, readRules, allowedNotice, type NoticeRules } from './notice-rules.ts';
+
 export interface Notice {
+  requestId?: string;
   kind: NoticeKind;
   title: string;
   body: string;
@@ -518,6 +530,7 @@ export interface AidbChange {
  * first は、そのセッションの最初の発言で参照した（「ここから始めた」）。at は最後に参照した時刻
  */
 export interface AidbRefSession {
+  outputs?: SessionOutput[];
   session: SessionSummary;
   first: boolean;
   at: string;
@@ -633,6 +646,7 @@ export interface CreateProjectRequest {
 }
 
 export interface CreateSessionRequest {
+  job?: string;
   /** 画面からの作成用。認証と Driver の起動を待たずに starting のセッションを返す */
   background?: boolean;
   /**
@@ -653,6 +667,7 @@ export interface CreateSessionRequest {
 
 /** PATCH /api/sessions/:id の本文。archived を変えるとき、動いているセッションは先に止める */
 export interface UpdateSessionRequest {
+  muteUntil?: number;
   title?: string;
   archived?: boolean;
   /** ピン止めする・外す */

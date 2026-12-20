@@ -21,6 +21,15 @@ CREATE TABLE IF NOT EXISTS events (
   PRIMARY KEY (session_id, seq)
 );
 CREATE INDEX IF NOT EXISTS events_delta ON events (session_id, message_id) WHERE type = 'message_delta';
+CREATE TABLE IF NOT EXISTS send_receipts (
+  session_id TEXT NOT NULL, token TEXT NOT NULL, accepted INTEGER NOT NULL,
+  PRIMARY KEY (session_id, token)
+);
+CREATE TABLE IF NOT EXISTS output_links (
+  session_id TEXT NOT NULL, db TEXT NOT NULL, path TEXT NOT NULL, rid TEXT NOT NULL,
+  PRIMARY KEY (session_id, db, path)
+);
+CREATE INDEX IF NOT EXISTS output_todo ON output_links(db,rid);
 CREATE TABLE IF NOT EXISTS viewer_store (
   file TEXT NOT NULL,
   key TEXT NOT NULL,
@@ -61,7 +70,7 @@ export class Store {
       deleteDeltas: this.db.prepare("DELETE FROM events WHERE session_id = ? AND type = 'message_delta' AND message_id = ?"),
       // 検索に使わないツール出力や差分をメモリに展開しない。
       searchable: this.db.prepare(`SELECT CASE WHEN type='tool' THEN json_object(
-        'type',type,'paths',json_extract(data,'$.paths'),'at',json_extract(data,'$.at'),'seq',seq)
+        'type',type,'name',json_extract(data,'$.name'),'state',json_extract(data,'$.state'),'paths',json_extract(data,'$.paths'),'at',json_extract(data,'$.at'),'seq',seq)
         ELSE data END AS data FROM events WHERE session_id=? AND type IN ('tool','message','rewound') ORDER BY seq`),
       eventsAfter: this.db.prepare('SELECT data FROM events WHERE session_id = ? AND seq > ? ORDER BY seq LIMIT ?'),
       eventsBefore: this.db.prepare('SELECT data FROM events WHERE session_id = ? AND seq < ? ORDER BY seq DESC LIMIT ?'),
@@ -91,6 +100,8 @@ export class Store {
   /** セッションとそのイベントをすべて消す（元に戻せない） */
   deleteSession(sessionId: string): void {
     this.transaction(() => {
+      this.db.prepare('DELETE FROM output_links WHERE session_id=?').run(sessionId);
+      this.db.prepare('DELETE FROM send_receipts WHERE session_id=?').run(sessionId);
       this.stmts.deleteEvents.run(sessionId);
       this.stmts.deleteSession.run(sessionId);
       this.stmts.refDeleteSession.run(sessionId);
@@ -160,6 +171,35 @@ export class Store {
   eventsBefore(sessionId: string, before: number, limit: number): SessionEvent[] {
     const rows = this.stmts.eventsBefore.all(sessionId, before, limit) as { data: string }[];
     return rows.reverse().map((r) => JSON.parse(r.data) as SessionEvent);
+  }
+
+  outputLinks(id: string, db: string) {
+    return new Map(this.db.prepare('SELECT path,rid FROM output_links WHERE session_id=? AND db=?').all(id,db).map(r => [String(r.path),String(r.rid)]));
+  }
+
+  linkOutput(id: string, db: string, file: string, todo: string) {
+    this.db.prepare('INSERT OR REPLACE INTO output_links VALUES (?,?,?,?)').run(id,db,file,todo);
+  }
+
+  linkedSessions(db: string, todo: string) {
+    return this.db.prepare('SELECT DISTINCT session_id FROM output_links WHERE db=? AND rid=?').all(db,todo).map(r => String(r.session_id));
+  }
+
+  receipt(id: string, token: string) {
+    const row = this.db.prepare('SELECT accepted FROM send_receipts WHERE session_id=? AND token=?').get(id,token);
+    return !row ? 'missing' : row.accepted ? 'accepted' : 'pending';
+  }
+
+  // Driver に渡す前に予約する。受け渡し中の Hub 終了では成否不明のまま残し、自動再送を止める。
+  async deliverOnce(id: string, token: string, send: () => Promise<void>) {
+    const added = this.db.prepare('INSERT OR IGNORE INTO send_receipts VALUES (?,?,0)').run(id,token);
+    if (!added.changes) return this.receipt(id,token);
+    try { await send(); } catch (e) {
+      this.db.prepare('DELETE FROM send_receipts WHERE session_id=? AND token=?').run(id,token);
+      throw e;
+    }
+    this.db.prepare('UPDATE send_receipts SET accepted=1 WHERE session_id=? AND token=?').run(id,token);
+    return 'accepted';
   }
 
   searchable(sessionId: string): SessionEvent[] {

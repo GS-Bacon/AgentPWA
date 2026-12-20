@@ -4,11 +4,12 @@
 import { useCallback, useRef, useState } from 'react';
 import type { SessionSummary } from '@agentpwa/hub/api';
 import { MODE_LABEL } from '../lib/format.ts';
-import { EFFORTS, modelSummary } from '../lib/models.ts';
+import { PERMISSION_MODES, type PermissionMode, type EffortLevel } from '@agentpwa/shared';
+import { EFFORTS, EFFORT_LABEL, defaultModelOptionLabel, aliasModelLabel, defaultEffortLabel, modelSummary } from '../lib/models.ts';
 import { useDismiss } from './common.tsx';
 import { ContextDetail } from './ContextMeter.tsx';
-import { EffortSegment, ModelItems, effortShort, useModelSwitch, type ModelSwitch } from './ModelSettings.tsx';
-import { MODE_SHORT, PermissionSegment, usePermissionSwitch, type PermissionSwitch } from './PermissionMode.tsx';
+import { effortShort, useModelSwitch, type ModelSwitch } from './ModelSettings.tsx';
+import { MODE_SHORT, usePermissionSwitch, type PermissionSwitch } from './PermissionMode.tsx';
 
 export function SessionControls({ session }: { session: SessionSummary }) {
   const sw = usePermissionSwitch(session);
@@ -70,16 +71,23 @@ function ControlsSection({ session: s, perm, model, onPick }: { session: Session
   const hasEffort = EFFORTS[s.agent].length > 0;
   return (
     <>
-      <div className="menu-head">権限モード</div>
-      <PermissionSegment sw={perm} onPick={onPick} />
-      <div className="menu-head menu-sep">モデル</div>
-      <ModelItems s={s} sw={model} onPick={onPick} />
-      {hasEffort && (
-        <>
-          <div className="menu-head menu-sep">エフォート</div>
-          <EffortSegment s={s} sw={model} onPick={onPick} />
-        </>
-      )}
+      <label className="session-choice">権限モード
+        <select value={perm.shown} disabled={perm.pending} onChange={e => { onPick(); void perm.pick(e.target.value as PermissionMode); }}>
+          {PERMISSION_MODES.map(m => <option key={m} value={m} disabled={m === 'full_auto' && !perm.fullAutoAllowed}>{MODE_LABEL[m]}</option>)}
+        </select>
+      </label>
+      <label className="session-choice">モデル
+        <select value={model.shown.model ?? ''} disabled={model.pending} onChange={e => { onPick(); void model.apply({ model: e.target.value || null }); }}>
+          {model.modelItems.map(m => <option key={m.value} value={m.value}>{!m.value ? defaultModelOptionLabel(s.agent, model.configured.model, model.defModel) :
+            m.value === model.shown.model ? aliasModelLabel(s.agent, m.value, model.resolved?.model) : m.label}</option>)}
+        </select>
+      </label>
+      {hasEffort && <label className="session-choice">エフォート
+        <select value={model.shown.effort ?? ''} disabled={model.pending} onChange={e => { onPick(); void model.apply({ effort: (e.target.value || null) as EffortLevel | null }); }}>
+          <option value="">{defaultEffortLabel(model.configured.effort ?? model.resolved?.effort)}</option>
+          {model.effortItems.map(v => <option key={v} value={v}>{EFFORT_LABEL[v]}</option>)}
+        </select>
+      </label>}
       <ContextDetail session={s} />
     </>
   );

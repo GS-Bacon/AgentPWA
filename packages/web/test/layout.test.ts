@@ -183,3 +183,14 @@ describe('共通ヘッダーのプレビュー', () => {
     expect(restoreLayout({ ...base(), focused: 'v', panes: [old] }).panes[0].sessionId).toBe('s1');
   });
 });
+
+it('成果物とプレビューを同じサブペインで往復し、幅を維持する', () => {
+  const list = openViewer(base(),'s1','agentpwa:outputs');
+  const file = openViewer(resizePreview(list,'a',0.42),'s1','report.pdf');
+  expect(file.panes).toHaveLength(2);
+  expect(file.panes[0].view).toMatchObject({path:'report.pdf',fromOutputs:true,split:0.42});
+  const back = openViewer(restoreLayout(file),'s1','agentpwa:outputs');
+  expect(back.panes[0].view?.fromOutputs).toBeUndefined();
+  expect(back.panes[0].view?.split).toBe(0.42);
+  expect(closeViewer(back,'a').panes[0].sessionId).toBe('s1');
+});

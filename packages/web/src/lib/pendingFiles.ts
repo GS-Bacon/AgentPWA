@@ -3,13 +3,64 @@
 // iPhone ではビュワーを開くと会話の画面が消えるので、画面の状態に持つと添付が消えてしまう。
 import { useSyncExternalStore } from 'react';
 import { MAX_ATTACHMENTS, releasePending, toPending, type PendingFile, type ViewerMarkup } from './attachments.ts';
-import { onSessionsClosed, showToast } from './store.ts';
+import { deviceOp } from './deviceStore.ts';
+import { onSessionsClosed, protectDraft, showToast, showInfo } from './store.ts';
 
 const bySession = new Map<string, PendingFile[]>();
 const listeners = new Set<() => void>();
 const EMPTY: PendingFile[] = [];
 
-function put(sessionId: string, files: PendingFile[]): void {
+type Saved = {at:number; items: PendingFile[]};
+const restored = new Set<string>();
+const loading = new Map<string, Promise<void>>();
+protectDraft(id => bySession.has(id) || loading.has(id));
+
+// 本文と同じ保存期間を過ぎた添付を、起動時に一件ずつ掃除する。
+if (typeof indexedDB !== 'undefined') {
+  void deviceOp('files', store => {
+    const cursor = store.openCursor();
+    cursor.onsuccess = () => {
+      const row = cursor.result;
+      if (!row) return;
+      if (row.value.at < Date.now() - 30 * 86400000) row.delete();
+      row.continue();
+    };
+    return cursor;
+  }).catch(() => {});
+}
+
+function persist(id: string, files: PendingFile[]) {
+  if (typeof indexedDB === 'undefined') return;
+  const items = files.map(({id, file, viewer}) => ({id, file, viewer: viewer && {...viewer,source:undefined}}));
+  const total = files.reduce((n,f) => n + f.file.size,0);
+  const large = total > 32 * 1024 * 1024;
+  if (large) showToast('添付が32MBを超えるため、再読み込み後には復元できません');
+  void (items.length && !large ? deviceOp('files', s => s.put({at:Date.now(),items},id)) : deviceOp('files', s => s.delete(id)))
+    .catch(() => showToast('添付を端末に保存できません。画面を閉じないでください'));
+}
+
+export function restoreFiles(id: string): Promise<void> {
+  if (restored.has(id) || typeof indexedDB === 'undefined') return Promise.resolve();
+  const existing = loading.get(id);
+  if (existing) return existing;
+  const task = deviceOp<Saved | undefined>('files', s => s.get(id)).then(saved => {
+    if (!saved || loading.get(id) !== task) return;
+    const current = getPending(id);
+    const items = saved.items.filter(i => !current.some(f => f.id === i.id)).map(i => ({...toPending(i.file,i.viewer),id:i.id}));
+    if (items.length) {
+      put(id,[...items,...current], current.length > 0);
+      showInfo('この端末から添付を復元しました');
+    }
+  }).catch(() => showToast('端末の添付を復元できませんでした')).finally(() => {
+    restored.add(id);
+    loading.delete(id);
+  });
+  loading.set(id, task);
+  return task;
+}
+
+function put(sessionId: string, files: PendingFile[], save = true): void {
+  if (save) persist(sessionId,files);
   if (files.length === 0) bySession.delete(sessionId);
   else bySession.set(sessionId, files);
   for (const l of listeners) l();
@@ -81,7 +132,7 @@ export function removePending(sessionId: string, id: string): void {
   if (!f) return;
   releasePending(f);
   put(sessionId, cur.filter((x) => x !== f));
-  if (f.viewer) postTo(f.viewer.source, { type: 'agentpwa:detached', v: 1, id: f.viewer.key });
+  if (f.viewer?.source) postTo(f.viewer.source, { type: 'agentpwa:detached', v: 1, id: f.viewer.key });
 }
 
 /** 送信できた添付を外す（送信中に足された・差し替えられたものは残す）。ビュワーの絵は、その HTML に送ったことを知らせる */
@@ -93,7 +144,7 @@ export function takeSent(sessionId: string, sent: readonly PendingFile[]): void 
   // 送り元の HTML（iframe の window）ごとにまとめて知らせる
   const groups = new Map<MessageEventSource, string[]>();
   for (const f of sent) {
-    if (!f.viewer) continue;
+    if (!f.viewer?.source) continue;
     const g = groups.get(f.viewer.source) ?? [];
     g.push(f.viewer.key);
     groups.set(f.viewer.source, g);
@@ -113,9 +164,9 @@ export function postTo(source: MessageEventSource, msg: Record<string, unknown>)
 // アーカイブ・削除したセッションの添付は捨てる
 onSessionsClosed((ids) => {
   for (const id of ids) {
-    const cur = bySession.get(id);
-    if (!cur) continue;
-    cur.forEach(releasePending);
+    loading.delete(id);
+    restored.delete(id);
+    bySession.get(id)?.forEach(releasePending);
     put(id, []);
   }
 });

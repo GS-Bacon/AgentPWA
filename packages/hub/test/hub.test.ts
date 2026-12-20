@@ -7,6 +7,9 @@ import { AGENT_KINDS, type AgentDriver, type AgentKind, type DriverEvent, type D
 import { checkRequest, hostnameOf } from '../src/auth.ts';
 import { findAllowedFolder, isModeAllowed, loadConfig, type HubConfig } from '../src/config.ts';
 import { createFakeDriver } from '../src/fake-driver.ts';
+import { EventEmitter } from 'node:events';
+import { AidbRefs } from '../src/aidb-refs.ts';
+import type { AidbHub } from '../src/aidb.ts';
 import { Store } from '../src/db.ts';
 import { buildServer } from '../src/server.ts';
 import { AUTO_RESUME_TEXT, SessionManager } from '../src/sessions.ts';
@@ -100,6 +103,76 @@ function setup(driver = new TestDriver()) {
   manager.init();
   return { store, manager, driver };
 }
+
+describe('案件と送信の復旧', () => {
+  it('DB 由来の案件を開始し、成果物と Todo 詳細を両側から確認して紐づけを外す', async () => {
+    const {manager,driver,store} = setup(new TestDriver('codex'));
+    const cwd = config.folders[1].path;
+    const schema = {collections:[{name:'todo',prefix:'ZZ',fields:{job:{options:['sample']}}}]};
+    const aidb = Object.assign(new EventEmitter(),{
+      dbForPath: () => 'demo', isLinked: () => true,
+      call: async (_db:string,_method:string,path:string) => path === 'describe'
+        ? {status:200,body:schema} : {status:path === 'r/ZZ-4321' ? 200 : 404},
+    }) as unknown as AidbHub;
+    const refs = new AidbRefs(aidb,store);
+    manager.setAidbRefs(refs);
+    const app = await buildServer({manager, config, configPath:path.join(dir,'config.json'),fakeAgents:['codex'],aidb,refs});
+    const headers = {'tailscale-user-login':'me@example.com',host:'test.example.ts.net',origin:'https://test.example.ts.net'};
+    try {
+      const created = await app.inject({url:'/api/sessions',method:'POST',headers,payload:{agent:'codex',cwd,job:'sample',prompt:'/todo @ZZ-1234 追加'}});
+      expect(created.statusCode).toBe(200);
+      expect(driver.starts[0].initialPrompt).toContain('DB demo');
+      expect(driver.starts[0].hubGuide).toContain('sample');
+      driver.emit({type:'message',role:'user',messageId:'u',text:driver.starts[0].initialPrompt!});
+      driver.emit({type:'message',role:'assistant',messageId:'a',text:'成果物：[資料](note.pdf)'});
+      const url = '/api/sessions/' + created.json().id + '/outputs';
+      const list = async () => (await app.inject({url,headers})).json();
+      const link = (todo:string) => app.inject({url,headers,method:'POST',payload:{path:'note.pdf',db:'demo',todo}});
+      expect(await list()).toMatchObject([{path:'note.pdf',todo:'ZZ-1234'}]);
+      expect((await link('ZZ-0000')).statusCode).toBe(400);
+      expect((await link('ZZ-4321')).statusCode).toBe(200);
+      const detail = await app.inject({url:'/api/aidb-refs/demo/ZZ-4321',headers});
+      expect(detail.json().sessions[0].outputs).toMatchObject([{path:'note.pdf',todo:'ZZ-4321'}]);
+      expect((await link('')).statusCode).toBe(200);
+      expect((await list())[0].todo).toBeUndefined();
+    } finally {
+      await manager.shutdown();
+      await app.close();
+      store.close();
+    }
+  });
+
+  it('新規作成で案件を固定し、同じ送信 ID は一度だけ Driver に渡す', async () => {
+    const { manager, driver, store } = setup(new TestDriver('codex'));
+    const folder = config.folders[1];
+    folder.tags = [{ name: 'sample', description: '確認用' }];
+    const app = await buildServer({ manager, config, configPath: path.join(dir, 'config.json'), fakeAgents: ['codex'] });
+    const headers = { 'tailscale-user-login': 'me@example.com', host: 'test.example.ts.net', origin: 'https://test.example.ts.net' };
+    const create = (job: string) => app.inject({ method: 'POST', url: '/api/sessions', headers, payload: { agent:'codex', cwd: folder.path, job } });
+    try {
+      expect((await create('unknown')).statusCode).toBe(400);
+      const session = (await create('sample')).json();
+      expect(session.job).toBe('sample');
+      expect(driver.starts[0].hubGuide).toContain('確認用');
+      const base = '/api/sessions/' + session.id;
+      const sendId = 'sample-request-00000001';
+      const send = (text: string) => app.inject({ method: 'POST', url: base + '/action', headers, payload: {type:'send', text, sendId} });
+      expect((await send('/todo 追加')).statusCode).toBe(400);
+      expect((await send('確認')).json()).toMatchObject({ok:true});
+      expect((await send('確認')).json()).toMatchObject({ok:true});
+      expect(driver.actions).toHaveLength(1);
+      expect((await app.inject({url:base + '/receipt/' + sendId,headers})).json()).toEqual({state:'accepted'});
+      driver.emit({type:'message',messageId:'prompt',role:'user',text:'確認'});
+      await manager.stop(session.id);
+      await manager.resume(session.id);
+      expect(driver.starts[1].hubGuide).toContain('確認用');
+    } finally {
+      await manager.shutdown();
+      await app.close();
+      store.close();
+    }
+  });
+});
 
 describe('画面を先に開くセッション作成', () => {
   it.each(['claude', 'codex'] as const)('%s の認証を待たずに応答し、準備中の送信は同じ起動を待つ', async (agent) => {
@@ -771,6 +844,18 @@ describe('空のセッション', () => {
     expect(manager.list()).toEqual([]);
     expect(store.loadSessions()).toEqual([]);
     store.close();
+  });
+
+  it('画面で作った最初の指示は、圏外での Hub 再起動をまたいで送れる', async () => {
+    const a = setup();
+    const s = await a.manager.create({cwd:config.folders[0].path, background:true});
+    await a.manager.shutdown();
+    a.store.close();
+    const b = setup();
+    try {
+      await b.manager.action(s.id, {type:'send',text:'復帰後の指示'});
+      expect(b.driver.actions).toEqual([{type:'send',text:'復帰後の指示'}]);
+    } finally { await b.manager.shutdown(); b.store.close(); }
   });
 
   it('名前を付けたセッションは空とみなさない', async () => {

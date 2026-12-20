@@ -1,6 +1,6 @@
 import type { SessionSummary } from '@agentpwa/hub/api';
 
-type Session = Pick<SessionSummary, 'title' | 'overview'>;
+type Session = Pick<SessionSummary, 'title' | 'overview' | 'job'>;
 
 /** 見出しは先頭の一文ずつに絞り、狭いペインでも話題を先に見せる。 */
 function brief(text: string): string {
@@ -9,7 +9,11 @@ function brief(text: string): string {
   return chars.length > 30 ? chars.slice(0, 29).join('') + '…' : sentence;
 }
 
-export function sessionHeading({ title, overview }: Session): string {
+export function sessionHeading(s: Session): string {
+  return (s.job ? s.job.toUpperCase() + ' ' : '') + heading(s);
+}
+
+function heading({ title, overview }: Session): string {
   const { topic, reply } = overview ?? {};
   if (!topic && !reply) return title;
   const subject = brief(topic || title);

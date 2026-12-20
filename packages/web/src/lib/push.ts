@@ -1,3 +1,4 @@
+import type { NoticeRules } from '@agentpwa/hub/api';
 import { isAgentKind, type AgentKind } from '@agentpwa/shared';
 // Web Push（docs/architecture.md の 5.3）。この端末を Hub の通知の送り先に登録する・外す。
 // iPhone / iPad は、ホーム画面に追加した PWA の中でだけ使える（Safari のタブでは使えない）。
@@ -79,7 +80,7 @@ export async function pushState(): Promise<PushState> {
 }
 
 /** 通知を許可して、Hub に登録する（ボタンを押したときに呼ぶ。iPhone は押したときでないと許可を聞けない） */
-export async function enablePush(events: NoticeKind[]): Promise<void> {
+export async function enablePush(events: NoticeKind[], rules?: NoticeRules): Promise<void> {
   const perm = await Notification.requestPermission();
   if (perm !== 'granted') throw new Error('通知が許可されませんでした');
   const reg = (await registration()) ?? (await navigator.serviceWorker.ready);
@@ -94,14 +95,14 @@ export async function enablePush(events: NoticeKind[]): Promise<void> {
     sub = null;
   }
   sub ??= await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(publicKey) });
-  await post('/api/push/subscribe', { subscription: sub.toJSON(), events });
+  await post('/api/push/subscribe', { subscription: sub.toJSON(), events, rules });
   setEndpoint(sub.endpoint);
 }
 
 /** この端末に Web Push で届ける種類を変える（登録していなければ何もしない） */
-export async function setPushEvents(events: NoticeKind[]): Promise<void> {
+export async function setPushEvents(events: NoticeKind[], rules?: NoticeRules): Promise<void> {
   if (!endpoint) return;
-  await post('/api/push/events', { endpoint, events });
+  await post('/api/push/events', { endpoint, events, rules });
 }
 
 /** Hub の登録を外し、この端末の購読もやめる */

@@ -1,14 +1,17 @@
+import { OutputMenu } from '../components/Outputs.tsx';
 import { t } from '../lib/lang.ts';
 import { deleteProject, toggleArchive } from '../lib/projectActions.ts';
 // iPad / Web の左の一覧: プロジェクト（作業フォルダ）ごとにセッションをまとめる。
 // AI はプロジェクトごとに固定なので、プロジェクト名の横のアイコンだけで示す。
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { AGENT_KINDS, type AgentKind } from '@agentpwa/shared';
 import type { SessionSummary } from '@agentpwa/hub/api';
 import { getState, moveProject, needsAnswer, setProjectHidden, useStore, waitingCount } from '../lib/store.ts';
 import { sessionDetail } from '../lib/sessionOverview.ts';
 import { AGENT_LABEL, PROJECT_COLOR_VAR, elapsed, statusView, timeLabel } from '../lib/format.ts';
 import { openSessionInNewPane, openTodo, type LayoutState } from '../lib/layout.ts';
+import { useDescribe } from '../lib/aidbRefs.ts';
+import { folderByPath } from '../lib/projects.ts';
 import { aidbDbFor } from '../lib/aidb.ts';
 import { TodoCounts } from '../components/todo/TodoCounts.tsx';
 import { archivedSessions, buildProjects, listedProjects, projectKey, sidebarGroups, type Project, type ProjectRef, type SidebarEntry } from '../lib/projects.ts';
@@ -157,6 +160,11 @@ function SummaryGroup({ later, entries, collapsed, toggle, row }: {
   );
 }
 
+function JobRows({sessions, row}: {sessions: SessionSummary[]; row: (s: SessionSummary) => React.ReactNode}) {
+  const page = useShowMore(sessions, s => s.pinned || s.rank <= 5);
+  return <>{page.shown.map(row)}<ShowMoreButton rest={page.rest} onClick={page.more}/></>;
+}
+
 function ProjectGroup({
   p,
   collapsed,
@@ -173,7 +181,7 @@ function ProjectGroup({
   p: Project;
   collapsed: boolean;
   toggle: () => void;
-  onNew: (project: ProjectRef) => void;
+  onNew: (project: ProjectRef, job?: string) => void;
   onViewer: (project: ProjectRef, url: string) => void;
   layout: LayoutState;
   update: Update;
@@ -192,6 +200,21 @@ function ProjectGroup({
   const accepts = (e: React.DragEvent) => p.registered && e.dataTransfer.types.includes(PROJECT_DRAG_TYPE);
   // aidb の Todo（docs/architecture.md の 5.2）。DB が結び付いたプロジェクトだけ、見出しの下に「Todo n・? m」の行を出す
   const todoDb = useStore((st) => (p.registered && !p.archived ? aidbDbFor(st.info, p.path) : undefined));
+  const tags = useStore(st => folderByPath(st.info, p.path, p.agent)?.tags);
+  const schema = useDescribe(collapsed ? undefined : todoDb);
+  const jobs = new Map<string, string>();
+  for (const job of schema?.collections.flatMap(c => c.fields.job?.options ?? []) ?? []) jobs.set(job.toLowerCase(), job);
+  for (const t of tags ?? []) if (!jobs.has(t.name.toLowerCase())) jobs.set(t.name.toLowerCase(), t.name);
+  const grouped = layout.groupedProjects?.includes(p.key) ?? false;
+  const row = (s: SessionSummary) => (
+    <SideRow key={s.id} s={s} now={now} paneNo={paneNo.get(s.id)} selected={s.id === focusedSession} onOpen={() => update((l) => openSessionInNewPane(l, s.id))} onMenu={onMenu} />
+  );
+  const groups = new Map<string, SessionSummary[]>([...jobs.keys()].map(key => [key, []]));
+  for (const s of p.sessions) {
+    const key = s.job?.toLowerCase() ?? '';
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key)!.push(s);
+  }
   const todoPane = todoDb ? layout.panes.find((x) => x.todo?.db === todoDb) : undefined;
   return (
     <div>
@@ -283,6 +306,11 @@ function ProjectGroup({
           </button>
         )}
       </div>
+      {!collapsed && (jobs.size > 0 || grouped || p.sessions.some(s => s.job)) && (
+        <button className="btn btn-ghost job-mode" aria-pressed={grouped} onClick={() => update(l => ({
+          ...l, groupedProjects: grouped ? l.groupedProjects?.filter(k => k !== p.key) : [...(l.groupedProjects ?? []), p.key],
+        }))}>{grouped ? '案件別 ▾' : '一覧 ▾'}</button>
+      )}
       {!collapsed && todoDb && (
         <button
           className={`todo-entry${todoPane && todoPane.id === layout.focused ? ' on' : ''}`}
@@ -294,17 +322,28 @@ function ProjectGroup({
           {todoPane && <span className="pane-tag" style={{ marginLeft: 'auto' }}>{layout.panes.indexOf(todoPane) + 1}</span>}
         </button>
       )}
-      {!collapsed &&
-        (p.sessions.length === 0 ? (
-          <EmptyState inline text="セッションはまだありません" />
-        ) : (
-          <>
-            {page.shown.map((s) => (
-              <SideRow key={s.id} s={s} now={now} paneNo={paneNo.get(s.id)} selected={s.id === focusedSession} onOpen={() => update((l) => openSessionInNewPane(l, s.id))} onMenu={onMenu} />
-            ))}
-            <ShowMoreButton rest={page.rest} onClick={page.more} />
-          </>
-        ))}
+      {!collapsed && (grouped ? [...groups].map(([key, sessions]) => {
+        const groupKey = JSON.stringify([p.key, key]);
+        const open = !layout.collapsed.includes(groupKey);
+        const label = key.toUpperCase() || '共通';
+        const description = tags?.find(t => t.name.toLowerCase() === key)?.description;
+        return <div key={key} className="job-group">
+          <div className="job-head">
+            <button className="project-toggle" aria-expanded={open} onClick={() => update(l => ({
+              ...l, collapsed: open ? [...l.collapsed, groupKey] : l.collapsed.filter(k => k !== groupKey),
+            }))}>
+              <span className={'disclosure' + (open ? ' open' : '')}>▸</span>
+              <b>{label}</b><span className="ellipsis">{description}</span><small>{sessions.length}</small>
+            </button>
+            {p.registered && !p.archived && (!key || jobs.has(key)) &&
+              <button className="btn btn-ghost btn-icon-sm" aria-label={label + ' で開始'} onClick={() => onNew(p, jobs.get(key))}><IconPlus size={14} /></button>}
+          </div>
+          {open && <JobRows sessions={sessions} row={row} />}
+        </div>;
+      }) : p.sessions.length ? <>
+        {page.shown.map(row)}
+        <ShowMoreButton rest={page.rest} onClick={page.more} />
+      </> : <EmptyState inline text="セッションはまだありません" />)}
     </div>
   );
 }
@@ -324,7 +363,7 @@ export function Sidebar({
   /** 「新規」: 新しいセッションの画面を開く */
   onNew: (project?: ProjectRef) => void;
   /** プロジェクト横の＋: 画面を挟まずにそのプロジェクトでセッションを始める */
-  onStartIn: (project: ProjectRef) => void;
+  onStartIn: (project: ProjectRef, job?: string) => void;
   /** プロジェクト横のビュワーのボタン: プロジェクトのビュワー（Web ページ）をペインに開く */
   onViewer: (project: ProjectRef, url: string) => void;
   archivedOpen: boolean;
@@ -394,8 +433,11 @@ export function Sidebar({
   );
   const usageAgents = AGENT_KINDS.filter((a) => usage[a].length > 0);
   const total = waitingCount(sessions);
+  const start = useRef(0);
+  const width = layout.sidebarWidth ?? 300;
+  const resize = (px: number) => update(l => ({...l, sidebarWidth: Math.max(200, Math.min(570, window.innerWidth - 260, Math.round(px)))}));
   return (
-    <aside style={{ width: 300, flex: 'none', background: 'var(--bg-muted)', display: 'flex', flexDirection: 'column', minHeight: 0 }}>
+    <aside className="session-sidebar" style={{ width, flex: 'none', background: 'var(--bg-muted)', display: 'flex', flexDirection: 'column', minHeight: 0 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '0 12px', height: 40, borderBottom: '1px solid var(--border)', flex: 'none' }}>
         <h2 style={{ fontSize: 13, fontWeight: 600, flex: 1 }}>{t("プロジェクト", "Projects")}</h2>
         {total > 0 && (
@@ -415,6 +457,21 @@ export function Sidebar({
           </button>
         )}
       </div>
+      <div role="separator" className="sidebar-resize" tabIndex={0} aria-orientation="vertical" aria-label="一覧の幅" aria-valuenow={width} aria-valuemin={200} aria-valuemax={570}
+        data-hover="ドラッグで幅を変更・ダブルクリックで元に戻す"
+        onPointerDown={e => {
+          if (e.button !== 0) return;
+          start.current = e.clientX - e.currentTarget.parentElement!.offsetWidth;
+          e.currentTarget.setPointerCapture(e.pointerId);
+        }}
+        onPointerMove={e => { if (e.currentTarget.hasPointerCapture(e.pointerId)) resize(e.clientX - start.current); }}
+        onDoubleClick={() => resize(300)}
+        onKeyDown={e => {
+          if (e.key === 'Enter') resize(300);
+          else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') resize(width + (e.key === 'ArrowLeft' ? -10 : 10));
+          else return;
+          e.preventDefault();
+        }} />
       {popup && !popup.key && (
         <SettingsPopup kind="order" title="プロジェクトの編集" point={popup.point} onClose={() => setPopup(null)}>
           <ProjectEditor folders={folders} />
@@ -481,7 +538,7 @@ export function Sidebar({
           </div>
         )}
       </div>
-      {menu && menuSession && <ContextMenu x={menu.x} y={menu.y} items={sessionMenuItems(menuSession)} onClose={closeMenu} />}
+      {menu && menuSession && <ContextMenu x={menu.x} y={menu.y} top={<OutputMenu s={menuSession} close={closeMenu} />} items={sessionMenuItems(menuSession)} onClose={closeMenu} />}
       {projectMenu && (
         <ContextMenu
           x={projectMenu.x}

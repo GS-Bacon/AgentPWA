@@ -27,7 +27,7 @@ export interface ViewerMarkup {
   /** 送り元の HTML（プロジェクトからの相対パス） */
   html: string;
   /** 送り元の iframe の window（送信したこと・外したことを知らせ返す） */
-  source: MessageEventSource;
+  source?: MessageEventSource;
   /** 絵の説明（送信時に本文の末尾に足す） */
   caption?: string;
   /** 3D 上の場所・視点・線など（送信時に .json にまとめて添付する） */
