@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { ApprovalDecision, DriverEvent, DriverSession, EffortLevel, PermissionMode, StartOptions, UserAction } from '@agentpwa/shared';
+import type { ApprovalDecision, DriverEvent, DriverSession, EffortLevel, MessagePhase, PermissionMode, StartOptions, UserAction } from '@agentpwa/shared';
 import { assertPlanQuota, environmentAuth, inspectAuth } from './auth.ts';
 import { contextEvent, emitUsage, fileChanges, isEffort, permissions, toolEvent } from './mapping.ts';
 import { RpcClient, type RpcId, type Wire } from './rpc.ts';
@@ -11,6 +11,14 @@ import { loadModels } from './models.ts';
 import { CompactionTracker } from './compaction.ts';
 
 type Pending = { id: RpcId; params: Wire; kind: 'approval' | 'question'; method: string; choices?: ApprovalDecision[] };
+
+/** 非同期の連絡や質問は、途中で届いても本文に残す。 */
+function messagePhase(item?: Wire, started?: Wire): { phase?: MessagePhase } {
+  if (item?.delivery === 'async' || item?.questions?.length || started?.delivery === 'async' || started?.questions?.length) return { phase: 'answer' };
+  const phase = item?.phase ?? started?.phase;
+  if (phase === 'final_answer' || phase === 'partial_answer') return { phase: 'answer' };
+  return phase === 'commentary' ? { phase: 'progress' } : {};
+}
 
 export class CodexSession implements DriverSession {
   private threadId?: string;
@@ -363,6 +371,14 @@ export class CodexSession implements DriverSession {
 
   private itemKey(threadId: string | undefined, itemId: string) { return JSON.stringify([threadId, itemId]); }
 
+  private flushMessages() {
+    for (const [messageId, text] of this.messages) {
+      const item = this.items.get(this.itemKey(this.threadId, messageId));
+      this.emit({ type: 'message', role: 'assistant', messageId, text, ...messagePhase(item) });
+    }
+    this.messages.clear();
+  }
+
   private async restoreSubagents(threadId: string, thread: Wire) {
     const revision = this.turnRevision;
     const turns = await loadTurns(this.rpc, threadId, thread);
@@ -486,8 +502,7 @@ export class CodexSession implements DriverSession {
         for (const [key, pending] of this.pending) {
           if (!pending.params.threadId || pending.params.threadId === this.threadId) this.resolvePending(key, 'deny', false);
         }
-        for (const [messageId, text] of this.messages) this.emit({ type: 'message', role: 'assistant', messageId, text });
-        this.messages.clear();
+        this.flushMessages();
         // 子スレッドの承認差分は、本流のターン完了後も使うことがある。
         for (const [key] of this.items) if (JSON.parse(key)[0] === this.threadId) this.items.delete(key);
         if (p.turn.status === 'failed') {
@@ -500,14 +515,18 @@ export class CodexSession implements DriverSession {
       case 'thread/compacted':
         this.compactions.compacted(p.turnId ?? this.activeTurn);
         break;
-      case 'item/agentMessage/delta':
+      case 'item/agentMessage/delta': {
         this.messages.set(p.itemId, (this.messages.get(p.itemId) ?? '') + p.delta);
-        this.emit({ type: 'message_delta', messageId: p.itemId, text: p.delta });
+        const item = this.items.get(this.itemKey(this.threadId, p.itemId));
+        this.emit({ type: 'message_delta', messageId: p.itemId, text: p.delta, ...messagePhase(item) });
         break;
+      }
       case 'item/started':
       case 'item/completed': {
         const item: Wire = p.item;
-        this.items.set(this.itemKey(p.threadId ?? this.threadId, item.id), item);
+        const key = this.itemKey(p.threadId ?? this.threadId, item.id);
+        const started = this.items.get(key);
+        this.items.set(key, item);
         const done = msg.method === 'item/completed';
         if (item.type === 'contextCompaction') {
           const turnId = p.turnId ?? this.activeTurn;
@@ -516,7 +535,7 @@ export class CodexSession implements DriverSession {
           }
         } else if (done && item.type === 'agentMessage') {
           this.messages.delete(item.id);
-          this.emit({ type: 'message', messageId: item.id, role: 'assistant', text: item.text });
+          this.emit({ type: 'message', messageId: item.id, role: 'assistant', text: item.text, ...messagePhase(item, started) });
         } else {
           const event = toolEvent(item, done);
           if (event) this.emit(event);
@@ -602,8 +621,7 @@ export class CodexSession implements DriverSession {
       await this.rpc.close();
       this.subagents.stop();
       for (const key of this.pending.keys()) this.resolvePending(key, 'deny', false);
-      for (const [messageId, text] of this.messages) this.emit({ type: 'message', messageId, role: 'assistant', text });
-      this.messages.clear();
+      this.flushMessages();
       this.emit({ type: 'status', status: 'stopped' });
     })();
     return this.stopPromise;

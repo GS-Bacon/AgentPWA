@@ -138,6 +138,13 @@ describe('セッション間のメッセージ', () => {
 });
 
 describe('Hub の説明（hubGuide）', () => {
+  it.each(['claude', 'codex'] as const)('%s に途中経過だけを短くする指示を一度渡す', (agent) => {
+    const guide = buildHubGuide('http://localhost', 'test', agent)!;
+    expect(guide.match(/必要な経過報告は原則一文/g)).toHaveLength(1);
+    expect(guide).toContain('質問・承認・重要な問題はすぐに伝え');
+    expect(guide).toContain('最終回答の内容と詳しさは従来どおり');
+  });
+
   it('起動のたびに、セッション ID とエージェントに合わせた説明を渡す', async () => {
     const { claude, codex, a, b } = await setup();
     expect(claude.starts[0].hubGuide).toContain(`X-AgentPWA-Session: ${a.id}`);

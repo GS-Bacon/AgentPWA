@@ -42,6 +42,7 @@ export function buildHubGuide(hubUrl: string | undefined, sessionId: string, age
   return [
     '# AgentPWA',
     'このセッションは AgentPWA（スマホやブラウザから AI のセッションを操作するアプリ）の Hub から動いています。',
+    '作業中は、操作の予告や逐次報告、ツール結果の復唱を省き、必要な経過報告は原則一文にしてください。質問・承認・重要な問題はすぐに伝え、最終回答の内容と詳しさは従来どおりにしてください。',
     relayed
       ? `このセッションは Hub とは別のマシンで動いています。Hub の API は、環境変数 AGENTPWA_HUB_URL の URL（このマシンの中継）から呼びます。このセッションの ID は \`${me}\` です。API を呼ぶときは、ヘッダー \`X-AgentPWA-Session: ${me}\` と、\`X-AgentPWA-Token: $AGENTPWA_HUB_TOKEN\`（環境変数の値）を付けます。`
       : `Hub の API は ${hubUrl} にあります。このセッションの ID は \`${me}\` です。API を呼ぶときは、ヘッダー \`X-AgentPWA-Session: ${me}\`${token ? ` と \`X-AgentPWA-Token: ${token}\`（このセッションの合言葉）` : ''}を付けます。`,

@@ -316,7 +316,7 @@ SSH 先のマシンは、そのマシンで常駐する Runner（`packages/runne
 | 許可の回答 | `allow` → `accept`、`allow_session` → `acceptForSession`、`deny` → `decline` または `cancel`。サーバーが指定した `availableDecisions` に絞る。追加権限は要求された権限だけを turn / session の範囲で返す。補足文 `note` は未対応のため理由を通知 |
 | ファイル変更・対象パス | `item/started` の `fileChange.changes` を承認に添付。新規・削除ファイルの本文を unified diff に変換し、行数を集計。`tool.paths` は変更元・移動先、画像表示、`commandActions` の `read.path` を使用 |
 | 質問 | `item/tool/requestUserInput`（旧名 `tool/requestUserInput` も受信）→ `question.questions`。見出し・選択肢・説明を保持し、`answer.answers[i]` を元の質問 ID ごとの `answers` に変換。秘密情報の質問と未知の要求は拒否 |
-| 返答・ツール | `item/agentMessage/delta` → 同じ ID の確定 `message`。`item/started` / `item/completed` を `tool` に変換。中断・停止時の残りの返答断片も確定 |
+| 返答・ツール | `item/agentMessage/delta` → 同じ ID の確定 `message`。本流の `agentMessage` の `commentary` は `phase: progress`、部分回答・最終回答・非同期の通知や質問は `phase: answer`。不明なら省略。`item/started` / `item/completed` を `tool` に変換。中断・停止時の残りの返答断片も確定 |
 | 権限モード（起動時） | `ask` = `untrusted` + `read-only`、`auto_edit` = `on-request` + `workspace-write`、`auto` = 同左 + `approvalsReviewer: auto_review`、`full_auto` = `never` + `danger-full-access`、`plan` = `never` + `read-only` + `collaborationMode: plan`。`ask` でも信頼された読み取りコマンドは Codex の判断で実行される。起動時に `auto` が反映できなければ理由を通知して `ask` に落とす |
 | 権限モード（切り替え） | 次の `turn/start` から反映。現在のターンと未解決の承認には適用しない。`permission_mode` は次のターン用の設定として通知 |
 | モデル・エフォート | `model/list` の全ページを取得し、有効な設定・モデルごとの対応範囲を確認。`turn/start` の `model` / `effort` へ指定。共有型の `low` / `medium` / `high` / `xhigh` / `max` のうち選択モデルが対応する値だけを許可。`set_model` は次のターンから反映し、無効な組は元の組を維持。`null` は既定へ戻す。`model` に指定値と解決できた実際の値を通知 |
@@ -355,3 +355,4 @@ SSH 先のマシンは、そのマシンで常駐する Runner（`packages/runne
 | 2026-12-09 | 16 | 会話の圧縮（3.10）。`DriverEvent` に `compact`（`compactId` / `state` / `trigger` / `preTokens` / `postTokens` / `summary` / `error`）を追加し、Hub の `SessionSummary` に `compact` を載せる。足しただけで、Codex 側の対応は任意 | Claude |
 | 2026-12-13 | 17 | 選べるモデルの一覧（3.2）。`ModelInfo` と `AgentDriver.listModels`（任意）を追加。Hub は `GET /api/agents/:agent/models` で Web に渡し、Web はモデルの選択肢とモデルごとのエフォートの選択肢に使う。足しただけで、Codex 側は `model/list` から一覧を返す対応をお願いしたい（Codex への依頼） | Claude |
 | 2026-12-20 | 19 | Hub が送り元に保存する `peer_sent` を `SessionEvent` に追加（3.8）。`DriverEvent` と受信形式は従来通り。両 Driver とも変更不要。 | Codex |
+| 2026-12-20 | 20 | `message_delta` と `message` に任意の `phase` を追加。途中経過は `progress`、本文に残す回答や通知は `answer`。確定時の指定を優先し、不明な場合は省略できる。`progressMessageIds` は種類が不明な場合もツール開始とターンの区切りからまとめる対象を判定する。既存の Driver は変更不要。 | Codex |

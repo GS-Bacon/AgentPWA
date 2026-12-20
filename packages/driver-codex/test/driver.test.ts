@@ -300,6 +300,31 @@ describe('セッションと状態遷移', () => {
     server.notify('item/completed', { item: { type: 'agentMessage', id: 'a', text: '返答です' } });
     expect(events.slice(-2)).toEqual([{ type: 'message_delta', messageId: 'a', text: '返答' }, { type: 'message', messageId: 'a', role: 'assistant', text: '返答です' }]);
   });
+  it.each([
+    [{ phase: 'commentary' }, 'progress'],
+    [{ phase: 'partial_answer' }, 'answer'],
+    [{ phase: 'final_answer' }, 'answer'],
+    [{ phase: 'commentary', delivery: 'async' }, 'answer'],
+    [{ phase: 'commentary', questions: [{ question: '選択してください' }] }, 'answer'],
+  ] as const)('発話の種類 %j を断片と確定の両方に付ける', async (metadata, phase) => {
+    const { start, server, events } = setup(); await start({ initialPrompt: '開始' });
+    const item = { type: 'agentMessage', id: 'a', ...metadata };
+    server.notify('item/started', { item });
+    server.notify('item/agentMessage/delta', { itemId: 'a', delta: '本文' });
+    server.notify('item/completed', { item: { ...item, text: '本文' } });
+    expect(events.slice(-2)).toMatchObject([{ type: 'message_delta', phase }, { type: 'message', phase }]);
+  });
+  it('確定時に判明した回答を優先し、中断時は開始時の種類を保つ', async () => {
+    const { start, server, events } = setup(); await start({ initialPrompt: '開始' });
+    const item = { type: 'agentMessage', id: 'a', phase: 'commentary' };
+    server.notify('item/started', { item });
+    server.notify('item/completed', { item: { ...item, phase: 'final_answer', text: '回答' } });
+    expect(events.at(-1)).toMatchObject({ type: 'message', phase: 'answer' });
+    server.notify('item/started', { item: { ...item, id: 'b' } });
+    server.notify('item/agentMessage/delta', { itemId: 'b', delta: '作業' });
+    server.notify('turn/completed', { turn: { id: 'turn-1', status: 'interrupted' } });
+    expect(events).toContainEqual({ type: 'message', role: 'assistant', messageId: 'b', phase: 'progress', text: '作業' });
+  });
   it('予期しないプロセス終了で error と stopped を送る', async () => {
     const { start, server, events } = setup(); const session = await start(); server.close();
     await new Promise((resolve) => setImmediate(resolve)); await session.stop();

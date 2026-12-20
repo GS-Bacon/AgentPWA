@@ -8,7 +8,7 @@
  *   Hub と Web はエージェントの違いを知らなくても動くことを目標にする。
  */
 
-export const PROTOCOL_VERSION = 19;
+export const PROTOCOL_VERSION = 20;
 
 /** エージェントの種類。UI ではタブ（Claude / Codex）の切り分けに使う。 */
 export type AgentKind = 'claude' | 'codex';
@@ -253,16 +253,21 @@ export interface QuestionItem {
   multiSelect?: boolean;
 }
 
+/** v20: 折りたためる途中経過と、本文に残す回答（部分回答・重要な通知を含む）。不明なら省略。 */
+export type MessagePhase = 'progress' | 'answer';
+
 /** Driver → Hub のイベント。Hub が sessionId / seq / at を付けて保存・配信する。 */
 export type DriverEvent =
   | { type: 'status'; status: SessionStatus; reason?: string }
   /** アシスタント発話のストリーミング断片。最後に同じ messageId の `message` を送ること。 */
-  | { type: 'message_delta'; messageId: string; text: string; parentToolId?: string }
+  | { type: 'message_delta'; messageId: string; text: string; parentToolId?: string; phase?: MessagePhase }
   | {
       type: 'message';
       messageId: string;
       role: 'user' | 'assistant';
       text: string;
+      /** アシスタントの発話の種類。確定時の値を優先する。 */
+      phase?: MessagePhase;
       /** ユーザーの発言に添えた添付ファイル（v7。中身は入れない） */
       attachments?: AttachmentInfo[];
       /** v10: サブエージェントの発話なら、それを起動したツールの toolId（`subagent` イベントの toolId） */
@@ -416,6 +421,48 @@ export type SessionEvent = SessionEventData & {
   /** ISO 8601 */
   at: string;
 };
+
+/**
+ * 本流の作業詳細にまとめる発話。巻き戻しを反映したイベント列を渡す。
+ * 種類が不明な発話は、次のツールが始まるまでは仮置きし、ターン末尾の回答は複数あってもすべて残す。
+ * 終了済みのツールの遅い更新や子の作業で本流の回答を畳まない。
+ */
+export function progressMessageIds(events: readonly SessionEventData[], running: boolean): Set<string> {
+  const progress = new Set<string>();
+  const answers = new Set<string>();
+  const pending = new Set<string>();
+  const tools = new Set<string>();
+  const foldPending = () => {
+    for (const id of pending) progress.add(id);
+    pending.clear();
+  };
+  for (const ev of events) {
+    if (ev.type === 'message' || ev.type === 'message_delta') {
+      if (ev.parentToolId) continue;
+      if (ev.type === 'message' && ev.role === 'user') {
+        pending.clear();
+      } else if (ev.phase) {
+        pending.delete(ev.messageId);
+        if (ev.phase === 'progress') {
+          answers.delete(ev.messageId);
+          progress.add(ev.messageId);
+        } else {
+          answers.add(ev.messageId);
+          progress.delete(ev.messageId);
+        }
+      } else if (!progress.has(ev.messageId) && !answers.has(ev.messageId)) {
+        pending.add(ev.messageId);
+      }
+    } else if (ev.type === 'tool' && !ev.parentToolId && !tools.has(ev.toolId)) {
+      tools.add(ev.toolId);
+      foldPending();
+    } else if (ev.type === 'status' && (ev.status === 'idle' || ev.status === 'error' || ev.status === 'stopped')) {
+      pending.clear();
+    }
+  }
+  if (running) foldPending();
+  return progress;
+}
 
 /** Hub → Driver の操作。 */
 export type UserAction =

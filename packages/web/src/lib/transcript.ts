@@ -1,5 +1,5 @@
 // イベント列から、会話の表示用の項目を組み立てる。
-import type { ApprovalDecision, AttachmentInfo, DriverEvent, PeerSession, PermissionMode, SessionEvent } from '@agentpwa/shared';
+import { progressMessageIds, type ApprovalDecision, type AttachmentInfo, type DriverEvent, type PeerSession, type PermissionMode, type SessionEvent } from '@agentpwa/shared';
 import { MODE_LABEL } from './format.ts';
 import { EFFORT_LABEL } from './models.ts';
 
@@ -16,6 +16,10 @@ export interface ToolItem {
   output?: string;
 }
 
+type WorkEntry =
+  | { kind: 'assistant'; key: string; text: string; streaming: boolean }
+  | { kind: 'tools'; key: string; tools: ToolItem[] };
+
 export type Item =
   | { kind: 'peer_sent'; key: string; to: PeerSession; text: string; at: string }
   | {
@@ -29,8 +33,8 @@ export type Item =
       /** ここまで巻き戻せる・ここからフォークできる（v11） */
       rewindable: boolean;
     }
-  | { kind: 'assistant'; key: string; text: string; streaming: boolean }
-  | { kind: 'tools'; key: string; tools: ToolItem[] }
+  | WorkEntry
+  | { kind: 'work'; key: string; entries: WorkEntry[]; failed: number }
   | { kind: 'approval'; key: string; req: ApprovalEv; at: string; decision?: ApprovalDecision }
   | { kind: 'question'; key: string; req: QuestionEv; at: string; resolved: boolean }
   /** サブエージェントを起動した行（中身はサブペインに出す。状態は SubagentInfo を見る） */
@@ -114,7 +118,7 @@ export function buildSubagents(events: SessionEvent[]): SubagentInfo[] {
  * inner のときは、サブエージェントの中身として組み立てる（parentToolId で除かない。
  * サブエージェントの中から起動したサブエージェントは、subagentIds で渡す）。
  */
-export function buildItems(events: SessionEvent[], opts: { inner?: boolean; subagentIds?: Set<string> } = {}): Item[] {
+export function buildItems(events: SessionEvent[], opts: { inner?: boolean; subagentIds?: Set<string>; foldWork?: { running: boolean } } = {}): Item[] {
   const inner = opts.inner ?? false;
   const subagentIds = opts.subagentIds ?? new Set<string>();
   if (!opts.subagentIds) for (const ev of events) if (ev.type === 'subagent') subagentIds.add(ev.toolId);
@@ -283,8 +287,28 @@ export function buildItems(events: SessionEvent[], opts: { inner?: boolean; suba
         break;
     }
   }
-  // 状態が変わらないまま終わったツール（中断など）は実行中のままにしない
-  return items;
+  if (!opts.foldWork || inner) return items;
+  // 発話・ツールの上書きがすべて済んでからまとめる。承認や質問、回答は必ず外に残す。
+  const progress = new Set<number>();
+  for (const id of progressMessageIds(events, opts.foldWork.running)) {
+    const i = msgIndex.get(id);
+    if (i !== undefined) progress.add(i);
+  }
+  const rows: Item[] = [];
+  for (const [i, item] of items.entries()) {
+    if (item.kind !== 'tools' && !(item.kind === 'assistant' && progress.has(i))) {
+      // 許可済みの行は画面にも出ないので、詳細を分断しない。
+      if (item.kind !== 'approval' || item.decision !== 'allow') rows.push(item);
+      continue;
+    }
+    const previous = rows.at(-1);
+    const work: Extract<Item, { kind: 'work' }> = previous?.kind === 'work'
+      ? previous : { kind: 'work', key: 'w' + item.key, entries: [], failed: 0 };
+    if (previous !== work) rows.push(work);
+    work.entries.push(item);
+    if (item.kind === 'tools') work.failed += item.tools.filter((t) => t.state === 'failed').length;
+  }
+  return rows;
 }
 
 /**

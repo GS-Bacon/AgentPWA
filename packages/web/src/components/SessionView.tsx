@@ -15,6 +15,7 @@ import { FileLink } from './FileLink.tsx';
 import { PathMarkdown } from './PathMarkdown.tsx';
 import { SentMessage, UserMessage } from './UserMessage.tsx';
 import { CompactDivider } from './Compact.tsx';
+import { WorkDetails } from './WorkDetails.tsx';
 
 function ToolLine({ t, cwd, sessionId }: { t: ToolItem; cwd: string; sessionId: string }) {
   const [open, setOpen] = useState(false);
@@ -138,6 +139,12 @@ function ItemViewImpl({ item, session, focused, lastUser = false }: ItemViewProp
       );
     case 'assistant':
       return <PathMarkdown text={item.text} sessionId={session.id} />;
+    case 'work':
+      return (
+        <WorkDetails key={session.id} failed={item.failed}>
+          {item.entries.map((entry) => <ItemView key={entry.key} item={entry} session={session} focused={focused} />)}
+        </WorkDetails>
+      );
     case 'tools':
       return (
         <div className="tools">
@@ -250,10 +257,10 @@ export function SessionView({
   const prevItems = useRef<{ id: string; items: Item[] } | null>(null);
   const items = useMemo(() => {
     const prev = prevItems.current?.id === session.id ? prevItems.current.items : undefined;
-    const next = reuseItems(prev, buildItems(events ?? []));
+    const next = reuseItems(prev, buildItems(events ?? [], { foldWork: { running: session.status === 'running' } }));
     prevItems.current = { id: session.id, items: next };
     return next;
-  }, [events, session.id]);
+  }, [events, session.id, session.status]);
   const full = subLayout === 'full';
   const { subs, ui, setUi } = useSubagents(session, events, full);
   const area = useRef<HTMLDivElement>(null);

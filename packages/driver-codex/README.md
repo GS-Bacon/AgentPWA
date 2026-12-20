@@ -1,5 +1,7 @@
 # Codex Driver
 
+2026-12-20 に [App Server の仕様](https://developers.openai.com/codex/app-server/) と `codex-cli 0.179.0-alpha.5.1` の `app-server generate-ts` で発話の種類を確認しました。本流の断片には開始時の種類を付け、確定時に更新します。途中経過だけを折りたためるよう、部分回答・最終回答・非同期の連絡や質問は回答として扱います。
+
 `codex app-server` の stdio を使う `@agentpwa/shared` の `AgentDriver` 実装です。文書を確認し、**codex-cli 0.171.0-alpha.13 / Windows / Node.js 24.22.1** で認証、承認、質問、中断を実機確認しました（2026-11-24）。
 
 ```ts
@@ -18,6 +20,8 @@ await session.stop();
 ```
 
 ## Hub の説明（v13）
+
+Hub の説明には両エージェント共通で作業中の逐次報告を減らす指示が含まれます。最終回答の長さ、ツールの実行、質問や承認には制限を設けません。モデルへの依頼なので、報告が完全になくなる保証はありません。
 
 `StartOptions.hubGuide` があれば、有効な `config/read` の `developer_instructions` の後ろへ空行を挟んでそのまま足し、`thread/start` / `thread/resume` の `developerInstructions` として渡します。起動・再開ごとに設定と渡された説明から組み直して置き換えるため、履歴に同じ文を追記しません。説明なし（空文字を含む）では、この項目を省略して既存の指示を維持します。セッション間のメッセージは通常の `send` として本文を保持します。
 

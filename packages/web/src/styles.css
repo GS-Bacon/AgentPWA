@@ -277,6 +277,11 @@ kbd {
  */
 .tools { display: flex; flex-direction: column; gap: 2px; font: 11.5px var(--mono); color: var(--fg-faint); }
 .transcript > .tools { margin: -4px 0; }
+.work-details { min-width: 0; margin: -5px 0; }
+.work-details > button { display: flex; align-items: center; gap: 6px; min-height: 34px; padding: 0 6px 0 0; background: none; border: 0; color: var(--fg-muted); font-size: 12px; cursor: pointer; }
+.work-details > button:hover { color: var(--fg); }
+.work-details > button[aria-expanded="true"] svg { transform: rotate(90deg); }
+.work-entries { display: flex; flex-direction: column; gap: 10px; margin: 0 0 6px 6px; padding-left: 12px; border-left: 1px solid var(--border); min-width: 0; }
 .tool-line { display: flex; gap: 6px; align-items: baseline; cursor: default; min-width: 0; }
 .tool-line button { all: unset; cursor: pointer; display: flex; gap: 6px; min-width: 0; }
 .tool-line .ok { color: var(--fg-faint); }
