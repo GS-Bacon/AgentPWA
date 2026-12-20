@@ -12,9 +12,9 @@ const templates = new Map([
   ['basic','todo'], ['design','todo,decision'], ['research','todo,knowledge'],
   ['order','todo,order'], ['custom','todo'],
 ]);
-type Cli = (args: string[]) => Promise<unknown>;
+type Cli = (args: string[], input?: string) => Promise<unknown>;
 
-async function cli(args: string[]) {
+async function cli(args: string[], input?: string) {
   const win = process.platform === 'win32';
   // npm の Windows 用起動ファイルから実体を特定し、利用者のパスをシェルに渡さない。
   let script = '';
@@ -28,8 +28,11 @@ async function cli(args: string[]) {
     script = path.join(bin, target);
   }
   try {
-    const { stdout } = await promisify(execFile)(win ? process.execPath : 'aidb', win ? [script, ...args] : args,
+    const command = promisify(execFile)(win ? process.execPath : 'aidb', win ? [script, ...args] : args,
       { windowsHide: true, timeout: 30000, encoding: 'utf8' });
+    command.child.stdin?.on('error', () => {});
+    command.child.stdin?.end(input);
+    const { stdout } = await command;
     return args[0] === 'start' ? null : JSON.parse(stdout);
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === 'ENOENT') throw new HttpError(503, 'aidb が見つかりません。導入後に Hub を再起動してください');
@@ -57,12 +60,28 @@ export async function prepareDb(config: HubConfig, file: string, input: { path?:
     const same = Object.entries(registry.dbs).find(([, p]) => !path.relative(root, p));
     let db = explicit ?? same?.[0];
     if (db && !explicit && !existing) throw new HttpError(409, '登録済み DB が見つかりません。復元後に再試行してください');
+    const fresh = !db && !existing;
     if (!db) {
       const result = await run(existing ? ['register', root] : ['init','--dir',dir,'--template',template,'--agent-doc','no']) as { name?: string };
       db = result.name;
     }
     if (!db || !AIDB_DB_NAME.test(db)) throw new HttpError(400, 'aidb の登録名を確認してください');
     const name = db;
+    // 作成したばかりの標準 Todo にだけ質問表示を補う。既存 DB の定義は変更しない。
+    if (fresh) {
+      const schema = await run(['--db', name, 'schema', 'get', 'todo']) as {
+        name: string;
+        fields: Record<string, unknown>;
+        ui?: { questions?: unknown };
+      };
+      if (schema.name === 'todo' && !schema.ui?.questions && !schema.fields.question && !schema.fields.answer) {
+        schema.fields.question = { type: 'longtext', label: '質問', human: 'r' };
+        schema.fields.answer = { type: 'longtext', label: '回答', human: 'rw', ai: 'r' };
+        schema.ui = { ...schema.ui, questions: { question: { exists: true }, answer: { exists: false } } };
+        await run(['--db', name, 'schema', 'put', 'todo', '-'], JSON.stringify(schema));
+        await run(['check', '--dir', dir]);
+      }
+    }
     if (!config.aidb?.token && !Object.hasOwn(config.aidb?.dbTokens ?? {}, name)) {
       await editConfig(file, raw => {
         if (raw.aidb && !config.aidb) throw new HttpError(409, '既存の aidb 設定を確認してください');

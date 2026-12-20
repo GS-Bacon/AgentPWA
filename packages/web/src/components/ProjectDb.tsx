@@ -19,7 +19,7 @@ export function DbChoice({ value, change }: {value: string; change: (v: string) 
       <option value="">後で設定 / Later</option>
       {choices.map(([k, label]) => <option key={k} value={k}>{label}</option>)}
     </select>
-    {value && <small>既存の表を優先します。新規はフォルダに .aidb を作り、必要な場合にこの DB 限定の鍵を Hub に保存します。外部への発注や自動送信は行いません。</small>}
+    {value && <small>既存の表を優先します。新規はフォルダに .aidb と質問・回答欄付きの Todo を作り、必要な場合にこの DB 限定の鍵を Hub に保存します。外部への発注や自動送信は行いません。</small>}
   </label>;
 }
 

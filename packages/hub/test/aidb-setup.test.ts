@@ -15,6 +15,7 @@ it('新規だけテンプレートを使い、同じ場所は DB と専用の鍵
     const root = path.join(dir, '.aidb');
     const run = async (args: string[]) => {
       calls.push(args);
+      if (args[3] === 'get') return { name: 'todo', fields: { title: { type: 'text' } } };
       if (args[0] === 'dbs') return { dbs: fs.existsSync(root) ? { test: root } : {} };
       if (args[0] === 'init') { fs.mkdirSync(root); return { name: 'test' }; }
       return { token: 'marker' };
@@ -22,6 +23,7 @@ it('新規だけテンプレートを使い、同じ場所は DB と専用の鍵
     for (const template of ['design','basic']) expect(await prepareDb(config, file, {path:dir, template}, run)).toEqual({db:'test'});
     expect(calls.filter(a => a[0] === 'init')).toEqual([['init','--dir',dir,'--template','todo,decision','--agent-doc','no']]);
     expect(calls.filter(a => a[0] === 'token').map(a => a.slice(-4))).toEqual([['--role','human','--db','test']]);
+    expect(calls.filter(a => a[3] === 'put')).toHaveLength(1);
     expect(config.aidb?.dbTokens).toEqual({test:'marker'});
     await expect(prepareDb(config, file, { path: dir, template: 'unknown' }, run)).rejects.toThrow('用途');
     await expect(prepareDb(config, file, { path: dir + '/other', template: 'basic' }, run)).rejects.toThrow('登録済み');
