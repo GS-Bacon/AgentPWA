@@ -10,13 +10,11 @@ import { getState, moveProject, needsAnswer, setProjectHidden, useStore, waiting
 import { sessionDetail } from '../lib/sessionOverview.ts';
 import { AGENT_LABEL, PROJECT_COLOR_VAR, elapsed, statusView, timeLabel } from '../lib/format.ts';
 import { openSessionInNewPane, openTodo, type LayoutState } from '../lib/layout.ts';
-import { useDescribe } from '../lib/aidbRefs.ts';
-import { folderByPath } from '../lib/projects.ts';
 import { aidbDbFor } from '../lib/aidb.ts';
-import { TodoCounts } from '../components/todo/TodoCounts.tsx';
+import { ProjectSessions } from './ProjectSessions.tsx';
 import { archivedSessions, buildProjects, listedProjects, projectKey, sidebarGroups, type Project, type ProjectRef, type SidebarEntry } from '../lib/projects.ts';
 import { useNow } from '../components/Requests.tsx';
-import { ArchiveToggle, AutoWarn, ConnState, ContextMenu, EmptyState, PinMark, sessionMenuItems, ShowMoreButton, StatusLabel, UsageCompact, useLongPress, useShowMore } from '../components/common.tsx';
+import { ArchiveToggle, AutoWarn, ConnState, ContextMenu, EmptyState, PinMark, sessionMenuItems, ShowMoreButton, UsageCompact, useLongPress, useShowMore } from '../components/common.tsx';
 import { CompactMark } from '../components/Compact.tsx';
 import { AgentIcon, IconClock, IconGear, IconGlobe, IconPaneLock, IconPlus, IconSidebar, IconTodo, ProjectSwatch } from '../components/Icons.tsx';
 import { ProjectSettings } from '../components/ProjectSettings.tsx';
@@ -65,11 +63,11 @@ function SideRow({ s, project, paneNo, selected, now, onOpen, onMenu }: { s: Ses
     </span>
   ) : s.rank <= 3 && s.status !== 'idle' ? (
     <span className="srow-sub ellipsis">
-      <StatusLabel s={s} withTime now={now} />
+      <span className={`st ${status.cls}`}>{status.label} {elapsed(s.statusSince, now)}</span>
     </span>
   ) : s.rank === 5 ? (
     <span className="srow-sub ellipsis">
-      <StatusLabel s={s} /> <span className="muted">· {timeLabel(s, now)}</span>
+      <span className={`st ${status.cls}`}>{status.label}</span> <span className="muted">· {timeLabel(s, now)}</span>
     </span>
   ) : s.status === 'stopped' || s.status === 'error' ? (
     <span className="srow-sub ellipsis muted">{status.label} · {elapsed(s.updatedAt, now)}</span>
@@ -107,10 +105,10 @@ function SideRow({ s, project, paneNo, selected, now, onOpen, onMenu }: { s: Ses
         }
       }}
       data-hover={detail ? `${overview}\n${detail} · ${timeLabel(s, now)}` : overview}
-      style={project ? { borderLeftColor: project.color ? PROJECT_COLOR_VAR[project.color] : 'var(--border)' } : { paddingLeft: selected ? 26 : 28 }}
+      style={project ? { borderLeftColor: project.color ? PROJECT_COLOR_VAR[project.color] : 'var(--border)' } : undefined}
     >
       {project && <span className={`summary-dot ${status.cls}`} aria-hidden="true" />}
-      {!project && (!sub || s.rank === 6 || s.archived) && (
+      {!project && (
         <span className={`dot ${status.cls}`} aria-hidden="true">
           ●
         </span>
@@ -160,13 +158,36 @@ function SummaryGroup({ later, entries, collapsed, toggle, row }: {
   );
 }
 
-function JobRows({sessions, row}: {sessions: SessionSummary[]; row: (s: SessionSummary) => React.ReactNode}) {
-  const page = useShowMore(sessions, s => s.pinned || s.rank <= 5);
-  return <>{page.shown.map(row)}<ShowMoreButton rest={page.rest} onClick={page.more}/></>;
+/** 狭い見出しでも件数・質問・接続エラーと表示中のペインを見分けられるようにする。 */
+function SidebarTodo({ db, project, layout, update }: { db: string; project: Project; layout: LayoutState; update: Update }) {
+  const state = useStore(st => st.aidb[db]);
+  const index = layout.panes.findIndex(p => p.todo?.db === db);
+  const focused = index >= 0 && layout.panes[index].id === layout.focused;
+  const error = state?.state === 'error';
+  const remaining = state?.remaining;
+  const questions = state?.questions ?? 0;
+  const hint = [
+    `${project.name} の ${state?.label ?? 'Todo'} を開く（${db}）`,
+    error ? state.error || 'つながりません' : remaining !== undefined && `残り ${remaining} 件`,
+    !error && questions > 0 && `質問 ${questions} 件`,
+    index >= 0 && `ペイン ${index + 1} で表示中`,
+  ].filter(Boolean).join(' · ');
+  return (
+    <button className={`btn btn-ghost sidebar-todo${focused ? ' on' : ''}`} aria-label={hint} data-hover={hint}
+      onClick={() => update(l => openTodo(l, db, project.path, project.agent))}>
+      <IconTodo size={17} />
+      {error ? <span className="err">!</span> : <>
+        {remaining !== undefined && <span>{remaining}</span>}
+        {questions > 0 && <span className="q">?{questions}</span>}
+      </>}
+      {index >= 0 && <span className="pane-tag">{index + 1}</span>}
+    </button>
+  );
 }
 
 function ProjectGroup({
   p,
+  searching,
   collapsed,
   toggle,
   onNew,
@@ -179,6 +200,7 @@ function ProjectGroup({
   onProjectSettings,
 }: {
   p: Project;
+  searching: boolean;
   collapsed: boolean;
   toggle: () => void;
   onNew: (project: ProjectRef, job?: string) => void;
@@ -195,30 +217,13 @@ function ProjectGroup({
   const focusedSession = layout.panes.find((x) => x.id === layout.focused)?.sessionId;
   // 並べ替えでドラッグ中のプロジェクトが、この見出しの上半分（before）か下半分（after）にあるか
   const [dropAt, setDropAt] = useState<'before' | 'after' | null>(null);
-  // 多いときは LIST_PAGE 件ずつ出す。ピン止め・あなたの番・実行中と、ペインに出しているものは常に出す
-  const page = useShowMore(p.sessions, (s) => s.pinned || s.rank <= 5 || paneNo.has(s.id));
   const accepts = (e: React.DragEvent) => p.registered && e.dataTransfer.types.includes(PROJECT_DRAG_TYPE);
-  // aidb の Todo（docs/architecture.md の 5.2）。DB が結び付いたプロジェクトだけ、見出しの下に「Todo n・? m」の行を出す
   const todoDb = useStore((st) => (p.registered && !p.archived ? aidbDbFor(st.info, p.path) : undefined));
-  const tags = useStore(st => folderByPath(st.info, p.path, p.agent)?.tags);
-  const schema = useDescribe(collapsed ? undefined : todoDb);
-  const jobs = new Map<string, string>();
-  for (const job of schema?.collections.flatMap(c => c.fields.job?.options ?? []) ?? []) jobs.set(job.toLowerCase(), job);
-  for (const t of tags ?? []) if (!jobs.has(t.name.toLowerCase())) jobs.set(t.name.toLowerCase(), t.name);
-  const grouped = layout.groupedProjects?.includes(p.key) ?? false;
-  const row = (s: SessionSummary) => (
-    <SideRow key={s.id} s={s} now={now} paneNo={paneNo.get(s.id)} selected={s.id === focusedSession} onOpen={() => update((l) => openSessionInNewPane(l, s.id))} onMenu={onMenu} />
-  );
-  const groups = new Map<string, SessionSummary[]>([...jobs.keys()].map(key => [key, []]));
-  for (const s of p.sessions) {
-    const key = s.job?.toLowerCase() ?? '';
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key)!.push(s);
-  }
-  const todoPane = todoDb ? layout.panes.find((x) => x.todo?.db === todoDb) : undefined;
+  const color = p.color ? PROJECT_COLOR_VAR[p.color] : 'var(--gray)';
   return (
-    <div>
+    <div className="project-tree" style={{ '--project-color': color } as React.CSSProperties}>
       <div
+        className="project-tree-head"
         draggable={p.registered}
         onDragStart={(e) => {
           e.dataTransfer.setData(PROJECT_DRAG_TYPE, p.key);
@@ -258,92 +263,61 @@ function ProjectGroup({
         }}
         {...headLongPress}
         data-hover={p.registered ? 'ドラッグで並べ替え・右クリックでメニュー' : undefined}
-        style={{
-          display: 'flex', alignItems: 'center', gap: 6, padding: '0 6px 0 8px', minHeight: 36, borderBottom: '1px solid var(--border)',
-          background: 'var(--bg-muted)', position: 'sticky', top: 0, zIndex: 1,
-        }}
       >
         {dropAt && (
           <span aria-hidden="true" style={{ position: 'absolute', left: 0, right: 0, height: 2, background: 'var(--link)', pointerEvents: 'none', ...(dropAt === 'before' ? { top: -1 } : { bottom: -1 }) }} />
         )}
-        <button className="project-toggle" onClick={toggle} aria-expanded={!collapsed} data-hover={`${p.path}（${AGENT_LABEL[p.agent]}）`}>
+        <button className="project-toggle" onClick={toggle} aria-expanded={!collapsed} data-hover={`${p.name} · ${p.path}（${AGENT_LABEL[p.agent]}）`}>
           <span className={`disclosure${collapsed ? '' : ' open'}`} aria-hidden="true">
             ▸
           </span>
           <AgentIcon agent={p.agent} />
           <span className="ellipsis" style={{ fontSize: 13, fontWeight: 600 }}>{p.name}</span>
-          <ProjectSwatch color={p.color} />
+          {!p.viewerUrl && <ProjectSwatch color={p.color} />}
           {!p.registered && <span className="muted" style={{ fontSize: 11, flex: 'none' }}>登録外</span>}
           {p.archived && <span className="muted" style={{ fontSize: 11 }}>保管中</span>}
           {!p.archived && p.hidden && <span className="muted" style={{ fontSize: 11, flex: 'none' }}>非表示</span>}
           <span className="muted" style={{ fontSize: 11, flex: 'none' }}>{p.sessions.length}</span>
+          {p.waiting > 0 && <span className="count">{p.waiting}</span>}
         </button>
-        {p.waiting > 0 && <span className="count">{p.waiting}</span>}
-        {p.registered && !p.archived && p.viewerUrl && (
-          <button
-            className="btn btn-ghost btn-icon-sm"
-            aria-label={`${p.name} のビュワーを開く`}
-            data-hover={`ビュワーを開く（${p.viewerUrl}）`}
-            onClick={() => onViewer(p, p.viewerUrl!)}
-          >
-            <IconGlobe size={14} />
-          </button>
-        )}
-        {p.registered && (
-          <button
-            className="btn btn-ghost btn-icon-sm"
-            aria-label={`${p.name}（${AGENT_LABEL[p.agent]}）のプロジェクト設定`}
-            data-hover="プロジェクトの設定"
-            aria-haspopup="dialog"
-            onClick={(e) => onProjectSettings(p.key, settingsPoint(e))}
-          >
-            <IconGear size={16} />
-          </button>
-        )}
-        {p.registered && !p.archived && (
-          <button className="btn btn-ghost btn-icon-sm" aria-label={`${p.name} で新しいセッション`} data-hover="このプロジェクトで新しいセッション" onClick={() => onNew(p)}>
-            <IconPlus size={14} />
-          </button>
-        )}
-      </div>
-      {!collapsed && (jobs.size > 0 || grouped || p.sessions.some(s => s.job)) && (
-        <button className="btn btn-ghost job-mode" aria-pressed={grouped} onClick={() => update(l => ({
-          ...l, groupedProjects: grouped ? l.groupedProjects?.filter(k => k !== p.key) : [...(l.groupedProjects ?? []), p.key],
-        }))}>{grouped ? '案件別 ▾' : '一覧 ▾'}</button>
-      )}
-      {!collapsed && todoDb && (
-        <button
-          className={`todo-entry${todoPane && todoPane.id === layout.focused ? ' on' : ''}`}
-          data-hover={`Todo を開く（aidb: ${todoDb}）`}
-          onClick={() => update((l) => openTodo(l, todoDb, p.path, p.agent))}
-        >
-          <IconTodo size={14} />
-          <TodoCounts db={todoDb} />
-          {todoPane && <span className="pane-tag" style={{ marginLeft: 'auto' }}>{layout.panes.indexOf(todoPane) + 1}</span>}
-        </button>
-      )}
-      {!collapsed && (grouped ? [...groups].map(([key, sessions]) => {
-        const groupKey = JSON.stringify([p.key, key]);
-        const open = !layout.collapsed.includes(groupKey);
-        const label = key.toUpperCase() || '共通';
-        const description = tags?.find(t => t.name.toLowerCase() === key)?.description;
-        return <div key={key} className="job-group">
-          <div className="job-head">
-            <button className="project-toggle" aria-expanded={open} onClick={() => update(l => ({
-              ...l, collapsed: open ? [...l.collapsed, groupKey] : l.collapsed.filter(k => k !== groupKey),
-            }))}>
-              <span className={'disclosure' + (open ? ' open' : '')}>▸</span>
-              <b>{label}</b><span className="ellipsis">{description}</span><small>{sessions.length}</small>
+        <div className="project-tools">
+          {p.registered && !p.archived && p.viewerUrl && (
+            <button
+              className="btn btn-ghost btn-icon-sm"
+              aria-label={`${p.name} のビュワーを開く`}
+              data-hover={`ビュワーを開く（${p.viewerUrl}）`}
+              onClick={() => onViewer(p, p.viewerUrl!)}
+            >
+              <IconGlobe size={14} />
             </button>
-            {p.registered && !p.archived && (!key || jobs.has(key)) &&
-              <button className="btn btn-ghost btn-icon-sm" aria-label={label + ' で開始'} onClick={() => onNew(p, jobs.get(key))}><IconPlus size={14} /></button>}
-          </div>
-          {open && <JobRows sessions={sessions} row={row} />}
-        </div>;
-      }) : p.sessions.length ? <>
-        {page.shown.map(row)}
-        <ShowMoreButton rest={page.rest} onClick={page.more} />
-      </> : <EmptyState inline text="セッションはまだありません" />)}
+          )}
+          {todoDb && <SidebarTodo db={todoDb} project={p} layout={layout} update={update} />}
+          {p.registered && (
+            <button
+              className="btn btn-ghost btn-icon-sm"
+              aria-label={`${p.name}（${AGENT_LABEL[p.agent]}）のプロジェクト設定`}
+              data-hover="プロジェクトの設定"
+              aria-haspopup="dialog"
+              onClick={(e) => onProjectSettings(p.key, settingsPoint(e))}
+            >
+              <IconGear size={16} />
+            </button>
+          )}
+          {p.registered && !p.archived && (
+            <button className="btn btn-ghost btn-icon-sm project-add" aria-label={`${p.name} で新しいセッション`} data-hover="このプロジェクトで新しいセッション" onClick={() => onNew(p)}>
+              <IconPlus size={14} />
+            </button>
+          )}
+        </div>
+      </div>
+      {!collapsed && (
+        <ProjectSessions project={p} db={todoDb} layout={layout} update={update} searching={searching}
+          onNew={job => onNew(p, job)} keep={s => s.pinned || s.rank <= 5 || paneNo.has(s.id)}
+          row={s => (
+            <SideRow key={s.id} s={s} now={now} paneNo={paneNo.get(s.id)} selected={s.id === focusedSession}
+              onOpen={() => update(l => openSessionInNewPane(l, s.id))} onMenu={onMenu} />
+          )} />
+      )}
     </div>
   );
 }
@@ -411,6 +385,7 @@ export function Sidebar({
   const group = (p: Project) => (
     <ProjectGroup
       key={p.key}
+      searching={!!query}
       p={p}
       collapsed={!query && collapsed.has(p.key)}
       toggle={() => toggleGroup(p.key)}
