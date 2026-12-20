@@ -2,6 +2,7 @@
 // AI はプロジェクトごとに固定なので、プロジェクトのタブの横のアイコンで示す。
 // セッションの詳細へは1画面ずつ遷移する。
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { sessionDetail, sessionHeading } from '../lib/sessionOverview.ts';
 import type { SessionSummary } from '@agentpwa/hub/api';
 import type { AgentKind } from '@agentpwa/shared';
 import { discardIfEmpty, onSessionCreatedByAgent, onSessionsClosed, onViewRequest, sortedSessions, useStore, waitingCount } from '../lib/store.ts';
@@ -432,12 +433,12 @@ function DetailScreen({ id, back }: { id: string; back: () => void }) {
   }
   return (
     <div className="vv-frame" style={{ display: 'flex', flexDirection: 'column', background: 'var(--bg)', paddingBottom: 'var(--safe-bottom)' }}>
-      {/* 見出しは1行（戻る・題名・権限モードとエフォート・状態・メニュー）。下端の線がコンテキストの使用量 */}
+      {/* 見出しは1行（戻る・概要・権限モードとエフォート・状態・メニュー）。下端の線がコンテキストの使用量 */}
       <header className="session-head" style={{ paddingTop: 'var(--safe-top)', ...projectHeadStyle(color) }}>
         <div className="session-head-row" style={{ height: 30, padding: '0 2px 0 0', gap: 4 }}>
           <BackButton tap onClick={back} />
           <AgentIcon agent={s.agent} size={12} />
-          <h1 className="ellipsis" style={{ flex: '1 1 auto', fontSize: 13, fontWeight: 600 }}>{s.title}</h1>
+          <h1 className="ellipsis" style={{ flex: '1 1 auto', fontSize: 13, fontWeight: 600 }}>{sessionHeading(s)}</h1>
           <SessionControls session={s} />
           <StatusDot s={s} now={now} />
           <SessionMenu
@@ -446,7 +447,7 @@ function DetailScreen({ id, back }: { id: string; back: () => void }) {
             tap
             head={
               <>
-                <b>{s.title}</b>
+                <b style={{ whiteSpace: 'pre-line' }}>{sessionDetail(s)}</b>
                 <span className="muted">{s.folderName}{s.machine ? ` · ${s.machine}` : ''}</span>
               </>
             }

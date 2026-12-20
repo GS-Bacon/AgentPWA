@@ -43,6 +43,7 @@ export interface SessionRecord {
   context?: { usedTokens: number; windowTokens?: number };
   /** 最新の会話の圧縮（ユーザーが次に送るまで残す。古い記録には無い） */
   compact?: CompactInfo;
+  overview?: SessionSummary['overview'];
   activity?: string;
   lastError?: string;
   pendingApprovals: ApprovalRequest[];
@@ -355,6 +356,7 @@ export function toSummary(rec: SessionRecord, extra: { machine: string; live: bo
     parentSessionId: rec.parentSessionId,
     context: rec.context,
     compact: rec.compact,
+    overview: rec.overview,
     activity: rec.activity,
     lastError: rec.lastError,
     pendingApprovals: rec.pendingApprovals,
