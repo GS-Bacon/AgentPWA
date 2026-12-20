@@ -14,6 +14,8 @@ export interface State {
   sessions: Record<string, SessionSummary>;
   /** 読み込み済みのセッションのイベント（seq 順） */
   events: Record<string, SessionEvent[]>;
+  /** 表示中の履歴より前にもイベントがあるセッション。 */
+  older: Record<string, boolean>;
   usage: Record<AgentKind, UsageInfo[]>;
   toast: Toast | null;
   /** 表示中の確認ダイアログ */
@@ -53,6 +55,7 @@ let state: State = {
   info: null,
   sessions: {},
   events: {},
+  older: {},
   usage: { claude: [], codex: [] },
   toast: null,
   confirm: null,
@@ -133,6 +136,32 @@ export function useThrottledStore<T>(selector: (s: State) => T, ms: number): T {
 const loading = new Map<string, Promise<void>>();
 /** Hub が 1 回に返すイベントの上限（packages/hub/src/db.ts の EVENTS_PAGE） */
 const EVENTS_PAGE = 5000;
+const HISTORY_PAGE = 500;
+const backfills = new Map<string, Promise<void>>();
+
+/** 境界の手前を 1 件多く取得し、断片の削除で連番でなくても続きの有無を判定する。 */
+async function prependPage(id: string, first?: SessionEvent) {
+  const page = await api.eventsBefore(id, first?.seq ?? Number.MAX_SAFE_INTEGER, HISTORY_PAGE + 1);
+  if (!state.sessions[id] || state.events[id]?.[0] !== first) return;
+  const older = page.length > HISTORY_PAGE;
+  const prefix = older ? page.slice(-HISTORY_PAGE) : page;
+  set((s) => ({
+    events: { ...s.events, [id]: [...prefix, ...(s.events[id] ?? [])] },
+    older: { ...s.older, [id]: older },
+  }));
+}
+
+export function loadOlder(id: string): Promise<void> {
+  const first = state.events[id]?.[0];
+  if (!first || !state.older[id]) return Promise.resolve();
+  const running = backfills.get(id);
+  if (running) return running;
+  const p = prependPage(id, first)
+    .catch((e: Error) => { if (state.events[id]) showToast(`以前の履歴を読み込めませんでした: ${e.message}`); })
+    .finally(() => backfills.delete(id));
+  backfills.set(id, p);
+  return p;
+}
 /** 読み込み中に抜けに気づいたセッション（読み込みが終わったら、もう一度差分を取る） */
 const reloadAfter = new Set<string>();
 
@@ -185,10 +214,17 @@ function loadEventsTry(id: string, attempt: number): Promise<void> {
   syncStream(id);
   const p = (async () => {
     try {
+      // 初回だけ末尾から読む。再接続とライブ配信の欠落は従来どおり最後の seq 以降をすべて補う。
+      if (!state.events[id] && state.sessions[id]?.lastSeq > HISTORY_PAGE) {
+        await prependPage(id);
+        failedLoads.delete(id);
+        return;
+      }
       // Hub は 1 回に EVENTS_PAGE 件までしか返さないので、満杯なら続きを取る
       let after = lastSeqOf(id);
       for (;;) {
         const evs = await api.events(id, after, EVENTS_PAGE);
+        if (!state.sessions[id]) return;
         failedLoads.delete(id);
         if (!state.events[id]) set((s) => ({ events: { ...s.events, [id]: [] } }));
         mergeEvents(id, evs);
@@ -224,7 +260,7 @@ function loadEventsTry(id: string, attempt: number): Promise<void> {
 // 画面（SessionView・FileViewer）が retainEvents で使っている間は持ち、誰も使わなくなって EVENTS_IDLE_MS 経ったら
 // state.events から外す（メモリと、届く断片を減らす）。また開いたら loadEvents で読み直す。
 
-const EVENTS_IDLE_MS = 5 * 60_000;
+const EVENTS_IDLE_MS = 60_000;
 const retains = new Map<string, number>();
 const dropTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
@@ -246,22 +282,24 @@ export function retainEvents(id: string): () => void {
       return;
     }
     retains.delete(id);
-    dropTimers.set(
-      id,
-      setTimeout(() => {
-        dropTimers.delete(id);
-        if (retains.has(id) || loading.has(id)) return;
-        failedLoads.delete(id);
-        if (state.events[id]) {
-          set((s) => {
-            const events = { ...s.events };
-            delete events[id];
-            return { events };
-          });
-        }
-        syncStream();
-      }, EVENTS_IDLE_MS),
-    );
+    const drop = () => {
+      dropTimers.delete(id);
+      if (retains.has(id)) return;
+      if (loading.has(id)) {
+        dropTimers.set(id, setTimeout(drop, EVENTS_IDLE_MS));
+        return;
+      }
+      failedLoads.delete(id);
+      if (state.events[id]) {
+        const events = { ...state.events };
+        const older = { ...state.older };
+        delete events[id];
+        delete older[id];
+        set({ events, older });
+      }
+      syncStream();
+    };
+    dropTimers.set(id, setTimeout(drop, EVENTS_IDLE_MS));
   };
 }
 
@@ -447,9 +485,13 @@ function onMessage(m: ServerMessage): void {
             .map((s) => s.id)
         : [];
       const events = { ...state.events };
-      for (const id of Object.keys(events)) if (!sessions[id]) delete events[id];
+      const older = { ...state.older };
+      for (const id of Object.keys(events)) if (!sessions[id]) {
+        delete events[id];
+        delete older[id];
+      }
       const reconnected = state.ready;
-      set({ sessions, events, info: m.info, usage: m.info.usage, connected: true, ready: true, aidb: aidbMap(m.info.aidb?.dbs) });
+      set({ sessions, events, older, info: m.info, usage: m.info.usage, connected: true, ready: true, aidb: aidbMap(m.info.aidb?.dbs) });
       notifyClosed(closed);
       // 切れているあいだの aidb の変更は分からないので、開いている Todo は読み直す
       if (reconnected) for (const db of Object.keys(state.aidb)) notifyAidb(db, null);
@@ -475,9 +517,11 @@ function onMessage(m: ServerMessage): void {
       set((s) => {
         const sessions = { ...s.sessions };
         const events = { ...s.events };
+        const older = { ...s.older };
         delete sessions[id];
         delete events[id];
-        return { sessions, events };
+        delete older[id];
+        return { sessions, events, older };
       });
       syncStream();
       notifyClosed([id]);

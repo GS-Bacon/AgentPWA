@@ -60,6 +60,7 @@ export class Store {
       insertEvent: this.db.prepare('INSERT OR REPLACE INTO events (session_id, seq, type, message_id, data) VALUES (?, ?, ?, ?, ?)'),
       deleteDeltas: this.db.prepare("DELETE FROM events WHERE session_id = ? AND type = 'message_delta' AND message_id = ?"),
       eventsAfter: this.db.prepare('SELECT data FROM events WHERE session_id = ? AND seq > ? ORDER BY seq LIMIT ?'),
+      eventsBefore: this.db.prepare('SELECT data FROM events WHERE session_id = ? AND seq < ? ORDER BY seq DESC LIMIT ?'),
       maxSeq: this.db.prepare('SELECT MAX(seq) AS m FROM events WHERE session_id = ?'),
       deleteSession: this.db.prepare('DELETE FROM sessions WHERE id = ?'),
       deleteEvents: this.db.prepare('DELETE FROM events WHERE session_id = ?'),
@@ -143,6 +144,12 @@ export class Store {
 
   eventsAfter(sessionId: string, afterSeq: number, limit = EVENTS_PAGE): SessionEvent[] {
     return (this.stmts.eventsAfter.all(sessionId, afterSeq, limit) as { data: string }[]).map((r) => JSON.parse(r.data) as SessionEvent);
+  }
+
+  /** 直前のページを末尾から探す。確定済みの断片が消えて seq が飛んでも件数がずれない。 */
+  eventsBefore(sessionId: string, before: number, limit: number): SessionEvent[] {
+    const rows = this.stmts.eventsBefore.all(sessionId, before, limit) as { data: string }[];
+    return rows.reverse().map((r) => JSON.parse(r.data) as SessionEvent);
   }
 
   maxSeq(sessionId: string): number {

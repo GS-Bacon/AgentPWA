@@ -249,9 +249,13 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
   }
 
   /** afterSeq より後のイベントを seq 順に、最大 limit 件（EVENTS_PAGE まで）。limit 件ちょうど返ったら続きがありうる */
-  events(id: string, afterSeq: number, limit: number = EVENTS_PAGE): SessionEvent[] {
+  events(id: string, afterSeq: number, limit: number = EVENTS_PAGE, before?: number): SessionEvent[] {
     this.mustGet(id);
     const n = Number.isFinite(limit) && limit >= 1 ? Math.min(Math.floor(limit), EVENTS_PAGE) : EVENTS_PAGE;
+    if (before !== undefined) {
+      if (!Number.isSafeInteger(before) || before < 1 || afterSeq !== 0) throw new HttpError(400, '履歴の開始位置が不正です');
+      return this.store.eventsBefore(id, before, n);
+    }
     return this.store.eventsAfter(id, afterSeq, n);
   }
 

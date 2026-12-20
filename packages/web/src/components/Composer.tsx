@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { SessionSummary } from '@agentpwa/hub/api';
 import { findAidbRefIds } from '@agentpwa/shared';
 import { api } from '../lib/api.ts';
-import { clearDraft, getState, run, useStore } from '../lib/store.ts';
+import { clearDraft, getState, loadOlder, run, useStore } from '../lib/store.ts';
 import { isRunning } from '../lib/format.ts';
 import { filterCommands, useCommands } from '../lib/commands.ts';
 import { applyCompletion, filterTags, findTrigger, useMentions, type Trigger } from '../lib/completion.ts';
@@ -246,14 +246,25 @@ export function Composer({ session, files }: { session: SessionSummary; files: F
   // ---- 履歴（↑ / ↓ で、このセッションで前に送った発言を呼び出す。lib/inputHistory.ts） ----
   // イベントが届くたびに入力欄を描き直さないよう、履歴は呼び出すときに組み立てる
   // 見ている履歴の位置と、呼び出す前に書いていた文（↓ で最後まで戻ると元に戻す）。文字を打つと履歴を見るのをやめる
-  const browse = useRef<{ index: number; saved: string } | null>(null);
+  const browse = useRef<{ offset: number; saved: string } | null>(null);
   useEffect(() => {
     browse.current = null;
   }, [session.id]);
   const recall = (dir: 'up' | 'down'): boolean => {
     const history = historyOf(getState().events[session.id]);
     const cur = browse.current;
-    const index = (cur?.index ?? history.length) + (dir === 'up' ? -1 : 1);
+    // 先頭に古いページが追加されても、閲覧位置を末尾から数えればずれない。
+    const offset = (cur?.offset ?? 0) + (dir === 'up' ? 1 : -1);
+    const index = history.length - offset;
+    if (index < 0 && getState().older[session.id]) {
+      const first = getState().events[session.id]?.[0];
+      const el = ref.current;
+      void loadOlder(session.id).then(() => {
+        if (el && el === ref.current && el.value === text && browse.current === cur &&
+            getState().events[session.id]?.[0] !== first) recall('up');
+      });
+      return true;
+    }
     if (index < 0 || (!cur && dir === 'down')) return false;
     let next: string;
     if (index >= history.length) {
@@ -261,7 +272,7 @@ export function Composer({ session, files }: { session: SessionSummary; files: F
       browse.current = null;
     } else {
       next = history[index];
-      browse.current = { index, saved: cur ? cur.saved : text };
+      browse.current = { offset, saved: cur ? cur.saved : text };
     }
     setText(next);
     // 呼び出した文が / や @ で始まっていても、補完の候補は出さない（出すと ↑ / ↓ が候補の移動になる）

@@ -451,8 +451,9 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
   app.delete<{ Params: { id: string } }>('/api/sessions/:id', async (req) => manager.remove(req.params.id));
 
   // 1回に返すのは limit 件（省略時と上限は EVENTS_PAGE = 5000）まで。limit 件ちょうど返ったら、最後の seq を after にして続きを取る
-  app.get<{ Params: { id: string }; Querystring: { after?: string; limit?: string } }>('/api/sessions/:id/events', async (req) =>
-    manager.events(req.params.id, Number(req.query.after ?? 0) || 0, req.query.limit === undefined ? undefined : Number(req.query.limit)),
+  app.get<{ Params: { id: string }; Querystring: { after?: string; limit?: string; before?: string } }>('/api/sessions/:id/events', async (req) =>
+    manager.events(req.params.id, Number(req.query.after ?? 0) || 0, req.query.limit === undefined ? undefined : Number(req.query.limit),
+      req.query.before === undefined ? undefined : Number(req.query.before)),
   );
 
   app.post<{ Params: { id: string } }>('/api/sessions/:id/resume', async (req) => manager.resume(req.params.id));

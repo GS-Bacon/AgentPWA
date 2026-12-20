@@ -9,7 +9,8 @@
   },
   "scripts": {
     "dev": "tsx watch --clear-screen=false src/main.ts",
-    "start": "tsx src/main.ts",
+    "build": "node build.mjs",
+    "start": "node dist/main.mjs",
     "test": "vitest run"
   },
   "dependencies": {

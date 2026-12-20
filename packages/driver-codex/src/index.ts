@@ -4,6 +4,7 @@ import type { AgentDriver, AuthCheck } from '@agentpwa/shared';
 import { environmentAuth, inspectAuth } from './auth.ts';
 import { localLaunch, RpcClient, type Launch } from './rpc.ts';
 import { CodexSession } from './session.ts';
+import { startWithIdleRelease } from './idle.ts';
 import { createLocalAttachmentStore, type AttachmentStore } from './attachments.ts';
 import type { ProcessLauncher } from './launcher.ts';
 import { listCommands } from './commands.ts';
@@ -56,6 +57,7 @@ export function createDriver(runtime: {
   attachments?: AttachmentStore;
   allowLocalAttachments?: boolean;
   killProcessTree?: boolean;
+  idleTimeoutMs?: number;
   resolveCwd?: (cwd: string) => string;
 }): AgentDriver {
   const attachments = runtime.attachments ?? (runtime.allowLocalAttachments === false ? undefined : createLocalAttachmentStore());
@@ -109,10 +111,12 @@ export function createDriver(runtime: {
       const blocked = environmentAuth(process.env);
       if (blocked) throw new Error(blocked.detail);
       const resolved = { ...opts, cwd: (runtime.resolveCwd ?? path.resolve)(opts.cwd) };
-      const rpc = new RpcClient(runtime.launch(resolved.cwd), 20_000, runtime.killProcessTree);
-      const session = new CodexSession(rpc, resolved, emit, attachments);
-      await session.start();
-      return session;
+      return startWithIdleRelease(resolved, emit, (options, publish) => {
+        const denied = environmentAuth(process.env);
+        if (denied) throw new Error(denied.detail);
+        const rpc = new RpcClient(runtime.launch(options.cwd), 20_000, runtime.killProcessTree);
+        return new CodexSession(rpc, options, publish, attachments);
+      }, runtime.idleTimeoutMs);
     },
   };
 }

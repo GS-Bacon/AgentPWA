@@ -182,6 +182,13 @@ describe('SessionManager', () => {
     expect(after[0]).toMatchObject({ type: 'message', text: 'こんにちは' });
     // 完成版が来たら断片は保存から消える
     expect(manager.events(s.id, 0).some((e) => e.type === 'message_delta')).toBe(false);
+    const saved = manager.events(s.id, 0);
+    const tail = manager.events(s.id, 0, 2, Number.MAX_SAFE_INTEGER);
+    expect(tail).toEqual(saved.slice(-2));
+    expect(manager.events(s.id, 0, 500, tail[0].seq)).toEqual(saved.slice(0, -2));
+    expect(manager.events(s.id, 0, 500, 1)).toEqual([]);
+    expect(() => manager.events(s.id, 1, 2, 5)).toThrow('開始位置');
+    expect(() => manager.events(s.id, 0, 2, NaN)).toThrow('開始位置');
     store.close();
   });
 

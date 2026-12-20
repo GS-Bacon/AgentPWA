@@ -96,8 +96,7 @@ export class MachineManager {
       return;
     }
     try {
-      const name = '@agentpwa/runner';
-      this.mod = (await import(name)) as typeof RunnerModule;
+      this.mod = await import('@agentpwa/runner');
     } catch (e) {
       this.loadError = `Runner のパッケージを読み込めません: ${(e as Error).message}`;
       this.log(`${this.loadError}（SSH のマシンは使えません）`);
@@ -111,8 +110,7 @@ export class MachineManager {
       return;
     }
     try {
-      const name = '@agentpwa/driver-codex';
-      const mod = (await import(name)) as CodexDriverModule;
+      const mod = (await import('@agentpwa/driver-codex')) as CodexDriverModule;
       if (mod.SUPPORTS_LAUNCHER === true) this.codexMod = mod;
       else this.log('Codex の Driver が起動役に対応していないため、SSH のマシンでは Codex を使いません');
     } catch {
