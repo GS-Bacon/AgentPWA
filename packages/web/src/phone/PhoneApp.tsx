@@ -152,7 +152,7 @@ interface SwipeAction {
  * 左にスワイプすると操作のボタン（ピン止め・未読・アーカイブ・削除）が出る行。
  * 縦のスクロールはブラウザに任せ（touch-action: pan-y）、横の動きだけを扱う。開いている行は1つだけ。
  */
-function SwipeRow({ id, openId, setOpenId, actions, children }: { id: string; openId: string | null; setOpenId: (id: string | null) => void; actions: SwipeAction[]; children: React.ReactNode }) {
+function SwipeRow({ id, color, openId, setOpenId, actions, children }: { id: string; color?: Project['color']; openId: string | null; setOpenId: (id: string | null) => void; actions: SwipeAction[]; children: React.ReactNode }) {
   const width = actions.length * SWIPE_BTN_W;
   const open = openId === id;
   const [drag, setDrag] = useState<number | null>(null);
@@ -185,7 +185,7 @@ function SwipeRow({ id, openId, setOpenId, actions, children }: { id: string; op
       </div>
       <div
         className="swipe-content"
-        style={{ transform: `translateX(${offset}px)`, transition: drag === null ? 'transform .18s ease-out' : 'none' }}
+        style={{ ...projectListStyle(color), transform: `translateX(${offset}px)`, transition: drag === null ? 'transform .18s ease-out' : 'none' }}
         onPointerDown={(e) => {
           if (e.button !== 0) return;
           moved.current = false;
@@ -313,6 +313,7 @@ function ListScreen({ projectKey, archivedOpen, setArchivedOpen, go }: ArchiveSe
     <SwipeRow
       key={s.id}
       id={s.id}
+      color={folderOf(info, s.cwd, s.agent)?.color}
       openId={openId}
       setOpenId={setOpenId}
       actions={sessionSwipeItems(s)}

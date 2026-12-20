@@ -12,7 +12,7 @@ import { AGENT_LABEL, PROJECT_COLOR_VAR, elapsed, projectListStyle, statusView, 
 import { openSessionInNewPane, openTodo, type LayoutState } from '../lib/layout.ts';
 import { aidbDbFor } from '../lib/aidb.ts';
 import { ProjectSessions } from './ProjectSessions.tsx';
-import { archivedSessions, buildProjects, listedProjects, projectKey, sidebarGroups, type Project, type ProjectRef, type SidebarEntry } from '../lib/projects.ts';
+import { archivedSessions, buildProjects, folderOf, listedProjects, projectKey, sidebarGroups, type Project, type ProjectRef, type SidebarEntry } from '../lib/projects.ts';
 import { useNow } from '../components/Requests.tsx';
 import { ArchiveToggle, AutoWarn, ConnState, ContextMenu, EmptyState, PinMark, sessionMenuItems, ShowMoreButton, UsageCompact, useLongPress, useShowMore } from '../components/common.tsx';
 import { CompactMark } from '../components/Compact.tsx';
@@ -53,7 +53,7 @@ function summaryStatus(s: SessionSummary) {
   return statusView(s.laterSince ? { ...s, laterSince: undefined } : s);
 }
 
-function SideRow({ s, project, paneNo, selected, now, onOpen, onMenu }: { s: SessionSummary; project?: Project; paneNo?: number; selected: boolean; now: number; onOpen: () => void; onMenu: OnMenu }) {
+function SideRow({ s, project, color = project?.color, paneNo, selected, now, onOpen, onMenu }: { s: SessionSummary; project?: Project; color?: Project['color']; paneNo?: number; selected: boolean; now: number; onOpen: () => void; onMenu: OnMenu }) {
   const longPress = useLongPress((x, y) => onMenu(s.id, x, y));
   const overview = sessionDetail(s);
   const status = project ? summaryStatus(s) : statusView(s);
@@ -105,7 +105,10 @@ function SideRow({ s, project, paneNo, selected, now, onOpen, onMenu }: { s: Ses
         }
       }}
       data-hover={detail ? `${overview}\n${detail} · ${timeLabel(s, now)}` : overview}
-      style={project ? { boxShadow: `inset 3px 0 ${project.color ? PROJECT_COLOR_VAR[project.color] : 'var(--border)'}` } : undefined}
+      style={{
+        ...(color && projectListStyle(color)),
+        boxShadow: project ? `inset 3px 0 ${color ? PROJECT_COLOR_VAR[color] : 'var(--border)'}` : undefined,
+      }}
     >
       {project && <span className={`summary-dot ${status.cls}`} aria-hidden="true" />}
       {!project && (
@@ -502,7 +505,7 @@ export function Sidebar({
             {(archivedOpen || query) && (
               <>
                 {archivedPage.shown.map((s) => (
-                  <SideRow key={s.id} s={s} now={now} paneNo={paneNo.get(s.id)} selected={s.id === focusedSession} onOpen={() => update((l) => openSessionInNewPane(l, s.id))} onMenu={onMenu} />
+                  <SideRow key={s.id} s={s} color={folderOf(info, s.cwd, s.agent)?.color} now={now} paneNo={paneNo.get(s.id)} selected={s.id === focusedSession} onOpen={() => update((l) => openSessionInNewPane(l, s.id))} onMenu={onMenu} />
                 ))}
                 <ShowMoreButton rest={archivedPage.rest} onClick={archivedPage.more} />
               </>

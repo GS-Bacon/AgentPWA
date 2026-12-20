@@ -195,14 +195,19 @@ kbd {
 }
 .btn-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 
+/* セッション行は見出しより薄く塗る。スワイプの背面の操作が透けないよう、不透明な地色に混ぜる。 */
+.srow, .swipe-content {
+  background: color-mix(in srgb, var(--project-color, var(--gray)) 6%, var(--row-base, var(--bg-muted)));
+}
 /* サイドバーの行（密度高め） */
 .srow {
   display: flex; align-items: center; gap: 8px; padding: 7px 12px 7px 28px; border-bottom: 1px solid var(--border-muted);
   cursor: pointer; color: inherit; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
 }
-.srow:hover { background: var(--btn-bg); }
-.srow.selected { background: var(--btn-bg); border-left: 2px solid var(--link); padding-left: 26px; }
+.srow:hover, .srow.selected { --row-base: var(--btn-bg); }
+.srow.selected { border-left: 2px solid var(--link); padding-left: 26px; }
 .srow-attention { background: var(--attention-bg); }
+.srow-attention:hover, .srow-attention.selected { background: var(--attention-bg-hover); }
 .srow-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .srow-title { font-size: 13px; font-weight: 600; }
 .srow-sub { font-size: 11px; }
@@ -752,7 +757,7 @@ kbd {
 }
 
 /* ---- iPhone: 左スワイプで出す操作 ---- */
-.swipe-content { position: relative; background: var(--bg); touch-action: pan-y; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.swipe-content { position: relative; --row-base: var(--bg); touch-action: pan-y; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .swipe-actions { position: absolute; top: 0; right: 0; bottom: 0; display: flex; border-bottom: 1px solid var(--border); }
 .swipe-btn {
   flex: 1 1 0; border: none; border-left: 1px solid var(--border); background: var(--btn-bg); color: var(--fg);
