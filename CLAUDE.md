@@ -29,7 +29,12 @@
 - Node.js（現行 LTS）+ TypeScript、ESM。パッケージ管理は npm workspaces。
 - ユーザーが直し・機能を頼んだときは、確かめた（型チェック・テスト・必要ならビルド）上でコミットし、main に取り込んで GitHub にプッシュし、稼働中の Hub に反映するところまでが依頼に含まれる（改めて「コミットして」と頼まれるのを待たない）。頼まれていない変更・調べるだけの依頼・案を出すだけの依頼ではコミットしない。ブランチ名の決まりはない。
   - 作業は別の worktree で行い、ほかのセッションの作業中の変更を混ぜない（自分が変えたファイルだけをコミットする）。
-  - 取り込み・プッシュ・反映は、コミットした worktree で `node scripts/nightly/ship.mjs` をそれだけで（cd や && を付けずに）動かす。遅れていれば `git rebase origin/main` してから流し直す。結果は 1 行の JSON で、`failed` ならその理由を直す。
+  - `scripts/work.mjs` がある版では、昼の作業は Codex と共通のこのスクリプトで進める（詳しくは docs/work.md があればそれを見る。無い版では従来どおり自分で worktree を作る）。
+    - 始める: `node scripts/work.mjs start <英数字とハイフンの名前>`。最新の origin/main から `.work-<名前>` を新しく作り、`npm ci` と文脈の取得を並行で行う。依存が入り終わるまで待つので、その間に別に調べ物をしてよい。
+    - 調べる: `node scripts/work.mjs context [検索語]`（Todo・関連する文書などの文脈）。
+    - 確かめる: `node scripts/work.mjs check <テストファイル...>` で、変えたところのテストだけを流す。画面は `node scripts/work.mjs preview <ローカルURL>` で確かめる。全体の検査はここでせず、下の ship に任せる。
+    - 反映を確かめる: ship の後に `node scripts/work.mjs status <コミット>` で、取り込み・反映がどこまで進んだかを見る。
+  - 取り込み・プッシュ・反映は、コミットした worktree で `node scripts/nightly/ship.mjs` をそれだけで（cd や && を付けずに）動かす。遅れていれば `git rebase origin/main` してから流し直す。結果は 1 行の JSON で、`failed` ならその理由を直す。受け付けられた後は、結果が出るまで HEAD やファイルを変えず、ship を流し直さない。自動の取り込みが競合したときは、競合した中身を確かめてから直す。
   - Hub の再起動は、作業中のセッション（自分を含む）を止めるので、作業中のセッションが無いのを待ってから行う。Web だけの変更はビルドだけでよい（再起動は要らない）。
   - 夜の自動作業は別の決まり（docs/night-work.md）に従う。
 - API キー、トークン、`.env` はコミットしない。
