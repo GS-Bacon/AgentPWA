@@ -3,8 +3,8 @@
 import { useState } from 'react';
 import { DEFAULT_PERMISSION_MODE, PERMISSION_MODES, type AgentKind, type EffortLevel, type PermissionMode } from '@agentpwa/shared';
 import type { FolderEntry, SessionSummary } from '@agentpwa/hub/api';
-import { api } from '../lib/api.ts';
-import { showToast, useStore } from '../lib/store.ts';
+import { createSession, showToast, useStore } from '../lib/store.ts';
+import { keepInitialPrompt } from '../lib/drafts.ts';
 import { AGENT_COLOR, AGENT_LABEL, MODE_LABEL, MODE_NOTE } from '../lib/format.ts';
 import { confirmFullAuto } from '../lib/sessionActions.ts';
 import { EFFORT_LABEL, defaultEffortLabel, defaultModelOptionLabel, effortChoices, knownDefault, modelChoices } from '../lib/models.ts';
@@ -30,7 +30,7 @@ function loadLast(): { cwd?: string; agent?: AgentKind } {
  */
 export async function startSessionIn(folder: FolderEntry): Promise<SessionSummary | null> {
   try {
-    const s = await api.create({ cwd: folder.path, agent: folder.agent, permissionMode: folder.defaultPermissionMode ?? DEFAULT_PERMISSION_MODE });
+    const s = await createSession({ cwd: folder.path, agent: folder.agent, permissionMode: folder.defaultPermissionMode ?? DEFAULT_PERMISSION_MODE });
     try {
       localStorage.setItem(LAST_KEY, JSON.stringify({ cwd: folder.path, agent: folder.agent }));
     } catch {
@@ -129,7 +129,8 @@ export function NewSessionForm({
     if (!cwd || busy) return;
     setBusy(true);
     try {
-      const s = await api.create({ cwd, agent, model: model || undefined, effort: effort || undefined, permissionMode: mode, prompt: prompt.trim() || undefined });
+      const s = await createSession({ cwd, agent, model: model || undefined, effort: effort || undefined, permissionMode: mode, prompt: prompt.trim() || undefined });
+      if (prompt.trim()) keepInitialPrompt(s.id, prompt);
       try {
         localStorage.setItem(LAST_KEY, JSON.stringify({ cwd, agent }));
       } catch {

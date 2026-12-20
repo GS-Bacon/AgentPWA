@@ -429,7 +429,7 @@ export function SessionView({
             ))}
           {(session.status === 'running' || session.status === 'starting') && (
             <div className="note st-running">
-              ● {session.status === 'starting' ? '起動中…' : session.compact?.state === 'running' ? '会話を圧縮しています…' : '作業中…'}
+              ● {session.status === 'starting' ? '準備中…' : session.compact?.state === 'running' ? '会話を圧縮しています…' : '作業中…'}
             </div>
           )}
         </div>

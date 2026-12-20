@@ -8,11 +8,12 @@ import { checkRequest, hostnameOf } from '../src/auth.ts';
 import { findAllowedFolder, isModeAllowed, loadConfig, type HubConfig } from '../src/config.ts';
 import { createFakeDriver } from '../src/fake-driver.ts';
 import { Store } from '../src/db.ts';
+import { buildServer } from '../src/server.ts';
 import { AUTO_RESUME_TEXT, SessionManager } from '../src/sessions.ts';
 
 /** 操作を記録し、テストから任意のイベントを出せる Driver */
 class TestDriver implements AgentDriver {
-  readonly kind = 'claude' as const;
+  constructor(readonly kind: AgentKind = 'claude') {}
   auth: Awaited<ReturnType<AgentDriver['checkAuth']>> = { ok: true, auth: 'subscription' };
   starts: StartOptions[] = [];
   actions: UserAction[] = [];
@@ -95,10 +96,80 @@ afterEach(() => {
 
 function setup(driver = new TestDriver()) {
   const store = new Store(path.join(dir, 'hub.db'));
-  const manager = new SessionManager(store, new Map([['claude', driver]]), config);
+  const manager = new SessionManager(store, new Map([[driver.kind, driver]]), config);
   manager.init();
   return { store, manager, driver };
 }
+
+describe('画面を先に開くセッション作成', () => {
+  it.each(['claude', 'codex'] as const)('%s の認証を待たずに応答し、準備中の送信は同じ起動を待つ', async (agent) => {
+    const { manager, driver, store } = setup(new TestDriver(agent));
+    const app = await buildServer({ manager, config, configPath: path.join(dir, 'config.json'), fakeAgents: [agent] });
+    let ready!: () => void;
+    const auth = new Promise<void>((resolve) => { ready = resolve; });
+    const check = vi.spyOn(driver, 'checkAuth').mockImplementation(async () => { await auth; return driver.auth; });
+    try {
+      const cwd = config.folders.find((f) => f.agent === agent)!.path;
+      const response = await app.inject({
+        method: 'POST', url: '/api/sessions',
+        headers: { 'tailscale-user-login': 'me@example.com', host: 'test.example.ts.net', origin: 'https://test.example.ts.net' },
+        payload: { agent, cwd, background: true },
+      });
+      expect(response.statusCode).toBe(200);
+      const s = response.json();
+      expect(s).toMatchObject({ agent, status: 'starting', live: false, empty: true });
+      expect(driver.starts).toHaveLength(0);
+      const action = { type: 'send', text: '最初の指示' } as const;
+      const sending = manager.action(s.id, action);
+      expect(await manager.discardIfEmpty(s.id)).toBe(false);
+      expect(driver.actions).toEqual([]);
+      ready();
+      await sending;
+      expect(check).toHaveBeenCalledTimes(1);
+      expect(driver.starts).toHaveLength(1);
+      expect(driver.actions).toEqual([action]);
+      expect(manager.get(s.id)).toMatchObject({ status: 'running', live: true });
+    } finally {
+      ready();
+      await manager.shutdown();
+      await app.close();
+      store.close();
+    }
+  });
+
+  it('認証に失敗したら理由を会話に残し、待っていた送信も失敗する。再試行でも認証を確認する', async () => {
+    const { manager, driver, store } = setup();
+    driver.auth = { ok: false, auth: 'api_key', detail: 'ログインが必要です' };
+    const s = await manager.create({ cwd: config.folders[0].path, background: true });
+    await expect(manager.action(s.id, { type: 'send', text: '指示' })).rejects.toThrow('ログインが必要です');
+    expect(manager.get(s.id)).toMatchObject({ status: 'error', live: false, lastError: 'ログインが必要です' });
+    await expect(manager.resume(s.id)).rejects.toThrow('ログインが必要です');
+    expect(driver.starts).toHaveLength(0);
+    store.close();
+  });
+
+  it('作成時の指示と参照を一度だけ渡してから追加指示を送る', async () => {
+    const { manager, driver, store } = setup();
+    const record = vi.fn();
+    manager.setAidbRefs({ expand: async (_cwd, text) => text === '@T-1'
+      ? { text: '展開後', db: 'test', ids: [text] } : { text, ids: [] }, record });
+    const s = await manager.create({ cwd: config.folders[0].path, background: true, prompt: '@T-1' });
+    await manager.action(s.id, { type: 'send', text: '追加' });
+    expect(driver.starts.map((o) => o.initialPrompt)).toEqual(['展開後']);
+    expect(record).toHaveBeenCalledExactlyOnceWith('test', ['@T-1'], s.id, true, s.createdAt);
+    expect(driver.actions).toEqual([{ type: 'send', text: '追加' }]);
+    store.close();
+  });
+
+  it('空のまま閉じたときは準備中の Driver も止めて消す', async () => {
+    const { manager, driver, store } = setup();
+    const s = await manager.create({ cwd: config.folders[0].path, background: true });
+    expect(await manager.discardIfEmpty(s.id)).toBe(true);
+    expect(driver.stops).toBe(driver.starts.length);
+    expect(manager.list()).toHaveLength(0);
+    store.close();
+  });
+});
 
 describe('SessionManager', () => {
   it('許可リストに無いフォルダでは起動しない', async () => {
