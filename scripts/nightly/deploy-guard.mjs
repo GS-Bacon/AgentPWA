@@ -71,9 +71,13 @@ export function ensureBuildRecord(tree, commit, log) {
   return JSON.parse(fs.readFileSync(file, 'utf8'));
 }
 
-export function verifyDeployment(tree, commit, log) {
+export function verifyDeployment(tree, commit, log, { readOnly = false } = {}) {
   checkSource(tree, commit);
-  const expected = ensureBuildRecord(tree, commit, log);
+  // 状態の問い合わせでは検査用 worktree の作成や再ビルドを行わない。
+  const expected = readOnly
+    ? JSON.parse(fs.readFileSync(path.join(git(tree, 'rev-parse', '--path-format=absolute', '--git-common-dir'),
+      'agentpwa-ship', 'builds', commit + '.json'), 'utf8'))
+    : ensureBuildRecord(tree, commit, log);
   const actual = artifacts(tree);
   const changed = [...new Set([...Object.keys(expected), ...Object.keys(actual)])].filter(name => expected[name] !== actual[name]);
   if (changed.length) {

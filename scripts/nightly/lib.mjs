@@ -119,12 +119,19 @@ export function checkFailure(out, err) {
   return missing.length ? tail.slice(-2100) + '\n' + missing.slice(0, 6).map((line) => line.slice(0, 240)).join('\n').slice(0, 890) : tail;
 }
 
-/** 確かめ（typecheck・test・build）。失敗した段と出力の末尾を返す */
+/** 型検査とテストだけを並行する。古い版・小さいマシンでは直列のまま。 */
+export function verificationSteps(scripts, parallel = os.availableParallelism() >= 4 && os.freemem() >= 4 * 1024 ** 3) {
+  const checks = parallel && scripts['verify:parallel'] ? [['run', 'verify:parallel']] : [['run', 'typecheck'], ['test']];
+  return [...checks, ['run', scripts['build:checked'] ? 'build:checked' : 'build']];
+}
+
 export function checkTree(tree, log) {
-  for (const step of [['run', 'typecheck'], ['test'], ['run', 'build']]) {
+  const scripts = readJson(path.join(tree, 'package.json'))?.scripts ?? {};
+  for (const step of verificationSteps(scripts)) {
+    const started = Date.now();
     log?.(`check: npm ${step.join(' ')}（${path.basename(tree)}）`);
     const env = { ...process.env };
-    if (step[0] === 'test') {
+    if (step[0] === 'test' || step[1] === 'verify:parallel') {
       // Vitest の子プロセスがほかの作業を圧迫しないようにする。より小さい指定は残す。
       for (const pool of ['FORKS', 'THREADS']) {
         const key = 'VITEST_MAX_' + pool;
@@ -133,7 +140,11 @@ export function checkTree(tree, log) {
       }
     }
     const r = npm(tree, step, { timeout: 20 * 60 * 1000, env });
-    if (r.code !== 0) return { ok: false, step: `npm ${step.join(' ')}`, tail: checkFailure(r.out, r.err) };
+    log?.('check: npm ' + step.join(' ') + ' ' + (Date.now() - started) + 'ms');
+    if (r.code !== 0) {
+      const failed = step[1] === 'verify:parallel' && /\[tests\].*exited with code [1-9]/.test(r.out) ? 'test' : step.join(' ');
+      return { ok: false, step: 'npm ' + failed, tail: checkFailure(r.out.replace(/^\[(types|tests)\] /gm, ''), r.err) };
+    }
   }
   return { ok: true };
 }
@@ -267,6 +278,12 @@ export function changedFiles(tree, range) {
 }
 
 // ---- Hub ----
+
+export function hubTree(tree) {
+  if (process.env.AGENTPWA_NIGHT_HUB_TREE) return process.env.AGENTPWA_NIGHT_HUB_TREE;
+  return git(tree, 'worktree', 'list', '--porcelain', '-z').split('\0')
+    .find((s) => s.startsWith('worktree ') && path.basename(s.slice(9)) === 'AgentPWA-hub')?.slice(9);
+}
 
 export async function hubGet(p) {
   const r = await fetch(`${HUB_URL}${p}`, { signal: AbortSignal.timeout(10_000) });

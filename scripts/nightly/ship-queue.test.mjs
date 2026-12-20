@@ -107,6 +107,10 @@ test('同時受付、競合の分離、検査失敗の切り分け、試行と�
   for (const tree of [a, b]) git(repo, 'merge-base', '--is-ancestor', git(tree, 'rev-parse', 'HEAD'), current());
   assert.equal(fs.readFileSync(log, 'utf8'), 'typecheck\ntest\nbuild\n');
   assert.equal((await start(b)).result, 'none');
+  const early = await start(conflict);
+  assert.equal(early.result, 'failed');
+  assert.match(early.notes[0], /受付前に競合/);
+  assert.equal(early.source, git(conflict, 'rev-parse', 'HEAD'));
 
   const good = change('good', 'ok'), bad = change('bad', 'broken');
   assert.equal((await start(good, '--dry-run')).result, 'dry-run');

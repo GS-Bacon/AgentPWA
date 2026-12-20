@@ -1101,7 +1101,7 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
             // SSH 先では、Hub の API は Runner の中継（AGENTPWA_HUB_URL）を通し、合言葉（AGENTPWA_HUB_TOKEN）を付ける
             hubGuide: (remote
               ? buildHubGuide(process.env.AGENTPWA_HUB_URL ? '$AGENTPWA_HUB_URL' : undefined, id, rec.agent, { relayed: true })
-              : buildHubGuide(process.env.AGENTPWA_HUB_URL, id, rec.agent, { token: this.tokens.token(id) })) + this.workGuide(rec),
+              : buildHubGuide(process.env.AGENTPWA_HUB_URL, id, rec.agent, { token: this.tokens.token(id), cwd: rec.cwd })) + this.workGuide(rec),
           },
           (ev) => {
             if (ev.type === 'error' && ev.fatal) fatalReported = true;
