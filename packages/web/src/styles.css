@@ -266,6 +266,16 @@ kbd {
 .msg-actions { display: flex; align-items: center; justify-content: flex-end; gap: 2px; min-height: 28px; opacity: 0; transition: opacity 0.1s; }
 .msg-user-wrap:hover .msg-actions, .msg-user-wrap:focus-within .msg-actions { opacity: 1; }
 @media (hover: none) { .msg-actions { opacity: 1; } }
+/* 作業詳細が続くときは、マウス用の操作を右下に浮かせて空行を作らない。 */
+@media (hover: hover) {
+  .msg-user-wrap:has(+ .work-details) { position: relative; }
+  .msg-user-wrap:has(+ .work-details) > .msg-actions {
+    position: absolute; top: 100%; right: 0; z-index: 1;
+    background: var(--bg); border-radius: var(--radius); padding-left: 6px;
+  }
+  /* 隠れている操作が作業詳細のクリックを奪わないようにする。 */
+  .msg-user-wrap:has(+ .work-details):not(:hover, :focus-within) > .msg-actions { pointer-events: none; }
+}
 .msg-time { font-size: 12px; color: var(--fg-muted); margin-right: 6px; white-space: nowrap; }
 .msg-action { all: unset; box-sizing: border-box; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: var(--radius); color: var(--fg-muted); }
 .msg-action:hover:not(:disabled) { color: var(--fg); background: var(--btn-bg); }
