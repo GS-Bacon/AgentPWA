@@ -665,7 +665,7 @@ kbd {
   display: flex; align-items: center; gap: 6px; padding: 8px 0;
 }
 
-/* 左一覧のプロジェクト。幅が足りないときは操作をまとめて次の行へ送る。 */
+/* 左一覧のプロジェクト。名前を省略しても収まらないときだけ操作を次の行へ送る。 */
 .project-tree {
   --branch: color-mix(in srgb, var(--project-color) 74%, var(--bg-muted));
   --job-height: 32px;
@@ -675,7 +675,12 @@ kbd {
   position: sticky; top: 0; z-index: 2; display: flex; align-items: center; flex-wrap: wrap;
   padding: 0 4px 0 8px; min-height: var(--control); background: var(--bg-muted); border-bottom: 1px solid var(--border);
 }
-.project-tree-head .project-toggle { flex: 1 1 142px; gap: 4px; }
+.project-tree-head .project-toggle { flex: 1 1 min-content; gap: 4px; }
+/* 折り返しの判定には名前の全長ではなく、数文字分と実際のアイコン・件数の幅を使う。 */
+.project-tree-head .ellipsis {
+  min-width: 2.4em; white-space: normal; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1;
+}
 .project-tree-head .count { margin-left: auto; margin-right: 3px; flex: none; }
 .project-tree .disclosure, .project-job-head b { color: var(--project-color); }
 .project-tree :is(.project-toggle, .srow):focus-visible { outline: 2px solid var(--link); outline-offset: -2px; }
@@ -730,6 +735,7 @@ kbd {
 .project-rows .dot { align-self: flex-start; margin-top: 4px; width: 9px; flex: none; }
 @media (pointer: coarse), (max-width: 699px) {
   .project-tree { --job-height: 45px; --row-center: 21px; }
+  .project-tree-head .project-toggle { gap: 2px; }
   .project-modes { padding-inline: 22px 4px; gap: 0; }
   .project-modes .btn { padding-inline: 2px; }
   .project-modes .btn, .sidebar-todo { min-height: var(--control-lg); min-width: var(--control-lg); }
