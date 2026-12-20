@@ -668,6 +668,8 @@ kbd {
   --branch: color-mix(in srgb, var(--project-color) 74%, var(--bg-muted));
   --job-height: 32px;
   --row-center: 17px;
+  --stem: 8px;
+  --branch-length: 7px;
 }
 .project-tree-head {
   position: sticky; top: 0; z-index: 2; display: flex; align-items: center; flex-wrap: wrap;
@@ -700,7 +702,8 @@ kbd {
 .project-modes .btn { height: 30px; font-size: 12px; padding: 0 8px; border-radius: 0; }
 .project-modes [aria-pressed=true] { border-bottom: 2px solid var(--project-color); color: var(--fg); }
 .project-modes .fold-jobs { margin-left: auto; font-size: 11px; }
-.project-job-head { padding: 0 4px 0 27px; min-height: var(--job-height); font-size: 12px; }
+.project-job-head, .project-rows { --indent: calc(var(--stem) + var(--branch-length) + 5px); }
+.project-job-head { padding: 0 4px 0 var(--indent); min-height: var(--job-height); font-size: 12px; }
 .project-job-head:hover { background: var(--btn-bg); }
 .project-job-head .project-toggle { min-height: calc(var(--job-height) - 1px); gap: 5px; padding: 0; font-weight: 600; }
 .project-job-head b { flex: none; max-width: calc(100% - 50px); }
@@ -710,23 +713,23 @@ kbd {
 /* 太い線は最後の案件で止める。会話の線は状態の点の手前まで引く。 */
 .project-job { position: relative; }
 .project-job::before, .project-job-head::after, .project-modes.grouped::before {
-  content: ''; position: absolute; left: 13px; top: 0; bottom: -1px; width: 2px; background: var(--branch);
+  content: ''; position: absolute; left: var(--stem); top: 0; bottom: -1px; width: 2px; background: var(--branch);
   z-index: 1; pointer-events: none;
 }
 .project-job:last-child::before { height: calc(var(--job-height) / 2); }
-.project-job-head::after { top: calc(var(--job-height) / 2 - 1px); width: 10px; height: 2px; }
-.project-rows { --stem: 30px; --weight: 2px; --indent: 45px; }
+.project-job-head::after { top: calc(var(--job-height) / 2 - 1px); width: var(--branch-length); height: 2px; }
+.project-rows { --weight: 2px; }
 .project-job .project-rows {
-  --stem: 33px; --weight: 1px; --indent: 53px; --branch: color-mix(in srgb, var(--project-color) 47%, var(--bg-muted));
+  --stem: 26px; --weight: 1px; --branch: color-mix(in srgb, var(--project-color) 47%, var(--bg-muted));
 }
-.project-rows .srow { position: relative; padding-left: var(--indent); }
+.project-rows .srow { position: relative; padding-left: var(--indent); gap: 6px; }
 .project-rows .srow.selected { border-left: none; box-shadow: inset 2px 0 var(--link); }
 .project-rows .srow::before, .project-rows .srow::after {
   content: ''; position: absolute; left: var(--stem); background: var(--branch); pointer-events: none;
 }
 .project-rows .srow::before { top: 0; bottom: -1px; width: var(--weight); }
 .project-rows .srow:last-child::before { height: calc(var(--row-center) + 1px); }
-.project-rows .srow::after { top: var(--row-center); height: var(--weight); width: calc(var(--indent) - var(--stem) - 5px); }
+.project-rows .srow::after { top: var(--row-center); height: var(--weight); width: var(--branch-length); }
 .project-rows .dot { align-self: flex-start; margin-top: 4px; width: 9px; flex: none; }
 @media (pointer: coarse), (max-width: 699px) {
   .project-tree { --job-height: 45px; --row-center: 21px; }
