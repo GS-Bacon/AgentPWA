@@ -18,13 +18,9 @@ function ToolPreview({ tool, cwd }: { tool: ToolItem; cwd: string }) {
     ? tool.summary.replace(/^(?:"[^"]*\\(?:pwsh|powershell)\.exe"|\S*(?:pwsh|powershell)(?:\.exe)?)\s+-command\s+/i, '')
     : tool.summary;
   const state = tool.state === 'running' ? '実行中' : tool.state === 'failed' ? '失敗' : '完了';
-  return (
-    <span className={`work-tool ${tool.state}`}>
-      <span>{state}</span>
-      <span className="ellipsis">{command ? 'コマンド' : tool.name}</span>
-      {summary !== tool.name && <span className="ellipsis">{relPath(summary, cwd)}</span>}
-    </span>
-  );
+  const name = command ? 'コマンド' : tool.name;
+  const detail = summary && summary !== tool.name ? relPath(summary, cwd) : '';
+  return <span className="work-tool ellipsis">{state} {command && detail ? detail : `${name} ${detail}`}</span>;
 }
 
 /** 本文を開くまで Markdown やツール出力を描画しない。追記されても開閉状態は維持する。 */
@@ -38,8 +34,13 @@ export function WorkDetails({ failed, previewText, previewTool, cwd, children }:
           作業詳細
           {failed > 0 && <span className="note-error">ツール失敗 {failed}件</span>}
         </span>
-        {!open && previewText && <span className="work-text">{previewText}</span>}
-        {!open && previewTool && <ToolPreview tool={previewTool} cwd={cwd} />}
+        {!open && (previewText || previewTool) && (
+          <span className="work-preview">
+            {previewText && <span className="work-text ellipsis">{previewText}</span>}
+            {previewText && previewTool && <span>·</span>}
+            {previewTool && <ToolPreview tool={previewTool} cwd={cwd} />}
+          </span>
+        )}
       </button>
       {open && <div className="work-entries">{children}</div>}
     </div>

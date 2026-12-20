@@ -310,16 +310,11 @@ kbd {
 .tools { display: flex; flex-direction: column; gap: 2px; font: 11.5px var(--mono); color: var(--fg-faint); }
 .transcript > .tools { margin: -4px 0; }
 .work-details { min-width: 0; margin: -5px 0; }
-.work-details > button { display: flex; flex-direction: column; max-width: 100%; text-align: left; padding: 0; background: none; border: 0; color: var(--fg-muted); font-size: 12px; cursor: pointer; }
-.work-heading { display: flex; align-items: center; gap: 6px; min-height: 34px; }
-.work-text, .work-tool { margin: 0 0 5px 19px; }
-.work-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; font-size: 13px; line-height: 1.5; color: var(--fg); }
-.work-tool { display: flex; gap: 6px; align-items: baseline; min-width: 0; }
-.work-tool > :first-child { flex: none; }
-.work-tool.running > :first-child { color: var(--running); }
-.work-tool.failed > :first-child { color: var(--danger); }
-.work-tool > :nth-child(2):not(:last-child) { flex: none; max-width: 45%; }
-.work-tool .ellipsis { font: 11.5px var(--mono); }
+.work-details > button { display: flex; align-items: center; gap: 10px; max-width: 100%; min-height: 34px; text-align: left; padding: 0; background: none; border: 0; color: var(--fg-muted); font-size: 12px; cursor: pointer; }
+.work-heading { display: flex; align-items: center; gap: 6px; flex: none; white-space: nowrap; }
+.work-preview { display: flex; align-items: center; gap: 5px; min-width: 0; }
+/* 経過が長くてもツールの状態が見える幅を残す。 */
+.work-preview .work-tool:not(:only-child) { flex: none; max-width: 45%; }
 .work-details > button:hover { color: var(--fg); }
 .work-details > button[aria-expanded="true"] svg { transform: rotate(90deg); }
 .work-entries { display: flex; flex-direction: column; gap: 10px; margin: 0 0 6px 6px; padding-left: 12px; border-left: 1px solid var(--border); min-width: 0; }
