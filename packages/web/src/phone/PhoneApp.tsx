@@ -668,7 +668,7 @@ export function PhoneApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProps)
           <header style={{ flex: 'none', padding: 'calc(16px + var(--safe-top)) 16px 12px', background: 'var(--bg-muted)', borderBottom: '1px solid var(--border)' }}>
             <h1 style={{ fontSize: 22, fontWeight: 600 }}>{t("設定", "Settings")}</h1>
           </header>
-          <main style={{ flex: '1 1 auto', overflowY: 'auto' }}>
+          <main style={{ display: 'flex', flexDirection: 'column', flex: '1 1 auto', minHeight: 0 }}>
             <Settings fullscreen />
           </main>
         </>

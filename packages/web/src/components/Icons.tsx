@@ -27,11 +27,10 @@ export const IconClose = (p: { size?: number }) => <Svg {...p}><path d="M6 6l12 
 export const IconChat = (p: { size?: number }) => <Svg {...p}><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z" /></Svg>;
 export const IconCode = (p: { size?: number }) => <Svg {...p}><path d="M8 7l-5 5 5 5M16 7l5 5-5 5M14 4l-4 16" /></Svg>;
 export const IconGear = (p: { size?: number }) => (
-  <Svg {...p}><circle cx="12" cy="12" r="3" /><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1" /></Svg>
-);
-/** キーボード（ショートカット一覧） */
-export const IconKeyboard = (p: { size?: number }) => (
-  <Svg {...p}><rect x="2.5" y="6" width="19" height="12" rx="1.5" /><path d="M6 10h.01M9.5 10h.01M13 10h.01M16.5 10h.01M6 14h.01M18 14h.01M9 14h6" /></Svg>
+  <Svg {...p} sw={1.9}>
+    <path d="M10 2h4l.6 2.5 1.8.8 2.2-1.4 2.8 2.8-1.4 2.2.8 1.8 2.2.5v3.6l-2.2.5-.8 1.8 1.4 2.2-2.8 2.8-2.2-1.4-1.8.8L14 24h-4l-.6-2.5-1.8-.8-2.2 1.4-2.8-2.8L4 17.1l-.8-1.8-2.2-.5v-3.6l2.2-.5L4 8.9 2.6 6.7l2.8-2.8 2.2 1.4 1.8-.8z" transform="translate(1.2 .3) scale(.9)" />
+    <circle cx="12" cy="12" r="3.5" />
+  </Svg>
 );
 export const IconSearch = (p: { size?: number }) => <Svg {...p}><circle cx="11" cy="11" r="6.5" /><path d="M16 16l4.5 4.5" /></Svg>;
 export const IconRefresh = (p: { size?: number }) => <Svg {...p}><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7" /></Svg>;
