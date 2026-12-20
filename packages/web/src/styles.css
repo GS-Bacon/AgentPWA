@@ -671,9 +671,15 @@ kbd {
   --stem: 8px;
   --branch-length: 7px;
 }
+.project-tree-head, .project-edit-head, .project-tab {
+  /* 色を重ねた背景でも件数や未選択のタブを読みやすくする。 */
+  --fg-muted: color-mix(in srgb, var(--gray) 80%, var(--fg));
+  border-left: 4px solid var(--project-color);
+  background: color-mix(in srgb, var(--project-color) 18%, var(--bg-muted));
+}
 .project-tree-head {
   position: sticky; top: 0; z-index: 2; display: flex; align-items: center; flex-wrap: wrap;
-  padding: 0 4px 0 8px; min-height: var(--control); background: var(--bg-muted); border-bottom: 1px solid var(--border);
+  padding: 0 4px; min-height: var(--control); border-bottom: 1px solid var(--border);
 }
 .project-tree-head .project-toggle { flex: 1 1 min-content; gap: 4px; }
 /* 折り返しの判定には名前の全長ではなく、数文字分と実際のアイコン・件数の幅を使う。 */
@@ -693,7 +699,7 @@ kbd {
 }
 .sidebar-todo svg { color: var(--fg-muted); }
 .sidebar-todo.on { background: var(--accent-bg); }
-.sidebar-todo .q { color: var(--question); font-weight: 600; }
+.sidebar-todo .q { color: color-mix(in srgb, var(--question) 75%, var(--fg)); font-weight: 600; }
 .sidebar-todo .err { color: var(--danger); font-weight: 700; }
 .project-modes, .project-job-head {
   position: relative; display: flex; align-items: center; background: var(--bg); border-bottom: 1px solid var(--border-muted);

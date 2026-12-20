@@ -23,6 +23,11 @@ export const PROJECT_COLOR_LABEL: Record<ProjectColor, string> = {
 };
 export const PROJECT_COLORS = Object.keys(PROJECT_COLOR_VAR) as ProjectColor[];
 
+/** 一覧の見出し・枝線・タブで共有する色。未設定のときはグレーにそろえる。 */
+export function projectListStyle(color?: ProjectColor): React.CSSProperties {
+  return { '--project-color': PROJECT_COLOR_VAR[color ?? 'gray'] } as React.CSSProperties;
+}
+
 /**
  * プロジェクトの色で塗るヘッダーの style（左端の帯 + 背景をその色で薄く塗る）。色が無ければ空。
  * 文字が読めるように、背景は --bg-muted に 22% だけ混ぜる。

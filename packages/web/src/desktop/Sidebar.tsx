@@ -8,7 +8,7 @@ import { AGENT_KINDS, type AgentKind } from '@agentpwa/shared';
 import type { SessionSummary } from '@agentpwa/hub/api';
 import { getState, moveProject, needsAnswer, setProjectHidden, useStore, waitingCount } from '../lib/store.ts';
 import { sessionDetail } from '../lib/sessionOverview.ts';
-import { AGENT_LABEL, PROJECT_COLOR_VAR, elapsed, statusView, timeLabel } from '../lib/format.ts';
+import { AGENT_LABEL, PROJECT_COLOR_VAR, elapsed, projectListStyle, statusView, timeLabel } from '../lib/format.ts';
 import { openSessionInNewPane, openTodo, type LayoutState } from '../lib/layout.ts';
 import { aidbDbFor } from '../lib/aidb.ts';
 import { ProjectSessions } from './ProjectSessions.tsx';
@@ -16,7 +16,7 @@ import { archivedSessions, buildProjects, listedProjects, projectKey, sidebarGro
 import { useNow } from '../components/Requests.tsx';
 import { ArchiveToggle, AutoWarn, ConnState, ContextMenu, EmptyState, PinMark, sessionMenuItems, ShowMoreButton, UsageCompact, useLongPress, useShowMore } from '../components/common.tsx';
 import { CompactMark } from '../components/Compact.tsx';
-import { AgentIcon, IconClock, IconGear, IconGlobe, IconPlus, IconSidebar, IconTodo, ProjectSwatch } from '../components/Icons.tsx';
+import { AgentIcon, IconClock, IconGear, IconGlobe, IconPlus, IconSidebar, IconTodo } from '../components/Icons.tsx';
 import { ProjectSettings } from '../components/ProjectSettings.tsx';
 import { SettingsPopup, settingsPoint, type SettingsPoint } from './SettingsPopup.tsx';
 import { ProjectEditor } from './ProjectEditor.tsx';
@@ -218,9 +218,8 @@ function ProjectGroup({
   const [dropAt, setDropAt] = useState<'before' | 'after' | null>(null);
   const accepts = (e: React.DragEvent) => p.registered && e.dataTransfer.types.includes(PROJECT_DRAG_TYPE);
   const todoDb = useStore((st) => (p.registered && !p.archived ? aidbDbFor(st.info, p.path) : undefined));
-  const color = p.color ? PROJECT_COLOR_VAR[p.color] : 'var(--gray)';
   return (
-    <div className="project-tree" style={{ '--project-color': color } as React.CSSProperties}>
+    <div className="project-tree" style={projectListStyle(p.color)}>
       <div
         className="project-tree-head"
         draggable={p.registered}
@@ -272,7 +271,6 @@ function ProjectGroup({
           </span>
           <AgentIcon agent={p.agent} />
           <span className="ellipsis" style={{ fontSize: 13, fontWeight: 600 }}>{p.name}</span>
-          {!p.viewerUrl && <ProjectSwatch color={p.color} />}
           {!p.registered && <span className="muted" style={{ fontSize: 11, flex: 'none' }}>登録外</span>}
           {p.archived && <span className="muted" style={{ fontSize: 11 }}>保管中</span>}
           {!p.archived && p.hidden && <span className="muted" style={{ fontSize: 11, flex: 'none' }}>非表示</span>}

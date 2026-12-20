@@ -1,9 +1,9 @@
 // 左の一覧の編集時は、検索・表示状態にかかわらず登録順に全件を出す。
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { FolderEntry } from '@agentpwa/hub/api';
-import { AgentIcon, IconGear, ProjectSwatch } from '../components/Icons.tsx';
+import { AgentIcon, IconGear } from '../components/Icons.tsx';
 import { ProjectSettings } from '../components/ProjectSettings.tsx';
-import { AGENT_LABEL } from '../lib/format.ts';
+import { AGENT_LABEL, projectListStyle } from '../lib/format.ts';
 import { projectDropIndex, projectKey } from '../lib/projects.ts';
 import { moveProject } from '../lib/store.ts';
 
@@ -104,7 +104,7 @@ export function ProjectEditor({ folders }: { folders: FolderEntry[] }) {
           const edge = boundary === index ? 'before' : boundary === folders.length && index === boundary - 1 ? 'after' : undefined;
           return (
             <div key={key} className="project-edit-row" data-edge={edge} ref={selected ? expanded : undefined}>
-              <div className="project-edit-head" data-moving={moving === key}>
+              <div className="project-edit-head" style={projectListStyle(f.color)} data-moving={moving === key}>
                 <button
                   className="btn btn-ghost project-grip"
                   aria-label={`${label} を並べ替え`}
@@ -130,7 +130,6 @@ export function ProjectEditor({ folders }: { folders: FolderEntry[] }) {
                   data-hover={`${label}\n${f.path}`} onClick={() => setOpen(selected ? '' : key)}>
                   <AgentIcon agent={f.agent} />
                   <span className="ellipsis">{f.name}</span>
-                  <ProjectSwatch color={f.color} />
                   {f.archived ? <small className="muted">保管中</small> : f.hidden && <small className="muted">非表示</small>}
                   <IconGear size={15} />
                 </button>

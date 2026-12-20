@@ -9,7 +9,7 @@ import type { SessionSummary } from '@agentpwa/hub/api';
 import { DEFAULT_AGENT, isAgentKind, type AgentKind } from '@agentpwa/shared';
 import { discardIfEmpty, onSessionCreatedByAgent, onSessionsClosed, onViewRequest, sortedSessions, useStore, waitingCount } from '../lib/store.ts';
 import type { ArchiveSectionProps } from '../App.tsx';
-import { elapsed, projectHeadStyle, shortPath, statusView, timeLabel } from '../lib/format.ts';
+import { elapsed, projectHeadStyle, projectListStyle, shortPath, statusView, timeLabel } from '../lib/format.ts';
 import { archivedSessions, buildProjects, findProject, folderOf, hiddenSession, listedProjects, useFolderColor, useProjectColor, type Project, type ProjectRef } from '../lib/projects.ts';
 import { setLater } from '../lib/sessionActions.ts';
 import { ApprovalInline, useNow } from '../components/Requests.tsx';
@@ -28,7 +28,7 @@ import { requestTodoFocus } from '../lib/store.ts';
 import { Outputs, OUTPUTS } from '../components/Outputs.tsx';
 import { onOpenFile } from '../lib/viewer.ts';
 import { onOpenRef } from '../lib/aidbRefs.ts';
-import { AgentIcon, IconGear, IconGlobe, IconPlus, IconTodo, ProjectSwatch } from '../components/Icons.tsx';
+import { AgentIcon, IconGear, IconGlobe, IconPlus, IconTodo } from '../components/Icons.tsx';
 
 type Route =
   | { name: 'list'; project: string | null }
@@ -238,7 +238,9 @@ function ProjectTabs({ projects, current, total, go }: { projects: Project[]; cu
   useLayoutEffect(() => {
     ref.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ inline: 'nearest', block: 'nearest' });
   }, [current]);
-  const tab = (key: string | null, label: React.ReactNode, count: number) => {
+  const tab = (project: Project | null) => {
+    const key = project?.key ?? null;
+    const count = project?.waiting ?? total;
     const on = current === key;
     return (
       <a
@@ -249,30 +251,22 @@ function ProjectTabs({ projects, current, total, go }: { projects: Project[]; cu
           go(key ? `#/p/${encodeURIComponent(key)}` : '#/', true);
         }}
         aria-current={on ? 'page' : undefined}
+        className={project ? 'project-tab' : undefined}
         style={{
+          ...(project && projectListStyle(project.color)),
           flex: 'none', height: 44, padding: '0 10px', display: 'flex', alignItems: 'center', gap: 6, textDecoration: 'none',
           borderBottom: `2px solid ${on ? 'var(--tab-active)' : 'transparent'}`, color: on ? 'var(--fg)' : 'var(--fg-muted)', fontWeight: on ? 600 : 500, fontSize: 13, whiteSpace: 'nowrap',
         }}
       >
-        {label}
+        {project ? <><AgentIcon agent={project.agent} />{project.name}</> : 'すべて'}
         {count > 0 && <span className="count" style={{ minWidth: 16, height: 16 }}>{count}</span>}
       </a>
     );
   };
   return (
     <nav ref={ref} aria-label={t("プロジェクト", "Projects")} style={{ flex: 'none', display: 'flex', background: 'var(--bg-muted)', borderBottom: '1px solid var(--border)', padding: '0 8px', overflowX: 'auto', scrollbarWidth: 'none' }}>
-      {tab(null, 'すべて', total)}
-      {projects.map((p) =>
-        tab(
-          p.key,
-          <>
-            <AgentIcon agent={p.agent} />
-            {p.name}
-            <ProjectSwatch color={p.color} />
-          </>,
-          p.waiting,
-        ),
-      )}
+      {tab(null)}
+      {projects.map(tab)}
     </nav>
   );
 }
