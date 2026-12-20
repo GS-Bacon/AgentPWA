@@ -13,7 +13,6 @@ import { IconChevron, IconSend } from './Icons.tsx';
 import { Composer, useFiles } from './Composer.tsx';
 import { FileLink } from './FileLink.tsx';
 import { PathMarkdown } from './PathMarkdown.tsx';
-import { ReadAloud } from './ReadAloud.tsx';
 import { SentMessage, UserMessage } from './UserMessage.tsx';
 import { CompactDivider } from './Compact.tsx';
 import { WorkDetails } from './WorkDetails.tsx';
@@ -140,7 +139,7 @@ function ItemViewImpl({ item, session, focused, lastUser = false, answerRef }: I
         />
       );
     case 'assistant':
-      return <><PathMarkdown text={item.text} sessionId={session.id} ref={answerRef} />{!item.streaming && <ReadAloud text={item.text} />}</>;
+      return <PathMarkdown text={item.text} sessionId={session.id} ref={answerRef} />;
     case 'work':
       return (
         <WorkDetails key={session.id} failed={item.failed}>
