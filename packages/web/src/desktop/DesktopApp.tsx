@@ -45,6 +45,7 @@ import { decide, useNow } from '../components/Requests.tsx';
 import { AutoWarn, ConnState, SessionMenu, type SessionMenuHandle, StatusDot, StatusLabel } from '../components/common.tsx';
 import { MenuControls } from '../components/SessionControls.tsx';
 import { PaneHeadInfo } from './PaneHeadInfo.tsx';
+import { PreviewHeader } from './PreviewHeader.tsx';
 import { ContextLine } from '../components/ContextMeter.tsx';
 import { SessionView } from '../components/SessionView.tsx';
 import { NewSessionForm, startSessionIn } from '../components/NewSession.tsx';
@@ -193,7 +194,6 @@ function PaneView({
   const workspace = useRef<HTMLDivElement>(null);
   const view = pane.view;
   const split = view?.split ?? 0.5;
-  const previewName = view && (isViewUrl(view.path) ? viewUrlLabel(view.path) : view.path.split(/[\\/]/).pop() || view.path);
   // 別タブに出して閉じた、このセッションのビュワー（「ペインに戻す」）
   const popped = s ? layout.popped?.find((x) => x.sessionId === s.id) : undefined;
   // ペインを閉じて自動でフォーカスが移っただけのペイン（触るまで既読にしない）
@@ -347,32 +347,6 @@ function PaneView({
         {s ? (
           <>
             <PaneHeadInfo s={s} />
-            {view && (
-              <div className="preview-head" data-preview>
-                <span aria-hidden="true">↳</span>
-                <div className="preview-file">
-                  <button
-                    className="btn btn-ghost mono"
-                    aria-label={`プレビューを選択（${previewName}）`}
-                    data-hover={view.path}
-                    onClick={() => {
-                      const area = workspace.current?.querySelector<HTMLElement>('[data-preview]');
-                      (area?.querySelector('iframe') ?? area)?.focus({ preventScroll: true });
-                    }}
-                  >
-                    <span className="ellipsis">{previewName}</span>
-                  </button>
-                  <button
-                    className="btn btn-ghost btn-icon-sm" data-close-pane
-                    aria-label="プレビューを閉じる" data-hover="プレビューを閉じる"
-                    onClick={() => update((l) => closeViewer(l, pane.id))}
-                  >
-                    <IconClose size={13} />
-                  </button>
-                </div>
-                <div className="preview-controls" ref={setHeaderTarget} />
-              </div>
-            )}
             {/* 権限モード・モデル・エフォートの切り替えは「⋯」メニューに入れる。すべて自動のときだけ印を出す */}
             <AutoWarn s={s} />
             <StatusDot s={s} now={now} />
@@ -445,6 +419,11 @@ function PaneView({
                 onReset={() => update((l) => resizePreview(l, pane.id, 0.5))}
               />
               <div className="pane-preview" data-preview tabIndex={-1} aria-label="プレビュー" style={{ flex: `${1 - split} 1 0` }}>
+                <PreviewHeader
+                  path={view.path}
+                  controlsRef={setHeaderTarget}
+                  onClose={() => update((l) => closeViewer(l, pane.id))}
+                />
                 <FileViewer
                   key={view.revision}
                   sessionId={s.id}
