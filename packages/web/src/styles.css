@@ -212,16 +212,13 @@ kbd {
 }
 .summary-head:hover { background: var(--btn-bg); }
 .summary-head .project-toggle { font-size: 13px; font-weight: 600; }
-.summary-head .project-toggle:focus-visible { outline: 1px solid var(--link); }
 .summary-head small { font-size: 11px; font-weight: 400; }
-.summary-lock { display: flex; margin-left: auto; }
 /* 選択中も左の帯はプロジェクト色を保ち、背景とペイン番号で選択を示す。 */
-.srow.summary-row { min-height: 35px; padding: 6px 12px 6px 13px; border-left: 3px solid; }
+.srow.summary-row { min-height: 35px; padding-block: 6px; }
 .summary-row .srow-title { line-height: 20px; }
-.summary-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+.summary-dot { flex: none; width: 8px; height: 8px; margin-right: 1px; border-radius: 50%; background: currentColor; }
 .summary-dot.st-idle { color: var(--fg-muted); }
 .summary-row time { flex: none; font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.summary-row:focus-visible { outline: 1px solid var(--link); outline-offset: -1px; }
 .pane-tag {
   font: 600 11px var(--font); min-width: 20px; height: 20px; padding: 0 4px; border-radius: var(--radius-sm);
   border: 1px solid var(--border); color: var(--fg-muted); display: inline-flex; align-items: center; justify-content: center;
@@ -667,6 +664,7 @@ kbd {
 
 /* 左一覧のプロジェクト。名前を省略しても収まらないときだけ操作を次の行へ送る。 */
 .project-tree {
+  --project-color: var(--gray);
   --branch: color-mix(in srgb, var(--project-color) 74%, var(--bg-muted));
   --job-height: 32px;
   --row-center: 17px;
@@ -722,10 +720,7 @@ kbd {
   --stem: 33px; --weight: 1px; --indent: 53px; --branch: color-mix(in srgb, var(--project-color) 47%, var(--bg-muted));
 }
 .project-rows .srow { position: relative; padding-left: var(--indent); }
-.project-rows .srow.selected { border-left: none; }
-.project-rows .srow.selected .srow-main::before {
-  content: ''; position: absolute; inset: 0 auto 0 0; width: 2px; background: var(--link);
-}
+.project-rows .srow.selected { border-left: none; box-shadow: inset 2px 0 var(--link); }
 .project-rows .srow::before, .project-rows .srow::after {
   content: ''; position: absolute; left: var(--stem); background: var(--branch); pointer-events: none;
 }
