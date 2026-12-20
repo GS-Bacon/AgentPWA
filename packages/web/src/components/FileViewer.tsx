@@ -1,6 +1,7 @@
 // ファイルビュワー（docs/architecture.md の 5.1）。iPad / Web のペインと、iPhone の全画面で共通に使う。
 // HTML はサンドボックス付きの iframe（allow-same-origin なし）で開き、スクリプトも動かす（スライドのページ送りなど）。
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { productFormat } from './product/format.ts';
 import type { FileInfo } from '@agentpwa/hub/api';
 import { api } from '../lib/api.ts';
 import { loadEvents, retainEvents, useStore } from '../lib/store.ts';
@@ -12,6 +13,7 @@ import { PathMarkdown } from './PathMarkdown.tsx';
 
 /** 文字のファイルとして表示する上限 */
 const TEXT_LIMIT = 2 * 1024 * 1024;
+const ProductPreview = lazy(() => import('./product/ProductPreview.tsx'));
 
 function sizeLabel(n: number): string {
   if (n < 1024) return `${n} B`;
@@ -123,6 +125,15 @@ function Body({ sessionId, info, nonce, onPopOut }: { sessionId: string; info: F
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
   }, [sessionId, info.kind, info.path]);
+  const format = productFormat(info.path);
+  if (format) {
+    return (
+      <Suspense fallback={<div className="empty">読み込み中…</div>}>
+        <ProductPreview key={url + ':' + nonce} url={url} size={info.size} format={format}
+          source={info.kind === 'text' ? <TextBody url={url} markdown={false} sessionId={sessionId} /> : null} />
+      </Suspense>
+    );
+  }
   switch (info.kind) {
     case 'html':
       return (
@@ -341,8 +352,9 @@ export function FileViewer({
 
   const shown = isUrl ? path : (info?.path ?? displayPath(path, cwd));
   const url = info && !isUrl ? fileUrl(sessionId, info.path) : undefined;
-  // 新しいタブで開く先。Markdown と文字のファイルは、ブラウザがそのまま出すと整形されないので、ビュワーの画面で開く
-  const tabUrl = isUrl ? path : info && url ? (info.kind === 'markdown' || info.kind === 'text' ? standaloneViewerUrl(sessionId, info.path) : url) : undefined;
+  // ブラウザ単体では整形できないファイルを別タブでもビュワーで開く
+  const product = info && productFormat(info.path);
+  const tabUrl = isUrl ? path : info && url ? (product || info.kind === 'markdown' || info.kind === 'text' ? standaloneViewerUrl(sessionId, info.path) : url) : undefined;
 
   return (
     <div className="viewer" style={{ flex: '1 1 auto', minHeight: 0, display: 'flex', flexDirection: 'column' }}>
@@ -363,7 +375,7 @@ export function FileViewer({
           </svg>
           {changed && <span className="viewer-dot" aria-hidden="true" />}
         </button>
-        {(isUrl || (info && (info.kind === 'html' || info.kind === 'pdf' || info.kind === 'image' || info.kind === 'media'))) && (
+        {(isUrl || product || (info && (info.kind === 'html' || info.kind === 'pdf' || info.kind === 'image' || info.kind === 'media'))) && (
           <button className="btn btn-ghost btn-icon-sm" aria-label="全画面" data-hover="全画面" onClick={fullscreen}>
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
               <path d="M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7" />

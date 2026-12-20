@@ -1,6 +1,7 @@
 // ファイルビュワー（docs/architecture.md の 5.1）の共通部品。
 // 会話の中のパスをタップしたときに openFile() を呼ぶと、iPad / Web はビュワーのペインを、iPhone は全画面のビュワーを開く。
 import { relPath } from './format.ts';
+import { productFormat } from '../components/product/format.ts';
 
 type Listener = (sessionId: string, path: string) => void;
 const listeners = new Set<Listener>();
@@ -83,7 +84,8 @@ export function looksLikePath(text: string): boolean {
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(t)) return false;
   if (/[*?<>|"`$]/.test(t)) return false;
   // 行番号付き（src/a.ts:12）は行番号を外して判定する
-  return EXT.test(t.replace(/:\d+(:\d+)?$/, ''));
+  const path = stripLineNo(t);
+  return EXT.test(path) || !!productFormat(path);
 }
 
 /** インラインコードからパスだけを取り出す（行番号を外す） */

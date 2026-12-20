@@ -1,6 +1,6 @@
 # AGENTS.md — Codex 向け作業ガイド
 
-このリポジトリは、Claude（Claude Code）と Codex で分担して開発します。Codex の担当は **Codex 用の Driver** です。
+このリポジトリは、Claude（Claude Code）と Codex で分担して開発します。**Claude 固有の作業だけを Claude に依頼します。** Codex に頼まれた共通機能の作業は、Codex が実装から検証まで行います。
 
 まず次の2つを読んでください。
 - [docs/architecture.md](docs/architecture.md) — 全体構成と担当表
@@ -8,15 +8,9 @@
 
 ## 担当範囲
 
-変更してよい場所:
-- `packages/driver-codex/**`
-- `packages/web/src/agents/codex/**`（Codex 固有の表示部品が必要になった場合のみ）
-- [docs/protocol.md](docs/protocol.md) の「Codex」の対応表
-
-変更しない場所（必要なら依頼として書く）:
-- `packages/hub/**`、`packages/web/**`（上の例外を除く）、`packages/driver-claude/**`
-- `packages/runner/**`（Claude 担当）
-- `CLAUDE.md`
+- 会話の開始時と再開時には、このファイルと `docs/architecture.md` の担当表で現在の分担を確認します。古い会話に残る「Codex は Driver のみ」という分担は廃止しました。
+- Codex 用の Driver と表示部品、Web・Hub・Runner の共通機能、スクリプト、テスト、文書は Codex が直接変更できます。複数のパッケージにまたがる場合も、同じ作業として最後まで進めます。
+- Claude 用の Driver（`packages/driver-claude/**`）、Claude 専用の表示・認証・CLI 連携、`CLAUDE.md` など、Claude 固有の部分だけを Claude に依頼します。両方の AI に関係する場合も共通部分は Codex が対応します。
 
 `packages/shared/**` は共同管理です。変更は直接入れてよいですが、そのたびに docs/protocol.md の変更履歴に追記し、Claude 側の対応が要るものは docs/protocol.md の「Claude への依頼」か Todo（`agent` を `claude` にする）に書きます。
 
@@ -49,8 +43,9 @@ app-server のメソッド名や形は版によって変わる可能性があり
 
 - 文書とコメントは日本語で書く。
 - Node.js（現行 LTS）+ TypeScript、ESM。パッケージ管理は npm workspaces。
-- コミットとプッシュはユーザーに頼まれたときだけ行う。本番反映の依頼には、その変更のコミットと公開リポジトリの main へのプッシュも含む。
-- 本番に反映するときは、最新の `origin/main` を基に専用の worktree で依頼分だけをコミットし、`node scripts/nightly/ship.mjs` で検証・プッシュ・反映予約を行う。作業中のセッションを止めず、予約と反映完了を区別して報告する。
+- 通常の開発依頼では、ユーザーが別の指定をしない限り、Codex の判断で検証・コミット・プッシュ・本番反映まで進める。調査だけの依頼や夜の自動作業には適用しない。
+- 最新の `origin/main` を基に専用の worktree で作業し、並行作業や未依頼の変更を含めない。公開用の差分を確認してからコミットし、`node scripts/nightly/ship.mjs` で型検査・テスト・ビルド、通常のプッシュと反映予約を行う。
+- 作業中のセッションを止めない。再起動待ちの場合は予約状況を確かめ、反映済みと区別して報告する。反映後は配信内容と稼働を確認する。
 - API キー、トークン、`.env` はコミットしない。
 
 ## Todo（aidb。2026-12-01 から）
@@ -65,7 +60,7 @@ AgentPWA の作業（後回しの直し・不具合・改善・夜の作業・Cl
 - **始める・終える**: `aidb --db agentpwa claim AP-xxxx --actor codex:…` → 作業 → `aidb --db agentpwa set AP-xxxx status=done done_on=YYYY-MM-DD commit=<コミット> --actor codex:…`（結果は `result`、返事を待つものは `status=waiting` とコメント）
 - **コメント**: `aidb --db agentpwa add comment --json '{"todo":"AP-xxxx","body":"…"}' --actor codex:…`。人の欄（`answer`・`memo`）は書かない（API が断る）
 - 本文は会話の文脈が無くても分かるように書く。Todo は非公開なので具体的に書いてよい。**コミット・コードには写さない**（リポジトリは公開）。コミットには `AP-xxxx` を書いてよい
-- Todo の JSON ファイルを直接書かず、必ず `aidb` の CLI で書く。スキーマの定義は `scripts/nightly/todo.mjs`、反映は `node scripts/nightly/todo.mjs schema`。スキーマの変更が必要なら Claude への依頼として Todo に置く
+- Todo の JSON ファイルを直接書かず、必ず `aidb` の CLI で書く。スキーマの定義は `scripts/nightly/todo.mjs`、反映は `node scripts/nightly/todo.mjs schema`。共通のスキーマも Codex が対応する
 
 ## 夜の自動作業
 

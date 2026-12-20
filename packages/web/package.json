@@ -12,17 +12,25 @@
   },
   "dependencies": {
     "@agentpwa/shared": "*",
+    "dxf-parser": "^1.1.2",
+    "fflate": "^0.8.4",
+    "occt-import-js": "^0.0.23",
+    "papaparse": "^5.7.2",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "react-markdown": "^10.0.0",
-    "remark-gfm": "^4.0.0"
+    "remark-gfm": "^4.0.0",
+    "saxes": "^6.0.0",
+    "three": "^0.187.0"
   },
   "devDependencies": {
+    "@agentpwa/hub": "*",
+    "@types/papaparse": "^5.5.3",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
+    "@types/three": "^0.187.0",
     "@vitejs/plugin-react": "^5.0.0",
     "vite": "^7.0.0",
-    "vite-plugin-pwa": "^1.0.0",
-    "@agentpwa/hub": "*"
+    "vite-plugin-pwa": "^1.0.0"
   }
 }

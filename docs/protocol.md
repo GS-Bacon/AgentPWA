@@ -7,8 +7,8 @@
 | 層 | 担当 | やること |
 |---|---|---|
 | Driver | Claude 用は Claude、Codex 用は Codex | CLI を起動し、エージェント固有の出力を `DriverEvent` に正規化する。`UserAction` を CLI への入力に変換する |
-| Hub | Claude | セッション管理、イベント保存（SQLite）、既読管理、優先度の並べ替え、Web Push、認証 |
-| Web | Claude（Codex 固有の表示部品だけは Codex） | 一覧・ペイン表示・許可操作 |
+| Hub | 共同 | セッション管理、イベント保存（SQLite）、既読管理、優先度の並べ替え、Web Push、認証 |
+| Web | 共同（固有の表示部品は各 AI が担当） | 一覧・ペイン表示・許可操作 |
 
 Hub と Web は `AgentKind` で表示を分けるだけで、エージェントの内部仕様には依存しません。
 
@@ -188,7 +188,7 @@ Hub ができる前でも、各 Driver を単独で開発・確認できるよ�
 | 権限モード | 済み（Codex の対応表） |
 | モデルとエフォート（v4・v6） | 済み。Web の選択肢（`MODELS.codex` / `EFFORTS.codex`）を `model/list` に合わせる作業が Claude 側に残っている（AP-VD82） |
 | ツールの対象ファイル（v5） | 済み |
-| 運用ルールの変更 | 未対応（AGENTS.md にまだ `protocol/*` ブランチと `codex/*` の決まりが残っている。AP-WGMR） |
+| 運用ルールの変更 | 2026-12-20 確認済み。専用ブランチの指定は廃止。共通機能は Codex も直接変更できる（AGENTS.md・docs/architecture.md 2章） |
 | 添付ファイル（v7） | 済み（`supportsAttachments: true`。Codex の対応表の「添付ファイル」） |
 | スラッシュコマンド（v7） | 済み（`listCommands` は `skills/list` のスキルと `/model`・`/effort`。Codex の対応表の「スラッシュコマンド」） |
 | 質問の選択肢（v8） | 済み |
@@ -200,7 +200,7 @@ Hub ができる前でも、各 Driver を単独で開発・確認できるよ�
 | Hub の説明（v13） | 済み（対応表の「Hub の説明（v13）」） |
 | 会話の圧縮（v16） | 済み（モックの試験で確認。実 CLI で圧縮を起こす確認と Web の表示は未確認。Codex の対応表の「会話の圧縮（v16）」） |
 | モデルの一覧（v17） | 済み（モックの試験で確認。Codex の対応表の「モデルの一覧（v17）」） |
-| SSH 先のマシンと Runner（フェーズ3） | 済み（`createCodexDriver({ codexPath, launcher, attachments })`・`SUPPORTS_LAUNCHER = true`。対応表の「起動役」「SSH 先の添付保存」）。AGENTS.md の担当範囲に `packages/runner/**` を書き足すのは運用ルールの変更と一緒に残っている（AP-WGMR） |
+| SSH 先のマシンと Runner（フェーズ3） | 済み（`createCodexDriver({ codexPath, launcher, attachments })`・`SUPPORTS_LAUNCHER = true`。対応表の「起動役」「SSH 先の添付保存」）。Runner は共同管理 |
 | resume の失敗理由 | 未対応（AP-7C4B） |
 
 ### Codex への依頼（権限モード）
@@ -296,7 +296,7 @@ SSH 先のマシンは、そのマシンで常駐する Runner（`packages/runne
 2026-11-30 時点（当時の状況。いまは下の追記のとおり Codex も動く）: SSH のマシン（設定ファイルの `machines`、プロジェクトの `machine`）は Claude だけで動いています。Hub は、SSH 先のマシンの Codex のプロジェクトを作らせず、セッションも起動しません（「マシン「…」では codex をまだ使えません」）。起動役の形は、いまは `packages/driver-claude/src/launcher.ts` の `ProcessLauncher` / `LaunchedProcess` で、SSH 先の起動役は `packages/runner/src/launcher.ts` の `createRemoteRunnerLauncher`（環境変数は差分だけ渡し、添付ファイルは SSH 先の一時フォルダに書く）です。対応するときの参考にしてください。
 
 2026-11-30 追記（2026-12-12 に済みを確認。Codex の対応表の「起動役」「SSH 先の添付保存」。AGENTS.md の担当範囲の書き足しだけ残っている（AP-WGMR））: `createCodexDriver({ codexPath, launcher, attachments })` と `export const SUPPORTS_LAUNCHER = true`。Hub（packages/hub/src/machines.ts）は、`SUPPORTS_LAUNCHER` が true のときだけ、SSH のマシンごとに起動役と添付ファイルの置き場所を渡して Codex の Driver を作ります。起動役を使うときは `taskkill` / `process.kill(-pid)` を使わず `proc.kill()` だけで止めてください（pid は SSH 先のプロセス番号。子のプロセスごと止めるのは Runner がやる）。Runner のプロセスは `exit` に続けて `close` も出します。
-- AGENTS.md の担当範囲に、`packages/runner/**` は Claude 担当（変更しない場所）と書き足してください。
+- 2026-12-20 更新。Runner は共通機能として Codex も変更できます。上記の担当範囲の追記は完了しました。
 - 共通の起動役が入ったら、`driver-codex` の子プロセスの起動（いまは `rpc.ts` の `spawn`）を起動役に置き換えてください。起動役の `spawn` は本物の子プロセスではなく、`stdin` / `stdout` / `stderr` / `kill()` / `exit` などだけを持つものを返します。添付ファイルの一時フォルダへの保存も、起動役の `writeTemp` を使ってください（SSH 先のマシンでは、Hub のPCではなくそのマシンに保存する必要があるため）。
 - SSH 先の CLI では、`AGENTPWA_HUB_URL` が Runner の中継を指し、リクエストに `X-AgentPWA-Token: $AGENTPWA_HUB_TOKEN` が要ります。Hub の説明（`hubGuide`）の例は Hub 側で直すので、Driver 側の対応は要りません。
 

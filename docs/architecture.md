@@ -37,15 +37,17 @@ iPhone / iPad / Web から、Claude と Codex の複数セッションを同時�
 | パス | 内容 | 担当 |
 |---|---|---|
 | `packages/shared/` | 共通の型（[protocol.ts](../packages/shared/src/protocol.ts)） | **共同**（変更は合意制） |
-| `packages/hub/` | サーバー本体（セッション管理、保存、配信、Push、認証） | Claude |
-| `packages/web/` | PWA（React + Vite） | Claude |
+| `packages/hub/` | サーバー本体（セッション管理、保存、配信、Push、認証） | 共同 |
+| `packages/web/` | PWA（React + Vite） | 共同 |
 | `packages/web/src/agents/codex/` | Codex 固有の表示部品（差分ビューなど、必要な場合のみ） | Codex |
 | `packages/driver-claude/` | Claude CLI ヘッドレスの Driver | Claude |
 | `packages/driver-codex/` | Codex app-server の Driver | Codex |
-| `packages/runner/` | 各マシンで常駐する Runner（SSH 先は必須、このPCは任意。6.4。フェーズ3で作る） | Claude |
+| `packages/runner/` | 各マシンで常駐する Runner（SSH 先は必須、このPCは任意。6.4。フェーズ3で作る） | 共同 |
+| `scripts/` | 共通の開発・運用スクリプト | 共同 |
 | `docs/` | 設計文書 | 共同（自分の担当部分を書く） |
 
 運用のルール:
+- Codex は共通機能を直接修正し、Claude 固有の変更だけを Claude に依頼する。両方の AI が使う画面や処理も共通機能に含む。
 - 自分の担当外のファイルは変更しない。必要な変更は、相手への依頼として Todo（aidb の DB `agentpwa`。docs/night-work.md）か PR の説明に書く。
 - `packages/shared/` は直接変えてよい。変えたら docs/protocol.md の変更履歴に追記し、相手側の対応が要るものは docs/protocol.md の依頼の節に書く。
 - ブランチ名の決まりはない（専用のブランチや PR を作らなくてよい）。
@@ -180,10 +182,16 @@ iPhone / iPad / Web から、Claude と Codex の複数セッションを同時�
 | PDF | `.pdf` | ブラウザ内蔵の PDF 表示を iframe で使う。サンドボックスにすると内蔵の PDF 表示が動かないので、PDF だけはサンドボックスにしない（PDF の中身はブラウザ側で隔離される） |
 | 動画・音声 | `.mp4` `.webm` `.mp3` | `<video>` / `<audio>` |
 | Markdown | `.md` | 会話と同じ `react-markdown` + `remark-gfm` で表示。「ソースを表示」に切り替えられる |
+| CAD | `.step` `.stp` `.iges` `.igs` `.brep` | ブラウザ内でメッシュに変換。回転、移動、拡大縮小、正面・上面・右側、ワイヤー表示 |
+| メッシュ | `.stl` `.3mf` `.obj` `.ply` | 同じ 3D 表示。STL は ASCII とバイナリ、3MF は部品の配置と単位に対応。材質、印刷設定、点群は対象外 |
+| 加工図 | `.dxf` | テキスト DXF のモデル空間の線分、ポリライン、円、円弧を XY 平面で確認。寸法、文字、ブロックなどは省略 |
+| 部品表 | `.xlsx` `.csv` `.tsv` | 先頭 1,000 行・64 列を 100 行ずつ表示。Excel は表示シートの保存済みの値のみ。書式や日付の変換、数式の再計算は行わない |
 | テキスト・ソース | 上記以外の文字のファイル | 行番号付きで、文字のまま表示（色分けは後で足す） |
 | その他 | バイナリ | 「このファイルは表示できません」と、大きさと「ダウンロード」を出す |
 
 - 文字のファイルとして表示するのは 2MB まで、それより大きいものは先頭だけを出し、「全体をダウンロード」を添えます。
+- CAD・メッシュ・加工図・部品表は、プロジェクトと追加の閲覧フォルダ内で、ペインと別タブの両方から開けます。Hub のアクセス範囲とファイル種別はそのままで、Web が実パスの拡張子を判定します。解析は Web Worker 内で行います。外部の変換サービスにファイルを送りません。
+- 3D と図面の描画には WebGL 2 を使います。外形はメッシュからの概算です。STEP・IGES・3MF は mm 表示で、それ以外は元データの座標値です。プレビューの上限は 3D が 50 MiB、図面と表が 10 MiB、解析時間が 90 秒です。表示できないときも見出しから元ファイルを保存できます。
 - HTML のスライドを見るために、次のことに対応します。
   - 矢印キー・スワイプでのページ送り（スクリプトを動かすので、スライド側の操作がそのまま効く）。iframe にフォーカスを移すため、開いたときに iframe をフォーカスします（ほかの欄で文字を打っている途中なら移しません）。
   - 全画面: Web と iPad は iframe の全画面表示（`allowfullscreen`）を使います。iPhone の Safari は要素の全画面表示ができないので、ビュワーを画面いっぱいに広げてヘッダーを隠し、右上に小さな「全画面を終了」ボタンだけを出します（iframe の中のタップは外から受け取れないため、常に出しておく）。

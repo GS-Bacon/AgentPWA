@@ -126,9 +126,9 @@ Claude（Claude Code）と Codex で分担して開発しています。
 
 | 担当 | 範囲 | ガイド |
 |---|---|---|
-| Claude（Claude Code） | Hub、Web（PWA）、Claude 用 Driver | [CLAUDE.md](CLAUDE.md) |
-| Codex | Codex 用 Driver | [AGENTS.md](AGENTS.md) |
-| 共同 | 共有の型（`packages/shared`） | [docs/protocol.md](docs/protocol.md) |
+| Claude（Claude Code） | Claude 用 Driver、Claude 固有の表示・認証・CLI 連携 | [CLAUDE.md](CLAUDE.md) |
+| Codex | Codex 用 Driver と表示部品、依頼された共通機能の実装・検証 | [AGENTS.md](AGENTS.md) |
+| 共同 | Hub、Web（PWA）、Runner、共有の型、スクリプト、文書 | [docs/architecture.md](docs/architecture.md) |
 
 ### パッケージ
 
