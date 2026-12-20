@@ -15,8 +15,18 @@ describe('refreshCodexPath', () => {
     const dir = path.join(root, `OpenAI.Codex_${version}_x64__abc`, 'app', 'resources');
     fs.mkdirSync(dir, { recursive: true });
     if (withExe) fs.writeFileSync(path.join(dir, EXE), '');
+    if (withExe) fs.writeFileSync(path.join(dir, 'codex-windows-sandbox-setup.exe'), '');
     return dir;
   }
+
+  it.skipIf(process.platform !== 'win32')('補助プログラムだけ消えた版から現行版に切り替える', async () => {
+    const old = appDir('1.0.0');
+    fs.unlinkSync(path.join(old, 'codex-windows-sandbox-setup.exe'));
+    const current = appDir('2.0.0');
+    const env: NodeJS.ProcessEnv = { Path: old };
+    expect(await refreshCodexPath(env, async () => current)).toBe(true);
+    expect(env.Path).toBe(current);
+  });
 
   it('アプリの更新で消えた古いフォルダを外し、いまの版のフォルダを先頭に足す', async () => {
     const old = path.join(root, 'OpenAI.Codex_1.0.0_x64__abc', 'app', 'resources');

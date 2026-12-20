@@ -109,6 +109,16 @@ export function ensureDeps(tree, log) {
   writeUtf8(mark, hash);
 }
 
+/** npm の後続の警告で失敗箇所が末尾から消える場合も、個別に再検証できるようにする。 */
+export function checkFailure(out, err) {
+  const text = (out + '\n' + err).replace(/\x1b\[[0-9;]*m/g, '');
+  const tail = text.slice(-3000);
+  const details = text.split(/\r?\n/).filter((line) =>
+    /^\s*FAIL\s|Test timed out in \d+ms|error TS\d+:|^\s*(?:AssertionError|Error):/.test(line));
+  const missing = [...new Set(details)].filter((line) => !tail.slice(-1500).includes(line));
+  return missing.length ? tail.slice(-2100) + '\n' + missing.slice(0, 6).map((line) => line.slice(0, 240)).join('\n').slice(0, 890) : tail;
+}
+
 /** 確かめ（typecheck・test・build）。失敗した段と出力の末尾を返す */
 export function checkTree(tree, log) {
   for (const step of [['run', 'typecheck'], ['test'], ['run', 'build']]) {
@@ -123,7 +133,7 @@ export function checkTree(tree, log) {
       }
     }
     const r = npm(tree, step, { timeout: 20 * 60 * 1000, env });
-    if (r.code !== 0) return { ok: false, step: `npm ${step.join(' ')}`, tail: (r.out + r.err).slice(-3000) };
+    if (r.code !== 0) return { ok: false, step: `npm ${step.join(' ')}`, tail: checkFailure(r.out, r.err) };
   }
   return { ok: true };
 }
@@ -208,7 +218,8 @@ export function forbiddenTerms() {
     add(m.name);
     add(m.host);
   }
-  add(os.userInfo().username.length >= 4 ? os.homedir() : undefined);
+  // Windows の制限下では userInfo() が失敗するため、保護対象のホームを直接取得する。
+  add(os.homedir());
   try {
     const db = new DatabaseSync(path.join(DATA_DIR, 'hub.db'), { readOnly: true });
     for (const r of db.prepare("SELECT json_extract(data, '$.title') AS title FROM sessions").all()) {

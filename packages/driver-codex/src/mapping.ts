@@ -70,6 +70,7 @@ export function toolEvent(item: Wire, done: boolean): DriverEvent | undefined {
   }
   if (item.type === 'commandExecution') return {
     ...base, name: 'commandExecution', summary: String(item.command), output: item.aggregatedOutput ?? undefined,
+    ...(done && Number.isSafeInteger(item.exitCode) ? { exitCode: item.exitCode } : {}),
     paths: (item.commandActions ?? []).filter((a: Wire) => a.type === 'read' && typeof a.path === 'string').map((a: Wire) => a.path),
   };
   if (item.type === 'imageView') return { ...base, name: 'imageView', summary: item.path, paths: [item.path] };

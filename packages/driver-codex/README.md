@@ -1,8 +1,12 @@
 # Codex Driver
 
+2026-12-20 に [App Server の仕様](https://developers.openai.com/codex/app-server/) と codex-cli 0.179.0-alpha.5.1 の `app-server generate-ts`（v2/ThreadItem.ts）で `commandExecution.exitCode` を確認。完了通知の整数だけを保存します。失敗の判定は従来通り CLI の状態に従い、終了コードから成功扱いに変えることはありません。
+
 2026-12-20 に [App Server の仕様](https://developers.openai.com/codex/app-server/) と `codex-cli 0.179.0-alpha.5.1` の `app-server generate-ts` で発話の種類を確認しました。本流の断片には開始時の種類を付け、確定時に更新します。途中経過だけを折りたためるよう、部分回答・最終回答・非同期の連絡や質問は回答として扱います。
 
 ## 待機中のメモリ解放
+
+Windows のサンドボックスの起動補助が見つからないという実行エラーを受けた場合は、休止可能になってから約 1 秒で手放します。次回の送信で Hub が既定のローカル実行ファイルの探索先を再確認します。実行中のターンや子の作業は中断せず、失敗した命令は自動再送しません。明示指定された実行ファイルや SSH 先をローカルの別の版に切り替えることもありません。
 
 20 分間操作がない idle の会話では、子の作業・応答待ち・復元処理がないことを確認して app-server を終了します。Hub の会話は idle のままです。次の送信時は認証を再確認し、保存済みの thread ID で `thread/resume` します。初回の指示は送り直しません。再開時はプロセスの起動と履歴の復元に時間がかかり、プロセス内だけに保持していた一時状態は引き継がれません。
 
@@ -158,7 +162,7 @@ npx tsx packages/driver-codex/scripts/try-attachments.ts
 
 ## SSH / Runner の起動役
 
-`createCodexDriver` のオプションは `{ codexPath?, launcher?, attachments? }` です。`SUPPORTS_LAUNCHER = true` を公開しており、Hub はこれで対応版を判定できます。`ProcessLauncher` / `LaunchedProcess` は Driver 内で定義・公開し、Claude Driver と構造互換にしています。別の Driver への依存はありません。
+`createCodexDriver` のオプションは `{ codexPath?, launcher?, attachments?, beforeResume? }` です。`SUPPORTS_LAUNCHER = true` を公開しており、Hub はこれで対応版を判定できます。`ProcessLauncher` / `LaunchedProcess` は Driver 内で定義・公開し、Claude Driver と構造互換にしています。別の Driver への依存はありません。
 
 - 起動役があれば、認証検査の `--version` は `launcher.run(spec, 10_000)`、app-server は `launcher.spawn(spec)` で起動します。`codexPath` は起動先の実行ファイルです。起動役の失敗時に手元の CLI へ切り替えません。
 - 各 `spec.env` には、その時点の Hub の環境変数全体のコピーを渡します。SSH 先への差分の転送と環境の組み立ては起動役に任せ、Driver の認証・課金経路の検査は従来どおり維持します。

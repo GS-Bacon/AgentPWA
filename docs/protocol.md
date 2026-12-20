@@ -357,3 +357,4 @@ SSH 先のマシンは、そのマシンで常駐する Runner（`packages/runne
 | 2026-12-20 | 19 | Hub が送り元に保存する `peer_sent` を `SessionEvent` に追加（3.8）。`DriverEvent` と受信形式は従来通り。両 Driver とも変更不要。 | Codex |
 | 2026-12-20 | 20 | `message_delta` と `message` に任意の `phase` を追加。途中経過は `progress`、本文に残す回答や通知は `answer`。確定時の指定を優先し、不明な場合は省略できる。`progressMessageIds` は種類が不明な場合もツール開始とターンの区切りからまとめる対象を判定する。既存の Driver は変更不要。 | Codex |
 | 2026-12-20 | 20 | 共通の AI 一覧・表示名・識別子の判定を追加し、同じ一覧からセッション間メッセージの送信元を判定。既存の通信形式と Driver 契約は変更なし。 | Codex |
+| 2026-12-20 | 20 | `tool.exitCode?: number` を追加。Codex はコマンドの完了時に通知された整数を保存し、夜間の原因別集計に使う。既存の state はそのまま。過去の履歴や他の Driver では省略可。 | Codex |

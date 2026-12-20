@@ -305,6 +305,8 @@ export type DriverEvent =
       paths?: string[];
       state: 'running' | 'done' | 'failed';
       output?: string;
+      /** コマンド終了時の終了コード。通知にない場合や実行前の拒否では省略可。 */
+      exitCode?: number;
       /** v10: サブエージェントが使ったツールなら、そのサブエージェントを起動したツールの toolId */
       parentToolId?: string;
     }

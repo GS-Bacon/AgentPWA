@@ -12,7 +12,7 @@ import { DesktopNotifier } from './desktop-notify.ts';
 import { Notifier, Presence, todoNotice } from './notifier.ts';
 import { tailscaleStatus } from './tailscale.ts';
 import { autoFillConfig } from './autoconfig.ts';
-import { withCodexPath } from './codex-path.ts';
+import { refreshCodexPath, withCodexPath } from './codex-path.ts';
 import { findAllowedFolder, findMachine, loadConfig, watchConfig } from './config.ts';
 import { Store } from './db.ts';
 import { HubLog } from './hub-log.ts';
@@ -34,7 +34,7 @@ async function loadCodexDriver(mode: 'fake' | 'driver', codexPath?: string): Pro
       const mod = await import('@agentpwa/driver-codex');
       if (codexPath) return { driver: mod.createCodexDriver({ codexPath }), fake: false };
       // パスを指定しないときは、Codex アプリの更新で codex.exe の場所が変わっても追えるよう、確認と起動のたびに PATH を直す
-      return { driver: withCodexPath(mod.createCodexDriver()), fake: false };
+      return { driver: withCodexPath(mod.createCodexDriver({ beforeResume: () => refreshCodexPath(process.env) })), fake: false };
     } catch (e) {
       console.warn(`[hub] driver-codex を読み込めないため、フェイク Driver を使います: ${(e as Error).message}`);
     }

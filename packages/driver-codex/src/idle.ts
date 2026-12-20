@@ -7,6 +7,7 @@ export async function startWithIdleRelease(
   emit: (event: DriverEvent) => void,
   create: (options: StartOptions, publish: typeof emit) => CodexSession,
   timeout = 20 * 60_000,
+  beforeResume?: () => Promise<unknown>,
 ): Promise<DriverSession> {
   let current: CodexSession | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -15,6 +16,7 @@ export async function startWithIdleRelease(
   let stopped = false;
   let idle = false;
   let actions = 0;
+  let helperMissing = false;
 
   function schedule() {
     clearTimeout(timer);
@@ -30,15 +32,26 @@ export async function startWithIdleRelease(
       closing = old.stop().catch(() => {
         if (!stopped) emit({ type: 'error', fatal: false, message: '待機中の Codex を終了できませんでした' });
       });
-    }, timeout);
+    }, helperMissing ? Math.min(timeout, 1000) : timeout);
     timer.unref?.();
   }
 
   async function open() {
     await closing;
     if (stopped) throw new Error('セッションは停止しています');
+    if (opts.resumeToken && beforeResume) {
+      await beforeResume();
+      if (stopped) throw new Error('セッションは停止しています');
+    }
+    helperMissing = false;
     const session = create(opts, (event) => {
       if (current !== session) return;
+      // 更新前の app-server が古い補助プログラムを探し続ける場合に備える。
+      // 実行中には触れず、次の安全な待機時に休止する。コマンドの再送はしない。
+      if (event.type === 'tool' && event.name === 'commandExecution' && event.state === 'failed' &&
+          /^Failed to create unified exec process: .*setup refresh failed to launch helper: .*codex-windows-sandbox-setup\.exe.*program not found/i.test(event.output ?? '')) {
+        helperMissing = true;
+      }
       if (event.type === 'status') {
         idle = event.status === 'idle';
         if (event.status === 'stopped') stopped = true;
