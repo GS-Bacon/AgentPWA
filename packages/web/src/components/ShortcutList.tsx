@@ -1,4 +1,4 @@
-// キーボードショートカットの一覧（iPad / Web。端末ごと）。設定画面と、Alt+/ で開く一覧の画面の両方で使う。
+// キーボードショートカットの一覧（iPad / Web。端末ごと）。設定画面の「キー設定」に表示する。
 // 並べるものは lib/shortcuts.ts の SHORTCUTS（変えられるもの）と FIXED_SHORTCUTS（キーが決まっているもの）。
 import { useEffect, useState } from 'react';
 import { comboLabel, comboOf, FIXED_SHORTCUTS, rejectReason, resetShortcuts, setShortcut, SHORTCUTS, useShortcuts, type FixedShortcut, type ShortcutAction } from '../lib/shortcuts.ts';

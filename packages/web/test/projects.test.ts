@@ -1,7 +1,50 @@
 // 非表示のプロジェクト（folders の hidden）を一覧に出すかどうか
-import { describe, expect, it } from 'vitest';
-import type { SessionSummary } from '@agentpwa/hub/api';
-import { listedProjects, sidebarGroups, type Project } from '../src/lib/projects.ts';
+import { describe, expect, it, vi } from 'vitest';
+import type { HubInfo, SessionSummary } from '@agentpwa/hub/api';
+import { api } from '../src/lib/api.ts';
+import { getState, handleServerMessage, moveProject } from '../src/lib/store.ts';
+import { sidebarGroups, listedProjects, projectDropIndex, type Project } from '../src/lib/projects.ts';
+
+describe('プロジェクトのドラッグ', () => {
+  it.each([
+    [0, 3, 'BCA'],
+    [2, 0, 'CAB'],
+    [0, 2, 'BAC'],
+    [2, 1, 'ACB'],
+    [1, 1, 'ABC'],
+    [1, 2, 'ABC'],
+  ] as const)('行 %i を境界 %i に落とすと %s の順になる', (from, boundary, expected) => {
+    const rows = ['A', 'B', 'C'];
+    const [item] = rows.splice(from, 1);
+    rows.splice(projectDropIndex(from, boundary), 0, item);
+    expect(rows.join('')).toBe(expected);
+  });
+
+  it('同じパスでも指定した AI だけを動かし、非表示の項目を含めた順で保存する', async () => {
+    const info = { folders: [
+      { name: 'a', path: '/a', agent: 'claude' },
+      { name: 'a', path: '/a', agent: 'codex' },
+      { name: 'b', path: '/b', agent: 'codex', hidden: true },
+    ] } as HubInfo;
+    vi.stubGlobal('document', { title: '' });
+    const save = vi.spyOn(api, 'reorderProjects').mockResolvedValue([]);
+    try {
+      handleServerMessage({ type: 'info', info });
+      await moveProject(info.folders[0], projectDropIndex(0, 1));
+      expect(save).not.toHaveBeenCalled();
+      await moveProject(info.folders[0], projectDropIndex(0, 3));
+      expect(save).toHaveBeenCalledWith({ projects: [
+        { path: '/a', agent: 'codex' },
+        { path: '/b', agent: 'codex' },
+        { path: '/a', agent: 'claude' },
+      ] });
+      expect(getState().info?.folders[1].hidden).toBe(true);
+    } finally {
+      save.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+});
 
 const s = (id: string, rank: number) => ({ id, rank }) as unknown as SessionSummary;
 const project = (key: string, sessions: SessionSummary[], hidden?: boolean): Project => ({

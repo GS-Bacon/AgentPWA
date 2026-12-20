@@ -1,23 +1,23 @@
 import { t } from '../lib/lang.ts';
 // 設定（Hub の状態、認証、プロジェクト、表示）
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { disablePush, enablePush, pushState, testPush, type PushState } from '../lib/push.ts';
 import { enableSystemNotify, NOTICE_KINDS, NOTICE_LABEL, setNotifyPrefs, showSystemNotice, systemNotifyState, useNotifyPrefs, type SystemNotifyState } from '../lib/notify.ts';
-import { AGENT_KINDS, DEFAULT_PERMISSION_MODE, EFFORT_LEVELS, type AgentKind, type EffortLevel } from '@agentpwa/shared';
-import type { FolderEntry, LocalRunnerStatus, MachineOsName, MachineStatus, NoticeKind, ProjectColor, ProjectTag } from '@agentpwa/hub/api';
+import { AGENT_KINDS, EFFORT_LEVELS, type AgentKind, type EffortLevel } from '@agentpwa/shared';
+import type { LocalRunnerStatus, MachineOsName, MachineStatus, NoticeKind } from '@agentpwa/hub/api';
 import { api } from '../lib/api.ts';
-import { askConfirm, changeAccess, moveProject, setAgentDefaults, setProjectColor, setProjectHidden, setProjectTags, setProjectViewerUrl, showInfo, showToast, useStore } from '../lib/store.ts';
+import { askConfirm, changeAccess, setAgentDefaults, showInfo, showToast, useStore } from '../lib/store.ts';
 import { EFFORT_LABEL, effortChoices, knownDefault, modelChoices, modelLabel, resolvedModelLabel } from '../lib/models.ts';
 import { useModelList } from '../lib/modelList.ts';
 import { resetLayout } from '../lib/layout.ts';
-import { AGENT_COLOR, AGENT_LABEL, elapsed, MODE_LABEL, PROJECT_COLOR_VAR, PROJECT_COLOR_LABEL, PROJECT_COLORS } from '../lib/format.ts';
+import { AGENT_LABEL, elapsed } from '../lib/format.ts';
 import { useNow } from './Requests.tsx';
 import { PhoneConnect } from './PhoneConnect.tsx';
 import { Search } from './Search.tsx';
-import { ProjectDb } from './ProjectDb.tsx';
+import { ProjectSettings } from './ProjectSettings.tsx';
 import { UsageBars } from './common.tsx';
 import { ShortcutList } from './ShortcutList.tsx';
-import { AgentIcon, IconPlus } from './Icons.tsx';
+import { IconPlus } from './Icons.tsx';
 import { machineState, NewProjectForm } from './NewProject.tsx';
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
@@ -35,190 +35,6 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
       <span className="muted settings-label">{label}</span>
       <span className="settings-value">{children}</span>
     </div>
-  );
-}
-
-/** プロジェクトの色をパレットから選ぶ（「なし」で外す）。ペインの上部などがこの色で塗られる */
-function ColorPalette({ name, value, onChange }: { name: string; value?: ProjectColor; onChange: (c: ProjectColor | null) => void }) {
-  return (
-    <span role="radiogroup" aria-label={`${name} の色`} style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginTop: 8 }}>
-      <span className="muted" style={{ fontSize: 12, marginRight: 2 }}>色</span>
-      <button
-        type="button"
-        role="radio"
-        aria-checked={!value}
-        className="color-swatch"
-        data-hover="なし"
-        aria-label="なし"
-        onClick={() => onChange(null)}
-        style={{ background: 'transparent', color: 'var(--fg-muted)' }}
-      >
-        ∅
-      </button>
-      {PROJECT_COLORS.map((c) => (
-        <button
-          key={c}
-          type="button"
-          role="radio"
-          aria-checked={value === c}
-          className="color-swatch"
-          data-hover={PROJECT_COLOR_LABEL[c]}
-          aria-label={PROJECT_COLOR_LABEL[c]}
-          onClick={() => onChange(c)}
-          style={{ background: PROJECT_COLOR_VAR[c] }}
-        />
-      ))}
-    </span>
-  );
-}
-
-/** # の候補を1行1件（「名前 説明」）の文字にする */
-function tagsToText(tags: ProjectTag[] | undefined): string {
-  return (tags ?? []).map((t) => (t.description ? `${t.name} ${t.description}` : t.name)).join('\n');
-}
-
-/** 1行1件（「名前 説明」。名前の先頭の # は省いてよい）の文字を # の候補にする。空の行は飛ばす */
-function textToTags(text: string): ProjectTag[] {
-  const out: ProjectTag[] = [];
-  for (const line of text.split(/\r?\n/)) {
-    const m = /^\s*[#＃]?(\S+)(?:\s+(.*\S))?\s*$/.exec(line);
-    if (!m) continue;
-    out.push(m[2] ? { name: m[1], description: m[2] } : { name: m[1] });
-  }
-  return out;
-}
-
-function EditActions({ busy, cancel, save }: { busy: boolean; cancel: () => void; save: () => void }) {
-  return (
-    <span className="edit-actions">
-      <button type="button" className="btn btn-sm" disabled={busy} onClick={cancel}>キャンセル</button>
-      <button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={save}>
-        {busy ? '保存中…' : '保存'}
-      </button>
-    </span>
-  );
-}
-
-/**
- * 入力欄の # の候補（設定ファイルの folders の tags）。1行1件で編集する。
- * そのプロジェクトの AI も Hub の API で書き換えられる（driver-claude の hub-guide.ts）
- */
-function TagsEditor({ folder }: { folder: FolderEntry }) {
-  const [draft, setDraft] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const tags = folder.tags ?? [];
-  if (draft === null) {
-    return (
-      <span style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', gap: 6, marginTop: 8, fontSize: 12 }}>
-        <span className="muted"># の候補</span>
-        {tags.length === 0 ? (
-          <span className="muted">なし</span>
-        ) : (
-          <span className="mono ellipsis" style={{ minWidth: 0, flex: '0 1 auto' }} data-hover={tags.map((t) => `#${t.name}`).join(' ')}>
-            {tags.slice(0, 8).map((t) => `#${t.name}`).join(' ')}
-            {tags.length > 8 ? ` ほか ${tags.length - 8} 件` : ''}
-          </span>
-        )}
-        <button className="btn btn-sm" onClick={() => setDraft(tagsToText(tags))}>
-          編集
-        </button>
-      </span>
-    );
-  }
-  const save = async () => {
-    setBusy(true);
-    const ok = await setProjectTags(folder, textToTags(draft));
-    setBusy(false);
-    if (ok) setDraft(null);
-  };
-  return (
-    <span style={{ display: 'block', marginTop: 8 }} onKeyDown={(e) => {
-      if (e.key === 'Escape' && !e.nativeEvent.isComposing) {
-        e.preventDefault();
-        if (!busy) setDraft(null);
-      }
-    }}>
-      <label className="muted" style={{ display: 'block', fontSize: 12, marginBottom: 4 }} htmlFor={`tags-${folder.agent}-${folder.path}`}>
-        # の候補（1行に1件。「名前 説明」の形で、説明は省けます）
-      </label>
-      <textarea
-        id={`tags-${folder.agent}-${folder.path}`}
-        className="textarea mono"
-        rows={Math.min(10, Math.max(3, draft.split('\n').length + 1))}
-        style={{ width: '100%', fontSize: 12, resize: 'vertical' }}
-        placeholder={'B01 案件の説明\nJ02'}
-        value={draft}
-        disabled={busy}
-        onChange={(e) => setDraft(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.nativeEvent.isComposing) return;
-          if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
-            e.preventDefault();
-            void save();
-          }
-        }}
-      />
-      <EditActions busy={busy} cancel={() => setDraft(null)} save={save} />
-    </span>
-  );
-}
-
-/**
- * プロジェクトのビュワーの URL（設定ファイルの folders の viewerUrl）。
- * 入れると、左の一覧のプロジェクトの行にビュワーのボタンが出て、押すとこのページをペインに開く
- */
-function ViewerUrlEditor({ folder }: { folder: FolderEntry }) {
-  const [draft, setDraft] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const id = `viewer-${folder.agent}-${folder.path}`;
-  if (draft === null) {
-    return (
-      <span style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', gap: 6, marginTop: 8, fontSize: 12 }}>
-        <span className="muted">ビュワー</span>
-        {folder.viewerUrl ? (
-          <span className="mono ellipsis" style={{ minWidth: 0, flex: '0 1 auto' }} data-hover={folder.viewerUrl}>
-            {folder.viewerUrl}
-          </span>
-        ) : (
-          <span className="muted">なし</span>
-        )}
-        <button className="btn btn-sm" onClick={() => setDraft(folder.viewerUrl ?? '')}>
-          編集
-        </button>
-      </span>
-    );
-  }
-  const save = async () => {
-    setBusy(true);
-    const ok = await setProjectViewerUrl(folder, draft.trim() || null);
-    setBusy(false);
-    if (ok) setDraft(null);
-  };
-  return (
-    <span style={{ display: 'block', marginTop: 8 }} onKeyDown={(e) => {
-      if (e.key === 'Escape' && !e.nativeEvent.isComposing) {
-        e.preventDefault();
-        if (!busy) setDraft(null);
-      }
-    }}>
-      <label className="muted" style={{ display: 'block', fontSize: 12, marginBottom: 4 }} htmlFor={id}>
-        ビュワーの URL（プロジェクトの「ビュワー」で開くページ。空にすると外します）
-      </label>
-      <input
-        id={id}
-        type="url"
-        className="input mono"
-        style={{ width: '100%', fontSize: 12 }}
-        placeholder="https://example.com/"
-        value={draft}
-        disabled={busy}
-        onChange={(e) => setDraft(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' && !e.nativeEvent.isComposing) void save();
-        }}
-      />
-      <EditActions busy={busy} cancel={() => setDraft(null)} save={save} />
-    </span>
   );
 }
 
@@ -718,121 +534,159 @@ function ShortcutsSection() {
   );
 }
 
-export function Settings({ fullscreen, leave = () => {} }: { fullscreen?: boolean; leave?: () => void } = {}) {
+export type SettingsTab = 'general' | 'projects' | 'keys' | 'notifications' | 'connection';
+
+interface SettingsProps {
+  fullscreen?: boolean;
+  leave?: () => void;
+  activeTab?: SettingsTab;
+  onTabChange?: (tab: SettingsTab) => void;
+}
+
+export function Settings({ fullscreen, leave = () => {}, activeTab, onTabChange }: SettingsProps = {}) {
+  const id = useId();
+  const [localTab, setLocalTab] = useState<SettingsTab>('general');
+  const current = activeTab ?? localTab;
+  const select = onTabChange ?? setLocalTab;
   const info = useStore((s) => s.info);
   const connected = useStore((s) => s.connected);
   const usage = useStore((s) => s.usage);
   const now = useNow();
   const [adding, setAdding] = useState(false);
-  return (
-    <div className="settings" style={{ paddingBottom: 24 }}>
-      <p className="settings-help">色や表示の切り替えはすぐに反映されます。入力内容は「保存」または「追加」で確定します。</p>
-      <Search leave={leave} />
-      <Section title="Hub">
-        <Row label={t("スマホ", "Phone")}><PhoneConnect /></Row>
-        <Row label={t("接続", "Connection")}>{connected ? <span className="st-running">{t("● 接続中", "● Connected")}</span> : <span className="st-error">{t("● 切断", "● Disconnected")}</span>}</Row>
-        <Row label={t("マシン", "Machine")}>{info?.machine ?? '—'}</Row>
-        <Row label={t("ユーザー", "User")}>{info?.user ?? t("このPCから直接", "Local connection")}</Row>
-        <Row label={t("設定ファイル", "Configuration file")}>
-          <span className="mono" style={{ fontSize: 12 }}>{info?.configPath ?? '—'}</span>
-        </Row>
-      </Section>
-      <AccessSection />
-      <NotificationsSection />
-      <Section title={t("AI の利用枠", "AI usage limits")}>
-        {AGENT_KINDS.map(a => (
-          <Row key={a} label={AGENT_LABEL[a]}>
-            {usage[a].length ? <UsageBars usage={usage[a]} now={now} /> : '未取得'}
-          </Row>
-        ))}
-      </Section>
-      <Section title="エージェント">
-        {AGENT_KINDS.map((a) => {
-          const ag = info?.agents[a];
-          return (
-            <Row key={a} label={AGENT_LABEL[a]}>
-              <span className={ag?.auth.ok ? 'st-running' : 'st-error'}>● {ag?.auth.ok ? t("利用できます", "Available") : t("利用できません", "Unavailable")}</span>
-              <span className="muted" style={{ display: 'block', fontSize: 12 }}>
-                {ag?.fake ? '表示確認用のフェイク Driver · ' : ''}
-                {ag?.auth.version ? `v${ag.auth.version} · ` : ''}
-                {ag?.auth.detail}
-              </span>
-              <AgentDefaultsEditor agent={a} />
+  // タブの並びと内容を一緒に定義する。iPhone にはペイン操作用のキー設定を出さない。
+  const tabs: { key: SettingsTab; label: string; content: React.ReactNode }[] = [
+    {
+      key: 'general', label: t("一般", "General"),
+      content: (
+        <>
+          <p className="settings-help">色や表示の切り替えはすぐに反映されます。入力内容は「保存」または「追加」で確定します。</p>
+          <Search leave={leave} />
+          <Section title="Hub">
+            <Row label={t("スマホ", "Phone")}><PhoneConnect /></Row>
+            <Row label={t("接続", "Connection")}>{connected ? <span className="st-running">{t("● 接続中", "● Connected")}</span> : <span className="st-error">{t("● 切断", "● Disconnected")}</span>}</Row>
+            <Row label={t("マシン", "Machine")}>{info?.machine ?? '—'}</Row>
+            <Row label={t("ユーザー", "User")}>{info?.user ?? t("このPCから直接", "Local connection")}</Row>
+            <Row label={t("設定ファイル", "Configuration file")}>
+              <span className="mono" style={{ fontSize: 12 }}>{info?.configPath ?? '—'}</span>
             </Row>
-          );
-        })}
-      </Section>
-      <Section title={t("プロジェクト", "Projects")}>
-        <div style={{ padding: '10px 16px', borderBottom: '1px solid var(--border)' }}>
-          <button className="btn" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }} onClick={() => setAdding(true)}>
-            <IconPlus size={14} /> {t("新しいプロジェクト", "New project")}
-          </button>
-        </div>
-        {(info?.folders ?? []).map((f, i, all) => (
-          <Row key={`${f.agent}:${f.path}`} label={f.name}>
-            <span style={{ display: 'flex', alignItems: 'center', gap: 6, color: AGENT_COLOR[f.agent], fontSize: 13 }}>
-              <AgentIcon agent={f.agent} /> {AGENT_LABEL[f.agent]}
-              <ProjectDb folder={f} leave={leave} />
-            {/* 並び順（一覧の順。全端末で共有する） */}
-              <span style={{ marginLeft: 'auto', display: 'flex', gap: 4 }}>
-                <button className="btn btn-icon-sm" aria-label={`${f.name} を上へ`} data-hover="上へ" disabled={i === 0} onClick={() => moveProject(f, i - 1)}>
-                  ↑
-                </button>
-                <button className="btn btn-icon-sm" aria-label={`${f.name} を下へ`} data-hover="下へ" disabled={i === all.length - 1} onClick={() => moveProject(f, i + 1)}>
-                  ↓
-                </button>
-              </span>
-            </span>
-            <span className="mono" style={{ fontSize: 12 }}>
-              {f.machine ? `${info?.machines?.find((m) => m.id === f.machine)?.name ?? f.machine}: ` : ''}
-              {f.path}
-            </span>
-            <span className="muted" style={{ display: 'block', fontSize: 12 }}>
-              既定の権限モード: {MODE_LABEL[f.defaultPermissionMode ?? DEFAULT_PERMISSION_MODE]} ·{' '}
-              {f.allowFullAuto ? <span style={{ color: 'var(--attention)' }}>「すべて自動」を許可</span> : '「すべて自動」は不可'}
-            </span>
-            <ColorPalette name={f.name} value={f.color} onChange={(c) => setProjectColor(f, c)} />
-            <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, marginTop: 8 }}>
-              <input type="checkbox" checked={f.hidden === true} onChange={(e) => void setProjectHidden(f, e.target.checked)} />
-              一覧で非表示にする
-            </label>
-            <TagsEditor folder={f} />
-            <ViewerUrlEditor folder={f} />
-          </Row>
-        ))}
-        <details className="settings-help">
-          <summary>プロジェクトの作成・並べ替え・非表示について</summary>
-          <p>作成できるルートフォルダ（projectRoots）は <span className="mono">{info?.projectRoots.join(' / ') || '未設定'}</span> です。</p>
-          <p>並び順は全端末で共有します。上下のボタンか、PC・iPad の一覧でドラッグして変更できます。</p>
-          <p>非表示でも会話は残ります。対応待ち・作業中の会話と検索結果には表示します。</p>
-          <p>「# の候補」は入力欄で # を打つと表示されます。プロジェクトの AI にも変更を依頼できます。</p>
-          <p>その他の変更や削除は設定ファイルの folders を編集してください。保存すると Hub が読み直します。</p>
-        </details>
-      </Section>
-      <MachinesSection />
-      {/* iPhone（全画面の設定）にはペインが無いので出さない */}
-      {!fullscreen && <ShortcutsSection />}
-      {!fullscreen && <Section title="表示">
-        <div style={{ padding: '10px 16px' }}>
+          </Section>
+          <Section title={t("AI の利用枠", "AI usage limits")}>
+            {AGENT_KINDS.map(a => (
+              <Row key={a} label={AGENT_LABEL[a]}>
+                {usage[a].length ? <UsageBars usage={usage[a]} now={now} /> : '未取得'}
+              </Row>
+            ))}
+          </Section>
+          <Section title="エージェント">
+            {AGENT_KINDS.map((a) => {
+              const ag = info?.agents[a];
+              return (
+                <Row key={a} label={AGENT_LABEL[a]}>
+                  <span className={ag?.auth.ok ? 'st-running' : 'st-error'}>● {ag?.auth.ok ? t("利用できます", "Available") : t("利用できません", "Unavailable")}</span>
+                  <span className="muted" style={{ display: 'block', fontSize: 12 }}>
+                    {ag?.fake ? '表示確認用のフェイク Driver · ' : ''}
+                    {ag?.auth.version ? `v${ag.auth.version} · ` : ''}
+                    {ag?.auth.detail}
+                  </span>
+                  <AgentDefaultsEditor agent={a} />
+                </Row>
+              );
+            })}
+          </Section>
+          {!fullscreen && <Section title="表示">
+            <div style={{ padding: '10px 16px' }}>
+              <button
+                className="btn"
+                onClick={() => {
+                  void askConfirm({
+                    title: 'ペインの並びを初期化しますか？',
+                    body: ['この端末のペインの並びを初期状態に戻し、画面を読み直します。'],
+                    confirmLabel: '初期化',
+                  }).then((ok) => {
+                    if (!ok) return;
+                    resetLayout();
+                    location.reload();
+                  });
+                }}
+              >
+                ペインの並びを初期化
+              </button>
+            </div>
+          </Section>}
+        </>
+      ),
+    },
+    {
+      key: 'projects', label: t("プロジェクト", "Projects"),
+      content: (
+        <Section title={t("プロジェクト", "Projects")}>
+          <div style={{ padding: '10px 16px', borderBottom: '1px solid var(--border)' }}>
+            <button className="btn" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }} onClick={() => setAdding(true)}>
+              <IconPlus size={14} /> {t("新しいプロジェクト", "New project")}
+            </button>
+          </div>
+          {(info?.folders ?? []).map((f, i, all) => (
+            <Row key={`${f.agent}:${f.path}`} label={f.name}>
+              <ProjectSettings folder={f} index={i} count={all.length} leave={leave} />
+            </Row>
+          ))}
+          <details className="settings-help">
+            <summary>プロジェクトの作成・並べ替え・非表示について</summary>
+            <p>作成できるルートフォルダ（projectRoots）は <span className="mono">{info?.projectRoots.join(' / ') || '未設定'}</span> です。</p>
+            <p>並び順は全端末で共有します。上下のボタンか、PC・iPad の一覧でドラッグして変更できます。</p>
+            <p>非表示でも会話は残ります。対応待ち・作業中の会話と検索結果には表示します。</p>
+            <p>「# の候補」は入力欄で # を打つと表示されます。プロジェクトの AI にも変更を依頼できます。</p>
+            <p>その他の変更や削除は設定ファイルの folders を編集してください。保存すると Hub が読み直します。</p>
+          </details>
+        </Section>
+      ),
+    },
+    { key: 'keys', label: t("キー設定", "Shortcuts"), content: <ShortcutsSection /> },
+    { key: 'notifications', label: t("通知", "Notifications"), content: <NotificationsSection /> },
+    { key: 'connection', label: t("接続", "Connection"), content: <><AccessSection /><MachinesSection /></> },
+  ];
+  const visible = tabs.filter((tab) => !fullscreen || tab.key !== 'keys');
+  return (
+    <>
+      <div className="settings-tabs" role="tablist" aria-label="設定の分類">
+        {visible.map(({ key, label }, index) => (
           <button
-            className="btn"
-            onClick={() => {
-              void askConfirm({
-                title: 'ペインの並びを初期化しますか？',
-                body: ['この端末のペインの並びを初期状態に戻し、画面を読み直します。'],
-                confirmLabel: '初期化',
-              }).then((ok) => {
-                if (!ok) return;
-                resetLayout();
-                location.reload();
-              });
+            key={key}
+            role="tab"
+            id={`${id}-tab-${key}`}
+            aria-controls={`${id}-panel-${key}`}
+            aria-selected={current === key}
+            tabIndex={current === key ? 0 : -1}
+            onClick={() => select(key)}
+            onKeyDown={(e) => {
+              const n = visible.length;
+              const to = e.key === 'ArrowRight' ? (index + 1) % n : e.key === 'ArrowLeft' ? (index + n - 1) % n
+                : e.key === 'Home' ? 0 : e.key === 'End' ? n - 1 : -1;
+              if (to < 0) return;
+              e.preventDefault();
+              select(visible[to].key);
+              document.getElementById(`${id}-tab-${visible[to].key}`)?.focus();
             }}
           >
-            ペインの並びを初期化
+            {label}
           </button>
+        ))}
+      </div>
+      {visible.map(({ key, content }) => (
+        <div
+          key={key}
+          className="settings settings-panel"
+          role="tabpanel"
+          id={`${id}-panel-${key}`}
+          aria-labelledby={`${id}-tab-${key}`}
+          hidden={current !== key}
+          tabIndex={0}
+        >
+          {/* 編集中のプロジェクトとマシンの入力を保つ。非表示のキー設定はキーを受け取らない。 */}
+          {(current === key || key !== 'keys') && content}
         </div>
-      </Section>}
+      ))}
       {adding && <NewProjectForm leave={leave} fullscreen={fullscreen} onClose={() => setAdding(false)} onCreated={() => setAdding(false)} />}
-    </div>
+    </>
   );
 }

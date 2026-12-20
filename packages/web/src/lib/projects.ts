@@ -184,3 +184,8 @@ export function fullAutoAllowed(info: HubInfo | null, s: { cwd: string; agent: A
 export function findProject(projects: Project[], key: string): Project | undefined {
   return projects.find((p) => p.key === key);
 }
+
+/** 行の境界（先頭が 0、末尾が件数）を、移動元を抜いた後の挿入位置に直す。 */
+export function projectDropIndex(from: number, boundary: number): number {
+  return boundary > from ? boundary - 1 : boundary;
+}

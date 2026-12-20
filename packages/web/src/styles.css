@@ -528,6 +528,23 @@ kbd {
 .edit-actions { flex-wrap: wrap; margin-top: var(--space); }
 .phone-tools { padding: var(--space) var(--gutter); border-bottom: 1px solid var(--border-muted); }
 .phone-tools .input { min-width: 0; flex: 1; height: var(--control-lg); }
+/* 設定は見出しとタブを固定し、各タブの中だけをスクロールする。 */
+.settings-tabs {
+  flex: none; display: flex; overflow-x: auto; padding: 0 8px; border-bottom: 1px solid var(--border);
+  background: var(--bg-muted);
+}
+.settings-tabs button {
+  flex: none; min-height: 44px; padding: 0 14px; border: 0; border-bottom: 2px solid transparent;
+  font-size: 13px; font-weight: 600; color: var(--fg-muted); background: transparent; cursor: pointer;
+}
+.settings-tabs button:hover { color: var(--fg); background: var(--btn-bg); }
+.settings-tabs button[aria-selected="true"] { color: var(--fg); border-bottom-color: var(--link); }
+.settings-tabs button:focus-visible, .settings-panel:focus-visible { outline-offset: -2px; }
+.settings-panel { flex: 1 1 auto; min-height: 0; padding-bottom: 24px; overflow-y: auto; overscroll-behavior: contain; }
+@media (max-width: 520px) {
+  .settings-tabs { padding: 0 4px; }
+  .settings-tabs button { padding: 0 9px; flex-grow: 1; }
+}
 .settings-help { padding: 10px var(--gutter); font-size: var(--note-size); color: var(--fg-muted); overflow-wrap: anywhere; }
 .settings-help summary { cursor: pointer; color: var(--link); }
 .settings-help p { margin-top: var(--space); }
@@ -555,6 +572,15 @@ kbd {
 .dialog-head { padding: 10px 8px 10px 16px; background: var(--bg-muted); border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; }
 .dialog-head h2 { font-size: 15px; font-weight: 600; }
 .dialog-body { overflow-y: auto; overflow-x: hidden; flex: 1 1 auto; }
+.settings-popup > .dialog { position: absolute; max-height: calc(100% - 8px); max-width: calc(100% - 8px); }
+.settings-popup-settings { width: min(720px, 100%); height: min(760px, 100%); }
+.settings-popup-project { width: 352px; }
+.settings-popup-order { width: 340px; }
+.settings-popup-project .dialog-head, .settings-popup-order .dialog-head { flex: none; padding: 4px 6px 4px 14px; }
+.settings-popup-project .dialog-head h2, .settings-popup-order .dialog-head h2 { font-size: 13px; }
+.settings-popup-project .dialog-body { overscroll-behavior: contain; }
+.settings-popup-order .project-edit-list { flex: 0 1 auto; }
+.settings-popup > .settings-popup-order { max-height: min(640px, 100% - 8px); }
 .dialog-foot { padding: 12px var(--gutter); border-top: 1px solid var(--border); background: var(--bg-muted); display: flex; gap: 8px; justify-content: flex-end; }
 
 /* ---- メニュー ---- */
@@ -1024,3 +1050,30 @@ section[data-pane]:focus-visible { outline: none; }
   .menu button { display: flex; align-items: center; flex-shrink: 0; }
   .desktop-actions .btn { min-height: var(--control-lg); min-width: var(--control-lg); }
 }
+
+.project-palette { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
+.project-value { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; margin-top: 8px; font-size: 12px; }
+/* 左の一覧のプロジェクト編集。スクロールを止めるのはつまみの上だけ。 */
+.project-edit-help { padding: 8px 12px; font-size: 12px; border-bottom: 1px solid var(--border); }
+.project-edit-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.project-edit-row { position: relative; border-bottom: 1px solid var(--border); }
+.project-edit-row[data-edge]::after {
+  content: ''; position: absolute; left: 0; right: 0; height: 2px; background: var(--link); pointer-events: none;
+}
+.project-edit-row[data-edge="before"]::after { top: 0; }
+.project-edit-row[data-edge="after"]::after { bottom: 0; }
+.project-edit-head { display: flex; align-items: center; }
+.project-edit-head[data-moving="true"] { background: color-mix(in srgb, var(--link) 15%, transparent); }
+.project-edit-head .project-toggle { height: 44px; padding-right: 14px; font-size: 13px; font-weight: 600; }
+.project-edit-head .project-toggle > svg:last-child { margin-left: auto; color: var(--fg-muted); flex: none; }
+.project-edit-head .project-toggle[aria-expanded="true"] > svg:last-child { color: var(--link); }
+.project-edit-head small { white-space: nowrap; }
+.project-grip { width: 38px; height: 44px; padding: 0; touch-action: none; cursor: grab; user-select: none; -webkit-touch-callout: none; }
+.project-grip:active { cursor: grabbing; }
+.project-edit-fields { background: var(--bg); padding: 10px 14px 14px; overflow-wrap: anywhere; }
+.project-edit-fields .project-palette { display: grid; grid-template-columns: auto repeat(5, 1fr); gap: 8px; margin: 12px 0; }
+.project-edit-fields .project-palette > span { grid-row: span 2; }
+.project-edit-fields .color-swatch { width: 100%; height: 34px; }
+.project-edit-fields .project-value { flex-wrap: nowrap; }
+.project-edit-fields .project-value > .muted, .project-edit-fields .project-value > button { flex: none; }
+.project-edit-fields .project-value > button { margin-left: auto; }

@@ -14,8 +14,10 @@ import { archivedSessions, buildProjects, listedProjects, projectKey, sidebarGro
 import { useNow } from '../components/Requests.tsx';
 import { ArchiveToggle, AutoWarn, ConnState, ContextMenu, EmptyState, PinMark, sessionMenuItems, ShowMoreButton, StatusLabel, UsageCompact, useLongPress, useShowMore } from '../components/common.tsx';
 import { CompactMark } from '../components/Compact.tsx';
-import { AgentIcon, IconClock, IconGear, IconGlobe, IconKeyboard, IconPaneLock, IconPlus, IconSidebar, IconTodo, ProjectSwatch } from '../components/Icons.tsx';
-import { comboLabel, useShortcuts } from '../lib/shortcuts.ts';
+import { AgentIcon, IconClock, IconGear, IconGlobe, IconPaneLock, IconPlus, IconSidebar, IconTodo, ProjectSwatch } from '../components/Icons.tsx';
+import { ProjectSettings } from '../components/ProjectSettings.tsx';
+import { SettingsPopup, settingsPoint, type SettingsPoint } from './SettingsPopup.tsx';
+import { ProjectEditor } from './ProjectEditor.tsx';
 
 export const DRAG_TYPE = 'application/x-agentpwa-session';
 // dragover 中は getData が読めないので、ロック済みの会話を移そうとしているかの判定に使う。
@@ -171,6 +173,7 @@ function ProjectGroup({
   now,
   onMenu,
   onProjectMenu,
+  onProjectSettings,
 }: {
   p: Project;
   collapsed: boolean;
@@ -182,6 +185,7 @@ function ProjectGroup({
   now: number;
   onMenu: OnMenu;
   onProjectMenu: OnProjectMenu;
+  onProjectSettings: (key: string, point: SettingsPoint) => void;
 }) {
   const headLongPress = useLongPress((x, y) => p.registered && onProjectMenu(p, x, y));
   const paneNo = new Map(layout.panes.map((x, i) => [x.sessionId, i + 1]));
@@ -267,6 +271,17 @@ function ProjectGroup({
           </button>
         )}
         {p.registered && (
+          <button
+            className="btn btn-ghost btn-icon-sm"
+            aria-label={`${p.name}（${AGENT_LABEL[p.agent]}）のプロジェクト設定`}
+            data-hover="プロジェクトの設定"
+            aria-haspopup="dialog"
+            onClick={(e) => onProjectSettings(p.key, settingsPoint(e))}
+          >
+            <IconGear size={16} />
+          </button>
+        )}
+        {p.registered && (
           <button className="btn btn-ghost btn-icon-sm" aria-label={`${p.name} で新しいセッション`} data-hover="このプロジェクトで新しいセッション" onClick={() => onNew(p)}>
             <IconPlus size={14} />
           </button>
@@ -307,7 +322,6 @@ export function Sidebar({
   archivedOpen,
   setArchivedOpen,
   onSettings,
-  onShortcuts,
 }: {
   layout: LayoutState;
   update: Update;
@@ -319,13 +333,15 @@ export function Sidebar({
   onViewer: (project: ProjectRef, url: string) => void;
   archivedOpen: boolean;
   setArchivedOpen: (v: boolean) => void;
-  onSettings: () => void;
-  /** キーボードショートカットの一覧を開く */
-  onShortcuts: () => void;
+  onSettings: (point: SettingsPoint) => void;
 }) {
   const sessions = useStore((s) => s.sessions);
   const info = useStore((s) => s.info);
   const usage = useStore((s) => s.usage);
+  const [popup, setPopup] = useState<{ point: SettingsPoint; key?: string } | null>(null);
+  const folders = info?.folders ?? [];
+  const index = popup?.key ? folders.findIndex((f) => projectKey(f.path, f.agent) === popup.key) : -1;
+  const folder = folders[index];
   const [q, setQ] = useState('');
   const now = useNow();
   const query = q.trim().toLowerCase();
@@ -368,6 +384,7 @@ export function Sidebar({
       now={now}
       onMenu={onMenu}
       onProjectMenu={onProjectMenu}
+      onProjectSettings={(key, point) => setPopup({ key, point })}
     />
   );
   const paneNo = new Map(layout.panes.map((x, i) => [x.sessionId, i + 1]));
@@ -388,7 +405,31 @@ export function Sidebar({
             対応待ち {total} 件
           </span>
         )}
+        {folders.length > 0 && (
+          <button
+            className="btn btn-link"
+            aria-label="プロジェクトを編集"
+            aria-haspopup="dialog"
+            data-hover="プロジェクトの設定と並べ替え"
+            onClick={(e) => setPopup({ point: settingsPoint(e) })}
+          >
+            編集
+          </button>
+        )}
       </div>
+      {popup && !popup.key && (
+        <SettingsPopup kind="order" title="プロジェクトの編集" point={popup.point} onClose={() => setPopup(null)}>
+          <ProjectEditor folders={folders} />
+        </SettingsPopup>
+      )}
+      {popup && folder && (
+        <SettingsPopup key={popup.key} kind="project" title={`${folder.name}（${AGENT_LABEL[folder.agent]}）の設定`}
+          point={popup.point} onClose={() => setPopup(null)}>
+          <div className="dialog-body project-edit-fields">
+            <ProjectSettings folder={folder} index={index} count={folders.length} compact />
+          </div>
+        </SettingsPopup>
+      )}
       {usageAgents.length > 0 && (
         <div style={{ padding: '6px 12px', borderBottom: '1px solid var(--border)', flex: 'none', display: 'flex', flexDirection: 'column', gap: 4 }}>
           {usageAgents.map((a) => (
@@ -442,6 +483,7 @@ export function Sidebar({
           x={projectMenu.x}
           y={projectMenu.y}
           items={[
+            { label: 'プロジェクトの設定', onClick: () => setPopup({ key: projectMenu.p.key, point: { x: projectMenu.x, y: projectMenu.y } }) },
             projectMenu.p.hidden
               ? { label: '再表示する', onClick: () => void setProjectHidden(projectMenu.p, false) }
               : { label: '非表示にする', onClick: () => void setProjectHidden(projectMenu.p, true) },
@@ -452,9 +494,8 @@ export function Sidebar({
       <div style={{ borderTop: '1px solid var(--border)', padding: '6px 10px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flex: 'none' }}>
         <ConnState />
         <span style={{ flex: 1 }} />
-        <ShortcutsButton size={30} onClick={onShortcuts} />
-        <button className="btn btn-ghost" style={{ height: 30 }} onClick={onSettings}>
-          <IconGear /> {t("設定", "Settings")}
+        <button className="btn btn-ghost" style={{ height: 30 }} aria-haspopup="dialog" onClick={(e) => onSettings(settingsPoint(e))}>
+          <IconGear size={18} /> {t("設定", "Settings")}
         </button>
       </div>
     </aside>
@@ -462,23 +503,7 @@ export function Sidebar({
 }
 
 /** 一覧を畳んだときの細い帯（iPad 向け） */
-/** キーボードショートカットの一覧を開くボタン（割り当てたキーを枠で出す） */
-function ShortcutsButton({ size, onClick }: { size: number; onClick: () => void }) {
-  const key = useShortcuts().showShortcuts;
-  return (
-    <button
-      className="btn btn-ghost"
-      aria-label="キーボードショートカット"
-      data-hover={`キーボードショートカット${key ? `（${comboLabel(key)}）` : ''}`}
-      style={{ width: size, height: size, padding: 0 }}
-      onClick={onClick}
-    >
-      <IconKeyboard size={size > 36 ? 20 : 16} />
-    </button>
-  );
-}
-
-export function Rail({ layout, update, onSettings, onShortcuts }: { layout: LayoutState; update: Update; onSettings: () => void; onShortcuts: () => void }) {
+export function Rail({ layout, update, onSettings }: { layout: LayoutState; update: Update; onSettings: (point: SettingsPoint) => void }) {
   const sessions = useStore((s) => s.sessions);
   const n = waitingCount(sessions);
   return (
@@ -513,8 +538,7 @@ export function Rail({ layout, update, onSettings, onShortcuts }: { layout: Layo
         );
       })}
       <span style={{ flex: 1 }} />
-      <ShortcutsButton size={44} onClick={onShortcuts} />
-      <button className="btn btn-ghost" aria-label={t("設定", "Settings")} style={{ width: 44, height: 44, padding: 0 }} onClick={onSettings}>
+      <button className="btn btn-ghost" aria-label={t("設定", "Settings")} style={{ width: 44, height: 44, padding: 0 }} aria-haspopup="dialog" onClick={(e) => onSettings(settingsPoint(e))}>
         <IconGear size={20} />
       </button>
     </nav>
