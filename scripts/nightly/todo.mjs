@@ -123,7 +123,7 @@ export const TODO_SCHEMA = {
       type: 'select',
       label: '担当の AI',
       options: ['claude', 'codex'],
-      default: 'claude',
+      default: 'codex',
       human: 'rw',
       description: 'Web・Hub・Runner などの共通機能はどちらも担当可能。専用の Driver・表示は各 AI が担当',
     },
