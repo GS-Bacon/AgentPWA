@@ -798,6 +798,7 @@ describe('巻き戻しとフォーク（v11）', () => {
     const f = await manager.fork(s.id, 'u1');
     expect(driver.forks[0]).toEqual({ cwd: config.folders[0].path, resumeToken: `token-${s.id}`, messageId: 'u1' });
     expect(f).toMatchObject({ title: `${manager.get(s.id).title}（フォーク）`, status: 'idle', live: false, resumable: true, empty: false });
+    expect(f.overview).toEqual({ topic: '一つ目', reply: '答え1' });
     const texts = manager.events(f.id, 0).filter((e) => e.type === 'message').map((e) => (e.type === 'message' ? e.text : ''));
     expect(texts).toEqual(['一つ目', '答え1']);
     expect(manager.events(f.id, 0).some((e) => e.type === 'tool')).toBe(true);
@@ -810,12 +811,27 @@ describe('巻き戻しとフォーク（v11）', () => {
   it('巻き戻した発言（rewound の後）からはフォークできず、写す会話にも入らない', async () => {
     const driver = new RewindDriver();
     const { manager, store, s } = await twoTurns(driver);
+    expect(manager.get(s.id).overview).toEqual({ topic: '二つ目', reply: '答え2' });
     driver.emit({ type: 'rewound', messageId: 'u2' });
+    expect(manager.get(s.id).overview).toEqual({ topic: '一つ目', reply: '答え1' });
     await expect(manager.fork(s.id, 'u2')).rejects.toThrow('フォークできません');
     const f = await manager.fork(s.id, 'u1');
     const texts = manager.events(f.id, 0).filter((e) => e.type === 'message').map((e) => (e.type === 'message' ? e.text : ''));
     expect(texts).toEqual(['一つ目', '答え1']);
     store.close();
+  });
+
+  it('概要のない旧記録は巻き戻しを反映して復元する', async () => {
+    const driver = new RewindDriver();
+    const { store, s } = await twoTurns(driver);
+    driver.emit({ type: 'rewound', messageId: 'u2' });
+    const old = store.loadSessions()[0];
+    delete old.overview;
+    store.saveSession(old);
+    store.close();
+    const restored = setup();
+    expect(restored.manager.get(s.id).overview).toEqual({ topic: '一つ目', reply: '答え1' });
+    restored.store.close();
   });
 
   it('まだ終わっていない最後のターンからはフォークできない', async () => {

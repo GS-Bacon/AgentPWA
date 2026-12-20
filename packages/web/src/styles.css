@@ -772,7 +772,7 @@ body.dragging iframe, body.dragging embed, body.dragging object { pointer-events
 .head-btn[data-full-auto] { color: var(--attention); border-color: var(--attention-border); background: var(--attention-bg); }
 .head-caret { font-size: 8px; color: var(--fg-muted); flex: none; }
 .pane-head .pane-tag { height: 18px; min-width: 18px; }
-/* 見出しの「AI のアイコン・題名・プロジェクト」。マウスを載せると .hover-card を出す */
+/* 見出しの「AI のアイコン・概要・プロジェクト」。マウスを載せると .hover-card を出す */
 .pane-head-info { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 6px; align-self: stretch; }
 /* マウスを載せたときに出す小さな枠（components/HoverCard.tsx。iPad の Safari は title を出さないため自前で出す）。
    ダイアログやメニューの上にも出すので、いちばん手前に置く。影は付けない */
@@ -808,6 +808,7 @@ body.dragging iframe, body.dragging embed, body.dragging object { pointer-events
 .ctx-bar { position: relative; flex: none; width: 100px; height: 4px; background: var(--btn-bg); overflow: hidden; }
 .ctx-bar > span { position: absolute; left: 0; top: 0; bottom: 0; }
 /* 「⋯」のメニューの先頭の説明（題名の全文・プロジェクト） */
+.session-head .menu:has(.menu-info) { max-height: calc(100dvh - var(--safe-top) - var(--safe-bottom) - 48px); overflow-y: auto; }
 .menu-info { padding: 6px 14px 8px; margin-bottom: 4px; border-bottom: 1px solid var(--border); display: flex; flex-direction: column; gap: 2px; font-size: 12px; max-width: 280px; white-space: normal; word-break: break-word; }
 
 /* ---- 使用量の詰めた表示（一覧の上）。1つの枠を1行にする ---- */
