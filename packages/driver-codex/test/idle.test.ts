@@ -1,0 +1,84 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { DriverEvent, DriverSession } from '@agentpwa/shared';
+import { createDriver } from '../src/index.ts';
+import { FakeServer } from './fake-server.ts';
+
+const servers: FakeServer[] = [];
+const events: DriverEvent[] = [];
+let session: DriverSession;
+
+beforeEach(async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const driver = createDriver({
+    launch: () => {
+      const server = new FakeServer();
+      servers.push(server);
+      return server.launch();
+    },
+    version: async () => 'test',
+  });
+  session = await driver.start({ sessionId: 'idle', cwd: '.', permissionMode: 'ask', initialPrompt: '初回' },
+    (event) => events.push(event));
+});
+
+afterEach(async () => {
+  await session.stop();
+  servers.length = events.length = 0;
+  vi.useRealTimers();
+});
+
+const wait = () => vi.advanceTimersByTimeAsync(20 * 60_000);
+function complete() {
+  servers[0].notify('turn/completed', { threadId: 'thread-test', turn: { id: 'turn-1', status: 'completed' } });
+}
+
+describe('Codex の自動休止', () => {
+  it('実行中は維持し、20分待機後は停止表示にせず解放し、同時に届く送信を一度の再開で処理する', async () => {
+    await wait();
+    expect(servers[0].child.exitCode).toBeNull();
+    complete();
+    await session.send({ type: 'set_model', effort: 'high' });
+    await vi.advanceTimersByTimeAsync(20 * 60_000 - 1);
+    expect(servers[0].child.exitCode).toBeNull();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(servers[0].child.exitCode).toBe(0);
+    expect(events.filter((e) => e.type === 'status').at(-1)).toMatchObject({ status: 'idle' });
+    await Promise.all(['続き', '追加'].map((text) => session.send({ type: 'send', text })));
+    expect(servers).toHaveLength(2);
+    const messages = servers[1].messages;
+    expect(messages.find((m) => m.method === 'thread/resume')?.params).toMatchObject({
+      threadId: 'thread-test', config: { model_reasoning_effort: 'high' },
+    });
+    expect(messages.filter((m) => m.method.startsWith('turn/')).map((m) => m.method)).toEqual(['turn/start', 'turn/steer']);
+    expect(JSON.stringify(messages)).not.toContain('初回');
+  });
+
+  it('本流が終わっても実行中の子がいれば休止しない', async () => {
+    servers[0].notify('item/completed', { threadId: 'thread-test', item: {
+      id: 'spawn', type: 'collabAgentToolCall', tool: 'spawnAgent', status: 'completed',
+      receiverThreadIds: ['child'], agentsStates: { child: { status: 'running' } },
+    } });
+    complete();
+    await wait();
+    expect(servers[0].child.exitCode).toBeNull();
+    servers[0].notify('turn/completed', { threadId: 'child', turn: { id: 'child-turn', status: 'completed' } });
+    await wait();
+    expect(servers[0].child.exitCode).toBe(0);
+  });
+
+  it('質問待ちは休止しない', async () => {
+    servers[0].request(2, 'tool/requestUserInput', { threadId: 'thread-test', questions: [{ question: '確認' }] });
+    await wait();
+    expect(servers[0].child.exitCode).toBeNull();
+    expect(events.at(-1)).toMatchObject({ status: 'waiting_input' });
+  });
+
+  it('休止中の中断と停止は再起動しない', async () => {
+    complete();
+    await wait();
+    await session.send({ type: 'interrupt' });
+    await session.stop();
+    expect(servers).toHaveLength(1);
+    expect(events.at(-1)).toMatchObject({ status: 'stopped' });
+  });
+});
