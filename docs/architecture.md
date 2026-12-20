@@ -579,7 +579,8 @@ SSH 先の CLI から見ると、`127.0.0.1` は自分のマシンです。そ�
 - **セッション間のメッセージ**: AI は、ほかのセッション（Claude でも Codex でも）にメッセージを送れます。宛先は `GET /api/sessions?brief=1`（アーカイブしていないセッションの `id`・`title`・`agent`・`project`・`cwd`・`status`）で探し、`POST /api/sessions/<宛先>/action` に `{ "type": "send", "text": "…" }` を `X-AgentPWA-Session` 付きで送ります。
   - Hub は送り元を確かめ（`send` 以外は 403、存在しない・自分宛て・添付ありは 400）、本文の先頭に「[AgentPWA] セッション「題名」（Claude、ID: …）からのメッセージです。…」の段落を付けて、宛先の Driver にふつうの `send` として渡します（`formatPeerMessage`）。宛先が作業中なら作業中の追加の指示として、止まっていれば起動して届きます。
   - 返事は自動では戻りません。受け取った AI が、送り元の ID 宛てに同じ方法で送り返します。お礼や了解だけの返事はしないよう、説明に書いています。
-  - Web は先頭の段落を外し（`parsePeerMessage`）、発言の上に「セッション「題名」から」と出します。押すと送り元のセッションを開きます。
+  - 宛先の Driver が受け付けたら、Hub は送り元にも宛先と元の本文を記録します（`peer_sent`）。受信側はこれまで通り先頭の段落を外します（`parsePeerMessage`）。
+  - Claude と Codex には冒頭の1文で要点を伝えるように案内します。Web は「↗ 送信」「↙ 受信」とその1文を表示します。要約を押すと全文を開閉でき、相手の名前を押すとそのセッションを開けます。
 - **ペインにページやファイルを開く**: AI は `POST /api/sessions/<ID>/view` に `{ "url": … }` か `{ "path": … }` を送って、セッションのビュワーのペインに開かせられます（5.1「URL を開く」）。説明（`hubGuide`）にも書いています。
 - Codex の Driver も `StartOptions.hubGuide` を開発者向けの指示（`developerInstructions`）に足すので、Codex のセッションも新しいセッションの作成と、ほかのセッションへのメッセージができます（docs/protocol.md の Codex の対応表）。
 

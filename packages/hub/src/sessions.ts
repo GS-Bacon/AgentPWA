@@ -2,7 +2,7 @@
 import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import os from 'node:os';
-import { DEFAULT_PERMISSION_MODE, EFFORT_LEVELS, PERMISSION_MODES, formatPeerMessage, type AgentDriver, type AgentKind, type AuthCheck, type DriverEvent, type DriverSession, type EffortLevel, type ModelInfo, type PermissionMode, type SessionEvent, type SlashCommand, type UserAction } from '@agentpwa/shared';
+import { DEFAULT_PERMISSION_MODE, EFFORT_LEVELS, PERMISSION_MODES, formatPeerMessage, type AgentDriver, type AgentKind, type AuthCheck, type DriverEvent, type DriverSession, type EffortLevel, type ModelInfo, type PermissionMode, type SessionEvent, type SessionEventData, type SlashCommand, type UserAction } from '@agentpwa/shared';
 import type { CreateSessionRequest, DeleteSessionResult, SessionSummary, UpdateSessionRequest, UsageInfo } from './api.ts';
 import { findAllowedFolder, isModeAllowed, isModelName, projectDefaultMode, MODEL_INVALID, type HubConfig } from './config.ts';
 import { buildHubGuide } from './hub-guide.ts';
@@ -12,7 +12,7 @@ import { EVENTS_PAGE, type Store } from './db.ts';
 import { applyEvent, clearLater, effectiveEvents, isEmptySession, markLater, markRead, markUnread, newRecord, normalizeRecord, recoverAfterRestart, sortRecords, titleFromPrompt, toSummary, type SessionRecord } from './state.ts';
 
 /** フォークで新しいセッションに写すイベント（会話の表示に要るもの） */
-const FORK_COPY = new Set<DriverEvent['type']>(['message', 'tool', 'approval_request', 'approval_resolved', 'question', 'question_resolved']);
+const FORK_COPY = new Set<SessionEventData['type']>(['message', 'peer_sent', 'tool', 'approval_request', 'approval_resolved', 'question', 'question_resolved']);
 
 /** ターンの途中（作業中・許可待ち・質問待ち・起動中） */
 function isTurnActive(rec: { status: string }): boolean {
@@ -74,7 +74,7 @@ export const TOOL_OUTPUT_MAX = 16_000;
  * 変わるのは一覧の「いまの作業」・更新時刻・使用量だけで、落ちても次のイベントや再起動後の処理で戻るもの。
  * 発言・許可要求・状態・再開用の ID などは、これまでどおりイベントと一緒にすぐ保存する
  */
-const DEFERRED_SAVE = new Set<DriverEvent['type']>(['tool', 'subagent', 'context', 'usage']);
+const DEFERRED_SAVE = new Set<SessionEventData['type']>(['tool', 'subagent', 'context', 'usage']);
 /** 遅らせた保存を書き出すまでの時間 */
 const DEFERRED_SAVE_MS = 1000;
 
@@ -87,7 +87,7 @@ function capText(s: string | undefined, n = TOOL_OUTPUT_MAX): string | undefined
 }
 
 /** 保存・配信の前に、大きすぎる中身を切る */
-function capEvent(ev: DriverEvent): DriverEvent {
+function capEvent(ev: SessionEventData): SessionEventData {
   if (ev.type === 'tool' && ev.output !== undefined && ev.output.length > TOOL_OUTPUT_MAX) return { ...ev, output: capText(ev.output) };
   if (ev.type === 'subagent' && ev.result !== undefined && ev.result.length > TOOL_OUTPUT_MAX) return { ...ev, result: capText(ev.result) };
   if (ev.type === 'compact' && ev.summary !== undefined && ev.summary.length > COMPACT_SUMMARY_MAX) return { ...ev, summary: capText(ev.summary, COMPACT_SUMMARY_MAX) };
@@ -611,12 +611,14 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
       if (action.attachments?.length) throw new HttpError(403, 'このPCのプログラム（セッションの外）からはファイルを添付できません');
       action = { type: 'send', text: formatLocalProgramMessage(action.text) };
     }
+    let sentText: string | undefined;
     if (fromSessionId) {
       const from = this.records.get(fromSessionId);
       if (!from) throw new HttpError(400, '送り元のセッションが見つかりません');
       if (from.id === id) throw new HttpError(400, '自分のセッションには送れません');
       if (action.type !== 'send') throw new HttpError(400, 'ほかのセッションからは send だけを送れます');
       if (action.attachments?.length) throw new HttpError(400, 'ほかのセッションからはファイルを添付できません');
+      sentText = action.text;
       action = { type: 'send', text: formatPeerMessage({ sessionId: from.id, title: from.title, agent: from.agent }, action.text) };
     }
     // @ID（aidb のレコードの参照）があれば読み方の段落を足す。最初の発言で参照したら「ここから始めた」
@@ -662,6 +664,10 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
     } finally {
       timing.lap('Driver への受け渡し');
       timing.warnIfSlow(`操作（${rec.agent} の ${action.type}）`);
+    }
+    // 相手の Driver が受け付けたときだけ、送り元にも案内の段落を付ける前の本文を残す。
+    if (fromSessionId && sentText !== undefined) {
+      this.record(fromSessionId, { type: 'peer_sent', to: { sessionId: id, title: rec.title, agent: rec.agent }, text: sentText });
     }
     if (refs?.db) this.refs?.record(refs.db, refs.ids, id, first, this.now());
     // ユーザーが送信・回答したら「あとで返信」の印を外す（ほかのセッションの AI から届いたものでは外さない）
@@ -796,7 +802,7 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
       if (!FORK_COPY.has(e.type)) continue;
       // 時刻は元のまま（送った時刻の表示に使う）
       const { sessionId: _s, seq: _q, at, ...ev } = e;
-      this.record(rec.id, ev as DriverEvent, at);
+      this.record(rec.id, ev, at);
     }
     this.record(rec.id, { type: 'resume_token', token });
     this.record(rec.id, { type: 'permission_mode', mode: src.permissionMode });
@@ -1012,7 +1018,7 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
   }
 
   /** イベントに seq と時刻（省略時は今）を付けて保存・適用・配信する。 */
-  private record(id: string, ev0: DriverEvent, at?: string): void {
+  private record(id: string, ev0: SessionEventData, at?: string): void {
     const rec = this.records.get(id);
     if (!rec) return;
     const ev = capEvent(ev0);

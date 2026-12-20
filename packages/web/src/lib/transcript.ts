@@ -1,5 +1,5 @@
 // イベント列から、会話の表示用の項目を組み立てる。
-import type { ApprovalDecision, AttachmentInfo, DriverEvent, PermissionMode, SessionEvent } from '@agentpwa/shared';
+import type { ApprovalDecision, AttachmentInfo, DriverEvent, PeerSession, PermissionMode, SessionEvent } from '@agentpwa/shared';
 import { MODE_LABEL } from './format.ts';
 import { EFFORT_LABEL } from './models.ts';
 
@@ -17,6 +17,7 @@ export interface ToolItem {
 }
 
 export type Item =
+  | { kind: 'peer_sent'; key: string; to: PeerSession; text: string; at: string }
   | {
       kind: 'user';
       key: string;
@@ -134,6 +135,9 @@ export function buildItems(events: SessionEvent[], opts: { inner?: boolean; suba
   for (const ev of events) {
     if (!inner && parentOf(ev)) continue;
     switch (ev.type) {
+      case 'peer_sent':
+        items.push({ kind: 'peer_sent', key: `sent${ev.seq}`, to: ev.to, text: ev.text, at: ev.at });
+        break;
       case 'message': {
         if (ev.role === 'user') {
           userIndex.set(ev.messageId, items.length);

@@ -13,7 +13,7 @@ import { IconChevron } from './Icons.tsx';
 import { Composer, useFiles } from './Composer.tsx';
 import { FileLink } from './FileLink.tsx';
 import { PathMarkdown } from './PathMarkdown.tsx';
-import { UserMessage } from './UserMessage.tsx';
+import { SentMessage, UserMessage } from './UserMessage.tsx';
 import { CompactDivider } from './Compact.tsx';
 
 function ToolLine({ t, cwd, sessionId }: { t: ToolItem; cwd: string; sessionId: string }) {
@@ -121,9 +121,12 @@ function ItemViewImpl({ item, session, focused, lastUser = false }: ItemViewProp
   switch (item.kind) {
     case 'subagent':
       return <SubagentLine toolId={item.toolId} />;
+    case 'peer_sent':
+      return <SentMessage key={session.id} session={session} to={item.to} text={item.text} at={item.at} />;
     case 'user':
       return (
         <UserMessage
+          key={session.id}
           session={session}
           messageId={item.messageId}
           text={item.text}

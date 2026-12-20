@@ -79,6 +79,27 @@ describe('セッション間のメッセージ', () => {
     expect(parsePeerMessage(text)).toEqual({ from: { sessionId: a.id, title: '設計', agent: 'claude' }, text: 'テストを足して' });
   });
 
+  it('送り元の履歴にだけ宛先と元の全文を残し、Driver に送り返さない', async () => {
+    const { manager, claude, a, b } = await setup();
+    const text = 'テストをお願いします。\n補足です。';
+    const before = manager.get(a.id);
+    await manager.action(b.id, { type: 'send', text }, a.id);
+    expect(manager.events(a.id, before.lastSeq)).toMatchObject([
+      { type: 'peer_sent', to: { sessionId: b.id, agent: 'codex', title: b.title }, text },
+    ]);
+    expect(manager.events(b.id, 0).some((e) => e.type === 'peer_sent')).toBe(false);
+    expect(claude.actions).toHaveLength(0);
+    expect(manager.get(a.id).status).toBe(before.status);
+  });
+
+  it('宛先が受け付けなかったときや通常の発言は送信記録を残さない', async () => {
+    const { manager, a, b } = await setup();
+    await manager.action(a.id, { type: 'send', text: '通常の発言' });
+    await manager.update(b.id, { title: '保管済み', archived: true });
+    await expect(manager.action(b.id, { type: 'send', text: '依頼' }, a.id)).rejects.toThrow('アーカイブ');
+    expect(manager.events(a.id, 0).some((e) => e.type === 'peer_sent')).toBe(false);
+  });
+
   it('送り元が無い・自分宛て・send 以外は受け付けない', async () => {
     const { manager, a, b } = await setup();
     await expect(manager.action(b.id, { type: 'send', text: 'x' }, 'nope')).rejects.toThrow('送り元');
@@ -102,6 +123,7 @@ describe('セッション間のメッセージ', () => {
         payload: JSON.stringify({ type: 'send', text: '終わりました' }),
       });
       expect(r.statusCode).toBe(200);
+      expect(manager.events(b.id, 0).at(-1)).toMatchObject({ type: 'peer_sent', to: { sessionId: a.id, agent: 'claude' }, text: '終わりました' });
       expect(parsePeerMessage((claude.actions.at(-1)!.action as { text: string }).text)?.from).toEqual({ sessionId: b.id, title: '実装', agent: 'codex' });
     } finally {
       await app.close();
@@ -122,6 +144,7 @@ describe('Hub の説明（hubGuide）', () => {
     expect(claude.starts[0].hubGuide).toContain('curl -sS');
     expect(codex.starts[0].hubGuide).toContain(`'X-AgentPWA-Session' = '${b.id}'`);
     expect(codex.starts[0].hubGuide).toContain('Invoke-RestMethod');
+    for (const start of [claude.starts[0], codex.starts[0]]) expect(start.hubGuide).toContain('冒頭の1文');
   });
 
   it('このPCのセッションには、そのセッションの合言葉を X-AgentPWA-Token として伝える', async () => {

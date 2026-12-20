@@ -8,7 +8,7 @@
  *   Hub と Web はエージェントの違いを知らなくても動くことを目標にする。
  */
 
-export const PROTOCOL_VERSION = 17;
+export const PROTOCOL_VERSION = 19;
 
 /** エージェントの種類。UI ではタブ（Claude / Codex）の切り分けに使う。 */
 export type AgentKind = 'claude' | 'codex';
@@ -81,16 +81,15 @@ export interface StartOptions {
   hubGuide?: string;
 }
 
-/**
- * v13: 別のセッションから届いたメッセージ（セッション間のメッセージ）の送り元。
- * Hub は送り元を先頭の段落に書いた `send` として、宛先のセッションの Driver に渡す。
- * Driver は特別な扱いをしない（ユーザーの発言と同じ）。Web は先頭の段落を見て「〇〇から」と表示する。
- */
-export interface PeerMessageFrom {
+/** セッション間のメッセージの相手。受信時は送り元、送信時は宛先。 */
+export interface PeerSession {
   sessionId: string;
   title: string;
   agent: AgentKind;
 }
+
+/** v13 からの受信メッセージの送り元。 */
+export type PeerMessageFrom = PeerSession;
 
 const PEER_AGENT_LABEL: Record<AgentKind, string> = { claude: 'Claude', codex: 'Codex' };
 const PEER_HEAD = /^\[AgentPWA\] セッション「([^\n]*)」（(Claude|Codex)、ID: ([A-Za-z0-9_-]+)）からのメッセージです。[^\n]*\n\n/;
@@ -406,8 +405,11 @@ export type DriverEvent =
     }
   | { type: 'error'; message: string; fatal: boolean };
 
+/** 送信記録は Hub が送り元の会話にだけ足す。Driver には渡さない。 */
+export type SessionEventData = DriverEvent | { type: 'peer_sent'; to: PeerSession; text: string };
+
 /** Hub が保存・配信するときの形。 */
-export type SessionEvent = DriverEvent & {
+export type SessionEvent = SessionEventData & {
   sessionId: string;
   /** セッション内の通し番号。再接続時の差分取得に使う。 */
   seq: number;

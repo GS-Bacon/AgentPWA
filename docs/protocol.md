@@ -113,6 +113,7 @@ Web では、送ったメッセージの下に「フォーク・巻き戻し・�
 
 - Hub は起動・再開のたびに `StartOptions.hubGuide`（Markdown）を渡す。Hub の API の使い方（新しいセッションの作成、ほかのセッションへのメッセージ、入力欄の # の候補）と、このセッションの ID を含む。Driver はこれを、エージェントのシステムプロンプト（開発者向けの指示）にそのまま足す。省略されたら何も足さない。
 - ほかのセッションから届いたメッセージは、Hub が本文の先頭に送り元の段落（`formatPeerMessage`）を付けた、ふつうの `send` として届く。Driver は特別な扱いをしない（ユーザーの発言と同じく送り、`message`（`role: 'user'`）にもそのままの本文を入れる）。Web が `parsePeerMessage` で送り元を取り出して表示する。
+- v19 から、相手の Driver が `send` を受け付けた後、Hub は送り元に `peer_sent`（`to` は相手の sessionId・title・agent、`text` は案内を足す前の全文）を保存・配信する。これは表示用の記録で、Driver には渡さない。Web は送受信とも最初の1文を要約として表示し、開くと全文を表示する。
 
 ### 3.9 aidb のレコードの参照（v14）
 
@@ -353,3 +354,4 @@ SSH 先のマシンは、そのマシンで常駐する Runner（`packages/runne
 | 2026-12-03 | 15 | `StartOptions.defaultPermissionMode`（プロジェクトの既定の権限モード。省略可）を追加。プランを承認したあと、プランモードに入る前のモードが分からないときに戻すモードとして使う。足しただけで、Codex 側の対応は任意 | Claude |
 | 2026-12-09 | 16 | 会話の圧縮（3.10）。`DriverEvent` に `compact`（`compactId` / `state` / `trigger` / `preTokens` / `postTokens` / `summary` / `error`）を追加し、Hub の `SessionSummary` に `compact` を載せる。足しただけで、Codex 側の対応は任意 | Claude |
 | 2026-12-13 | 17 | 選べるモデルの一覧（3.2）。`ModelInfo` と `AgentDriver.listModels`（任意）を追加。Hub は `GET /api/agents/:agent/models` で Web に渡し、Web はモデルの選択肢とモデルごとのエフォートの選択肢に使う。足しただけで、Codex 側は `model/list` から一覧を返す対応をお願いしたい（Codex への依頼） | Claude |
+| 2026-12-20 | 19 | Hub が送り元に保存する `peer_sent` を `SessionEvent` に追加（3.8）。`DriverEvent` と受信形式は従来通り。両 Driver とも変更不要。 | Codex |

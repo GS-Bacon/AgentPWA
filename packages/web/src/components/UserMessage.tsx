@@ -5,7 +5,7 @@
 // - 巻き戻し: 戻すもの（会話とコード / 会話だけ / コードだけ）を選ぶダイアログを出す。会話を戻したら発言を入力欄に戻す
 // - フォーク: このターンまでの会話を引き継ぐ新しいセッションを作って開く
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { parsePeerMessage, splitAidbRefs, type AttachmentInfo, type PeerMessageFrom, type RewindRestore } from '@agentpwa/shared';
+import { parsePeerMessage, splitAidbRefs, type AttachmentInfo, type PeerSession, type RewindRestore } from '@agentpwa/shared';
 import type { SessionSummary } from '@agentpwa/hub/api';
 import { api } from '../lib/api.ts';
 import { openSession, run, setDraft, showInfo, showToast, useStore } from '../lib/store.ts';
@@ -15,20 +15,8 @@ import { formatBytes } from '../lib/attachments.ts';
 import { isSendEnter, isTouchDevice } from '../lib/keyboard.ts';
 import { openRef, refIdRanges, sessionDb, useRefInfo, useRefPrefixes } from '../lib/aidbRefs.ts';
 import { copyText } from './PathMarkdown.tsx';
-import { AgentIcon, IconCheck, IconCopy, IconFile, IconFork, IconPencil, IconRewind } from './Icons.tsx';
-
-/** 別のセッションから届いたメッセージの送り元（v13）。押すと送り元のセッションを開く */
-function PeerFrom({ from }: { from: PeerMessageFrom }) {
-  const current = useStore((s) => s.sessions[from.sessionId]);
-  const title = current?.title ?? from.title;
-  const label = `セッション「${title}」から`;
-  return (
-    <button type="button" className="msg-peer" disabled={!current} data-hover={current ? `${label}（押すと開きます）` : `${label}（削除済み）`} onClick={() => openSession(from.sessionId)}>
-      <AgentIcon agent={from.agent} size={12} />
-      <span className="ellipsis">{label}</span>
-    </button>
-  );
-}
+import { IconCheck, IconCopy, IconFile, IconFork, IconPencil, IconRewind } from './Icons.tsx';
+import { PeerMessage } from './PeerMessage.tsx';
 
 function AttachmentList({ items }: { items: AttachmentInfo[] }) {
   return (
@@ -201,15 +189,7 @@ function ActionButton({ label, disabled, onClick, children }: { label: string; d
   );
 }
 
-export function UserMessage({ session, messageId, text: raw, at, attachments, rewindable, last }: UserMessageProps) {
-  // 別のセッションから届いたものは、先頭の送り元の段落を外して「〇〇から」と出す
-  const peer = parsePeerMessage(raw);
-  // @ID（aidb のレコードの参照）があれば、Hub が末尾に足した読み方の段落を外す（@ID はリンクにする）
-  const refs = splitAidbRefs(peer ? peer.text : raw);
-  const text = refs ? refs.text : peer ? peer.text : raw;
-  const features = useStore((s) => s.info?.agents[session.agent]);
-  const [mode, setMode] = useState<'view' | 'edit' | 'rewind'>('view');
-  const [busy, setBusy] = useState(false);
+function MessageActions({ at, text, children }: { at: string; text: string; children?: React.ReactNode }) {
   const [copied, setCopied] = useState(false);
   // 時刻の表示を1分ごとに更新する
   const [, tick] = useState(0);
@@ -223,16 +203,47 @@ export function UserMessage({ session, messageId, text: raw, at, attachments, re
     return () => clearTimeout(t);
   }, [copied]);
 
+  const copy = async () => {
+    if (await copyText(text)) setCopied(true);
+    else showToast('コピーできませんでした');
+  };
+  return (
+    <div className="msg-actions">
+      <span className="msg-time" data-hover={new Date(at).toLocaleString()}>
+        {elapsed(at)}前
+      </span>
+      {children}
+      <ActionButton label={copied ? 'コピーしました' : 'コピー'} onClick={() => void copy()}>
+        {copied ? <IconCheck size={14} /> : <IconCopy size={14} />}
+      </ActionButton>
+    </div>
+  );
+}
+
+export function SentMessage({ session, to, text, at }: Pick<UserMessageProps, 'session' | 'text' | 'at'> & { to: PeerSession }) {
+  return (
+    <PeerMessage direction="sent" peer={to} text={text}>
+      <div className="msg-user-wrap">
+        <div className="msg-user"><RefText text={text} db={undefined} session={session} /></div>
+        <MessageActions at={at} text={text} />
+      </div>
+    </PeerMessage>
+  );
+}
+
+export function UserMessage({ session, messageId, text: raw, at, attachments, rewindable, last }: UserMessageProps) {
+  // 要約にも全文にも、Hub が付けた送り元や @ID の読み方の段落を含めない。
+  const peer = parsePeerMessage(raw);
+  const refs = splitAidbRefs(peer?.text ?? raw);
+  const text = refs?.text ?? peer?.text ?? raw;
+  const features = useStore((s) => s.info?.agents[session.agent]);
+  const [mode, setMode] = useState<'view' | 'edit' | 'rewind'>('view');
+  const [busy, setBusy] = useState(false);
   const active = isActive(session);
   const canChange = rewindable && !session.archived;
   const canRewind = canChange && features?.rewind === true;
   const canFork = canChange && features?.fork === true;
   const busyNote = '作業中は使えません（中断してから操作してください）';
-
-  const copy = async () => {
-    if (await copyText(text)) setCopied(true);
-    else showToast('コピーできませんでした');
-  };
 
   const fork = async () => {
     setBusy(true);
@@ -266,22 +277,18 @@ export function UserMessage({ session, messageId, text: raw, at, attachments, re
     setMode('view');
   };
 
-  return (
+  const body = (
     <div className="msg-user-wrap">
       {mode === 'edit' ? (
         <EditBox initial={text} busy={busy} onSubmit={(t) => void submitEdit(t)} onCancel={() => setMode('view')} />
       ) : (
         <div className="msg-user">
-          {peer && <PeerFrom from={peer.from} />}
           <RefText text={text} db={refs?.db} session={session} />
           {attachments && attachments.length > 0 && <AttachmentList items={attachments} />}
         </div>
       )}
       {mode !== 'edit' && (
-        <div className="msg-actions">
-          <span className="msg-time" data-hover={new Date(at).toLocaleString()}>
-            {elapsed(at)}前
-          </span>
+        <MessageActions at={at} text={text}>
           {canFork && (
             <ActionButton label={last && active ? 'このターンが終わるとフォークできます' : 'ここからフォーク'} disabled={busy || (last && active)} onClick={() => void fork()}>
               <IconFork size={14} />
@@ -297,12 +304,10 @@ export function UserMessage({ session, messageId, text: raw, at, attachments, re
               <IconPencil size={14} />
             </ActionButton>
           )}
-          <ActionButton label={copied ? 'コピーしました' : 'コピー'} onClick={() => void copy()}>
-            {copied ? <IconCheck size={14} /> : <IconCopy size={14} />}
-          </ActionButton>
-        </div>
+        </MessageActions>
       )}
       {mode === 'rewind' && <RewindDialog text={text} onClose={(r) => (r ? void rewind(r) : setMode('view'))} />}
     </div>
   );
+  return peer ? <PeerMessage direction="received" peer={peer.from} text={text}>{body}</PeerMessage> : body;
 }
