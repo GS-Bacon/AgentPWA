@@ -1,6 +1,7 @@
 // ファイルビュワー（docs/architecture.md の 5.1）。iPad / Web のペインと、iPhone の全画面で共通に使う。
 // HTML はサンドボックス付きの iframe（allow-same-origin なし）で開き、スクリプトも動かす（スライドのページ送りなど）。
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { productFormat } from './product/format.ts';
 import type { FileInfo } from '@agentpwa/hub/api';
 import { api } from '../lib/api.ts';
@@ -36,7 +37,10 @@ function baseName(p: string): string {
  * ほかの欄で文字を打っている途中なら移さない（AI が開いたビュワーが、入力中のフォーカスを奪わないように）
  */
 function focusFrame(frame: HTMLIFrameElement | null): void {
-  if (frame && !typingElement()) frame.focus();
+  if (!frame || typingElement()) return;
+  // 保存済みの複数のプレビューが読み込まれても、選択中のものだけにフォーカスを渡す。
+  if (frame.closest('.pane-preview') && !frame.closest('.preview-active')) return;
+  frame.focus();
 }
 
 /** 先頭から limit バイトまでを文字として読む */
@@ -273,6 +277,7 @@ export function FileViewer({
   onHeadDragStart,
   onPopOut,
   standalone = false,
+  headerTarget,
 }: {
   sessionId: string;
   path: string;
@@ -284,6 +289,8 @@ export function FileViewer({
   onPopOut?: () => void;
   /** 別のウィンドウのビュワー（App.tsx の StandaloneViewer）。「新しいタブで開く」は出さない */
   standalone?: boolean;
+  /** 会話の共通ヘッダー内に操作ボタンだけを出す。null は取り付け待ち。 */
+  headerTarget?: HTMLElement | null;
 }) {
   const session = useStore((s) => s.sessions[sessionId]);
   const events = useStore((s) => s.events[sessionId]);
@@ -356,50 +363,58 @@ export function FileViewer({
   const product = info && productFormat(info.path);
   const tabUrl = isUrl ? path : info && url ? (product || info.kind === 'markdown' || info.kind === 'text' ? standaloneViewerUrl(sessionId, info.path) : url) : undefined;
 
+  const controls = (
+    <>
+      <button className="btn btn-ghost btn-icon-sm" aria-label={changed ? '再読み込み（更新あり）' : '再読み込み'} data-hover={changed ? '再読み込み（ファイルが更新されています）' : '再読み込み'} onClick={() => setNonce((n) => n + 1)} style={{ position: 'relative' }}>
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+          <path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7" />
+        </svg>
+        {changed && <span className="viewer-dot" aria-hidden="true" />}
+      </button>
+      {(isUrl || product || (info && (info.kind === 'html' || info.kind === 'pdf' || info.kind === 'image' || info.kind === 'media'))) && (
+        <button className="btn btn-ghost btn-icon-sm" aria-label="全画面" data-hover="全画面" onClick={fullscreen}>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+            <path d="M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7" />
+          </svg>
+        </button>
+      )}
+      {url && info && (
+        // 表示の中身ではなく、元のファイルをそのまま保存する（Hub が元のファイル名で Content-Disposition: attachment を付ける）
+        <a className="btn btn-ghost btn-icon-sm" href={downloadUrl(url)} download={baseName(info.path)} aria-label="ダウンロード" data-hover="ダウンロード">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M12 4v11M7 10l5 5 5-5M5 20h14" />
+          </svg>
+        </a>
+      )}
+      {/* URL のページは、iPad でも新しいタブで開けるようにする（http のページは、この画面の中に出せないことがある） */}
+      {!standalone && tabUrl && (isUrl || !isTouch) && (
+        <a className="btn btn-ghost btn-icon-sm" href={tabUrl} target="_blank" rel="noopener noreferrer" aria-label="新しいタブで開く" data-hover={onPopOut ? '新しいタブで開く（このペインは閉じる）' : '新しいタブで開く'} onClick={(e) => openTab(e, sessionId, tabUrl, onPopOut)}>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+            <path d="M14 4h6v6M20 4l-9 9M18 14v6H4V6h6" />
+          </svg>
+        </a>
+      )}
+    </>
+  );
+
   return (
     <div className="viewer" style={{ flex: '1 1 auto', minHeight: 0, display: 'flex', flexDirection: 'column' }}>
-      <header className="viewer-head" draggable={!!onHeadDragStart} onDragStart={onHeadDragStart}>
-        {lead}
-        <div style={{ flex: '1 1 auto', minWidth: 0, display: 'flex', flexDirection: 'column' }}>
-          <h2 className="ellipsis mono" style={{ fontSize: 12.5, fontWeight: 600 }} data-hover={shown}>{shown}</h2>
-          {session && (
-            <span className="ellipsis muted" style={{ fontSize: 11 }}>
-              {session.folderName}
-              {info ? ` · ${sizeLabel(info.size)}` : isUrl ? ' · ページ' : ''}
-            </span>
-          )}
-        </div>
-        <button className="btn btn-ghost btn-icon-sm" aria-label={changed ? '再読み込み（更新あり）' : '再読み込み'} data-hover={changed ? '再読み込み（ファイルが更新されています）' : '再読み込み'} onClick={() => setNonce((n) => n + 1)} style={{ position: 'relative' }}>
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
-            <path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7" />
-          </svg>
-          {changed && <span className="viewer-dot" aria-hidden="true" />}
-        </button>
-        {(isUrl || product || (info && (info.kind === 'html' || info.kind === 'pdf' || info.kind === 'image' || info.kind === 'media'))) && (
-          <button className="btn btn-ghost btn-icon-sm" aria-label="全画面" data-hover="全画面" onClick={fullscreen}>
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
-              <path d="M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7" />
-            </svg>
-          </button>
-        )}
-        {url && info && (
-          // 表示の中身ではなく、元のファイルをそのまま保存する（Hub が元のファイル名で Content-Disposition: attachment を付ける）
-          <a className="btn btn-ghost btn-icon-sm" href={downloadUrl(url)} download={baseName(info.path)} aria-label="ダウンロード" data-hover="ダウンロード">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M12 4v11M7 10l5 5 5-5M5 20h14" />
-            </svg>
-          </a>
-        )}
-        {/* URL のページは、iPad でも新しいタブで開けるようにする（http のページは、この画面の中に出せないことがある） */}
-        {!standalone && tabUrl && (isUrl || !isTouch) && (
-          <a className="btn btn-ghost btn-icon-sm" href={tabUrl} target="_blank" rel="noopener noreferrer" aria-label="新しいタブで開く" data-hover={onPopOut ? '新しいタブで開く（このペインは閉じる）' : '新しいタブで開く'} onClick={(e) => openTab(e, sessionId, tabUrl, onPopOut)}>
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
-              <path d="M14 4h6v6M20 4l-9 9M18 14v6H4V6h6" />
-            </svg>
-          </a>
-        )}
-        {trail}
-      </header>
+      {headerTarget === undefined ? (
+        <header className="viewer-head" draggable={!!onHeadDragStart} onDragStart={onHeadDragStart}>
+          {lead}
+          <div style={{ flex: '1 1 auto', minWidth: 0, display: 'flex', flexDirection: 'column' }}>
+            <h2 className="ellipsis mono" style={{ fontSize: 12.5, fontWeight: 600 }} data-hover={shown}>{shown}</h2>
+            {session && (
+              <span className="ellipsis muted" style={{ fontSize: 11 }}>
+                {session.folderName}
+                {info ? ` · ${sizeLabel(info.size)}` : isUrl ? ' · ページ' : ''}
+              </span>
+            )}
+          </div>
+          {controls}
+          {trail}
+        </header>
+      ) : headerTarget && createPortal(controls, headerTarget)}
       <div ref={box} className={immersive ? 'viewer-body viewer-immersive' : 'viewer-body'}>
         {isUrl ? <UrlBody sessionId={sessionId} url={path} nonce={nonce} onPopOut={onPopOut} /> : error ? <div className="empty">ファイルを開けません: {error}</div> : info ? <Body sessionId={sessionId} info={info} nonce={nonce} onPopOut={onPopOut} /> : <div className="empty">読み込み中…</div>}
         {immersive && (

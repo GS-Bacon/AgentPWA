@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   closeOtherPanes, closePane, dismissPopped, dropSession, movePane, paneZoneAt, openSessionInNewPane, openTodo, openTodoRef,
-  openViewer, popOutViewer, restorePopped, setPaneSession, syncCustom, togglePaneLock, type LayoutState,
+  closeViewer, columnSpans, resizeColumns, resizePreview, restoreLayout, openViewer, popOutViewer, restorePopped, setPaneSession, syncCustom, togglePaneLock, type LayoutState,
 } from '../src/lib/layout.ts';
 
 function base(): LayoutState {
@@ -62,18 +62,14 @@ describe('ペインの差し込み', () => {
 });
 
 describe('ほかのペインを閉じる・ロック', () => {
-  it('操作したペインとロックしたビュワーを残し、空いた行と列を詰める', () => {
-    let s = openViewer(base(), 's1', 'note.md');
-    const viewer = s.focused!;
-    s = movePane(s, viewer, 'a', 'bottom');
-    s = openTodo(s, 'tasks', '/work');
-    s = syncCustom(JSON.parse(JSON.stringify(togglePaneLock(s, viewer))));
-    const next = syncCustom(closeOtherPanes(s, 'b'));
-    expect(next.panes.map((p) => p.id)).toEqual([viewer, 'b']);
-    expect(next.panes[0]).toMatchObject({ locked: true, view: { path: 'note.md' } });
-    expect(next.custom.map((c) => c.rows.map((r) => r.paneId))).toEqual([[viewer], ['b']]);
+  it('ロックした組も選択した組もプレビューごと残す', () => {
+    const s = openTodo(togglePaneLock(openViewer(base(), 's1', 'note.md'), 'a'), 'tasks', '/work');
+    const next = restoreLayout(JSON.parse(JSON.stringify(closeOtherPanes(s, 'b'))));
+    expect(next.panes.map((p) => p.id)).toEqual(['a', 'b']);
+    expect(next.panes[0]).toMatchObject({ locked: true, sessionId: 's1', view: { path: 'note.md' } });
     expect(next.focused).toBe('b');
-    expect(closeOtherPanes(togglePaneLock(next, viewer), 'b').panes).toEqual([base().panes[1]]);
+    expect(closeOtherPanes(togglePaneLock(next, 'a'), 'b').panes).toEqual([base().panes[1]]);
+    expect(closeOtherPanes(next, 'a').panes[0].view?.path).toBe('note.md');
   });
 
   it('ロックした会話は上書きも取り外しもされず、中央へのドロップで移動元も消えない', () => {
@@ -86,12 +82,12 @@ describe('ほかのペインを閉じる・ロック', () => {
     expect(closePane(s, 'a').panes).toEqual([base().panes[1]]);
   });
 
-  it('整理した後も新規の会話は隣に開き、既存の会話を選ぶと元のペインに移る', () => {
+  it('整理した後も新規・既存とも右端に開く', () => {
     const s = syncCustom(closeOtherPanes(togglePaneLock(base(), 'a'), 'a'));
     const next = syncCustom(openSessionInNewPane(s, 's3'));
     expect(next.panes.map((p) => p.sessionId)).toEqual(['s1', 's3']);
     expect(next.focused).toBe(next.panes[1].id);
-    expect(openSessionInNewPane(next, 's1')).toMatchObject({ focused: 'a', panes: next.panes });
+    expect(syncCustom(openSessionInNewPane(next, 's1'))).toMatchObject({ focused: 'a', panes: [next.panes[1], next.panes[0]] });
     expect(dropSession(s, 's3', 'a', 'right').panes).toHaveLength(2);
     expect(closeOtherPanes(s, 'missing')).toBe(s);
   });
@@ -124,49 +120,66 @@ describe('openTodoRef', () => {
   });
 });
 
-describe('popOutViewer / restorePopped', () => {
-  it('別タブに出すとビュワーのペインを閉じ、「戻す」を覚える。戻すと同じ位置・大きさに戻る', () => {
-    let s = openViewer(base(), 's1', 'views/a.html');
-    const id = s.panes.find((x) => x.view)!.id;
-    s = { ...s, custom: s.custom.map((c) => (c.rows[0].paneId === id ? { ...c, weight: 1.6 } : c)) };
-    const out = syncCustom(popOutViewer(s, id));
-    expect(out.panes.some((x) => x.view)).toBe(false);
-    expect(out.popped).toEqual([{ sessionId: 's1', path: 'views/a.html', slot: { near: 'a', zone: 'right', weight: 1.6 } }]);
+describe('共通ヘッダーのプレビュー', () => {
+  it('親の位置と他の列はそのままで、右側の内容だけを更新する', () => {
+    const opened = openViewer(base(), 's1', 'a.html');
+    expect(opened.custom).toEqual(base().custom);
+    expect(columnSpans(opened)).toEqual([2, 1]);
+    expect(opened.previewFocus).toBe('a');
+    const again = openViewer(opened, 's1', 'a.html');
+    expect(again.panes[0].view?.revision).not.toBe(opened.panes[0].view?.revision);
+    const both = openViewer(again, 's2', 'b.html');
+    const changed = openViewer(both, 's1', 'c.html');
+    expect(changed.panes.map((p) => p.view?.path)).toEqual(['c.html', 'b.html']);
+    const closed = closeViewer(changed, 'a');
+    expect(closed.panes[0].sessionId).toBe('s1');
+    expect(closed.previewFocus).toBeNull();
+    expect(columnSpans(closed)).toEqual([1, 2]);
+  });
+
+  it('未表示の会話のプレビューは親と一緒に右端へ。開き直すと組で移動する', () => {
+    const opened = openViewer(base(), 's3', 'a.html');
+    expect(opened.panes.map((p) => p.sessionId)).toEqual(['s1', 's2', 's3']);
+    const next = syncCustom(openSessionInNewPane(openViewer(opened, 's1', 'b.html'), 's1'));
+    expect(next.panes.map((p) => p.sessionId)).toEqual(['s2', 's3', 's1']);
+    expect(next.panes.at(-1)).toMatchObject({ id: 'a', view: { path: 'b.html' } });
+    expect(next.previewFocus).toBeNull();
+  });
+
+  it('左の空ペインも上下に積んだ会話も、一覧で開いた分だけ右端に移す', () => {
+    const blank = setPaneSession(base(), 'a', null);
+    const opened = syncCustom(openSessionInNewPane(blank, 's3'));
+    expect(opened.panes.map((p) => p.sessionId)).toEqual(['s2', 's3']);
+    const stacked = syncCustom(movePane(openViewer(base(), 's1', 'a.html'), 'a', 'b', 'top'));
+    const next = syncCustom(openSessionInNewPane(stacked, 's1'));
+    expect(next.custom.map((c) => c.rows.map((r) => r.paneId))).toEqual([['b'], ['a']]);
+    expect(columnSpans(next)).toEqual([1, 2]);
+    const moved = dropSession(next, 's1', 'b', 'center');
+    expect(moved.panes[0].view?.path).toBe('a.html');
+    expect(moved.panes[1]).toEqual({ id: 'a', sessionId: null });
+  });
+
+  it('列の幅と組の内側の比率を別々に調整し、別タブから戻しても保持する', () => {
+    const s = resizePreview(resizeColumns(openViewer(base(), 's1', 'a.png'), 0, -0.1), 'a', 0.4);
+    expect(s.custom.map((c) => c.weight)).toEqual([0.85, 1.3]);
+    const out = popOutViewer(s, 'a');
+    expect(out.panes[0].view).toBeUndefined();
+    expect(out.popped).toEqual([{ sessionId: 's1', path: 'a.png', split: 0.4 }]);
     const back = restorePopped(out, 's1');
-    const v = back.panes.find((x) => x.view)!;
-    expect(v.view).toEqual({ sessionId: 's1', path: 'views/a.html' });
-    expect(back.custom.map((c) => [c.rows[0].paneId, c.weight])).toEqual([['a', 1], [v.id, 1.6], ['b', 1]]);
+    expect(back.panes[0].view).toMatchObject({ path: 'a.png', split: 0.4 });
+    expect(back.custom).toEqual(s.custom);
     expect(back.popped).toEqual([]);
-    expect(back.focused).toBe(v.id);
+    expect(openViewer(out, 's1', 'b.md').popped).toEqual([]);
+    expect(dismissPopped(out, 's1').popped).toEqual([]);
+    expect(dismissPopped(out, 's2')).toBe(out);
   });
 
-  it('同じ列に積んだビュワーは、上のペインの下に戻る', () => {
-    let s = openViewer(base(), 's1', 'a.png');
-    const id = s.panes.find((x) => x.view)!.id;
-    s = movePane(s, id, 'a', 'bottom');
-    const out = syncCustom(popOutViewer(s, id));
-    expect(out.popped?.[0].slot).toMatchObject({ near: 'a', zone: 'bottom' });
-    const back = restorePopped(out, 's1');
-    const v = back.panes.find((x) => x.view)!;
-    expect(back.custom[0].rows.map((r) => r.paneId)).toEqual(['a', v.id]);
-  });
-
-  it('基準のペインが無くなっていたら、セッションのペインの右に戻す', () => {
-    let s = openViewer(base(), 's2', 'https://example.com/x');
-    const id = s.panes.find((x) => x.view)!.id;
-    s = syncCustom(popOutViewer(s, id));
-    s = { ...s, panes: s.panes.filter((x) => x.id !== 'b') };
-    s = { ...s, panes: [...s.panes, { id: 'z', sessionId: 's2' }], custom: [...s.custom.filter((c) => c.rows[0].paneId !== 'b'), { id: 'cz', weight: 1, rows: [{ paneId: 'z', weight: 1 }] }] };
-    const back = restorePopped(s, 's2');
-    const v = back.panes.find((x) => x.view)!;
-    expect(back.custom.map((c) => c.rows[0].paneId)).toEqual(['a', 'z', v.id]);
-  });
-
-  it('同じセッションのファイルをビュワーで開くと「戻す」は消える。消すだけもできる', () => {
-    let s = openViewer(base(), 's1', 'a.md');
-    s = popOutViewer(s, s.panes.find((x) => x.view)!.id);
-    expect(openViewer(s, 's1', 'b.md').popped).toEqual([]);
-    expect(dismissPopped(s, 's1').popped).toEqual([]);
-    expect(dismissPopped(s, 's2')).toBe(s);
+  it('旧版のビュワーを対応する会話にまとめ、ロックと操作先を維持する', () => {
+    const old = { id: 'v', sessionId: null, locked: true, view: { sessionId: 's1', path: 'note.md' } };
+    const s = restoreLayout({ ...base(), focused: 'v', panes: [...base().panes, old] });
+    expect(s.panes).toHaveLength(2);
+    expect(s.panes[0]).toMatchObject({ sessionId: 's1', locked: true, view: { path: 'note.md' } });
+    expect(s.previewFocus).toBe('a');
+    expect(restoreLayout({ ...base(), focused: 'v', panes: [old] }).panes[0].sessionId).toBe('s1');
   });
 });
