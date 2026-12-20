@@ -6,9 +6,9 @@ import { getState, loadEvents, loadOlder, retainEvents, run, useStore, useThrott
 import { useViewingSession } from '../lib/notify.ts';
 import { relPath } from '../lib/format.ts';
 import { unarchiveSession } from '../lib/sessionActions.ts';
-import { buildItems, buildSubagents, latestAnswerKey, reuseItems, rewoundEvents, type Item, type SubagentInfo, type ToolItem } from '../lib/transcript.ts';
+import { buildItems, buildSubagents, latestAnswerKey, reuseItems, rewoundEvents, workStartedAt, type Item, type SubagentInfo, type ToolItem } from '../lib/transcript.ts';
 import { SubagentLine, SubCtx, SubPane, subLabel, subOfRequest, useSubCtx, type SubLayout, type SubPaneState } from './Subagents.tsx';
-import { ApprovalCard, QuestionCard } from './Requests.tsx';
+import { ApprovalCard, QuestionCard, useNow } from './Requests.tsx';
 import { IconChevron, IconSend } from './Icons.tsx';
 import { Composer, useFiles } from './Composer.tsx';
 import { FileLink } from './FileLink.tsx';
@@ -142,7 +142,7 @@ function ItemViewImpl({ item, session, focused, lastUser = false, answerRef }: I
       return <PathMarkdown text={item.text} sessionId={session.id} ref={answerRef} />;
     case 'work':
       return (
-        <WorkDetails key={session.id} failed={item.failed}>
+        <WorkDetails key={session.id} failed={item.failed} previewText={item.previewText} previewTool={item.previewTool} cwd={session.cwd}>
           {item.entries.map((entry) => <ItemView key={entry.key} item={entry} session={session} focused={focused} />)}
         </WorkDetails>
       );
@@ -264,6 +264,20 @@ function useSubagents(session: SessionSummary, events: Parameters<typeof buildSu
   }, [subs, events, session.id, full]);
 
   return { subs, ui, setUi };
+}
+
+/** 毎秒の描き直しは時計だけにする。 */
+function WorkElapsed({ start }: { start: string }) {
+  const now = useNow(1000);
+  const sec = Math.max(0, Math.floor((now - Date.parse(start)) / 1000));
+  if (!Number.isFinite(sec)) return null;
+  const min = Math.floor(sec / 60);
+  const hours = Math.floor(min / 60);
+  return (
+    <span style={{ fontVariantNumeric: 'tabular-nums' }}>
+      {hours > 0 && `${hours}時間`}{min > 0 && `${min % 60}分`}{sec % 60}秒
+    </span>
+  );
 }
 
 export function SessionView({
@@ -468,6 +482,7 @@ export function SessionView({
           {(session.status === 'running' || session.status === 'starting') && (
             <div className="note st-running">
               ● {session.status === 'starting' ? '準備中…' : session.compact?.state === 'running' ? '会話を圧縮しています…' : '作業中…'}
+              {session.status === 'running' && <> <WorkElapsed start={workStartedAt(events ?? [], session.statusSince)} /></>}
             </div>
           )}
         </div>

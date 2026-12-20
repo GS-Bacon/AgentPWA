@@ -34,7 +34,7 @@ export type Item =
       rewindable: boolean;
     }
   | WorkEntry
-  | { kind: 'work'; key: string; entries: WorkEntry[]; failed: number }
+  | { kind: 'work'; key: string; entries: WorkEntry[]; failed: number; previewText?: string; previewTool?: ToolItem }
   | { kind: 'approval'; key: string; req: ApprovalEv; at: string; decision?: ApprovalDecision }
   | { kind: 'question'; key: string; req: QuestionEv; at: string; resolved: boolean }
   /** サブエージェントを起動した行（中身はサブペインに出す。状態は SubagentInfo を見る） */
@@ -56,6 +56,18 @@ export type Item =
   | { kind: 'error'; key: string; text: string };
 
 type SubagentEv = Extract<DriverEvent, { type: 'subagent' }>;
+
+/** 許可・回答待ちから戻ったときも、今回の作業で最初に実行中になった時刻から数える。 */
+export function workStartedAt(events: readonly SessionEvent[], statusSince: string): string {
+  let start = statusSince;
+  for (let i = events.length - 1; i >= 0; i--) {
+    const ev = events[i];
+    if (ev.type !== 'status') continue;
+    if (ev.status === 'idle' || ev.status === 'error' || ev.status === 'stopped' || ev.status === 'starting') break;
+    if (ev.status === 'running' && ev.at < start) start = ev.at;
+  }
+  return start;
+}
 
 /** 途中経過や中断の注記、次の発言の手前にある古い回答へは飛ばない。 */
 export function latestAnswerKey(items: readonly Item[], status: SessionStatus): string | undefined {
@@ -301,19 +313,29 @@ export function buildItems(events: SessionEvent[], opts: { inner?: boolean; suba
     if (i !== undefined) progress.add(i);
   }
   const rows: Item[] = [];
+  // 質問などで詳細が分かれても、直近の依頼の経過とツールをそれぞれ最新の1件だけ元の位置に残す。
+  type Work = Extract<Item, { kind: 'work' }>;
+  let latestText: { row: Work; text: string } | undefined;
+  let latestTool: { row: Work; tool: ToolItem } | undefined;
   for (const [i, item] of items.entries()) {
     if (item.kind !== 'tools' && !(item.kind === 'assistant' && progress.has(i))) {
+      if (item.kind === 'user') latestText = latestTool = undefined;
       // 許可済みの行は画面にも出ないので、詳細を分断しない。
       if (item.kind !== 'approval' || item.decision !== 'allow') rows.push(item);
       continue;
     }
     const previous = rows.at(-1);
-    const work: Extract<Item, { kind: 'work' }> = previous?.kind === 'work'
+    const work: Work = previous?.kind === 'work'
       ? previous : { kind: 'work', key: 'w' + item.key, entries: [], failed: 0 };
     if (previous !== work) rows.push(work);
     work.entries.push(item);
-    if (item.kind === 'tools') work.failed += item.tools.filter((t) => t.state === 'failed').length;
+    if (item.kind === 'tools') {
+      work.failed += item.tools.filter((t) => t.state === 'failed').length;
+      latestTool = { row: work, tool: item.tools[item.tools.length - 1] };
+    } else if (item.text.trim()) latestText = { row: work, text: item.text };
   }
+  if (latestText) latestText.row.previewText = latestText.text;
+  if (latestTool) latestTool.row.previewTool = latestTool.tool;
   return rows;
 }
 

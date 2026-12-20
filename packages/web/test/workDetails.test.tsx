@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { DriverEvent, SessionEvent } from '@agentpwa/shared';
-import { buildItems, reuseItems, rewoundEvents } from '../src/lib/transcript.ts';
+import { buildItems, reuseItems, rewoundEvents, workStartedAt } from '../src/lib/transcript.ts';
 import { WorkDetails } from '../src/components/WorkDetails.tsx';
 
 const message = (messageId: string, phase?: 'progress' | 'answer'): DriverEvent =>
@@ -15,11 +15,55 @@ const rows = (list: DriverEvent[], running = false) => {
 
 describe('会話の作業詳細', () => {
   it('初期状態では本文を描画せず、失敗があるときだけ件数を残す', () => {
-    const render = (n: number) => renderToStaticMarkup(<WorkDetails failed={n}>途中の文章</WorkDetails>);
+    const render = (n: number) => renderToStaticMarkup(<WorkDetails failed={n} cwd="">途中の文章</WorkDetails>);
     expect(render(0)).toContain('aria-expanded="false"');
     expect(render(0)).toContain('作業詳細');
     expect(render(0)).not.toMatch(/途中の文章|失敗/);
     expect(render(2)).toContain('ツール失敗 2件');
+  });
+
+  it('折りたたみ中も最新の経過と最後に開始したツールを更新し、過去の経過や生の出力を出さない', () => {
+    const list: DriverEvent[] = [
+      message('最初', 'progress'), tool('1', 'running'),
+      { type: 'message_delta', messageId: 'm', phase: 'progress', text: 'テスト' },
+      { type: 'message_delta', messageId: 'm', text: 'を確認' },
+      { type: 'tool', toolId: '2', name: 'commandExecution', summary: '"C:\\Program Files\\pwsh.exe" -Command npm test', state: 'running' },
+      tool('1', 'failed'),
+    ];
+    const render = () => {
+      const [work] = rows(list, true);
+      if (work.kind !== 'work') throw new Error('作業詳細がない');
+      return renderToStaticMarkup(
+        <WorkDetails failed={work.failed} previewText={work.previewText} previewTool={work.previewTool} cwd="">詳細本文</WorkDetails>,
+      );
+    };
+    const html = render();
+    expect(html).toContain('テストを確認');
+    expect(html).toContain('実行中');
+    expect(html).toContain('npm test');
+    expect(html).toContain('ツール失敗 1件');
+    expect(html).not.toMatch(/最初|Read|詳細本文|pwsh/);
+    list.push({ type: 'tool', toolId: '2', name: 'commandExecution', summary: 'npm test', state: 'done', output: '生の出力' });
+    expect(render()).toContain('完了');
+    expect(render()).not.toMatch(/実行中|生の出力/);
+  });
+
+  it('質問で分かれても最新各1件だけを残し、次の依頼では前のプレビューを消す', () => {
+    const list: DriverEvent[] = [
+      message('経過', 'progress'), tool('1'), { type: 'question', requestId: 'q', prompt: '選択' }, tool('2'),
+    ];
+    const previews = () => rows(list).filter(i => i.kind === 'work').map(i => [i.previewText, i.previewTool?.toolId]);
+    expect(previews()).toEqual([['経過', undefined], [undefined, '2']]);
+    list.push({ type: 'message', role: 'user', messageId: 'u', text: '続き' }, tool('3'));
+    expect(previews()).toEqual([[undefined, undefined], [undefined, undefined], [undefined, '3']]);
+  });
+
+  it('今回の実行開始から待ち時間を含めて数え、履歴の途中からなら状態の開始時刻を使う', () => {
+    const events = (['running', 'idle', 'running', 'waiting_approval', 'running', 'waiting_input', 'running'] as const)
+      .map((status, seq): SessionEvent => ({ type: 'status', status, sessionId: 's', seq, at: new Date(seq * 1000).toISOString() }));
+    expect(workStartedAt(events, events[6].at)).toBe(events[2].at);
+    expect(workStartedAt([], events[6].at)).toBe(events[6].at);
+    expect(workStartedAt(events.slice(6), events[2].at)).toBe(events[2].at);
   });
 
   it('Codexの経過とツールを交互に受けても1行で、部分回答と最終回答はそのまま出す', () => {

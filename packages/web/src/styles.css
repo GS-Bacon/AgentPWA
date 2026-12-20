@@ -310,7 +310,16 @@ kbd {
 .tools { display: flex; flex-direction: column; gap: 2px; font: 11.5px var(--mono); color: var(--fg-faint); }
 .transcript > .tools { margin: -4px 0; }
 .work-details { min-width: 0; margin: -5px 0; }
-.work-details > button { display: flex; align-items: center; gap: 6px; min-height: 34px; padding: 0 6px 0 0; background: none; border: 0; color: var(--fg-muted); font-size: 12px; cursor: pointer; }
+.work-details > button { display: flex; flex-direction: column; max-width: 100%; text-align: left; padding: 0; background: none; border: 0; color: var(--fg-muted); font-size: 12px; cursor: pointer; }
+.work-heading { display: flex; align-items: center; gap: 6px; min-height: 34px; }
+.work-text, .work-tool { margin: 0 0 5px 19px; }
+.work-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; font-size: 13px; line-height: 1.5; color: var(--fg); }
+.work-tool { display: flex; gap: 6px; align-items: baseline; min-width: 0; }
+.work-tool > :first-child { flex: none; }
+.work-tool.running > :first-child { color: var(--running); }
+.work-tool.failed > :first-child { color: var(--danger); }
+.work-tool > :nth-child(2):not(:last-child) { flex: none; max-width: 45%; }
+.work-tool .ellipsis { font: 11.5px var(--mono); }
 .work-details > button:hover { color: var(--fg); }
 .work-details > button[aria-expanded="true"] svg { transform: rotate(90deg); }
 .work-entries { display: flex; flex-direction: column; gap: 10px; margin: 0 0 6px 6px; padding-left: 12px; border-left: 1px solid var(--border); min-width: 0; }
@@ -328,6 +337,7 @@ kbd {
 .tool-group .chev.open { transform: rotate(90deg); }
 .tool-children { display: flex; flex-direction: column; gap: 3px; margin-left: 6px; padding-left: 10px; border-left: 1px solid var(--border); }
 .note { font-size: 12px; color: var(--fg-faint); }
+.transcript > .note.st-running { color: var(--fg-muted); }
 .note-error { color: var(--danger); white-space: pre-wrap; }
 .resolved { font: 11.5px var(--mono); color: var(--fg-faint); }
 /* 会話の圧縮の区切り線（左右に線を引き、真ん中に文言）。要約は畳んで下に置く */
