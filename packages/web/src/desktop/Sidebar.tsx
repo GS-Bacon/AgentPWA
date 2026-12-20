@@ -16,7 +16,7 @@ import { archivedSessions, buildProjects, listedProjects, projectKey, sidebarGro
 import { useNow } from '../components/Requests.tsx';
 import { ArchiveToggle, AutoWarn, ConnState, ContextMenu, EmptyState, PinMark, sessionMenuItems, ShowMoreButton, UsageCompact, useLongPress, useShowMore } from '../components/common.tsx';
 import { CompactMark } from '../components/Compact.tsx';
-import { AgentIcon, IconClock, IconGear, IconGlobe, IconPaneLock, IconPlus, IconSidebar, IconTodo, ProjectSwatch } from '../components/Icons.tsx';
+import { AgentIcon, IconClock, IconGear, IconGlobe, IconPlus, IconSidebar, IconTodo, ProjectSwatch } from '../components/Icons.tsx';
 import { ProjectSettings } from '../components/ProjectSettings.tsx';
 import { SettingsPopup, settingsPoint, type SettingsPoint } from './SettingsPopup.tsx';
 import { ProjectEditor } from './ProjectEditor.tsx';
@@ -105,7 +105,7 @@ function SideRow({ s, project, paneNo, selected, now, onOpen, onMenu }: { s: Ses
         }
       }}
       data-hover={detail ? `${overview}\n${detail} · ${timeLabel(s, now)}` : overview}
-      style={project ? { borderLeftColor: project.color ? PROJECT_COLOR_VAR[project.color] : 'var(--border)' } : undefined}
+      style={project ? { boxShadow: `inset 3px 0 ${project.color ? PROJECT_COLOR_VAR[project.color] : 'var(--border)'}` } : undefined}
     >
       {project && <span className={`summary-dot ${status.cls}`} aria-hidden="true" />}
       {!project && (
@@ -141,19 +141,18 @@ function SummaryGroup({ later, entries, collapsed, toggle, row }: {
 }) {
   const title = later ? '後で読む' : '確認・未読・進行中';
   return (
-    <section aria-label={title}>
+    <section className="project-tree" aria-label={title}>
       <div className="summary-head">
         <button className="project-toggle" aria-expanded={!collapsed} onClick={toggle}>
           <span className={`disclosure${collapsed ? '' : ' open'}`} aria-hidden="true">▸</span>
           {later ? <IconClock size={15} /> : <IconSidebar size={15} />}
           <span className="ellipsis">{title}</span>
           <small className="muted">{entries.length}</small>
-          <span className="summary-lock muted" data-hover="並べ替え不可" aria-label="並べ替え不可">
-            <IconPaneLock locked size={13} />
-          </span>
         </button>
       </div>
-      {!collapsed && (entries.length ? entries.map(row) : <EmptyState inline text="該当するセッションはありません" />)}
+      {!collapsed && (entries.length ? (
+        <div className="project-rows">{entries.map(row)}</div>
+      ) : <EmptyState inline text="該当するセッションはありません" />)}
     </section>
   );
 }
