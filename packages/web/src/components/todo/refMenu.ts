@@ -4,6 +4,7 @@
 import type { FolderEntry, SessionSummary } from '@agentpwa/hub/api';
 import { aidbDbFor } from '../../lib/aidb.ts';
 import { insertRefs, refTargetFor, sessionsForDb } from '../../lib/aidbRefs.ts';
+import { AGENT_LABEL } from '../../lib/format.ts';
 import { getState, openSession, setDraft, showInfo, showToast } from '../../lib/store.ts';
 import type { MenuItem } from '../common.tsx';
 import { startSessionIn } from '../NewSession.tsx';
@@ -33,7 +34,7 @@ export function refInto(db: string, ids: string[]): void {
   const host = todoHost();
   const t = host?.target(db)?.id ?? refTargetFor(db, getState().info, getState().sessions);
   if (!t) {
-    showToast('この DB を使うプロジェクトのセッションの入力欄が開いていません（右クリック・長押しの「新しいセッションで扱う」で始められます）');
+    showToast('この DB を使うプロジェクトの入力欄が開いていません。右クリック・長押しで AI を選ぶと新しいセッションを開けます。');
     return;
   }
   if ((host?.insertRefs ?? insertRefs)(t, ids).length === 0) showInfo('もう入っています');
@@ -49,7 +50,7 @@ export function refMenuItems({
   below = [],
 }: {
   db: string;
-  /** 新しいセッションを始めるプロジェクト（無ければ「新しいセッションで扱う」を出さない） */
+  /** DB の候補に含まれていなければ先頭に加えるプロジェクト */
   folder: FolderEntry | undefined;
   id: string;
   /** 「入力欄に入れる」の入る先（useRefTarget） */
@@ -64,7 +65,10 @@ export function refMenuItems({
   const targets = (info?.folders ?? []).filter(f => aidbDbFor(info, f.path) === db && !f.hidden);
   if (folder && !targets.some(f => f.agent === folder.agent && f.path === folder.path)) targets.unshift(folder);
   for (const target of targets) {
-    items.push({ label: '新しいセッションで扱う（' + target.agent + ' · ' + target.name + '）', onClick: () => void startWithRefs(target, [id]) });
+    items.push({
+      label: `${AGENT_LABEL[target.agent]} で新しいセッション（${target.name}）`,
+      onClick: () => void startWithRefs(target, [id]),
+    });
   }
   if (refTarget) items.push({ label: `入力欄に入れる（→ ${refTarget.title}）`, onClick: () => refInto(db, [id]) });
   else {
