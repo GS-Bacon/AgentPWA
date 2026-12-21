@@ -153,6 +153,7 @@ describe('呼び出し元の区別（auth.ts）', () => {
     expect(restrictedMayCall('POST', '/api/sessions')).toBe(true);
     expect(restrictedMayCall('POST', '/api/sessions/:id/action')).toBe(true);
     expect(restrictedMayCall('POST', '/api/sessions/:id/auto-title')).toBe(true);
+    expect(restrictedMayCall('POST', '/api/sessions/:id/job')).toBe(true);
     expect(restrictedMayCall('POST', '/api/sessions/:id/view')).toBe(true);
     expect(restrictedMayCall('PATCH', '/api/projects')).toBe(true);
     for (const [m, r] of [
@@ -185,6 +186,55 @@ describe('呼び出し元の区別（auth.ts）', () => {
 });
 
 describe('セッションの AI からの呼び出し（HTTP）', () => {
+  it.each(['claude', 'codex'] as const)('%s が途中で特定した自分の案件だけを保存・配信し、再開時にも引き継ぐ', async agent => {
+    const { manager, proj, config, claude, codex, asSession, call, a } = await setup();
+    const starts = (agent === 'claude' ? claude : codex).starts;
+    expect(starts[0].hubGuide).not.toContain('/job');
+    const tags = [{ name: 'Alpha', description: '試作' }, { name: 'Beta' }];
+    config.folders.find(f => f.agent === agent)!.tags = tags;
+    const { id } = await manager.create({ agent, cwd: proj, permissionMode: 'ask' });
+    const url = `/api/sessions/${id}/job`;
+    const guide = starts.at(-1)!.hubGuide;
+    expect(guide).toContain(url);
+    expect(guide).toContain('試作');
+    expect(guide).toContain('ユーザーにどの案件か聞いて');
+    expect((await call('GET', url + 's', asSession(id))).json()).toEqual(tags);
+    const submit = (job: unknown) => call('POST', url, asSession(id), { job });
+    expect((await submit('alpha')).statusCode).toBe(409);
+    await manager.action(id, { type: 'send', text: '部品の選定' });
+    await manager.action(id, { type: 'send', text: '試作の案件です' });
+    for (const headers of [LOCAL, asSession(a.id), asSession(id, 'invalid')]) {
+      expect((await call('POST', url, headers, { job: 'Alpha' })).statusCode).toBe(403);
+    }
+    for (const invalid of ['unknown', '', 'Alpha\n', null, 42]) expect((await submit(invalid)).statusCode).toBe(400);
+    expect(manager.get(id).job).toBeUndefined();
+    const updates: string[] = [];
+    manager.on('session', s => { if (s.id === id && s.job) updates.push(s.job); });
+    expect((await submit('alpha')).json()).toEqual({ job: 'Alpha' });
+    expect((await submit('Alpha')).statusCode).toBe(200);
+    expect((await submit('Beta')).statusCode).toBe(409);
+    expect(updates).toEqual(['Alpha']);
+    expect(store!.loadSessions().find(s => s.id === id)?.job).toBe('Alpha');
+    await manager.stop(id);
+    await manager.resume(id);
+    expect(starts.at(-1)?.hubGuide).toContain('この会話の案件は');
+    expect(starts.at(-1)?.hubGuide).not.toContain(url);
+  });
+
+  it('画面とAIの同時登録では最初の案件を守り、アーカイブ後には設定しない', async () => {
+    const { manager, config, asSession, call, a, full } = await setup();
+    config.folders[0].tags = [{ name: 'a' }, { name: 'b' }];
+    const url = `/api/sessions/${a.id}/job`;
+    const responses = await Promise.all([
+      call('POST', url, BROWSER, { job: 'a' }),
+      call('POST', url, asSession(a.id), { job: 'b' }),
+    ]);
+    expect(responses.map(r => r.statusCode).sort()).toEqual([200, 409]);
+    expect(manager.get(a.id).job).toBe(responses.find(r => r.statusCode === 200)!.json().job);
+    await manager.update(full.id, { archived: true });
+    expect((await call('POST', `/api/sessions/${full.id}/job`, BROWSER, { job: 'a' })).statusCode).toBe(409);
+  });
+
   it.each(['claude', 'codex'] as const)('%s が初回の依頼を要約して登録した名前を保存・配信する', async (agent) => {
     const { manager, proj, claude, codex, asSession, call } = await setup();
     const { id } = await manager.create({ agent, cwd: proj, permissionMode: 'ask' });

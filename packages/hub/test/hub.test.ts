@@ -135,6 +135,11 @@ describe('案件と送信の復旧', () => {
       expect(detail.json().sessions[0].outputs).toMatchObject([{path:'note.pdf',todo:'ZZ-4321'}]);
       expect((await link('')).statusCode).toBe(200);
       expect((await list())[0].todo).toBeUndefined();
+      config.folders[1].tags = [{ name: 'SAMPLE', description: '設計' }];
+      const other = await manager.create({ agent:'codex', cwd, title:'既存の会話' });
+      const urlJob = '/api/sessions/' + other.id + '/job';
+      expect((await app.inject({url:urlJob + 's',headers})).json()).toEqual([{name:'sample',description:'設計'}]);
+      expect((await app.inject({url:urlJob,method:'POST',headers,payload:{job:'Sample'}})).json()).toEqual({job:'sample'});
     } finally {
       await manager.shutdown();
       await app.close();

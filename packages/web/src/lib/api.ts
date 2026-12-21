@@ -14,6 +14,7 @@ import type {
   MachineEntry,
   MachineStatus,
   MentionItem,
+  ProjectTag,
   ReorderProjectsRequest,
   SaveMachineRequest,
   SessionSummary,
@@ -58,6 +59,8 @@ export const api = {
   events: (id: string, after: number, limit: number) => req<SessionEvent[]>('GET', `/api/sessions/${id}/events?after=${after}&limit=${limit}`),
   eventsBefore: (id: string, before: number, limit: number) => req<SessionEvent[]>('GET', `/api/sessions/${id}/events?before=${before}&limit=${limit}`),
   create: (body: CreateSessionRequest) => req<SessionSummary>('POST', '/api/sessions', body),
+  sessionJobs: (id: string) => req<ProjectTag[]>('GET', `/api/sessions/${id}/jobs`),
+  assignJob: (id: string, job: string) => req<{ job: string }>('POST', `/api/sessions/${id}/job`, { job }),
   resume: (id: string) => req<SessionSummary>('POST', `/api/sessions/${id}/resume`),
   stop: (id: string) => req<SessionSummary>('POST', `/api/sessions/${id}/stop`),
   /** 空のセッション（何も書き込まれていない）なら消す。書き込みがあれば何もしない */

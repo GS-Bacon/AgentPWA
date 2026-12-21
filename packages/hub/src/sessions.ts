@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { setImmediate } from 'node:timers/promises';
 import os from 'node:os';
 import { DEFAULT_PERMISSION_MODE, EFFORT_LEVELS, PERMISSION_MODES, formatPeerMessage, type AgentDriver, type AgentKind, type AuthCheck, type DriverEvent, type DriverSession, type EffortLevel, type ModelInfo, type PermissionMode, type SessionEvent, type SessionEventData, type SlashCommand, type UserAction } from '@agentpwa/shared';
-import type { CreateSessionRequest, DeleteSessionResult, SessionSummary, UpdateSessionRequest, UsageInfo } from './api.ts';
+import type { AidbDescribe, CreateSessionRequest, DeleteSessionResult, ProjectTag, SessionSummary, UpdateSessionRequest, UsageInfo } from './api.ts';
 import { findAllowedFolder, isModeAllowed, isModelName, projectDefaultMode, MODEL_INVALID, type HubConfig } from './config.ts';
 import { buildHubGuide } from './hub-guide.ts';
 import type { FolderEntry } from './api.ts';
@@ -53,6 +53,7 @@ export class HttpError extends Error {
 /** aidb のレコードの参照を扱うもの（aidb-refs.ts の AidbRefs） */
 export interface AidbRefsHook {
   dbOf?(cwd: string): string | undefined;
+  describe?(db: string): Promise<AidbDescribe | null>;
   expand(cwd: string, text: string): Promise<{ text: string; db?: string; ids: string[] }>;
   record(db: string, ids: string[], sessionId: string, first: boolean, at: string): void;
 }
@@ -987,6 +988,49 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
     return this.summary(next);
   }
 
+  /** 左一覧と同じく DB の表記を優先し、同じ記号の説明はプロジェクトの候補から取る。 */
+  async projectJobs(cwd: string, agent?: AgentKind): Promise<ProjectTag[]> {
+    const folder = findAllowedFolder(this.config, cwd, agent);
+    if (!folder) return [];
+    const db = this.refs?.dbOf?.(folder.path);
+    const schema = db ? await this.refs?.describe?.(db).catch(() => null) : null;
+    const jobs = new Map<string, ProjectTag>();
+    for (const collection of schema?.collections ?? []) {
+      for (const name of collection.fields.job?.options ?? []) {
+        if (typeof name === 'string' && name.trim() && name.length <= 64 && !/[\r\n]/.test(name) && !jobs.has(name.toLowerCase())) {
+          jobs.set(name.toLowerCase(), { name });
+        }
+      }
+    }
+    for (const tag of folder.tags ?? []) {
+      const key = tag.name.toLowerCase();
+      jobs.set(key, { ...tag, name: jobs.get(key)?.name ?? tag.name });
+    }
+    return [...jobs.values()];
+  }
+
+  async resolveJob(cwd: string, agent: AgentKind | undefined, value: unknown): Promise<string> {
+    if (typeof value !== 'string' || !value.trim() || value.length > 64 || /[\r\n]/.test(value)) {
+      throw new HttpError(400, '案件を確認してください');
+    }
+    const jobs = await this.projectJobs(cwd, agent);
+    const job = jobs.find(j => j.name.toLowerCase() === value.trim().toLowerCase());
+    if (!job) throw new HttpError(400, 'プロジェクトの案件候補にありません');
+    return job.name;
+  }
+
+  /** 候補の取得中に別の端末や AI が決めた案件を上書きしない。 */
+  async registerJob(id: string, value: unknown): Promise<{ job: string }> {
+    const before = this.mustGet(id);
+    const job = await this.resolveJob(before.cwd, before.agent, value);
+    const rec = this.mustGet(id);
+    this.requireActive(rec);
+    if (rec.archived || !rec.started || rec.cwd !== before.cwd) throw new HttpError(409, 'この会話には案件を設定できません');
+    if (rec.job && rec.job.toLowerCase() !== job.toLowerCase()) throw new HttpError(409, 'すでに別の案件が設定されています');
+    if (!rec.job) this.patchRecord(id, { job });
+    return { job: rec.job ?? job };
+  }
+
   /** 初回の自動命名。通常の改名と同じ経路で保存・配信し、遅れて届いた候補は無視する。 */
   async registerTitle(id: string, title: unknown): Promise<boolean> {
     const rec = this.mustGet(id);
@@ -1144,6 +1188,16 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
     if (!auth.ok || auth.auth === 'api_key') throw new HttpError(409, auth.detail ?? '認証を確認できないため起動しません');
   }
 
+  /** DB が遅いときは起動を待たせず、AI に候補の取得方法を案内する。 */
+  private async guideJobs(rec: SessionRecord): Promise<ProjectTag[] | null> {
+    if (rec.job || !process.env.AGENTPWA_HUB_URL) return [];
+    if (!this.refs?.dbOf?.(rec.cwd)) return this.projectJobs(rec.cwd, rec.agent);
+    return Promise.race([
+      this.projectJobs(rec.cwd, rec.agent),
+      new Promise<null>(resolve => setTimeout(() => resolve(null), 300).unref()),
+    ]);
+  }
+
   private workGuide(rec: SessionRecord): string {
     const db = this.refs?.dbOf?.(rec.cwd);
     const tag = findAllowedFolder(this.config, rec.cwd, rec.agent)?.tags?.find(t => t.name.toLowerCase() === rec.job?.toLowerCase());
@@ -1182,6 +1236,9 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
       }
       const refs = creation?.prompt ? await this.expandRefs(rec.cwd, creation.prompt) : undefined;
       if (refs) creation?.timing.lap('参照');
+      const jobs = await this.guideJobs(rec);
+      const current = this.mustGet(id);
+      const guide = { titlePending: current.titlePending, jobs: current.job ? [] : jobs };
       if (this.shuttingDown) throw new HttpError(503, 'Hub を終了しています');
       // 設定の変更で full_auto の許可が外れたプロジェクトでは、Driver に full_auto を渡さない
       let permissionMode = rec.permissionMode;
@@ -1208,8 +1265,8 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
             resumeToken: rec.resumeToken,
             // SSH 先では、Hub の API は Runner の中継（AGENTPWA_HUB_URL）を通し、合言葉（AGENTPWA_HUB_TOKEN）を付ける
             hubGuide: (remote
-              ? buildHubGuide(process.env.AGENTPWA_HUB_URL ? '$AGENTPWA_HUB_URL' : undefined, id, rec.agent, { relayed: true, titlePending: rec.titlePending })
-              : buildHubGuide(process.env.AGENTPWA_HUB_URL, id, rec.agent, { token: this.tokens.token(id), cwd: rec.cwd, titlePending: rec.titlePending })) + this.workGuide(rec),
+              ? buildHubGuide(process.env.AGENTPWA_HUB_URL ? '$AGENTPWA_HUB_URL' : undefined, id, rec.agent, { ...guide, relayed: true })
+              : buildHubGuide(process.env.AGENTPWA_HUB_URL, id, rec.agent, { ...guide, token: this.tokens.token(id), cwd: rec.cwd })) + this.workGuide(current),
           },
           (ev) => {
             if (ev.type === 'error' && ev.fatal) fatalReported = true;

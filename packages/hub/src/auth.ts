@@ -106,6 +106,7 @@ export function classifyCaller(
  * GET・HEAD はすべて使える。ここに無いもの（許可の承認・権限モードの変更・プロジェクトや Hub の設定・アクセス・マシンなど）は 403
  */
 const RESTRICTED_WRITES = new Set([
+  'POST /api/sessions/:id/job', // 自分の未指定の案件だけ（server.ts）
   'POST /api/sessions/:id/auto-title', // 合言葉を確認した本人の初回登録だけ（server.ts）
   'POST /api/sessions', // セッションの作成（「すべて自動」は作成元が「すべて自動」のときだけ。sessions.ts）
   'POST /api/sessions/:id/action', // send だけ（添付なし。送り元の段落を付ける）

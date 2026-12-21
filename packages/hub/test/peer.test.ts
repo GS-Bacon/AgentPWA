@@ -160,9 +160,11 @@ describe('Hub の説明（hubGuide）', () => {
 
   it('SSH 先の自動命名には中継の URL と合言葉を使う', () => {
     for (const agent of ['codex', 'claude'] as const) {
-      const guide = buildHubGuide('$AGENTPWA_HUB_URL', 'self', agent, { relayed: true, titlePending: true })!;
+      const guide = buildHubGuide('$AGENTPWA_HUB_URL', 'self', agent, { relayed: true, titlePending: true, jobs: null })!;
       const prefix = agent === 'codex' ? '$env:' : '$';
       expect(guide).toContain(prefix + 'AGENTPWA_HUB_URL/api/sessions/self/auto-title');
+      expect(guide).toContain(prefix + 'AGENTPWA_HUB_URL/api/sessions/self/jobs');
+      expect(guide).toContain(prefix + 'AGENTPWA_HUB_URL/api/sessions/self/job"');
       expect(guide).toContain(prefix + 'AGENTPWA_HUB_TOKEN');
     }
   });

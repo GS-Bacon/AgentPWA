@@ -7,7 +7,10 @@ import { AGENT_LABEL, type AgentKind } from '@agentpwa/shared';
 import { usageSnapshot } from '../lib/overview.ts';
 import type { SessionSummary, UsageInfo } from '@agentpwa/hub/api';
 import { api } from '../lib/api.ts';
-import { dismissToast, run, showInfo, showToast, useStore } from '../lib/store.ts';
+import { dismissToast, getState, run, showInfo, showToast, useStore } from '../lib/store.ts';
+import { aidbDbFor } from '../lib/aidb.ts';
+import { describeOf } from '../lib/aidbRefs.ts';
+import { folderOf } from '../lib/projects.ts';
 import { archiveSession, deleteSession, setLater, setPinned, setUnread, unarchiveSession } from '../lib/sessionActions.ts';
 import { askText, useTextPrompt } from '../lib/textPrompt.ts';
 import { elapsed, resetLabel, statusView } from '../lib/format.ts';
@@ -74,6 +77,18 @@ function closeItems(s: SessionSummary): MenuItem[] {
   ];
 }
 
+async function chooseJob(s: SessionSummary) {
+  const jobs = await run(() => api.sessionJobs(s.id));
+  if (!jobs) return;
+  if (!jobs.length) return showInfo('このプロジェクトには選べる案件がありません');
+  const job = await askText({
+    title: '案件を設定', label: '案件', confirmLabel: '設定',
+    body: [s.title, '一度設定すると別の案件には変更できません。'],
+    choices: jobs.map(({ name, description }) => ({ value: name, label: [name, description].filter(Boolean).join(' ') })),
+  });
+  if (job) await run(() => api.assignJob(s.id, job));
+}
+
 /** セッションの操作（ペインのヘッダーの「⋯」と、一覧の行の右クリック・長押しで共通） */
 export function sessionMenuItems(s: SessionSummary): MenuItem[] {
   const items: MenuItem[] = [
@@ -94,6 +109,14 @@ export function sessionMenuItems(s: SessionSummary): MenuItem[] {
     },
   ];
   if (!s.archived) {
+    const info = getState().info;
+    if (info && !s.job && !s.empty && !s.projectClosed) {
+      const db = aidbDbFor(info, s.cwd);
+      const schema = db ? describeOf(db) : undefined;
+      if (folderOf(info, s.cwd, s.agent)?.tags?.length || (db && (!schema || schema.collections.some(c => c.fields.job?.options?.length)))) {
+        items.push({ label: '案件を設定', onClick: () => void chooseJob(s) });
+      }
+    }
     items.push(
       ...toggleItems(s),
       s.live
@@ -498,7 +521,14 @@ function TextDialog() {
           <label htmlFor="text-prompt-input" className="muted" style={{ fontSize: 12 }}>
             {p.label}
           </label>
-          <input id="text-prompt-input" ref={inputRef} className="input" value={value} onChange={(e) => setValue(e.target.value)} autoComplete="off" />
+          {p.choices ? (
+            <select id="text-prompt-input" className="input" value={value} required autoFocus onChange={e => setValue(e.target.value)}>
+              <option value="" disabled>選択してください</option>
+              {p.choices.map(c => <option key={c.value} value={c.value}>{c.label}</option>)}
+            </select>
+          ) : (
+            <input id="text-prompt-input" ref={inputRef} className="input" value={value} onChange={(e) => setValue(e.target.value)} autoComplete="off" />
+          )}
         </div>
         <div className="dialog-foot">
           <button type="button" className="btn" onClick={() => p.resolve(null)}>

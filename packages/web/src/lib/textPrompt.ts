@@ -7,6 +7,8 @@ export interface TextPromptOptions {
   /** 入力欄の見出し（読み上げにも使う） */
   label: string;
   initial?: string;
+  /** 指定した場合は自由入力せず、候補から1件を選ぶ。 */
+  choices?: { value: string; label: string }[];
   body?: string[];
   requiredValue?: string;
   confirmLabel?: string;

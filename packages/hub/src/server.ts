@@ -512,13 +512,8 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
     if (b.effort !== undefined && !isEffort(b.effort)) throw new HttpError(400, 'エフォートが正しくありません');
     let job: string | undefined;
     if (b.job !== undefined) {
-      if (isRestricted(req) || typeof b.job !== 'string' || !b.job || b.job.length > 64 || /[\r\n]/.test(b.job)) throw new HttpError(400, '案件を確認してください');
-      const folder = findAllowedFolder(config, b.cwd!, b.agent);
-      const db = folder && opts.refs?.dbOf(folder.path);
-      const schema = db && opts.refs ? await opts.refs.describe(db).catch(() => null) : null;
-      const values = schema?.collections.flatMap(c => c.fields.job?.options ?? []) ?? [];
-      job = values.find(v => v === b.job) ?? folder?.tags?.find(t => t.name === b.job)?.name;
-      if (!job) throw new HttpError(400, 'プロジェクトの案件候補にありません');
+      if (isRestricted(req)) throw new HttpError(400, '案件を確認してください');
+      job = await manager.resolveJob(b.cwd!, b.agent, b.job);
     }
     return manager.create({
       job,
@@ -600,6 +595,16 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
   app.get<{ Params: { id: string; token: string } }>('/api/sessions/:id/receipt/:token', async req => {
     manager.get(req.params.id);
     return { state: manager.storage.receipt(req.params.id, req.params.token) };
+  });
+
+  app.get<{ Params: { id: string } }>('/api/sessions/:id/jobs', async (req) => {
+    const s = manager.get(req.params.id);
+    return manager.projectJobs(s.cwd, s.agent);
+  });
+
+  app.post<{ Params: { id: string }; Body: { job?: unknown } }>('/api/sessions/:id/job', { bodyLimit: 1024 }, async (req) => {
+    if (isRestricted(req) && callerSession(req) !== req.params.id) throw new HttpError(403, '自分の会話にだけ案件を設定できます');
+    return manager.registerJob(req.params.id, req.body?.job);
   });
 
   app.post<{ Params: { id: string }; Body: { title?: unknown } }>('/api/sessions/:id/auto-title', { bodyLimit: 1024 }, async (req) => {

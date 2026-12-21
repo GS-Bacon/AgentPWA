@@ -1,6 +1,6 @@
 import { AGENT_KINDS } from '@agentpwa/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { SessionSummary } from '@agentpwa/hub/api';
+import type { HubInfo, SessionSummary } from '@agentpwa/hub/api';
 import { api } from '../src/lib/api.ts';
 import { sessionMenuItems } from '../src/components/common.tsx';
 import { statusView } from '../src/lib/format.ts';
@@ -9,7 +9,7 @@ import { dismissToast, getState, handleServerMessage, isUnreadOrWaiting, needsAn
 
 function sample(status: SessionSummary['status'], patch: Partial<SessionSummary> = {}) {
   return {
-    id: 'example', title: 'テスト', agent: 'codex', status, rank: 6,
+    id: 'example', title: 'テスト', agent: 'codex', cwd: '/sample', status, rank: 6,
     pendingApprovals: [], pendingQuestions: [], ...patch,
   } as SessionSummary;
 }
@@ -33,6 +33,21 @@ describe('一覧・会話・Todo の共通表示', () => {
     const s = sample('idle', { rank: 3, unread: true });
     expect(isUnreadOrWaiting(s)).toBe(true);
     expect(needsAnswer(s)).toBe(false);
+  });
+});
+
+describe('会話の案件設定', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  it.each(AGENT_KINDS)('%s の案件候補があり、未指定の会話だけに設定を出す', agent => {
+    vi.stubGlobal('document', { title: '' });
+    const info = { folders: [{ agent, path: '/sample', tags: [{ name: 'Alpha' }] }] } as HubInfo;
+    handleServerMessage({ type: 'info', info });
+    const visible = (patch: Partial<SessionSummary>) =>
+      sessionMenuItems(sample('running', { agent, ...patch })).some(item => item.label === '案件を設定');
+    expect(visible({})).toBe(true);
+    for (const patch of [{ job: 'Alpha' }, { archived: true }, { empty: true }, { projectClosed: true }, { cwd: '/other' }]) {
+      expect(visible(patch)).toBe(false);
+    }
   });
 });
 
