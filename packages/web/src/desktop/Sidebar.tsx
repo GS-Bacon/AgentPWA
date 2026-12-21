@@ -1,5 +1,6 @@
 import { OutputMenu } from '../components/Outputs.tsx';
 import { t } from '../lib/lang.ts';
+import { autoScrollbar } from '../lib/autoScrollbar.ts';
 import { deleteProject, toggleArchive } from '../lib/projectActions.ts';
 // iPad / Web の左の一覧: プロジェクト（作業フォルダ）ごとにセッションをまとめる。
 // AI はプロジェクトごとに固定なので、プロジェクト名の横のアイコンだけで示す。
@@ -462,7 +463,7 @@ export function Sidebar({
           <IconPlus size={14} /> {t("新規", "New")}
         </button>
       </div>
-      <div className="sidebar-list">
+      <div className="sidebar-list" {...autoScrollbar}>
         {(['later', 'active'] as const).map((key) => (
           <SummaryGroup key={key} later={key === 'later'} entries={summaries[key]} row={summaryRow}
             collapsed={collapsed.has(key)} toggle={() => toggleGroup(key)} />

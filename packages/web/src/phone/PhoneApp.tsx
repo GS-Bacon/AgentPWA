@@ -1,4 +1,5 @@
 import { t } from '../lib/lang.ts';
+import { autoScrollbar } from '../lib/autoScrollbar.ts';
 import { toggleArchive } from '../lib/projectActions.ts';
 // iPhone: 下部タブ（セッション / 設定）と、上部のプロジェクトのタブ（すべて / プロジェクト…）。
 // AI はプロジェクトごとに固定なので、プロジェクトのタブの横のアイコンで示す。
@@ -382,7 +383,7 @@ function ListScreen({ projectKey, archivedOpen, setArchivedOpen, go }: ArchiveSe
         )}
       </header>
       <ProjectTabs projects={tabs} current={project ? project.key : null} total={total} go={go} />
-      <main style={{ flex: '1 1 auto', overflowY: 'auto', minHeight: 0 }}>
+      <main {...autoScrollbar} style={{ flex: '1 1 auto', overflowY: 'auto', minHeight: 0 }}>
         <div className="phone-tools">
           <input type="search" className="input" aria-label={t("セッションを検索", "Search sessions")} placeholder={t("セッションを検索", "Search sessions")} value={search} onChange={(e) => setSearch(e.target.value)} />
           {project?.viewerUrl && !project.archived && (

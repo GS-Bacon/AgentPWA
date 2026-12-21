@@ -103,6 +103,33 @@ h1, h2, h3, p { margin: 0; }
 }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .mono { font-family: var(--mono); }
+/* 縦のつまみは操作中だけ 3px、右端にマウスを置いたら 6px。
+   透明な縁も含めて 14px をつかめる。タッチ端末と強制配色では OS の表示を使う。 */
+@media (pointer: fine) and (forced-colors: none) {
+  @supports selector(::-webkit-scrollbar) {
+    [data-auto-scroll]::-webkit-scrollbar { width: 14px; }
+    [data-auto-scroll]::-webkit-scrollbar-thumb:vertical {
+      min-height: 32px;
+      border: solid transparent;
+      border-width: 3px 6px 3px 5px;
+      border-radius: 10px;
+      background-clip: padding-box;
+    }
+    [data-auto-scroll][data-scrolling]::-webkit-scrollbar-thumb:vertical { background-color: var(--fg-muted); }
+    [data-auto-scroll][data-over-scrollbar]::-webkit-scrollbar-thumb:vertical,
+    [data-auto-scroll]::-webkit-scrollbar-thumb:vertical:hover,
+    [data-auto-scroll]::-webkit-scrollbar-thumb:vertical:active {
+      border-inline-width: 4px;
+      background-color: var(--fg-muted);
+    }
+    [data-auto-scroll]::-webkit-scrollbar-thumb:vertical:active { background-color: var(--fg); }
+    /* 長い内容がはみ出したときに横のつまみまで消さない。 */
+    [data-auto-scroll]::-webkit-scrollbar-thumb:horizontal { background: var(--fg-faint); }
+  }
+  @supports not selector(::-webkit-scrollbar) {
+    [data-auto-scroll] { scrollbar-width: thin; }
+  }
+}
 .muted { color: var(--fg-muted); }
 .ellipsis { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 

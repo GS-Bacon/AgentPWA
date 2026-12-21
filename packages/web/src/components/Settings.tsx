@@ -1,4 +1,5 @@
 import { t } from '../lib/lang.ts';
+import { autoScrollbar } from '../lib/autoScrollbar.ts';
 import { deleteProject, restoreProject, toggleArchive } from '../lib/projectActions.ts';
 // 設定（Hub の状態、認証、プロジェクト、表示）
 import { useEffect, useId, useState } from 'react';
@@ -735,6 +736,7 @@ export function Settings({ fullscreen, leave = () => {}, activeTab, onTabChange 
         <div
           key={key}
           className="settings settings-panel"
+          {...autoScrollbar}
           role="tabpanel"
           id={`${id}-panel-${key}`}
           aria-labelledby={`${id}-tab-${key}`}

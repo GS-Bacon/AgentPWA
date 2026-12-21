@@ -2,6 +2,7 @@
 // ペインの高さが足りないときは会話の中に埋め込み、スマホではサブペインを全面に重ねる。
 import { createContext, Fragment, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { Item, SubagentInfo } from '../lib/transcript.ts';
+import { autoScrollbar } from '../lib/autoScrollbar.ts';
 import { IconBack, IconChevron, IconClose } from './Icons.tsx';
 import { useDismiss } from './common.tsx';
 import { PathMarkdown } from './PathMarkdown.tsx';
@@ -102,6 +103,7 @@ function StickyScroll({ className, children }: { className: string; children: Re
   });
   return (
     <div
+      {...autoScrollbar}
       ref={ref}
       className={className}
       onScroll={(e) => {

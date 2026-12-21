@@ -2,6 +2,7 @@
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { SessionSummary } from '@agentpwa/hub/api';
 import { api } from '../lib/api.ts';
+import { autoScrollbar } from '../lib/autoScrollbar.ts';
 import { jumpToOutput, showToast, getState, loadEvents, loadOlder, retainEvents, run, useStore, useThrottledStore } from '../lib/store.ts';
 import { useViewingSession } from '../lib/notify.ts';
 import { relPath } from '../lib/format.ts';
@@ -502,6 +503,7 @@ export function SessionView({
       {/* 本流の会話と、その下のサブペイン（スマホでは全面に重ねる） */}
       <div ref={area} style={{ flex: '1 1 auto', minHeight: 0, display: 'flex', flexDirection: 'column', position: 'relative' }}>
       <div
+        {...autoScrollbar}
         ref={scroller}
         style={{ flex: '1 1 auto', overflowY: 'auto', minHeight: 0, overscrollBehavior: 'contain', overflowAnchor: 'none' }}
         onScroll={(e) => {
