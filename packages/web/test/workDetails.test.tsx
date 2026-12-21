@@ -102,6 +102,20 @@ describe('会話の作業詳細', () => {
     expect(reuseItems(after, rows(list, false))).toBe(after);
   });
 
+  it('質問の後に別の経過とツールが続いても、作業中と履歴のどちらでも説明ごと表示する', () => {
+    const question = '候補を比較しました。\n\n**このまま進めてよいですか？**\n';
+    const list: DriverEvent[] = [
+      tool('1'), { type: 'message_delta', messageId: question, text: '候補' }, message(question),
+      message('別の項目を調べます。'), tool('2'),
+    ];
+    for (const running of [true, false]) {
+      expect(rows(list, running)).toMatchObject([
+        { kind: 'work', done: 1 }, { kind: 'assistant', text: question, streaming: false },
+        { kind: 'work', done: 1, previewText: '別の項目を調べます。' },
+      ]);
+    }
+  });
+
   it('Claudeと旧履歴は末尾の全ブロックを完了時に戻し、次の作業中も残す', () => {
     const list = [message('作業'), tool('1'), message('回答'), message('補足')];
     expect(rows(list, true).map(i => i.kind)).toEqual(['work']);

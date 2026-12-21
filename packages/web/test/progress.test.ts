@@ -26,6 +26,18 @@ describe('途中経過の判定', () => {
     expect([...progressMessageIds(events, true)]).toEqual(['d']);
   });
 
+  it('種類不明の確定した質問だけを推定し、断片や明示された途中経過はそのまま畳む', () => {
+    const events: DriverEvent[] = [
+      { type: 'message_delta', messageId: 'a', text: '確認？' },
+      { type: 'message', role: 'assistant', messageId: 'b', text: '確認？ 次を調べます。' },
+      { type: 'message', role: 'assistant', messageId: 'c', text: '続けますか。' },
+      { type: 'message', role: 'assistant', messageId: 'd', text: 'Continue?' },
+      { type: 'message_delta', messageId: 'e', text: '確認', phase: 'progress' },
+      { type: 'message', role: 'assistant', messageId: 'e', text: '確認？' },
+    ];
+    expect([...progressMessageIds(events, true)].sort()).toEqual(['a', 'b', 'e']);
+  });
+
   it('遅れて届いた完了、子の作業、次の依頼で前の回答を隠さない', () => {
     const events: DriverEvent[] = [
       tool('1'), text('a'), tool('1', 'done'), tool('2', 'running', 'child'),

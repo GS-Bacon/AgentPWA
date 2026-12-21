@@ -437,14 +437,19 @@ export type SessionEvent = SessionEventData & {
   at: string;
 };
 
+/** 説明の途中の疑問符では判定せず、末尾の質問の強調表記も許す。 */
+function endsWithQuestion(text: string): boolean {
+  return /(?:[?？]|(?:です|ます|でしょう)か。?)(?:\*{1,3}|__)?$/u.test(text.trimEnd());
+}
+
 /**
  * 本流の作業詳細にまとめる発話。巻き戻しを反映したイベント列を渡す。
- * 種類が不明な発話は、次のツールが始まるまでは仮置きし、ターン末尾の回答は複数あってもすべて残す。
+ * 種類が不明な発話は、次のツールが始まるまでは仮置きし、質問とターン末尾の回答はすべて残す。
  * 終了済みのツールの遅い更新や子の作業で本流の回答を畳まない。
  */
 export function progressMessageIds(events: readonly SessionEventData[], running: boolean): Set<string> {
   const progress = new Set<string>();
-  const answers = new Set<string>();
+  const classified = new Set<string>();
   const pending = new Set<string>();
   const tools = new Set<string>();
   const foldPending = () => {
@@ -456,16 +461,15 @@ export function progressMessageIds(events: readonly SessionEventData[], running:
       if (ev.parentToolId) continue;
       if (ev.type === 'message' && ev.role === 'user') {
         pending.clear();
-      } else if (ev.phase) {
+        continue;
+      }
+      // 断片も含めて種類の指定がない場合だけ、確定した質問を説明ごと本文に残す。
+      if (ev.phase || (ev.type === 'message' && !classified.has(ev.messageId) && endsWithQuestion(ev.text))) {
+        classified.add(ev.messageId);
         pending.delete(ev.messageId);
-        if (ev.phase === 'progress') {
-          answers.delete(ev.messageId);
-          progress.add(ev.messageId);
-        } else {
-          answers.add(ev.messageId);
-          progress.delete(ev.messageId);
-        }
-      } else if (!progress.has(ev.messageId) && !answers.has(ev.messageId)) {
+        if (ev.phase === 'progress') progress.add(ev.messageId);
+        else progress.delete(ev.messageId);
+      } else if (!classified.has(ev.messageId) && !progress.has(ev.messageId)) {
         pending.add(ev.messageId);
       }
     } else if (ev.type === 'tool' && !ev.parentToolId && !tools.has(ev.toolId)) {

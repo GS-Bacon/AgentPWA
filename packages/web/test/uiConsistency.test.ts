@@ -2,6 +2,7 @@ import { AGENT_KINDS } from '@agentpwa/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SessionSummary } from '@agentpwa/hub/api';
 import { api } from '../src/lib/api.ts';
+import { sessionMenuItems } from '../src/components/common.tsx';
 import { statusView } from '../src/lib/format.ts';
 import { archiveSession } from '../src/lib/sessionActions.ts';
 import { dismissToast, getState, handleServerMessage, isUnreadOrWaiting, needsAnswer } from '../src/lib/store.ts';
@@ -32,6 +33,26 @@ describe('一覧・会話・Todo の共通表示', () => {
     const s = sample('idle', { rank: 3, unread: true });
     expect(isUnreadOrWaiting(s)).toBe(true);
     expect(needsAnswer(s)).toBe(false);
+  });
+});
+
+describe('セッションIDのコピー', () => {
+  afterEach(() => {
+    dismissToast();
+    vi.unstubAllGlobals();
+  });
+
+  it.each(AGENT_KINDS)('%s のメニューを開いた会話のIDだけをコピーする', async (agent) => {
+    const copy = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('navigator', { clipboard: { writeText: copy } });
+    vi.stubGlobal('window', { isSecureContext: true });
+    vi.stubGlobal('document', { title: '' });
+    for (const archived of [false, true]) {
+      const session = sample('idle', { agent, archived, id: archived ? 'past' : 'current' });
+      await sessionMenuItems(session).find(item => item.label === 'セッションIDをコピー')!.onClick();
+      expect(copy).toHaveBeenLastCalledWith(session.id);
+      expect(getState().toast?.tone).toBe('info');
+    }
   });
 });
 

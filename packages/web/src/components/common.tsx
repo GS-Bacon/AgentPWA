@@ -1,12 +1,13 @@
 // 小さな共通部品
 import { OutputMenu } from './Outputs.tsx';
+import { copyText } from './PathMarkdown.tsx';
 import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AGENT_LABEL, type AgentKind } from '@agentpwa/shared';
 import { usageSnapshot } from '../lib/overview.ts';
 import type { SessionSummary, UsageInfo } from '@agentpwa/hub/api';
 import { api } from '../lib/api.ts';
-import { dismissToast, run, useStore } from '../lib/store.ts';
+import { dismissToast, run, showInfo, showToast, useStore } from '../lib/store.ts';
 import { archiveSession, deleteSession, setLater, setPinned, setUnread, unarchiveSession } from '../lib/sessionActions.ts';
 import { askText, useTextPrompt } from '../lib/textPrompt.ts';
 import { elapsed, resetLabel, statusView } from '../lib/format.ts';
@@ -82,6 +83,13 @@ export function sessionMenuItems(s: SessionSummary): MenuItem[] {
         void askText({ title: '名前を変更', label: 'セッションの名前', initial: s.title, confirmLabel: '変更' }).then((t) => {
           if (t && t !== s.title) void run(() => api.update(s.id, { title: t }));
         });
+      },
+    },
+    {
+      label: 'セッションIDをコピー',
+      onClick: async () => {
+        if (await copyText(s.id)) showInfo('セッションIDをコピーしました');
+        else showToast('セッションIDをコピーできませんでした');
       },
     },
   ];
