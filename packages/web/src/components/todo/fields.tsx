@@ -1,5 +1,6 @@
 // aidb の Todo の項目の表示と入力部品（表のマスと詳細で使う）。
 import { useEffect, useRef, useState } from 'react';
+import { Textarea } from '../Textarea.tsx';
 import type { AidbCollection, AidbField } from '@agentpwa/hub/api';
 import { cellText, parseInput, shortTime, toInput } from '../../lib/aidb.ts';
 import { summaryField, valueColor } from '../../lib/aidbView.ts';
@@ -164,8 +165,7 @@ export function LongInput({ value, onSave, label, live, onClose }: {
     onClose?.();
   };
   return (
-    <textarea
-      className="textarea"
+    <Textarea
       aria-label={label}
       autoFocus={!!onClose}
       value={text}

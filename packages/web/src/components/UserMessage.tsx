@@ -4,7 +4,8 @@
 // - 編集: 発言がその場で入力欄になり、送信すると、この発言から後の会話を取り消して送り直す
 // - 巻き戻し: 戻すもの（会話とコード / 会話だけ / コードだけ）を選ぶダイアログを出す。会話を戻したら発言を入力欄に戻す
 // - フォーク: このターンまでの会話を引き継ぐ新しいセッションを作って開く
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { Textarea } from './Textarea.tsx';
 import { parsePeerMessage, splitAidbRefs, type AttachmentInfo, type PeerSession, type RewindRestore } from '@agentpwa/shared';
 import type { SessionSummary } from '@agentpwa/hub/api';
 import { api } from '../lib/api.ts';
@@ -103,12 +104,6 @@ function EditBox({ initial, busy, onSubmit, onCancel }: { initial: string; busy:
   const [text, setText] = useState(initial);
   const ref = useRef<HTMLTextAreaElement>(null);
   const isTouch = isTouchDevice();
-  useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    el.style.height = 'auto';
-    el.style.height = `${Math.min(el.scrollHeight + 2, 320)}px`;
-  }, [text]);
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
@@ -118,9 +113,10 @@ function EditBox({ initial, busy, onSubmit, onCancel }: { initial: string; busy:
   const canSend = !!text.trim() && !busy;
   return (
     <div className="msg-edit">
-      <textarea
+      <Textarea
+        autoGrow
         ref={ref}
-        className="textarea"
+        rows={1}
         value={text}
         aria-label="発言を編集"
         disabled={busy}

@@ -18,7 +18,7 @@
   background: none; color: var(--tv-quiet); border: 0; border-radius: 0; cursor: pointer; font-size: 12px;
   min-height: 26px; padding: 0 6px; touch-action: manipulation;
 }
-.tv-flat button:focus-visible, .tv-flat select:focus-visible, .tv-flat input:focus-visible {
+.tv-flat button:focus-visible, .tv-flat select:focus-visible {
   outline: 2px solid var(--link); outline-offset: -2px;
 }
 .tv-flat .todo-head .btn-icon-sm, .tv-flat .tv-action {

@@ -1,5 +1,6 @@
 // 全体設定と左の一覧で共用するプロジェクトごとの設定。
 import { api } from '../lib/api.ts';
+import { Textarea } from './Textarea.tsx';
 import { aidbDbFor } from '../lib/aidb.ts';
 import { useId, useState } from 'react';
 import { DEFAULT_PERMISSION_MODE } from '@agentpwa/shared';
@@ -113,7 +114,7 @@ function TagsEditor({ folder }: { folder: FolderEntry }) {
       <label className="muted" style={{ display: 'block', fontSize: 12, marginBottom: 4 }} htmlFor={id}>
         # の候補（1行に1件。「名前 説明」の形で、説明は省けます）
       </label>
-      <textarea
+      <Textarea
         id={id}
         className="textarea mono"
         rows={Math.min(10, Math.max(3, draft.split('\n').length + 1))}

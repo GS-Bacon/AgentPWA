@@ -1,4 +1,5 @@
 import { t } from '../lib/lang.ts';
+import { Textarea } from './Textarea.tsx';
 import { autoScrollbar } from '../lib/autoScrollbar.ts';
 import { deleteProject, restoreProject, toggleArchive } from '../lib/projectActions.ts';
 // 設定（Hub の状態、認証、プロジェクト、表示）
@@ -329,7 +330,7 @@ function MachinesSection() {
           </label>
           <label className="field" style={{ gridColumn: '1 / -1' }}>
             ルートフォルダ（そのマシンの絶対パス。1行に1つ。この下にだけプロジェクトを作れます）
-            <textarea className="input mono" rows={2} value={draft.roots} placeholder={draft.os === 'windows' ? 'C:\\Users\\you\\work' : '/home/you/work'} onChange={(e) => set({ roots: e.target.value })} />
+            <Textarea className="input mono" rows={2} value={draft.roots} placeholder={draft.os === 'windows' ? 'C:\\Users\\you\\work' : '/home/you/work'} onChange={(e) => set({ roots: e.target.value })} />
           </label>
           <label className="field" style={{ gridColumn: '1 / -1' }}>
             claude CLI の場所（省略時は Runner が探します）

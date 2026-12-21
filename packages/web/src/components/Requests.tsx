@@ -1,4 +1,5 @@
 import { english, t } from '../lib/lang.ts';
+import { Textarea } from './Textarea.tsx';
 // 許可要求と質問のカード
 import { useEffect, useState } from 'react';
 import type { ApprovalDecision, FileChange, QuestionItem } from '@agentpwa/shared';
@@ -135,9 +136,8 @@ export function ApprovalCard({ session, req, focused }: { session: SessionSummar
         {denying ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             <label className="sr-only" htmlFor={`deny-${req.requestId}`}>{t("拒否の理由・指示", "Reason or instructions")}</label>
-            <textarea
+            <Textarea
               id={`deny-${req.requestId}`}
-              className="textarea"
               rows={2}
               autoFocus
               placeholder={t("代わりにどうしてほしいかを書く（空でも可）", "What should the AI do instead? (optional)")}

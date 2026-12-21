@@ -1,4 +1,5 @@
 import { t } from '../lib/lang.ts';
+import { Textarea } from './Textarea.tsx';
 // 新しいセッションの作成フォーム（iPhone は全画面、iPad / Web はダイアログ）。
 // プロジェクト（作業フォルダと AI の組）を選んで始める。同じフォルダの Claude と Codex のプロジェクトは別の行に出る。
 import { useDialog } from './useDialog.ts';
@@ -240,8 +241,7 @@ export function NewSessionForm({
       )}
       <label className="field" style={{ padding: '14px 16px 16px' }}>
         {t("最初の指示（プロジェクトごとに下書き保存）", "First message (draft saved per project)")}
-        <textarea
-          className="textarea"
+        <Textarea
           rows={4}
           placeholder={t("例: web/ に PWA の雛形を作って", "Example: Create a PWA in web/")}
           disabled={busy}

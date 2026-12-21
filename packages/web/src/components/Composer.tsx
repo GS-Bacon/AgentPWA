@@ -1,7 +1,8 @@
 import { english, t } from '../lib/lang.ts';
+import { Textarea } from './Textarea.tsx';
 // 入力欄: 指示の送信、ファイルの添付（選ぶ・貼り付け・ドロップ）、補完（/ でコマンド、@ でファイル、# でプロジェクトの候補）。
 // 振る舞いは Claude のデスクトップアプリに合わせる（/ と @ で補完が出る、画像は貼り付けで添付できる）。
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { SessionSummary } from '@agentpwa/hub/api';
 import { findAidbRefIds } from '@agentpwa/shared';
 import { api } from '../lib/api.ts';
@@ -239,13 +240,6 @@ export function Composer({ session, files }: { session: SessionSummary; files: F
     });
   };
 
-  useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    el.style.height = 'auto';
-    el.style.height = `${Math.min(el.scrollHeight + 2, 160)}px`;
-  }, [text]);
-
   // ---- 履歴（↑ / ↓ で、このセッションで前に送った発言を呼び出す。lib/inputHistory.ts） ----
   // イベントが届くたびに入力欄を描き直さないよう、履歴は呼び出すときに組み立てる
   // 見ている履歴の位置と、呼び出す前に書いていた文（↓ で最後まで戻ると元に戻す）。文字を打つと履歴を見るのをやめる
@@ -392,10 +386,10 @@ export function Composer({ session, files }: { session: SessionSummary; files: F
           </>
         )}
         <label className="sr-only" htmlFor={`c-${session.id}`}>指示を入力</label>
-        <textarea
+        <Textarea
+          autoGrow
           id={`c-${session.id}`}
           ref={ref}
-          className="textarea"
           rows={1}
           value={text}
           placeholder={placeholder}

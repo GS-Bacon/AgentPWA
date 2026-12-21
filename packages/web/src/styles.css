@@ -201,9 +201,9 @@ kbd {
   height: 100%; width: 100%; min-width: 0; font-size: var(--label-size); color: var(--fg);
   background: transparent; border: 0; border-radius: 0;
 }
-.search-field:focus-within { color: var(--accent-fg); border-bottom-color: var(--link); }
-.input:focus, .textarea:focus, .select:focus { outline: 2px solid var(--link); outline-offset: -1px; border-color: transparent; }
+.select:focus { outline: 2px solid var(--link); outline-offset: -1px; border-color: transparent; }
 .textarea { resize: none; line-height: 1.5; }
+textarea[data-grow] { field-sizing: content; overflow-y: auto; }
 ::placeholder { color: var(--fg-muted); }
 
 :focus-visible { outline: 2px solid var(--link); outline-offset: -2px; }
@@ -213,6 +213,12 @@ kbd {
   outline: 2px solid var(--link); outline-offset: -2px;
 }
 .color-swatch:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+/* 文字入力中はキャレットで位置を示す。ペインやボタン、チェックなどの操作の枠は残す。 */
+@media (forced-colors: none) {
+  textarea:focus, input:not([type=checkbox], [type=radio], [type=range], [type=color], [type=file], [type=button], [type=submit], [type=reset]):focus {
+    outline: none;
+  }
+}
 
 /* ---- 状態の表示（色付きの点と文字） ---- */
 .st { font-size: 12px; font-weight: 600; white-space: nowrap; }
@@ -371,7 +377,7 @@ kbd {
 .msg-action:focus-visible { outline: 2px solid var(--link); outline-offset: -2px; }
 .msg-action:disabled { opacity: 0.4; cursor: default; }
 .msg-edit { display: flex; flex-direction: column; gap: 8px; background: var(--surface-panel); padding: 8px; }
-.msg-edit .textarea { resize: none; min-height: 40px; }
+.msg-edit .textarea { min-height: 40px; max-height: 320px; }
 .msg-edit-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space); }
 .msg-edit-foot .muted { flex: 1 1 auto; font-size: var(--note-size); }
 .msg-edit-actions { display: flex; gap: var(--space); }
@@ -585,7 +591,12 @@ kbd {
 .slash-hint { font-family: var(--mono); font-size: 12px; color: var(--fg-faint); flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .slash-desc { color: var(--fg-muted); font-size: 12px; flex: 1 1 auto; }
 .slash-empty { padding: 6px 12px; font-size: 12px; color: var(--fg-muted); }
-.composer-row .textarea { flex: 1 1 auto; min-height: 36px; max-height: 160px; padding: 5px 10px; }
+.composer-row .textarea {
+  --row-height: var(--control);
+  flex: 1 1 0; min-height: var(--row-height); max-height: 160px;
+  /* 1行のときは下線を除いた中央に、案内文と入力中の文字を同じ位置に置く。 */
+  padding: calc((var(--row-height) - 1lh - 1px) / 2) 10px;
+}
 /* 空のとき、長いプレースホルダーが折り返して入力欄が2行にならないようにする
    （Chrome / Safari は空の textarea の scrollHeight にプレースホルダーの高さを含めるため） */
 .composer-row .textarea:placeholder-shown { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -1301,7 +1312,7 @@ body.dragging iframe, body.dragging embed, body.dragging object { pointer-events
 .todo-props dd { margin: 0; min-height: 30px; display: flex; align-items: center; min-width: 0; }
 .todo-prop-input { all: unset; box-sizing: border-box; width: 100%; min-height: 28px; padding: 2px 6px; border-radius: var(--radius); }
 .todo-prop-input:hover { background: var(--btn-bg); }
-.todo-prop-input:focus { outline: 2px solid var(--link); background: var(--bg-inset); }
+.todo-prop-input:focus { background: var(--bg-inset); }
 select.todo-prop-input { cursor: pointer; }
 /* 空の日付は「年/月/日」の下書きを目立たせない */
 input.todo-prop-input.empty:not(:focus) { color: var(--fg-faint); }
@@ -1330,7 +1341,8 @@ section[data-pane]:focus-visible { outline: none; }
   .code-block pre { padding-right: 54px; min-height: 54px; }
   .subpane-tabs { height: var(--control-lg); }
   .subpane-tool, .subpane-group-menu { min-width: var(--control-lg); justify-content: center; }
-  .settings-tabs button, .choice, .ask-actions button, .q-step, .composer-row .textarea { min-height: var(--control-lg); }
+  .settings-tabs button, .choice, .ask-actions button, .q-step { min-height: var(--control-lg); }
+  .composer-row .textarea { --row-height: var(--control-lg); }
   .composer-row .btn, .viewer-exit, .viewer-toolbar .btn, .session-sidebar .btn,
   .msg-action, .msg-edit-foot .btn, .code-copy,
   .settings .btn, .settings .color-swatch, .dialog-head .btn, .dialog-foot .btn, .edit-actions .btn,
