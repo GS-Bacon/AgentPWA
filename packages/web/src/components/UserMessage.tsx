@@ -138,15 +138,17 @@ function EditBox({ initial, busy, onSubmit, onCancel }: { initial: string; busy:
         }}
       />
       <div className="msg-edit-foot">
-        <span className="muted ellipsis" style={{ fontSize: 12, flex: '1 1 auto' }}>
+        <span className="muted">
           この発言から後の会話を取り消して送り直します
         </span>
-        <button className="btn btn-sm" onClick={onCancel} disabled={busy}>
-          キャンセル
-        </button>
-        <button className="btn btn-sm btn-primary" onClick={() => onSubmit(text.trim())} disabled={!canSend}>
-          送信
-        </button>
+        <div className="msg-edit-actions">
+          <button className="btn btn-sm" onClick={onCancel} disabled={busy}>
+            キャンセル
+          </button>
+          <button className="btn btn-sm btn-accent" onClick={() => onSubmit(text.trim())} disabled={!canSend}>
+            送り直す
+          </button>
+        </div>
       </div>
     </div>
   );

@@ -127,7 +127,7 @@ export function FilterEditor({ c, field, current, records, titles, apply }: {
     </div> : !none && <input className="input" aria-label="値" type={inputType} step="any" value={input} placeholder="値を入力" onChange={e => setInput(e.target.value)} />}
     <div className="tv-line">
       {current && <button className="btn btn-ghost" type="button" onClick={() => apply()}>条件を外す</button>}
-      <button type="submit" className="btn btn-primary" disabled={!none && !values.length}>絞り込む</button>
+      <button type="submit" className="btn btn-accent" disabled={!none && !values.length}>絞り込む</button>
     </div>
   </form>;
 }

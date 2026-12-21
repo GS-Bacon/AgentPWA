@@ -478,12 +478,12 @@ export function Composer({ session, files }: { session: SessionSummary; files: F
           }}
         />
         {running && !text.trim() && files.files.length === 0 && !archived ? (
-          <button className="btn btn-icon" style={{ height: 36, width: 36 }} aria-label="中断" data-hover="中断" onClick={interrupt}>
+          <button className="btn btn-icon" aria-label={t("中断", "Interrupt")} data-hover={t("中断", "Interrupt")} onClick={interrupt}>
             <IconStop size={14} />
           </button>
         ) : (
-          <button className="btn btn-primary btn-icon" style={{ height: 36, width: 36 }} aria-label={t("送信", "Send")} disabled={!canSend} onClick={send}>
-            <IconSend size={16} />
+          <button className="btn btn-accent btn-icon" aria-label={t("送信", "Send")} data-hover={t("送信", "Send")} disabled={!canSend} onClick={send}>
+            <IconSend size={20} />
           </button>
         )}
       </div>

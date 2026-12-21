@@ -112,9 +112,9 @@ export function Search({ leave }: { leave: () => void }) {
     setBusy(false);
   }
 
-  return <details style={{padding: 16}}>
+  return <details className="settings-help settings-search">
     <summary>{t('プロジェクト横断検索', 'Search across projects')}</summary>
-    <form style={{display:'grid',gap:8, marginBlock:12}} onSubmit={e => {e.preventDefault(); if (!busy && q.trim()) void search();}}>
+    <form onSubmit={e => {e.preventDefault(); if (!busy && q.trim()) void search();}}>
       <SearchField label={t('キーワード', 'Keyword')} maxLength={128} value={q} onChange={query} placeholder={t('キーワード', 'Keyword')} required />
       <select className="select" aria-label={t('プロジェクト','Project')} value={folder} onChange={e=>select(e.target.value)}>
         <option value="">{t('全プロジェクト','All projects')}</option>
@@ -130,9 +130,9 @@ export function Search({ leave }: { leave: () => void }) {
         <option value={0}>{t('全期間','Any time')}</option>
         {[1,7,30,365].map(d=><option key={d} value={d}>{d}{t('日以内',' days')}</option>)}
       </select>
-      <label><input type="checkbox" checked={archived} onChange={e=>include(e.target.checked)} /> {t('アーカイブも含む','Include archived sessions')}</label>
+      <label className="search-archive"><input type="checkbox" checked={archived} onChange={e=>include(e.target.checked)} /> {t('アーカイブも含む','Include archived sessions')}</label>
       {busy ? <button type="button" className="btn" onClick={()=>{++run.current;setBusy(false);report(t('中止','Canceled'));}}>{t('中止','Cancel')}</button> :
-        <button type="submit" className="btn btn-primary" disabled={!q.trim()}>{t('検索','Search')}</button>}
+        <button type="submit" className="btn btn-accent" disabled={!q.trim()}>{t('検索','Search')}</button>}
       <div role="status">{status}</div>
     </form>
     {hits.map((hit,i)=><Result key={run.current + '-' + i} hit={hit} leave={leave} />)}

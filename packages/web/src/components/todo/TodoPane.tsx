@@ -1167,7 +1167,7 @@ export function TodoPane({
       <button className="tv-link" onClick={() => setPanel({ kind: 'advanced' })}>＋ 詳細フィルター</button>
       <div className="tv-line">
         <button onClick={() => { resetFilters(); if (c.workflow) setPrefs({ showDone: true }); }}>全解除</button>
-        <button className="btn btn-primary" onClick={closePanel}>{rowCount} 件を表示</button>
+        <button className="btn btn-accent" onClick={closePanel}>{rowCount} 件を表示</button>
       </div>
     </>}
     {panel.kind === 'settings' && <>
