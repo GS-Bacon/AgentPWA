@@ -31,6 +31,7 @@ describe('shortcuts', () => {
 
   it('既定の割り当てで操作が決まる', () => {
     expect(actionOf(key('KeyJ', { alt: true }))).toBe('nextUnread');
+    expect(actionOf(key('KeyK', { alt: true }))).toBe('nextAsking');
     expect(actionOf(key('KeyU', { alt: true }))).toBe('closeKeepUnread');
     expect(actionOf(key('KeyJ', { alt: true, shift: true }))).toBeNull();
   });

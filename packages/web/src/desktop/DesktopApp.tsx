@@ -2,7 +2,7 @@ import { t } from '../lib/lang.ts';
 // iPad / Web: 左の一覧と、何枚でも並べられるペイン。
 // 見出しをドラッグして列の間や上下に差し込む。境界をドラッグして大きさを変え、ダブルクリックで均等にする。
 // 画面に収まらないときは横スクロール（iPad は横スワイプ）で表示する。
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { api } from '../lib/api.ts';
 import type { SessionSummary } from '@agentpwa/hub/api';
 import { discardIfEmpty, getState, isUnreadOrWaiting, needsAnswer, onSessionCreatedByAgent, onSessionsClosed, onViewRequest, run, sortedSessions, useStore } from '../lib/store.ts';
@@ -13,7 +13,6 @@ import { Rail, Sidebar } from './Sidebar.tsx';
 import { ViewerBridges } from '../components/ViewerBridges.tsx';
 import { setFocusedSessionGetter } from '../lib/viewerDirect.ts';
 import {
-  addPane,
   closeOtherPanes,
   closeViewer,
   columnSpans,
@@ -59,11 +58,11 @@ import { keepTypingFocus } from '../lib/focus.ts';
 import { expectPaneMove, playLandings } from './paneMotion.ts';
 import { startPaneDrag, usePaneDrop } from './paneDrag.ts';
 import { setLater, setUnread } from '../lib/sessionActions.ts';
-import { actionOf, comboLabel, useShortcuts, type ShortcutAction } from '../lib/shortcuts.ts';
+import { actionOf, type ShortcutAction } from '../lib/shortcuts.ts';
 import { SettingsPopup, type SettingsPoint } from './SettingsPopup.tsx';
 import type { SettingsTab } from '../components/Settings.tsx';
 import { Outputs, OUTPUTS } from '../components/Outputs.tsx';
-import { AgentIcon, IconFile, IconClock, IconClose, IconCloseOthers, IconPaneLock, IconPlus, IconSidebar } from '../components/Icons.tsx';
+import { AgentIcon, IconFile, IconClock, IconClose, IconCloseOthers, IconPaneLock, IconSidebar } from '../components/Icons.tsx';
 
 /** ドロップ先の重ね表示の位置 */
 // 分割後のペインの形が分かるように、ペインの縁から少し内側に、新しいペインが入る半分を四角で示す
@@ -607,9 +606,6 @@ export function DesktopApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProp
   };
   // ドロップで並びが変わったら、着地の動きを見せる
   useLayoutEffect(() => playLandings(layout), [layout]);
-  const isFinePointer = useMemo(() => window.matchMedia('(pointer: fine)').matches, []);
-
-  const asking = Object.values(sessions).filter(needsAnswer);
 
   // アーカイブ・削除されたセッションのペインを閉じる（どの端末で操作しても届く）。並びの自動保存からも外れる
   useEffect(() => {
@@ -969,7 +965,6 @@ export function DesktopApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProp
   const renderPane = (p: Pane, i: number) => (
     <PaneView key={p.id} pane={p} index={i} layout={layout} update={update} pickUpdate={pickUpdate} closeKeepUnread={closeKeepUnread} />
   );
-  const keys = useShortcuts();
 
   const hint = `${layout.panes.length} ペイン · 見出しをドラッグして移動・分割 · 境界のダブルクリックで均等`;
 
@@ -986,14 +981,6 @@ export function DesktopApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProp
         <h1 style={{ fontSize: 13, fontWeight: 600 }} data-hover={hint}>AgentPWA</h1>
         <span style={{ flex: '1 1 auto' }} />
         <ConnState />
-        <button className={`btn btn-sm${asking.length ? ' btn-attention' : ''}`} onClick={nextAsking} disabled={asking.length === 0} data-hover={`許可・質問が出ているセッションへ順に移動${keys.nextAsking ? `（${comboLabel(keys.nextAsking)}）` : ''}`}>
-          許可・質問へ
-          {isFinePointer && keys.nextAsking && <kbd>{comboLabel(keys.nextAsking)}</kbd>}
-          {asking.length > 0 && <span className="count">{asking.length}</span>}
-        </button>
-        <button className="btn btn-sm" style={{ width: 28, padding: 0 }} aria-label="ペインを追加" data-hover="ペインを追加" onClick={() => update((l) => addPane(l))}>
-          <IconPlus size={14} />
-        </button>
       </header>
       <div style={{ flex: '1 1 auto', minHeight: 0, display: 'flex', gap: 1 }}>
         {sidebarShown ? (
