@@ -172,11 +172,6 @@ export function resetLayout(): void {
 
 // ---- 操作（純粋関数） ----
 
-export function addPane(s: LayoutState, sessionId: string | null = null): LayoutState {
-  const p: Pane = { id: newId(), sessionId };
-  return { ...s, panes: [...s.panes, p], focused: p.id };
-}
-
 export function closePane(s: LayoutState, paneId: string): LayoutState {
   let panes = s.panes.filter((p) => p.id !== paneId);
   if (panes.length === 0) panes = [{ id: newId(), sessionId: null }];
