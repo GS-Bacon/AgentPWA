@@ -491,7 +491,7 @@ export function Sidebar({
           onClose={closeProjectMenu}
         />
       )}
-      <div style={{ borderTop: '1px solid var(--border)', padding: '2px 7px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flex: 'none' }}>
+      <div style={{ background: 'var(--surface-head)', padding: '2px 7px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flex: 'none' }}>
         <ConnState />
         <span style={{ flex: 1 }} />
         <button className="btn btn-ghost" style={{ height: 30 }} aria-haspopup="dialog" onClick={(e) => onSettings(settingsPoint(e))}>
@@ -531,7 +531,7 @@ export function Rail({ layout, update, onSettings }: { layout: LayoutState; upda
             aria-label={`ペイン${i + 1}${s ? ` ${s.title}` : p.todo ? ` Todo ${p.todo.db}` : p.todoRef ? ` Todo ${p.todoRef.id}` : '（空）'}`}
             onClick={() => update((l) => ({ ...l, focused: p.id, previewFocus: null }))}
             className={`btn${waiting ? ' btn-attention' : ''}`}
-            style={{ width: 44, height: 36, padding: 0, fontSize: 12, fontWeight: 600, borderStyle: s || p.todo || p.todoRef ? 'solid' : 'dashed', outline: focused ? '2px solid var(--link)' : undefined, outlineOffset: -2 }}
+            style={{ width: 44, height: 36, padding: 0, fontSize: 12, fontWeight: 600, border: s || p.todo || p.todoRef ? undefined : '1px dashed var(--btn-border)', outline: focused ? '2px solid var(--link)' : undefined, outlineOffset: -2 }}
           >
             {i + 1}
           </button>

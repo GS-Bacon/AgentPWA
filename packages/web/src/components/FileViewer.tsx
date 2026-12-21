@@ -10,6 +10,7 @@ import { displayPath, fileUrl, isViewUrl, samePath, standaloneViewerUrl } from '
 import { handleViewerMessage, openViewerTab } from '../lib/viewerBridge.ts';
 import { typingElement } from '../lib/focus.ts';
 import { IconClose, IconOpenTab } from './Icons.tsx';
+import { ViewerMode } from './ViewerMode.tsx';
 import { PathMarkdown } from './PathMarkdown.tsx';
 
 /** 文字のファイルとして表示する上限 */
@@ -85,13 +86,7 @@ function TextBody({ url, markdown, sessionId }: { url: string; markdown: boolean
   if (!data) return <div className="empty">読み込み中…</div>;
   return (
     <div className="viewer-scroll">
-      {markdown && (
-        <div className="viewer-toolbar">
-          <button className="btn btn-sm" aria-pressed={source} onClick={() => setSource(!source)}>
-            {source ? 'プレビュー' : 'ソースを表示'}
-          </button>
-        </div>
-      )}
+      {markdown && <ViewerMode source={source} change={setSource} />}
       {source ? (
         <pre className="viewer-code">
           {lines.map((l, i) => (

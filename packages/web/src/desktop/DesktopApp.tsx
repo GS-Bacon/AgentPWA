@@ -979,7 +979,7 @@ export function DesktopApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProp
     <div className="vv-frame" style={{ display: 'flex', flexDirection: 'column', background: 'var(--border)', gap: 1, paddingBottom: 'var(--safe-bottom)' }}>
       <ViewerBridges />
       {/* アプリの見出し（36px）。ペインの数と操作の説明は、題名の title に回す */}
-      <header className="desktop-actions" style={{ flex: 'none', minHeight: 36, padding: 'var(--safe-top) 8px 0 4px', background: 'var(--bg-muted)', display: 'flex', alignItems: 'center', gap: 6 }}>
+      <header className="desktop-actions" style={{ flex: 'none', minHeight: 36, padding: 'var(--safe-top) 8px 0 4px', background: 'var(--surface-head)', display: 'flex', alignItems: 'center', gap: 6 }}>
         <button className="btn btn-ghost btn-icon-sm" aria-label={sidebarShown ? '一覧を畳む' : '一覧を広げる'} aria-pressed={sidebarShown} onClick={() => update((l) => ({ ...l, sidebarOpen: !l.sidebarOpen }))}>
           <IconSidebar size={18} />
         </button>

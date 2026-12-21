@@ -15,7 +15,7 @@ interface Hit {
 
 function Result({ hit, leave }: { hit: Hit; leave: () => void }) {
   const [body, setBody] = useState('');
-  return <div style={{ borderTop: '1px solid var(--border)', padding: '10px 0', overflowWrap: 'anywhere' }}>
+  return <div style={{ borderTop: '1px solid var(--border-muted)', padding: '10px 0', overflowWrap: 'anywhere' }}>
     <small>{hit.source}</small>
     <div>{hit.preview}</div>
     {hit.message && <details onToggle={e => {

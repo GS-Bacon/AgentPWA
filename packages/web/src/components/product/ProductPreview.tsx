@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
 import { limit, type Format, type Reply, type Sheet } from './format.ts';
+import { ViewerMode } from '../ViewerMode.tsx';
 import './product.css';
 
 const ModelCanvas = lazy(() => import('./ModelCanvas.tsx'));
@@ -31,9 +32,7 @@ export default function ProductPreview({ url, size, format, source }: {
 
   const loading = <div className="empty" role="status">{format.toUpperCase()} を読み込み中…</div>;
   return <>
-    {source && <div className="product-bar">
-      <button className="btn btn-sm" onClick={() => setRaw(!raw)}>{raw ? 'プレビュー' : 'ソースを表示'}</button>
-    </div>}
+    {source && <ViewerMode source={raw} change={setRaw} />}
     {raw ? source : !result ? loading : result.kind === 'error' ? (
       <div className="empty" role="alert">{result.message}<a className="btn" href={url + '?download=1'} download>ダウンロード</a></div>
     ) : result.kind === 'table' ? <Table sheets={result.sheets} excel={format === 'xlsx'} /> :
@@ -48,8 +47,8 @@ function Table({ sheets, excel }: { sheets: Sheet[]; excel: boolean }) {
   const cols = Math.max(0, ...Array.from(rows, r => r?.length ?? 0));
   const start = page * 100;
   return <>
-    <div className="product-bar">
-      {excel && <select value={index} aria-label="シート" onChange={e => { setIndex(+e.target.value); setPage(0); }}>
+    <div className="viewer-toolbar product-bar">
+      {excel && <select className="select" value={index} aria-label="シート" onChange={e => { setIndex(+e.target.value); setPage(0); }}>
         {sheets.map((s, i) => <option key={i} value={i}>{s.name}</option>)}
       </select>}
       {rows.length > 100 && <>

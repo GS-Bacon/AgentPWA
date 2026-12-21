@@ -10,6 +10,7 @@ export default function ModelCanvas({ model, drawing }: { model: Model; drawing:
   const stage = useRef<HTMLDivElement>(null);
   const fit = useRef<(view: View) => void>(() => {});
   const wireframe = useRef<() => void>(() => {});
+  const [activeView, setActiveView] = useState<View>();
   const [wire, setWire] = useState(false);
   const [size, setSize] = useState('');
   const [error, setError] = useState('');
@@ -69,7 +70,15 @@ export default function ModelCanvas({ model, drawing }: { model: Model; drawing:
       controls.touches.ONE = THREE.TOUCH.PAN;
     }
     // 操作・リサイズ時だけ描き直す。待機中は描画ループを回さない。
-    const render = () => renderer.render(scene, camera);
+    // 移動・拡大縮小では視点の選択を保ち、自由回転で向きが変わったら外す。
+    let preset: THREE.Quaternion | undefined;
+    const render = () => {
+      if (preset && preset.angleTo(camera.quaternion) > 0.0001) {
+        preset = undefined;
+        setActiveView(undefined);
+      }
+      renderer.render(scene, camera);
+    };
     const resize = () => {
       const w = Math.max(1, host.clientWidth), h = Math.max(1, host.clientHeight);
       const scale = radius * 1.08 / Math.min(w, h);
@@ -84,6 +93,8 @@ export default function ModelCanvas({ model, drawing }: { model: Model; drawing:
       camera.zoom = 1;
       controls.target.set(0, 0, 0);
       controls.update();
+      preset = camera.quaternion.clone();
+      setActiveView(view);
       resize();
     };
     wireframe.current = () => {
@@ -109,11 +120,12 @@ export default function ModelCanvas({ model, drawing }: { model: Model; drawing:
   }, [model, drawing]);
 
   return <>
-    {!error && <div className="product-bar">
+    {!error && <div className="viewer-toolbar product-bar" role="group" aria-label="表示設定">
       {(Object.keys(directions) as View[]).filter(view => !drawing || view === '全体').map(view =>
-        <button className="btn btn-sm" key={view} onClick={() => fit.current(view)}>{view}</button>)}
+        <button className="btn btn-sm" key={view} aria-pressed={drawing ? undefined : activeView === view}
+          onClick={() => fit.current(view)}>{view}</button>)}
       {!drawing && <button className="btn btn-sm" aria-pressed={wire} onClick={() => wireframe.current()}>ワイヤー</button>}
-      <span>{size}</span>
+      <span className="product-size">{size}</span>
     </div>}
     <div className="product-stage" ref={stage}>{error && <div className="empty" role="alert">{error}</div>}</div>
     {!error && <div className="product-hint">

@@ -155,9 +155,9 @@ export function NewSessionForm({
       {blocked && <div className="banner banner-error">{auth?.detail ?? t("認証を確認できません", "Check the CLI login on the PC.")}</div>}
       <fieldset className="form-section" style={{ margin: 0, padding: 0, border: 'none' }}>
         <legend className="form-legend">{t("プロジェクト（作業フォルダ）", "Project (working folder)")}</legend>
-        <div style={{ borderTop: '1px solid var(--border)' }}>
+        <div style={{ borderTop: '1px solid var(--border-muted)' }}>
           {folders.length === 0 && (
-            <p className="muted" style={{ padding: '12px 16px', fontSize: 13, borderBottom: '1px solid var(--border)' }}>
+            <p className="muted" style={{ padding: '12px 16px', fontSize: 13, borderBottom: '1px solid var(--border-muted)' }}>
               {t("プロジェクトがまだありません。下の「新しいプロジェクト」から作ってください。", "No projects yet. Select New project below.")}
             </p>
           )}
@@ -176,7 +176,7 @@ export function NewSessionForm({
           ))}
           <button
             className="choice"
-            style={{ width: '100%', background: 'none', border: 'none', borderBottom: '1px solid var(--border)', color: 'var(--link)', font: 'inherit', textAlign: 'left', cursor: 'pointer' }}
+            style={{ width: '100%', background: 'none', border: 'none', borderBottom: '1px solid var(--border-muted)', color: 'var(--link)', font: 'inherit', textAlign: 'left', cursor: 'pointer' }}
             onClick={() => setAddingProject(true)}
           >
             <span style={{ width: 18, display: 'flex', justifyContent: 'center', flex: 'none' }}>
@@ -188,7 +188,7 @@ export function NewSessionForm({
       </fieldset>
       <fieldset className="form-section" style={{ margin: 0, padding: 0, border: 'none' }}>
         <legend className="form-legend">{t("マシン", "Machine")}</legend>
-        <div style={{ borderTop: '1px solid var(--border)' }}>
+        <div style={{ borderTop: '1px solid var(--border-muted)' }}>
           <label className="choice checked">
             <input type="radio" name="host" checked readOnly />
             <span style={{ flex: '1 1 auto' }}>

@@ -349,11 +349,11 @@ function ListScreen({ projectKey, archivedOpen, setArchivedOpen, go }: ArchiveSe
   );
   return (
     <>
-      <header style={{ flex: 'none', padding: 'calc(16px + var(--safe-top)) 16px 12px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, background: 'var(--bg-muted)' }}>
+      <header style={{ flex: 'none', padding: 'calc(8px + var(--safe-top)) 12px 8px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, background: 'var(--surface-head)' }}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
           {project ? (
             <>
-              <h1 className="ellipsis" style={{ fontSize: 22, fontWeight: 600, display: 'flex', alignItems: 'center', gap: 8 }}>
+              <h1 className="ellipsis" style={{ fontSize: 18, fontWeight: 600, display: 'flex', alignItems: 'center', gap: 8 }}>
                 <AgentIcon agent={project.agent} size={18} />
                 {project.name}
               </h1>
@@ -361,7 +361,7 @@ function ListScreen({ projectKey, archivedOpen, setArchivedOpen, go }: ArchiveSe
             </>
           ) : (
             <>
-              <h1 style={{ fontSize: 22, fontWeight: 600 }}>{t("セッション", "Sessions")}</h1>
+              <h1 style={{ fontSize: 18, fontWeight: 600 }}>{t("セッション", "Sessions")}</h1>
               <p style={{ fontSize: 13 }} className="muted">
                 {list.length} セッション
                 {total > 0 && (
@@ -538,7 +538,6 @@ function TabBar({ route, go }: { route: Route; go: (h: string, replace?: boolean
           go(hash, true);
         }}
         aria-current={on ? 'page' : undefined}
-        style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 3, textDecoration: 'none', color: on ? 'var(--fg)' : 'var(--fg-muted)', fontSize: 11, fontWeight: on ? 600 : 500 }}
       >
         <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
           {icon}
@@ -549,7 +548,7 @@ function TabBar({ route, go }: { route: Route; go: (h: string, replace?: boolean
     );
   };
   return (
-    <nav aria-label="タブ" style={{ flex: 'none', minHeight: 58, padding: '6px 16px calc(6px + var(--safe-bottom))', background: 'var(--bg-muted)', borderTop: '1px solid var(--border)', display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' }}>
+    <nav aria-label="タブ" className="phone-tabs">
       {tab(
         'list',
         '#/',
@@ -672,8 +671,8 @@ export function PhoneApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProps)
     <div className="vv-frame" style={{ display: 'flex', flexDirection: 'column' }}>
       {route.name === 'settings' ? (
         <>
-          <header style={{ flex: 'none', padding: 'calc(16px + var(--safe-top)) 16px 12px', background: 'var(--bg-muted)', borderBottom: '1px solid var(--border)' }}>
-            <h1 style={{ fontSize: 22, fontWeight: 600 }}>{t("設定", "Settings")}</h1>
+          <header style={{ flex: 'none', padding: 'calc(8px + var(--safe-top)) 12px 8px', background: 'var(--surface-head)' }}>
+            <h1 style={{ fontSize: 18, fontWeight: 600 }}>{t("設定", "Settings")}</h1>
           </header>
           <main style={{ display: 'flex', flexDirection: 'column', flex: '1 1 auto', minHeight: 0 }}>
             <Settings fullscreen />

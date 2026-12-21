@@ -1,17 +1,17 @@
 /* 一覧の共通パターンは docs/ui-guidelines.md を参照。ペインの幅で表とカードを切り替える。 */
 .tv-flat {
-  --tv-accent: #80bcff;
-  --tv-quiet: #a1acbb;
-  --tv-rule: #a9bed41a;
-  --tv-hover: #a7c1df10;
-  --tv-panel: #18212c;
-  --tv-step: 8px;
+  --tv-accent: var(--accent-fg);
+  --tv-quiet: var(--fg-muted);
+  --tv-rule: var(--border-muted);
+  --tv-hover: var(--surface-hover);
+  --tv-panel: var(--surface-panel);
+  --tv-step: var(--tree-step);
   min-width: 0;
   font-size: 12px;
   container-type: inline-size;
 }
-.tv-flat .todo-top { background: #0f151d; }
-.tv-flat .todo-head { flex-wrap: nowrap; min-height: 34px; padding: 0 6px; gap: 3px; background: #131c28; border-bottom: 0; }
+.tv-flat .todo-top { background: var(--surface-tools); }
+.tv-flat .todo-head { flex-wrap: nowrap; min-height: 34px; padding: 0 6px; gap: 3px; background: var(--surface-head); border-bottom: 0; }
 .tv-flat :is(.todo-head, .todo-detail-head, .todo-backbar) .btn:not(.btn-primary),
 .tv-action, .tv-db, .tv-tabs button, .tv-views button, .tv-panel button:not(.btn-primary), .tv-flat .tv-link {
   display: inline-flex; align-items: center; justify-content: center; gap: 5px;

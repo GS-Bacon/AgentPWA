@@ -40,7 +40,7 @@ function Legend({ children }: { children: React.ReactNode }) {
 }
 
 const fieldset: React.CSSProperties = { margin: 0, padding: 0, border: 'none' };
-const listBox: React.CSSProperties = { borderTop: '1px solid var(--border)' };
+const listBox: React.CSSProperties = { borderTop: '1px solid var(--border-muted)' };
 
 export function NewProjectForm({
   onClose,
@@ -151,7 +151,7 @@ export function NewProjectForm({
 
   const browser = (
     <div style={listBox}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 16px', borderBottom: '1px solid var(--border)', minHeight: 44 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 16px', borderBottom: '1px solid var(--border-muted)', minHeight: 44 }}>
         <button
           className="btn"
           disabled={!listing?.path || loading}
@@ -167,7 +167,7 @@ export function NewProjectForm({
       </div>
       <div style={{ maxHeight: 240, overflowY: 'auto' }}>
         {listing && listing.entries.length === 0 && (
-          <p className="muted" style={{ padding: '10px 16px', fontSize: 13, borderBottom: '1px solid var(--border)' }}>
+          <p className="muted" style={{ padding: '10px 16px', fontSize: 13, borderBottom: '1px solid var(--border-muted)' }}>
             {listing.path ? t("サブフォルダはありません", "No subfolders") : 'ルートフォルダが見つかりません（設定ファイルの projectRoots のパスを確かめてください）'}
           </p>
         )}
@@ -175,7 +175,7 @@ export function NewProjectForm({
           <button
             key={e.path}
             className="choice"
-            style={{ width: '100%', background: 'none', border: 'none', borderBottom: '1px solid var(--border)', color: 'inherit', font: 'inherit', textAlign: 'left', cursor: 'pointer' }}
+            style={{ width: '100%', background: 'none', border: 'none', borderBottom: '1px solid var(--border-muted)', color: 'inherit', font: 'inherit', textAlign: 'left', cursor: 'pointer' }}
             onClick={() => void open(e.path)}
           >
             <span className={listing.path ? undefined : 'mono'} style={{ flex: '1 1 auto', minWidth: 0, fontSize: listing.path ? undefined : 12 }}>

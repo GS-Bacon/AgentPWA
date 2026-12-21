@@ -6,7 +6,7 @@ import { showInfo } from '../lib/store.ts';
 
 function Row({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <div style={{ display: 'flex', gap: 12, padding: '10px 16px', borderBottom: '1px solid var(--border)', alignItems: 'baseline' }}>
+    <div style={{ display: 'flex', gap: 12, padding: '10px 16px', borderBottom: '1px solid var(--border-muted)', alignItems: 'baseline' }}>
       <span className="muted" style={{ width: 110, flex: 'none', fontSize: 13 }}>{label}</span>
       <span style={{ flex: '1 1 auto', minWidth: 0, wordBreak: 'break-word' }}>{children}</span>
     </div>
@@ -91,7 +91,7 @@ export function ShortcutList() {
           {recording === d.id && error && <span className="st-error" style={{ display: 'block', fontSize: 12, marginTop: 4 }}>{error}</span>}
         </Row>
       ))}
-      <div style={{ padding: '10px 16px', display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', borderBottom: '1px solid var(--border)' }}>
+      <div style={{ padding: '10px 16px', display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', borderBottom: '1px solid var(--border-muted)' }}>
         <button className="btn" disabled={!changed} onClick={() => resetShortcuts()}>
           すべて既定に戻す
         </button>
@@ -99,7 +99,7 @@ export function ShortcutList() {
           割り当てはこの端末だけに保存します。入力欄で文字を打っている間も効くので、Ctrl・Alt・⌘ のどれかとの組み合わせ（F キーは単独でも可）にしてください。ほかの操作と同じ組み合わせにすると、そちらは外れます。
         </span>
       </div>
-      <div className="form-legend" style={{ borderBottom: '1px solid var(--border)' }}>キーが決まっているもの</div>
+      <div className="form-legend" style={{ borderBottom: '1px solid var(--border-muted)' }}>キーが決まっているもの</div>
       {byScope(FIXED_SHORTCUTS).map(([scope, list]) => (
         <Row key={scope} label={scope}>
           {list.map((f) => (

@@ -27,7 +27,7 @@ function Section({ title, children }: { title: string; children: React.ReactNode
   return (
     <section>
       <h2 className="form-legend">{title}</h2>
-      <div style={{ borderTop: '1px solid var(--border)' }}>{children}</div>
+      <div style={{ borderTop: '1px solid var(--border-muted)' }}>{children}</div>
     </section>
   );
 }
@@ -306,7 +306,7 @@ function MachinesSection() {
             e.preventDefault();
             if (!busy) setDraft(null);
           }
-        }} style={{ padding: '12px 16px', borderBottom: '1px solid var(--border)', display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 10 }}>
+        }} style={{ padding: '12px 16px', borderBottom: '1px solid var(--border-muted)', display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 10 }}>
           <label className="field">
             ID（英数字と - _）
             <input className="input mono" value={draft.id} disabled={!!draft.editing} placeholder="例: ubuntu" onChange={(e) => set({ id: e.target.value })} />
@@ -347,7 +347,7 @@ function MachinesSection() {
           </span>
         </div>
       ) : (
-        <div style={{ padding: '10px 16px', borderBottom: '1px solid var(--border)' }}>
+        <div style={{ padding: '10px 16px', borderBottom: '1px solid var(--border-muted)' }}>
           <button className="btn" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }} onClick={() => setDraft({ ...EMPTY_MACHINE })}>
             <IconPlus size={14} /> マシンを追加
           </button>
@@ -668,7 +668,7 @@ export function Settings({ fullscreen, leave = () => {}, activeTab, onTabChange 
       key: 'projects', label: t("プロジェクト", "Projects"),
       content: (
         <Section title={t("プロジェクト", "Projects")}>
-          <div style={{ padding: '10px 16px', borderBottom: '1px solid var(--border)' }}>
+          <div style={{ padding: '10px 16px', borderBottom: '1px solid var(--border-muted)' }}>
             <button className="btn" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }} onClick={() => setAdding(true)}>
               <IconPlus size={14} /> {t("新しいプロジェクト", "New project")}
             </button>
