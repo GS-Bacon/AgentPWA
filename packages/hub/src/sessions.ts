@@ -1213,6 +1213,25 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
       (text.slice(5).trim() || '直前の会話で挙がった未解決の課題。対象が不明なら登録前に確認してください。');
   }
 
+  /** Codex の発言前の ID はプロセス終了後に使えない。名前だけでも started になるため記録を確認する。 */
+  private resumeTokenFor(rec: SessionRecord): string | undefined {
+    const token = rec.resumeToken;
+    if (rec.agent !== 'codex' || !token || rec.turnEndSeq || !rec.lastSeq) return token;
+    // 起動・設定・終了以外の記録や欠番があれば元の履歴を守る。長い会話を一括で読み込まない。
+    let seq = 0;
+    while (seq < rec.lastSeq) {
+      const events = this.store.eventsAfter(rec.id, seq, 16);
+      if (!events.length) return token;
+      for (const ev of events) {
+        if (ev.seq !== ++seq) return token;
+        if (ev.type === 'status') {
+          if (!['starting', 'idle', 'stopped', 'error'].includes(ev.status)) return token;
+        } else if (!['resume_token', 'permission_mode', 'model', 'usage', 'error'].includes(ev.type)) return token;
+      }
+    }
+    return undefined;
+  }
+
   private startDriver(id: string, creation?: { prompt?: string; authChecked: boolean; timing: StepTimer }): Promise<DriverSession> {
     const rec = this.mustGet(id);
     this.requireActive(rec);
@@ -1262,7 +1281,7 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
             permissionMode,
             defaultPermissionMode: projectDefaultMode(this.config, rec.cwd, rec.agent),
             initialPrompt: refs?.text,
-            resumeToken: rec.resumeToken,
+            resumeToken: this.resumeTokenFor(rec),
             // SSH 先では、Hub の API は Runner の中継（AGENTPWA_HUB_URL）を通し、合言葉（AGENTPWA_HUB_TOKEN）を付ける
             hubGuide: (remote
               ? buildHubGuide(process.env.AGENTPWA_HUB_URL ? '$AGENTPWA_HUB_URL' : undefined, id, rec.agent, { ...guide, relayed: true })

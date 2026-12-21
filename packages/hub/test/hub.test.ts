@@ -342,6 +342,31 @@ describe('SessionManager', () => {
     store.close();
   });
 
+  it.each([undefined, '名前だけ'])('発言前に再開エラーになった Codex は同じセッションで新規スレッドを使う（%s）', async (title) => {
+    const { manager, driver, store } = setup(new TestDriver('codex'));
+    const s = await manager.create({ agent: 'codex', cwd: config.folders[1].path, permissionMode: 'ask', title });
+    driver.emit({ type: 'status', status: 'starting' });
+    driver.emit({ type: 'error', message: '再開失敗', fatal: true });
+    driver.emit({ type: 'status', status: 'error' });
+    driver.emit({ type: 'status', status: 'stopped' });
+    await manager.action(s.id, { type: 'send', text: '初回' });
+    expect(driver.starts[1].sessionId).toBe(s.id);
+    expect(driver.starts[1].resumeToken).toBeUndefined();
+    expect(driver.actions).toEqual([{ type: 'send', text: '初回' }]);
+    expect(manager.get(s.id).lastError).toBeUndefined();
+    store.close();
+  });
+
+  it('Codex の初回ターン中に停止した場合は発言の確定前でも履歴を引き継ぐ', async () => {
+    const { manager, driver, store } = setup(new TestDriver('codex'));
+    const s = await manager.create({ agent: 'codex', cwd: config.folders[1].path, permissionMode: 'ask' });
+    driver.emit({ type: 'status', status: 'running' });
+    driver.emit({ type: 'status', status: 'stopped' });
+    await manager.resume(s.id);
+    expect(driver.starts[1].resumeToken).toBe(`token-${s.id}`);
+    store.close();
+  });
+
   it.each(AGENT_KINDS)('%s で Hub を再起動しても履歴が残り、送信すると resume_token で再開する', async (agent) => {
     config.folders[0].agent = agent;
     const first = setup(new TestDriver(agent));

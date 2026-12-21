@@ -10,7 +10,10 @@ Windows のサンドボックスの起動補助が見つからないという実
 
 20 分間操作がない idle の会話では、子の作業・応答待ち・復元処理がないことを確認して app-server を終了します。Hub の会話は idle のままです。次の送信時は認証を再確認し、保存済みの thread ID で `thread/resume` します。初回の指示は送り直しません。再開時はプロセスの起動と履歴の復元に時間がかかり、プロセス内だけに保持していた一時状態は引き継がれません。
 
-2026-12-20 に codex-cli 0.179.0-alpha.5.1 と [App Server の仕様](https://developers.openai.com/codex/app-server/) を確認。休止と同時送信の検証にはモックを使っています。
+最初のターン前に休止した場合は、同じ Hub セッションの中で `thread/start` を使い、新しい ID を通知します。Hub から起動し直す場合も、起動・設定・終了の記録しかない Codex セッションに限って同じ扱いにします。既存の会話を開いたまま発言せずに休止した場合は、元の ID で再開します。
+
+2026-12-21 に [App Server の仕様](https://developers.openai.com/codex/app-server/) を確認し、codex-cli 0.179.0-alpha.5.1 で発言前のプロセス終了後に `thread/resume` が履歴なし（-32600）になることを再現しました。休止と同時送信の検証にはモックを使っています。
+
 ## 使い方
 
 再開エラーの確認版は codex-cli 0.179.0-alpha.5.1（[App Server](https://learn.chatgpt.com/docs/app-server) とモックで確認）。同時書き込みの競合では先に開いたアプリ側で会話を閉じて再送してください。ロックの強制解除や認証領域の複製は行いません。[認証の範囲と移行判断](../../docs/codex-auth.md)も参照してください。
