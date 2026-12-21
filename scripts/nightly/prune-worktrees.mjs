@@ -1,11 +1,12 @@
-// 作業の worktree（AgentPWA-*）のうち、取り込みが済んで使われていないものを片付ける。
+// 作業の worktree（AgentPWA-* と .work-*）のうち、取り込みが済んで使われていないものを片付ける。
 // CLAUDE.md の決まりで作業ごとに worktree を作るが、取り込み（ship.mjs）の後に消す仕組みが無く、溜まっていた。
 //
 //   node scripts/nightly/prune-worktrees.mjs [--apply] [--repo <フォルダ>]
 //
 // 既定は一覧だけ（何も消さない）。--apply で消す。夜の作業（run-night.mjs）が始めに --apply で流す。
 // 消すのは、次を全部満たす worktree だけ:
-// - リポジトリと同じフォルダに並ぶ AgentPWA-* で、固定の worktree（FIXED_NAMES）・元のリポジトリ・このスクリプトの worktree でない
+// - リポジトリと同じフォルダに並ぶ AgentPWA-* か、元のリポジトリの直下の .work-*（scripts/work.mjs start が作る）で、
+//   固定の worktree（FIXED_NAMES）・元のリポジトリ・このスクリプトの worktree でない
 // - ロックされていない
 // - HEAD が origin/main に取り込み済み（merge-base --is-ancestor）
 // - 追跡しているファイルに未コミットの変更が無く、未追跡のファイルも無い（.gitignore のもの（node_modules など）は消える）
@@ -13,7 +14,9 @@
 // - HEAD が最後に動いてから（コミット・切り替え）MIN_AGE_MS 以上たっている。ship.mjs が取り込んだ版のままなら SHIPPED_MIN_AGE_MS
 //   （作ったばかりの worktree は、取り込み済み・未変更に見えるため）
 // 消したら、その worktree のブランチも、origin/main に取り込み済みなら消す（main と night/* は残す）。最後に git worktree prune。
-// 結果は 1 行の JSON: { result: 'dry-run'|'pruned'|'failed', removed[], kept[], freedBytes, errors[] }
+// git worktree remove の後に、node_modules のリンク（Windows のジャンクション）だけが入ったフォルダが残るので、
+// 通常のファイルが 1 つも無ければ（リンクはたどらない）消す。登録されていない AgentPWA-* / .work-* の空の残りも同じく消す。
+// 結果は 1 行の JSON: { result: 'dry-run'|'pruned'|'failed', removed[], kept[], leftovers[], freedBytes, errors[] }
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -58,9 +61,16 @@ export function isInside(child, dir) {
  * ctx: { parent, protectedPaths[], sessionCwds[], now }
  * 返り値: { remove: true } か { remove: false, reason }
  */
+/** 片付けの対象になる場所と名前か（リポジトリと同じフォルダの AgentPWA-*、元のリポジトリの直下の .work-*） */
+export function isWorkPlace(p, ctx) {
+  const name = path.basename(p);
+  const dir = norm(path.dirname(p));
+  return (dir === norm(ctx.parent) && name.startsWith('AgentPWA-')) || (!!ctx.root && dir === norm(ctx.root) && name.startsWith('.work-'));
+}
+
 export function decide(wt, ctx) {
   const name = path.basename(wt.path);
-  if (norm(path.dirname(wt.path)) !== norm(ctx.parent) || !name.startsWith('AgentPWA-')) return { remove: false, reason: '対象外の場所' };
+  if (!isWorkPlace(wt.path, ctx)) return { remove: false, reason: '対象外の場所' };
   if (FIXED_NAMES.includes(name) || ctx.protectedPaths.some((p) => norm(p) === norm(wt.path))) return { remove: false, reason: '固定の worktree' };
   if (wt.bare) return { remove: false, reason: 'bare' };
   if (wt.locked) return { remove: false, reason: 'ロックされている' };
@@ -102,6 +112,87 @@ export function dirSize(dir) {
   return total;
 }
 
+/** フォルダの中に通常のファイルが 1 つでもあるか。リンク（シンボリックリンク・ジャンクション）はたどらず、数えない。読めなければ「ある」とする */
+export function hasRegularFiles(dir) {
+  const stack = [dir];
+  while (stack.length) {
+    const d = stack.pop();
+    let names;
+    try {
+      names = fs.readdirSync(d);
+    } catch {
+      return true;
+    }
+    for (const n of names) {
+      const p = path.join(d, n);
+      let st;
+      try {
+        st = fs.lstatSync(p);
+      } catch {
+        return true;
+      }
+      if (st.isSymbolicLink()) continue;
+      if (st.isDirectory()) stack.push(p);
+      else return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * 通常のファイルが無いフォルダを消す。リンクはリンクそのものだけを消し、先はたどらない
+ * （fs.rmSync の recursive に任せず、ジャンクションの先を消さないように 1 つずつ消す）。
+ * 返り値: 消せたら true。通常のファイルがある・消せないものがあれば false（途中で見つけたら何も消さない）
+ */
+export function removeEmptyTree(dir) {
+  if (!fs.existsSync(dir) || hasRegularFiles(dir)) return false;
+  const rm = (d) => {
+    for (const n of fs.readdirSync(d)) {
+      const p = path.join(d, n);
+      const st = fs.lstatSync(p);
+      if (st.isSymbolicLink()) {
+        try {
+          fs.unlinkSync(p);
+        } catch {
+          // Windows のジャンクション・ディレクトリへのリンクは rmdir で消す（先は消えない）
+          fs.rmdirSync(p);
+        }
+      } else if (st.isDirectory()) rm(p);
+      else throw new Error(`通常のファイルがある: ${p}`);
+    }
+    fs.rmdirSync(d);
+  };
+  try {
+    rm(dir);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** 登録されていない AgentPWA-* / .work-* のフォルダ（worktree を消した後の残りなど）を探す */
+export function findUnregistered(ctx, registered) {
+  const reg = new Set(registered.map(norm));
+  const out = [];
+  for (const [dir, prefix] of [[ctx.parent, 'AgentPWA-'], [ctx.root, '.work-']]) {
+    if (!dir) continue;
+    let entries;
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const e of entries) {
+      if (!e.isDirectory() || !e.name.startsWith(prefix)) continue;
+      const p = path.join(dir, e.name);
+      if (reg.has(norm(p)) || FIXED_NAMES.includes(e.name) || ctx.protectedPaths.some((q) => norm(q) === norm(p))) continue;
+      if (ctx.sessionCwds.some((c) => isInside(c, p))) continue;
+      out.push(p);
+    }
+  }
+  return out;
+}
+
 /**
  * worktree の HEAD が最後に動いた時刻（.git/worktrees/<名前> の HEAD と logs/HEAD。コミット・切り替え・作ったとき）。
  * index は見ない（git status をほかから流しただけで書き直され、時刻が今になる）。
@@ -139,17 +230,18 @@ export async function prune({ apply = false, repo = SCRIPT_REPO, now = Date.now(
   const errors = [];
   if (gitTry(repo, 'fetch', '-q', 'origin').code !== 0) errors.push('git fetch に失敗（手元の origin/main で判定した）');
   const list = parseWorktrees(gitTry(repo, 'worktree', 'list', '--porcelain').out);
-  if (!list.length) return { result: 'failed', removed: [], kept: [], freedBytes: 0, errors: ['git worktree list が読めない'] };
+  if (!list.length) return { result: 'failed', removed: [], kept: [], leftovers: [], freedBytes: 0, errors: ['git worktree list が読めない'] };
   let sessionCwds;
   try {
     sessionCwds = (await hubGet('/api/sessions')).map((s) => s.cwd).filter((c) => typeof c === 'string');
   } catch (e) {
-    return { result: 'failed', removed: [], kept: [], freedBytes: 0, errors: [`Hub に届かないので、使われていないか確かめられない: ${e.message}`] };
+    return { result: 'failed', removed: [], kept: [], leftovers: [], freedBytes: 0, errors: [`Hub に届かないので、使われていないか確かめられない: ${e.message}`] };
   }
   const candidates = readJson(CANDIDATES_FILE, []);
   const shipped = new Map((Array.isArray(candidates) ? candidates : []).filter((c) => c?.tree && c?.commit).map((c) => [norm(c.tree), c.commit]));
   const ctx = {
     parent: path.dirname(list[0].path),
+    root: list[0].path,
     // 元のリポジトリ（一覧の先頭）と、このスクリプトを動かしている worktree
     protectedPaths: [list[0].path, repo],
     sessionCwds,
@@ -177,6 +269,8 @@ export async function prune({ apply = false, repo = SCRIPT_REPO, now = Date.now(
       continue;
     }
     log(`worktree を消した: ${item.name}（${Math.round(bytes / 1e6)}MB）`);
+    // node_modules のリンクだけが入ったフォルダが残ることがある（Windows）
+    if (fs.existsSync(wt.path) && !removeEmptyTree(wt.path)) errors.push(`${item.name} のフォルダが残った（通常のファイルがあるか、消せないものがある）`);
     if (wt.branch && wt.branch !== 'main' && !wt.branch.startsWith('night/') && gitTry(repo, 'merge-base', '--is-ancestor', `refs/heads/${wt.branch}`, 'origin/main').code === 0) {
       const b = run('git', ['-C', repo, 'branch', '-D', wt.branch]);
       if (b.code === 0) item.branchDeleted = true;
@@ -184,13 +278,24 @@ export async function prune({ apply = false, repo = SCRIPT_REPO, now = Date.now(
     }
     removed.push(item);
   }
+  // 登録されていない空の残り（前に消した worktree のフォルダなど）
+  const leftovers = [];
+  for (const p of findUnregistered(ctx, list.map((w) => w.path))) {
+    if (hasRegularFiles(p)) continue;
+    if (apply && !removeEmptyTree(p)) {
+      errors.push(`${path.basename(p)}（空の残り）を消せない`);
+      continue;
+    }
+    leftovers.push(path.basename(p));
+  }
+  if (leftovers.length) log(`空の残りのフォルダを${apply ? '消した' : '消せる'}: ${leftovers.join(', ')}`);
   if (apply) {
     gitTry(repo, 'worktree', 'prune');
     // 候補の記録から、もう無い worktree を外す
     const left = (Array.isArray(candidates) ? candidates : []).filter((c) => c?.tree && fs.existsSync(c.tree));
     writeUtf8(CANDIDATES_FILE, JSON.stringify(left));
   }
-  return { result: apply ? 'pruned' : 'dry-run', removed, kept, freedBytes: removed.reduce((n, i) => n + i.bytes, 0), errors };
+  return { result: apply ? 'pruned' : 'dry-run', removed, kept, leftovers, freedBytes: removed.reduce((n, i) => n + i.bytes, 0), errors };
 }
 
 /** ship.mjs が取り込んだ worktree を候補として記録する（その場では消さない。作業中のセッション自身の作業フォルダなので） */
@@ -208,6 +313,7 @@ export function pruneSummary(r) {
   if (r.result === 'failed') return [`worktree の片付けに失敗: ${r.errors.join(' / ').slice(0, 300)}`];
   const verb = r.result === 'pruned' ? '片付けた' : '片付けられる';
   if (r.removed.length) lines.push(`作業の worktree を ${r.removed.length} 個${verb}（${gb(r.freedBytes)}）`);
+  if (r.leftovers?.length) lines.push(`worktree を消した後の空のフォルダを ${r.leftovers.length} 個${verb}`);
   const unmerged = r.kept.filter((k) => k.unmerged);
   if (unmerged.length) lines.push(`未取り込みのコミットがある worktree が ${unmerged.length} 個（消していない）: ${unmerged.map((k) => k.branch ?? k.name).join(', ').slice(0, 300)}`);
   if (r.errors.length) lines.push(`worktree の片付けで: ${r.errors.join(' / ').slice(0, 300)}`);
@@ -224,7 +330,7 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
       if (r.result === 'failed') process.exitCode = 1;
     })
     .catch((e) => {
-      process.stdout.write(JSON.stringify({ result: 'failed', removed: [], kept: [], freedBytes: 0, errors: [e.message] }) + '\n');
+      process.stdout.write(JSON.stringify({ result: 'failed', removed: [], kept: [], leftovers: [], freedBytes: 0, errors: [e.message] }) + '\n');
       process.exitCode = 1;
     });
 }
