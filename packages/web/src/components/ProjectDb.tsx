@@ -16,7 +16,7 @@ const choices = [
 export function DbChoice({ value, change }: {value: string; change: (v: string) => void}) {
   return <label style={{ display: 'grid', gap: 8, padding: '8px 16px' }}>
     AIDB 管理表 / Project database
-    <select value={value} style={{ minHeight: 44, maxWidth: '100%' }} onChange={e => change(e.target.value)}>
+    <select className="select" value={value} style={{ minHeight: 44, maxWidth: '100%' }} onChange={e => change(e.target.value)}>
       <option value="">後で設定 / Later</option>
       {choices.map(([k, label]) => <option key={k} value={k}>{label}</option>)}
     </select>

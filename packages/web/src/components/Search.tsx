@@ -5,6 +5,7 @@ import { openNoticeUrl } from '../lib/push.ts';
 import { openSession, sortedSessions, useStore } from '../lib/store.ts';
 import { openFile } from '../lib/viewer.ts';
 import { t } from '../lib/lang.ts';
+import { SearchField } from './ListControls.tsx';
 
 interface Hit {
   source: string;
@@ -114,18 +115,18 @@ export function Search({ leave }: { leave: () => void }) {
   return <details style={{padding: 16}}>
     <summary>{t('プロジェクト横断検索', 'Search across projects')}</summary>
     <form style={{display:'grid',gap:8, marginBlock:12}} onSubmit={e => {e.preventDefault(); if (!busy && q.trim()) void search();}}>
-      <input className="input" type="search" maxLength={128} value={q} onChange={e=>query(e.target.value)} placeholder={t('キーワード', 'Keyword')} required />
-      <select aria-label={t('プロジェクト','Project')} value={folder} onChange={e=>select(e.target.value)}>
+      <SearchField label={t('キーワード', 'Keyword')} maxLength={128} value={q} onChange={query} placeholder={t('キーワード', 'Keyword')} required />
+      <select className="select" aria-label={t('プロジェクト','Project')} value={folder} onChange={e=>select(e.target.value)}>
         <option value="">{t('全プロジェクト','All projects')}</option>
         {[...new Map(info?.folders.map(f=>[f.path,f.name])).entries()].map(([path,name])=><option key={path} value={path}>{name} · {path}</option>)}
       </select>
-      <select aria-label={t('種類','Type')} value={kind} onChange={e=>choose(e.target.value)}>
+      <select className="select" aria-label={t('種類','Type')} value={kind} onChange={e=>choose(e.target.value)}>
         <option value="">{t('すべて','All types')}</option>
         <option value="message">{t('発言','Messages')}</option>
         <option value="file">{t('ツールのファイル名','Files in tool history')}</option>
         <option value="record">AIDB</option>
       </select>
-      <select aria-label={t('期間','Period')} value={days} onChange={e=>period(Number(e.target.value))}>
+      <select className="select" aria-label={t('期間','Period')} value={days} onChange={e=>period(Number(e.target.value))}>
         <option value={0}>{t('全期間','Any time')}</option>
         {[1,7,30,365].map(d=><option key={d} value={d}>{d}{t('日以内',' days')}</option>)}
       </select>

@@ -1,4 +1,5 @@
 import { t } from '../lib/lang.ts';
+import { NewSessionButton, SearchField } from '../components/ListControls.tsx';
 import { autoScrollbar } from '../lib/autoScrollbar.ts';
 import { toggleArchive } from '../lib/projectActions.ts';
 // iPhone: 下部タブ（セッション / 設定）と、上部のプロジェクトのタブ（すべて / プロジェクト…）。
@@ -30,7 +31,7 @@ import { requestTodoFocus } from '../lib/store.ts';
 import { Outputs, OUTPUTS } from '../components/Outputs.tsx';
 import { onOpenFile } from '../lib/viewer.ts';
 import { onOpenRef } from '../lib/aidbRefs.ts';
-import { AgentIcon, IconGear, IconGlobe, IconPlus, IconTodo } from '../components/Icons.tsx';
+import { AgentIcon, IconGear, IconGlobe, IconTodo } from '../components/Icons.tsx';
 
 type Route =
   | { name: 'list'; project: string | null }
@@ -375,20 +376,15 @@ function ListScreen({ projectKey, archivedOpen, setArchivedOpen, go }: ArchiveSe
             </>
           )}
         </div>
-        {canCreate && (
-          <button className="btn btn-lg" onClick={() => go(newHash)} style={{ flex: 'none' }}>
-            <IconPlus />
-            {t("新規", "New")}
-          </button>
-        )}
+        {canCreate && <NewSessionButton onClick={() => go(newHash)} />}
       </header>
       <ProjectTabs projects={tabs} current={project ? project.key : null} total={total} go={go} />
       <main {...autoScrollbar} style={{ flex: '1 1 auto', overflowY: 'auto', minHeight: 0 }}>
         <div className="phone-tools">
-          <input type="search" className="input" aria-label={t("セッションを検索", "Search sessions")} placeholder={t("セッションを検索", "Search sessions")} value={search} onChange={(e) => setSearch(e.target.value)} />
+          <SearchField label={t("セッションを検索", "Search sessions")} value={search} onChange={setSearch} />
           {project?.viewerUrl && !project.archived && (
-            <button className="btn btn-lg" disabled={opening} data-hover="新しいセッションでビュワーを開く" onClick={() => void openViewer()} aria-label={`${project.name} のビュワーを新しいセッションで開く`}>
-              <IconGlobe size={16} /> ビュワー
+            <button className="btn btn-ghost btn-icon-sm" disabled={opening} data-hover="新しいセッションでビュワーを開く" onClick={() => void openViewer()} aria-label={`${project.name} のビュワーを新しいセッションで開く`}>
+              <IconGlobe size={18} />
             </button>
           )}
         </div>

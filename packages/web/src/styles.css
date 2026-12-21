@@ -32,6 +32,9 @@
   --surface-tools: #0f151d;
   --surface-panel: #18212c;
   --surface-hover: #a7c1df10;
+  --field-bg: #0e151e;
+  --field-rule: #afc7e233;
+  --search-rule: #a9bed438;
   --accent-fg: #80bcff;
   --tree-step: 8px;
   --fg: #f0f6fc;
@@ -177,11 +180,25 @@ kbd {
   display: inline-flex; align-items: center; justify-content: center; line-height: 1;
 }
 
-.input, .textarea, .select {
-  border: 0; border-bottom: 1px solid var(--btn-border); border-radius: 0; background: var(--bg-inset);
-  color: var(--fg); padding: 8px 10px; min-width: 0;
+.input, .textarea, .select, .session-choice select {
+  border: 0; border-bottom: 1px solid var(--field-rule); border-radius: 0; background: var(--field-bg);
+  color: var(--fg); padding: 4px 8px; min-width: 0; font-size: var(--label-size);
 }
-.select { background: var(--surface-panel); height: var(--control); padding-block: 4px; }
+.input:where(:not(.tv-flat *)) { min-height: 32px; }
+.select { height: var(--control); }
+.select option, .session-choice option { background: var(--surface-panel); color: var(--fg); }
+
+/* 一覧の検索欄はツールバーの地色を通し、虫眼鏡から入力欄まで下線を引く。 */
+.search-field {
+  display: flex; align-items: center; gap: 5px; padding: 0 5px; min-width: 0;
+  height: var(--control-sm); color: var(--fg-muted); border-bottom: 1px solid var(--search-rule); cursor: text;
+}
+.search-field svg { flex: none; }
+.search-field input {
+  height: 100%; width: 100%; min-width: 0; font-size: var(--label-size); color: var(--fg);
+  background: transparent; border: 0; border-radius: 0;
+}
+.search-field:focus-within { color: var(--accent-fg); border-bottom-color: var(--link); }
 .input:focus, .textarea:focus, .select:focus { outline: 2px solid var(--link); outline-offset: -1px; border-color: transparent; }
 .textarea { resize: none; line-height: 1.5; }
 ::placeholder { color: var(--fg-muted); }
@@ -604,7 +621,7 @@ kbd {
 }
 .edit-actions { flex-wrap: wrap; margin-top: var(--space); }
 .phone-tools { padding: 4px 8px; background: var(--surface-tools); }
-.phone-tools .input { min-width: 0; flex: 1; height: var(--control-lg); }
+.phone-tools .search-field, .sidebar-search .search-field { flex: 1; }
 /* 設定は見出しとタブを固定し、各タブの中だけをスクロールする。 */
 .settings-tabs {
   flex: none; display: flex; overflow-x: auto; padding: 0 6px; background: var(--surface-tools);
@@ -1129,12 +1146,11 @@ body.dragging iframe, body.dragging embed, body.dragging object { pointer-events
 .sidebar-head, .sidebar-search, .sidebar-usage { display: flex; flex: none; background: var(--surface-tools); }
 .sidebar-head { align-items: center; padding: 0 8px; min-height: 34px; background: var(--surface-head); font-size: 13px; font-weight: 600; }
 .sidebar-usage { flex-direction: column; gap: 2px; padding: 3px 7px; }
-.sidebar-search { padding: 4px 6px; gap: 5px; }
-.sidebar-search input[type=search] { flex: 1; min-width: 0; height: 30px; padding: 4px 8px; }
-.sidebar-search .btn { height: 30px; }
+.sidebar-search { align-items: center; padding: 4px 6px; gap: 5px; }
 @media (pointer: coarse), (max-width: 699px) {
   .sidebar-search { padding-block: 2px; }
-  .sidebar-search input[type=search], .sidebar-search .btn { min-height: var(--control-lg); }
+  .search-field { min-height: var(--control-lg); }
+  .search-field input { font-size: 16px; }
 }
 .sidebar-resize { position:absolute; right:-4px; top:0; bottom:0; width:9px; cursor:col-resize; touch-action:none; z-index:4; }
 .sidebar-resize:hover::after,.sidebar-resize:active::after { content:''; position:absolute; inset:0 3px; background:var(--link); }
@@ -1144,7 +1160,7 @@ body.dragging iframe, body.dragging embed, body.dragging object { pointer-events
   .sidebar-head { padding-inline: 4px; }
 }
 .session-choice { display:grid; grid-template-columns:78px minmax(0,1fr); align-items:center; padding:2px 12px; font-size:12px; }
-.session-choice select { font:inherit; color:var(--fg); background:var(--bg-inset); padding:3px; min-width:0; height:28px; border:0; border-bottom:1px solid var(--btn-border); }
+.session-choice select { font: inherit; padding: 3px; height: var(--control-sm); }
 .menu-wide:has(.session-choice) { width:258px; }
 @media (pointer:fine) { .menu-wide:has(.session-choice) > button { padding:6px 12px; font-size:12px; } }
 @media (pointer:coarse) { .session-choice select { height:44px; } }
@@ -1316,7 +1332,7 @@ section[data-pane]:focus-visible { outline: none; }
     min-height: var(--control-lg); min-width: var(--control-lg); box-sizing: border-box;
   }
   .settings input:not([type=checkbox],[type=radio]), .settings textarea, .settings select,
-  .todo-pop textarea, .todo-long textarea, .todo-qcard textarea, .phone-tools .input {
+  .todo-pop textarea, .todo-long textarea, .todo-qcard textarea, .form-section :is(.textarea, .input, .select) {
     font-size: 16px !important;
   }
   .settings .select, .settings .input, .settings-help summary, .pane-head, .pane-head .session-head-row,

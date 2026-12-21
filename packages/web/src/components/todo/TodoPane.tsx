@@ -33,7 +33,8 @@ import { openNoticeUrl } from '../../lib/push.ts';
 import { ChildList, ColumnSettings, QuestionBox } from './extras.tsx';
 import { HtmlView } from './HtmlView.tsx';
 import { createReloadScheduler } from '../../lib/reloadScheduler.ts';
-import { IconMore, IconPlus, IconRefresh, IconSearch, IconTodo } from '../Icons.tsx';
+import { IconMore, IconPlus, IconRefresh, IconTodo } from '../Icons.tsx';
+import { SearchField } from '../ListControls.tsx';
 import { folderByPath } from '../../lib/projects.ts';
 import { projectHeadStyle, projectListStyle } from '../../lib/format.ts';
 import { TodoCreate, TodoDetail } from './TodoDetail.tsx';
@@ -1075,9 +1076,7 @@ export function TodoPane({
         }}><ViewIcon name={m} />{{ tree: 'ツリー', number: '部品番号・型番', list: '一覧', board: 'ボード' }[m]}</button>)}
       </div>
       <small className="tv-count">{rowCount}{filtering && ' / ' + rows.filter(r => inTab(c, r)).length}{partList ? ' 行' : ' 件'}</small>
-      <label className="tv-search"><IconSearch size={14} />
-        <input type="search" aria-label="検索" placeholder="検索" value={q} onChange={e => setView({ search: e.target.value })} />
-      </label>
+      <SearchField label="検索" value={q} onChange={search => setView({ search })} />
       <button className="tv-action tv-filter" aria-label="絞り込み" data-hover="絞り込み" aria-pressed={filtering}
         onClick={() => setPanel({ kind: 'filters' })}><ViewIcon name="filter" /></button>
       <button className="tv-action" aria-label="表示設定" data-hover="表示設定" aria-pressed={!!groupKey || !!vp.columns || vp.mixed === false}

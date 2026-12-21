@@ -49,15 +49,14 @@
 .tv-tools { display: flex; align-items: center; padding: 5px 8px; gap: 5px; }
 .tv-views button svg, .tv-column svg { width: 14px; }
 .tv-count { white-space: nowrap; font-size: 12px; color: var(--tv-quiet); }
-.tv-search { display: flex; align-items: center; gap: 5px; color: var(--tv-quiet); padding: 0 5px; }
-.tv-tools .tv-search, .tv-tools .tv-compact select {
-  border: 0; border-radius: 0; border-bottom: 1px solid #a9bed438; background: none;
-  max-width: 196px; min-width: 0; flex: 1; height: 28px; margin-left: auto;
+.tv-tools .search-field, .tv-tools .tv-compact select {
+  max-width: 196px; min-width: 0; flex: 1; margin-left: auto;
 }
-.tv-search input { height: 100%; min-width: 0; width: 100%; font-size: 13px; background: transparent; border: none; }
-.tv-search svg { flex: none; }
 .tv-compact { display: flex; align-items: center; min-width: 0; gap: 2px; }
-.tv-tools .tv-compact select { padding: 0 5px; min-width: 72px; max-width: 116px; font-size: 12px; color: var(--fg); }
+.tv-tools .tv-compact select {
+  border: 0; border-bottom: 1px solid var(--search-rule); background: none; height: var(--control-sm);
+  padding: 0 5px; min-width: 72px; max-width: 116px; font-size: 12px; color: var(--fg);
+}
 .tv-flat option { background: var(--tv-panel); color: var(--fg); }
 .tv-flat .todo-tabs { background: none; border: 0; }
 .tv-flat .todo-backbar { padding: 1px 6px; }
@@ -146,8 +145,7 @@
 .tv-options h4 { font-size: 13px; margin: 9px 0 5px; }
 .tv-options input[type=checkbox] { accent-color: var(--tv-accent); width: 15px; height: 15px; margin: 0 3px 0 0; }
 .tv-options :is(.input, .select) {
-  display: block; width: 100%; background: #0e151e; margin: 5px 0; border: 0; border-bottom: 1px solid #afc7e233;
-  border-radius: 0; min-height: 32px; height: auto; padding: 4px 8px; font-size: 13px;
+  display: block; width: 100%; margin: 5px 0; min-height: 32px; height: auto;
 }
 .tv-options .todo-colrow { padding: 0; }
 .tv-options .todo-colrow label { min-width: 0; }
@@ -180,8 +178,8 @@
 .tv-small .tv-tools .tv-action { height: 32px; width: 34px; }
 .tv-small .tv-tools > .tv-filter { grid-area: 1/4; }
 .tv-small .tv-tools > .tv-action:not(.tv-filter) { grid-area: 1/5; }
-.tv-small .tv-search { grid-area: 2/1; margin: 0; border: none; width: 100%; height: 32px; max-width: none; }
-.tv-small .tv-search input { font-size: 16px; }
+.tv-small .search-field { grid-area: 2/1; margin: 0; border: none; width: 100%; height: 32px; max-width: none; }
+.tv-small .search-field input { font-size: 16px; }
 .tv-small .tv-compact { grid-area: 2/2/3/6; background: var(--bg-muted); }
 .tv-small .tv-compact .select { width: 100%; min-width: 0; max-width: none; height: 32px; border: 0; }
 .tv-small .tv-board { display: block; padding: 5px 7px; }

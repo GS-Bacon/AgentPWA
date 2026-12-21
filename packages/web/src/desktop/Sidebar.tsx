@@ -1,5 +1,6 @@
 import { OutputMenu } from '../components/Outputs.tsx';
 import { t } from '../lib/lang.ts';
+import { NewSessionButton, SearchField } from '../components/ListControls.tsx';
 import { autoScrollbar } from '../lib/autoScrollbar.ts';
 import { deleteProject, toggleArchive } from '../lib/projectActions.ts';
 // iPad / Web の左の一覧: プロジェクト（作業フォルダ）ごとにセッションをまとめる。
@@ -320,7 +321,7 @@ export function Sidebar({
 }: {
   layout: LayoutState;
   update: Update;
-  /** 「新規」: 新しいセッションの画面を開く */
+  /** 新しいセッションの画面を開く */
   onNew: (project?: ProjectRef) => void;
   /** プロジェクト横の＋: 画面を挟まずにそのプロジェクトでセッションを始める */
   onStartIn: (project: ProjectRef, job?: string) => void;
@@ -430,11 +431,8 @@ export function Sidebar({
         </div>
       )}
       <div className="sidebar-search">
-        <label htmlFor="side-search" className="sr-only">セッションを検索</label>
-        <input id="side-search" type="search" className="input" placeholder={t("検索…", "Search…")} value={q} onChange={(e) => setQ(e.target.value)} />
-        <button className="btn" onClick={() => onNew()}>
-          <IconPlus size={14} /> {t("新規", "New")}
-        </button>
+        <SearchField id="side-search" label={t("セッションを検索", "Search sessions")} value={q} onChange={setQ} />
+        <NewSessionButton onClick={() => onNew()} />
       </div>
       <div className="sidebar-list" {...autoScrollbar}>
         {(['later', 'active'] as const).map((key) => (
@@ -494,8 +492,9 @@ export function Sidebar({
       <div style={{ background: 'var(--surface-head)', padding: '2px 7px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flex: 'none' }}>
         <ConnState />
         <span style={{ flex: 1 }} />
-        <button className="btn btn-ghost" style={{ height: 30 }} aria-haspopup="dialog" onClick={(e) => onSettings(settingsPoint(e))}>
-          <IconGear size={18} /> {t("設定", "Settings")}
+        <button className="btn btn-ghost btn-icon-sm" aria-label={t("設定", "Settings")} data-hover={t("設定", "Settings")}
+          aria-haspopup="dialog" onClick={(e) => onSettings(settingsPoint(e))}>
+          <IconGear size={18} />
         </button>
       </div>
     </aside>

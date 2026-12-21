@@ -464,7 +464,7 @@ function NotificationsSection() {
           {info?.folders.filter(f => !f.archived).map(f => {
             const k = f.agent + ':' + f.path;
             return <label className="session-choice" key={k}><span className="ellipsis" data-hover={f.path}>{f.name}（{f.agent}）</span>
-              <select value={rules.projects?.[k] ?? ''} onChange={e => {
+              <select className="select" value={rules.projects?.[k] ?? ''} onChange={e => {
                 const projects = {...rules.projects};
                 if (e.target.value) projects[k] = e.target.value as 'off'|'important';
                 else delete projects[k];
