@@ -59,7 +59,7 @@ export function TodoTable({
   selectedChild,
   widths,
   onResizeColumn,
-  paneWidth,
+  paneWidth = 0,
   partList = false,
 }: {
   c: AidbCollection;
