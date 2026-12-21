@@ -42,6 +42,14 @@ describe('会話の圧縮の区切り線', () => {
 });
 
 describe('一覧の圧縮の印', () => {
+  it('左の一覧では圧縮中と失敗の印を残し、成功したら場所を取らない', () => {
+    const render = (state: 'running' | 'done' | 'failed') =>
+      renderToStaticMarkup(<CompactMark s={{ compact: { state, at } }} hideDone />);
+    expect(render('running')).toContain('会話を圧縮しています');
+    expect(render('done')).toBe('');
+    expect(render('failed')).toContain('>圧縮失敗<');
+  });
+
   it.each([
     ['running', '会話を圧縮しています'],
     ['done', '会話を圧縮しました'],

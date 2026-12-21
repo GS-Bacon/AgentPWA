@@ -116,7 +116,7 @@ function SideRow({ s, project, color = project?.color, paneNo, selected, now, on
       </span>
       <PinMark s={project ? { pinned: s.pinned } : s} />
       <AutoWarn s={s} />
-      <CompactMark s={s} />
+      <CompactMark s={s} hideDone />
       {stopped && <span className="srow-sub muted">{project && <span className="sr-only">{project.name} · </span>}{status.label}</span>}
       {project && showTime && <time className="muted">{timeLabel(s, now)}</time>}
     </div>
