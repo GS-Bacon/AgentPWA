@@ -8,6 +8,7 @@ import { getState, openSession, setDraft, showInfo, showToast } from '../../lib/
 import type { MenuItem } from '../common.tsx';
 import { startSessionIn } from '../NewSession.tsx';
 import { copyText } from '../PathMarkdown.tsx';
+import { isTodoWindow, todoHost } from './todoHost.ts';
 
 /** 新しいセッションを作って開き、入力欄に @ID を入れる */
 export async function startWithRefs(folder: FolderEntry | undefined, ids: string[]): Promise<void> {
@@ -15,20 +16,28 @@ export async function startWithRefs(folder: FolderEntry | undefined, ids: string
     showToast('このプロジェクトが見つかりません');
     return;
   }
-  const s = await startSessionIn(folder);
+  const host = todoHost();
+  if (!host && isTodoWindow()) {
+    showToast('元のタブに接続できません。「ペインに戻す」で会話の画面を開いてください');
+    return;
+  }
+  const s = await (host?.startSessionIn ?? startSessionIn)(folder);
   if (!s) return;
-  setDraft(s.id, `${ids.map((id) => `@${id}`).join(' ')} `);
-  openSession(s.id);
+  (host?.setDraft ?? setDraft)(s.id, `${ids.map((id) => `@${id}`).join(' ')} `);
+  (host?.openSession ?? openSession)(s.id);
+  if (host) window.opener.focus();
 }
 
 /** 最後に入力欄を触ったセッションへ @ID を入れる（無ければ知らせる） */
 export function refInto(db: string, ids: string[]): void {
-  const t = refTargetFor(db, getState().info, getState().sessions);
+  const host = todoHost();
+  const t = host?.target(db)?.id ?? refTargetFor(db, getState().info, getState().sessions);
   if (!t) {
     showToast('この DB を使うプロジェクトのセッションの入力欄が開いていません（右クリック・長押しの「新しいセッションで扱う」で始められます）');
     return;
   }
-  if (insertRefs(t, ids).length === 0) showInfo('もう入っています');
+  if ((host?.insertRefs ?? insertRefs)(t, ids).length === 0) showInfo('もう入っています');
+  else if (host) showInfo('元のタブの入力欄に入れました');
 }
 
 /** メニューの項目（新しいセッション・入力欄・まとめて入れる・ID のコピー） */
@@ -49,6 +58,8 @@ export function refMenuItems({
   below?: string[];
 }): MenuItem[] {
   const items: MenuItem[] = [];
+  const host = todoHost();
+  if (host) refTarget = host.target(db);
   const info = getState().info;
   const targets = (info?.folders ?? []).filter(f => aidbDbFor(info, f.path) === db && !f.hidden);
   if (folder && !targets.some(f => f.agent === folder.agent && f.path === folder.path)) targets.unshift(folder);
@@ -57,12 +68,13 @@ export function refMenuItems({
   }
   if (refTarget) items.push({ label: `入力欄に入れる（→ ${refTarget.title}）`, onClick: () => refInto(db, [id]) });
   else {
-    for (const s of sessionsForDb(db).slice(0, 3)) {
+    for (const s of !host && isTodoWindow() ? [] : sessionsForDb(db).slice(0, 3)) {
       items.push({
         label: `「${s.title}」の入力欄に入れる`,
         onClick: () => {
-          insertRefs(s.id, [id]);
-          openSession(s.id);
+          (host?.insertRefs ?? insertRefs)(s.id, [id]);
+          (host?.openSession ?? openSession)(s.id);
+          if (host) window.opener.focus();
         },
       });
     }

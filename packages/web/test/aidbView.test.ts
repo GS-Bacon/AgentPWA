@@ -1,5 +1,6 @@
 // aidb の Todo の表示の組み立て（絞り込みの判定・ツリー・まとまり・集計）。データは架空のもの。
 import { describe, expect, it } from 'vitest';
+import { catalogSuppliers, hasPartList, matchesCatalog, partListRows } from '../src/lib/partList.ts';
 import type { AidbCollection, AidbRecord } from '@agentpwa/hub/api';
 import { answerField, buildDisplay, childSet, columnLayout, countBy, isQuestion, matchFilter, questionTextField, summaryField, treeField, valueColor } from '../src/lib/aidbView.ts';
 
@@ -23,6 +24,41 @@ const todo: AidbCollection = {
 };
 
 const rec = (id: string, v: Record<string, unknown>): AidbRecord => ({ id, rev: 1, created_at: `2026-12-01T00:00:${id.slice(-2)}Z`, ...v });
+
+describe('部品番号・型番一覧', () => {
+  it('手配先の規格品とフレームをまとめ、型番未登録や他の手配先を除く', () => {
+    expect(catalogSuppliers(['例規格品', '例フレーム', '別規格品'])).toEqual(['例']);
+    const rows = ['例規格品', '別規格品', '例フレーム', '例規格品'].map((procure, i) => rec(String(i), { procure, catalog: i ? '規格' : '' }));
+    expect(rows.filter(r => matchesCatalog(r, '例')).map(r => r.id)).toEqual(['2', '3']);
+    expect(rows.filter(r => matchesCatalog(r, '*'))).toHaveLength(3);
+  });
+  it('対応するツリーだけで選べる', () => {
+    expect(hasPartList(todo)).toBe(false);
+    const text = todo.fields.title;
+    const part = { ...todo, name: 'part', fields: { number: text, catalog: text, parent: { ...todo.fields.parent, target: 'part' } } };
+    expect(hasPartList(part)).toBe(true);
+    expect(hasPartList({ ...part, fields: { number: text, catalog: text } })).toBe(false);
+  });
+
+  it('番号と型番を対で補い、登録値を優先し、別案件・取消とツリー外の行は含めない', () => {
+    const p = rec('P-01', { job: 'A', number: '01', catalog: '規格1' });
+    const frame = rec('P-02', {});
+    const rows = partListRows([p, frame, rec('P-03', { in_tree: false })], [
+      rec('N-01', { part: p.id, no: '01', model: '旧規格' }),
+      rec('N-02', { part: p.id, no: '02', job: 'B' }),
+      rec('N-03', { part: p.id, no: '03', status: '取消' }),
+      rec('N-04', { part: frame.id, no: '04', model: '短', status: '使用中' }),
+      rec('N-05', { part: frame.id, no: '05', model: '長', status: '採番' }),
+    ]);
+    expect(rows.map(r => [r.id, r.number, r.catalog])).toEqual([[p.id, '01', '規格1'], [frame.id, '04', '短'], [frame.id, '05', '長']]);
+    expect(frame.number).toBeUndefined();
+  });
+
+  it('未採番の型番も残す。別の番号に推測で結び付けない', () => {
+    const rows = partListRows([rec('P-01', { catalog: '単品' })], [rec('N-01', { part: 'P-01', no: '別番号' })]);
+    expect(rows.map(r => [r.number, r.catalog])).toEqual([['別番号', undefined], ['', '単品']]);
+  });
+});
 
 const rs = [
   rec('T-01', { title: '親', status: 'doing', section: 'A' }),

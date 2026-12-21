@@ -3,6 +3,7 @@
 import { useSyncExternalStore } from 'react';
 import { agentRecord, type AgentKind, type EffortLevel, type SessionEvent } from '@agentpwa/shared';
 import type { AidbChange, AidbDbStatus, AidbViewPrefs, ClientMessage, CreateSessionRequest, HubInfo, Notice, ProjectColor, ProjectTag, ServerMessage, SessionSummary, UsageInfo } from '@agentpwa/hub/api';
+import type { TodoLocation } from './todoWindow.ts';
 import { api } from './api.ts';
 import { logClientError, logClientPerf, webBuild } from './clientLog.ts';
 
@@ -26,7 +27,7 @@ export interface State {
   /** aidb の DB ごとの状態と件数（docs/architecture.md の 5.2。Hub の aidb_status で更新） */
   aidb: Record<string, AidbDbStatus>;
   /** 開いてほしい Todo（通知を押したとき。Todo のペインが受け取って消す） */
-  todoFocus: { db: string; coll?: string; id?: string; n: number } | null;
+  todoFocus: { db: string; coll?: string; id?: string; restore?: TodoLocation; n: number } | null;
 }
 
 /** 画面下の通知。action があれば「元に戻す」などのボタンを添える */
@@ -348,8 +349,8 @@ function notifyClosed(ids: string[]): void {
 let focusN = 0;
 
 /** Todo のペインに、そのレコードを開いてもらう（通知を押したとき） */
-export function requestTodoFocus(db: string, coll?: string, id?: string): void {
-  set({ todoFocus: { db, coll, id, n: ++focusN } });
+export function requestTodoFocus(db: string, coll?: string, id?: string, restore?: TodoLocation): void {
+  set({ todoFocus: { db, coll, id, restore, n: ++focusN } });
 }
 
 export function clearTodoFocus(n: number): void {

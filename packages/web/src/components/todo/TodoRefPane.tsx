@@ -15,6 +15,7 @@ import { IconRefresh, IconTodo } from '../Icons.tsx';
 import { RefSessions } from './RefSessions.tsx';
 import { refMenuItems } from './refMenu.ts';
 import { TodoDetail } from './TodoDetail.tsx';
+import { TodoPopout } from './TodoPopout.tsx';
 
 interface Loaded {
   db: string;
@@ -50,6 +51,7 @@ export function TodoRefPane({
   sessionId,
   id,
   db: hint,
+  onPopOut,
   lead,
   trail,
   onHeadDragStart,
@@ -57,6 +59,7 @@ export function TodoRefPane({
   sessionId: string;
   id: string;
   db?: string;
+  onPopOut?: () => void;
   lead?: React.ReactNode;
   trail?: React.ReactNode;
   onHeadDragStart?: (e: React.DragEvent) => void;
@@ -193,6 +196,7 @@ export function TodoRefPane({
   };
 
   const c = data ? collectionOfId(data.describe, data.record.id) : undefined;
+  const project = data && projectOf(data.db);
   const prevTitle = (() => {
     const p = stack[stack.length - 1];
     return p ? p : undefined;
@@ -220,6 +224,7 @@ export function TodoRefPane({
             <IconTodo size={14} />
           </button>
         )}
+        {data && project && c && <TodoPopout target={{ db: data.db, path: project.cwd, agent: project.agent, coll: c.name, id: data.record.id }} onPopOut={onPopOut} />}
         {trail}
       </header>
       <div className="todo-detail" style={{ flex: '1 1 auto', minHeight: 0 }}>

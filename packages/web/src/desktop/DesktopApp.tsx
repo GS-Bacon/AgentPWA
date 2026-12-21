@@ -290,6 +290,7 @@ function PaneView({
           db={pane.todo.db}
           path={pane.todo.path}
           agent={pane.todo.agent}
+          onPopOut={() => update(l => closePane(l, pane.id))}
           lead={tag}
           trail={paneButtons}
           onHeadDragStart={onHeadDragStart}
@@ -314,6 +315,7 @@ function PaneView({
           sessionId={pane.todoRef.sessionId}
           id={pane.todoRef.id}
           db={pane.todoRef.db}
+          onPopOut={() => update(l => closePane(l, pane.id))}
           lead={tag}
           trail={paneButtons}
           onHeadDragStart={onHeadDragStart}
