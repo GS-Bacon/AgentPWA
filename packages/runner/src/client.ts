@@ -162,6 +162,12 @@ export class RunnerClient extends EventEmitter {
   private nextCh = 0;
   private nextReq = 0;
   private attempt = 0;
+  /** つなぎ始めてからつながるまでに試した回数（つながったら 0） */
+  private tries = 0;
+  /** つながらない理由をもう記録した（つながるまで同じ記録を繰り返さない。AP-PF8X） */
+  private quiet = false;
+  /** つながらなくなった時刻（つながったら undefined） */
+  private downSince: number | undefined;
   private retryTimer: NodeJS.Timeout | null = null;
   private pingTimer: NodeJS.Timeout | null = null;
   private lastRx = 0;
@@ -235,6 +241,18 @@ export class RunnerClient extends EventEmitter {
     this.loseAll('Runner とのつながりを閉じました');
   }
 
+  /**
+   * つなぎ直しを待っていれば、待たずに今つなぐ（新しいセッションの作成・フォルダの参照のとき。
+   * つながらない状態が続くと間が数分まで延びるので、使おうとしたときはすぐ試す）。
+   * つないでいる途中・つながっているときは何もしない
+   */
+  retryNow(): void {
+    if (this.state !== 'connecting' || !this.retryTimer) return;
+    clearTimeout(this.retryTimer);
+    this.retryTimer = null;
+    void this.connect();
+  }
+
   /** 試験用: 通り道だけを切る（つなぎ直しを確かめる） */
   dropTransport(): void {
     this.transport?.close();
@@ -274,6 +292,7 @@ export class RunnerClient extends EventEmitter {
 
   private scheduleRetry(): void {
     if ((this.state as ClientState) === 'closed') return;
+    this.downSince ??= Date.now();
     const list = this.options.backoffMs ?? [1000, 2000, 5000, 10_000, 30_000];
     const ms = list[Math.min(this.attempt, list.length - 1)]!;
     this.attempt++;
@@ -284,13 +303,21 @@ export class RunnerClient extends EventEmitter {
     this.retryTimer.unref?.();
   }
 
+  /** つながらない理由を記録する。つながるまでは最初の 1 回だけ（相手が止まっていると、つなぎ直しのたびに同じことが起きるため） */
+  private logFailure(msg: string): void {
+    if (this.quiet) return;
+    this.quiet = true;
+    this.log(msg);
+  }
+
   private async connect(): Promise<void> {
     if ((this.state as ClientState) === 'closed') return;
+    this.tries++;
     let t: Transport;
     try {
       t = await this.options.transport();
     } catch (e) {
-      if (this.attempt === 0) this.log(`Runner につなげません: ${(e as Error).message}`);
+      this.logFailure(`Runner につなげません: ${(e as Error).message}`);
       this.scheduleRetry();
       return;
     }
@@ -305,7 +332,8 @@ export class RunnerClient extends EventEmitter {
     let gotHello = false;
     const helloTimer = setTimeout(() => {
       if (!gotHello) {
-        this.log('Runner から hello が届かないため、つなぎ直します');
+        // 相手が止まっていると毎回ここに来る。続くあいだは最初の 1 回だけ記録する
+        this.logFailure('Runner から hello が届かないため、つなぎ直します（以後はつながるまで記録しない）');
         t.close();
       }
     }, this.options.helloTimeoutMs ?? 10_000);
@@ -338,7 +366,7 @@ export class RunnerClient extends EventEmitter {
       try {
         if (!gotHello) {
           if (f.t === 'fatal') {
-            this.log(`Runner につなげません: ${String(f.message)}`);
+            this.logFailure(`Runner につなげません: ${String(f.message)}`);
             t.close();
             return;
           }
@@ -357,7 +385,7 @@ export class RunnerClient extends EventEmitter {
 
     const token = this.options.token?.();
     if (this.options.token && !token) {
-      this.log('Runner の合言葉のファイルがありません（Runner を一度起動すると作られます）');
+      this.logFailure('Runner の合言葉のファイルがありません（Runner を一度起動すると作られます）');
       t.close();
       return;
     }
@@ -369,7 +397,7 @@ export class RunnerClient extends EventEmitter {
 
   private onHello(h: RunnerHello, write: (line: string) => void, t: Transport): void {
     if (h.v !== RUNNER_PROTOCOL) {
-      this.log(`Runner の版が合いません（Runner ${h.v}、Hub ${RUNNER_PROTOCOL}）`);
+      this.logFailure(`Runner の版が合いません（Runner ${h.v}、Hub ${RUNNER_PROTOCOL}）`);
       t.close();
       return;
     }
@@ -393,7 +421,12 @@ export class RunnerClient extends EventEmitter {
     this.runnerTmp = h.tmpDir;
     this.link.attach(write, h.recv);
     this.state = 'ready';
+    const tries = this.tries;
+    const down = this.downSince;
     this.attempt = 0;
+    this.tries = 0;
+    this.quiet = false;
+    this.downSince = undefined;
     this.lastRx = Date.now();
     const interval = this.options.pingIntervalMs ?? 15_000;
     const deadAfter = this.options.deadAfterMs ?? 45_000;
@@ -407,7 +440,8 @@ export class RunnerClient extends EventEmitter {
       write(JSON.stringify({ t: 'ping' }));
     }, interval);
     this.pingTimer.unref?.();
-    this.log(`Runner とつながりました（${h.os}、Runner ${h.version}）`);
+    const again = tries > 1 && down !== undefined ? `。${tries} 回目でつながった（${formatDuration(Date.now() - down)} 止まっていた）` : '';
+    this.log(`Runner とつながりました（${h.os}、Runner ${h.version}${again}）`);
     this.emit('ready');
   }
 
@@ -469,4 +503,15 @@ export class RunnerClient extends EventEmitter {
     for (const p of this.pending.values()) p.reject(new Error(reason));
     this.pending.clear();
   }
+}
+
+/** 止まっていた時間を「3 分 20 秒」のように */
+export function formatDuration(ms: number): string {
+  const sec = Math.max(0, Math.round(ms / 1000));
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const s = sec % 60;
+  if (h) return `${h} 時間 ${m} 分`;
+  if (m) return `${m} 分 ${s} 秒`;
+  return `${s} 秒`;
 }

@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { PassThrough } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { LaunchedProcess, ProcessLauncher } from '@agentpwa/driver-claude';
@@ -260,3 +261,79 @@ describe('このPCの Runner を通す起動役', () => {
     expect(await l.readText!('a')).toBe('text');
   });
 });
+
+describe('つながらない相手へのつなぎ直し（AP-PF8X）', () => {
+  /** 何も返さない通り道（相手が止まっていて ssh が接続待ちのまま固まった真似） */
+  function silent() {
+    const input = new PassThrough();
+    const output = new PassThrough();
+    let done!: () => void;
+    const closed = new Promise<void>((r) => (done = r));
+    return { input, output, closed, close: () => done() };
+  }
+
+  it('hello の時間切れが続いても記録は 1 回だけで、間が延びる。つながったら回数を記録し、抑えと間が元に戻る', async () => {
+    const env = await startServer();
+    const logs: string[] = [];
+    const calls: number[] = [];
+    let silentLeft = 4;
+    const c = new RunnerClient({
+      transport: async () => {
+        calls.push(Date.now());
+        if (silentLeft > 0) {
+          silentLeft--;
+          return silent();
+        }
+        return socketTransport(env.socketPath)();
+      },
+      token: () => env.token,
+      backoffMs: [20, 60, 150],
+      helloTimeoutMs: 30,
+      log: (m) => logs.push(m),
+    });
+    cleanups.push(() => c.close());
+    c.start();
+    expect(await c.waitReady(5000)).toBe(true);
+    expect(logs.filter((l) => l.includes('hello が届かない'))).toHaveLength(1);
+    expect(logs.find((l) => l.includes('5 回目でつながった'))).toBeTruthy();
+    // 間（hello の待ち 30ms ＋ backoff）が延びていく
+    const gaps = calls.slice(1).map((t, i) => t - calls[i]!);
+    expect(gaps[2]!).toBeGreaterThan(gaps[0]! + 50);
+    expect(gaps[3]!).toBeGreaterThanOrEqual(150);
+
+    // 切れたら、次の時間切れはまた 1 回記録し、間は最初からになる
+    silentLeft = 1;
+    const before = calls.length;
+    c.dropTransport();
+    await until(() => c.ready && calls.length >= before + 2);
+    expect(logs.filter((l) => l.includes('hello が届かない'))).toHaveLength(2);
+    expect(calls[before + 1]! - calls[before]!).toBeLessThan(150);
+  });
+
+  it('retryNow は待っているつなぎ直しをすぐ試す', async () => {
+    const calls: number[] = [];
+    const c = new RunnerClient({
+      transport: async () => {
+        calls.push(Date.now());
+        return silent();
+      },
+      backoffMs: [60_000],
+      helloTimeoutMs: 20,
+    });
+    cleanups.push(() => c.close());
+    c.start();
+    await until(() => calls.length === 1);
+    await sleep(60);
+    expect(calls).toHaveLength(1);
+    c.retryNow();
+    await until(() => calls.length === 2);
+  });
+});
+
+async function until(fn: () => boolean, ms = 5000): Promise<void> {
+  const end = Date.now() + ms;
+  while (!fn()) {
+    if (Date.now() > end) throw new Error('待ちきれませんでした');
+    await sleep(10);
+  }
+}

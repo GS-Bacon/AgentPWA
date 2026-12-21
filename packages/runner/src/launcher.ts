@@ -99,7 +99,10 @@ export function createRemoteRunnerLauncher(client: RunnerClient, options: Remote
   const p = options.os === 'windows' ? path.win32 : path.posix;
   const notReady = `マシン「${options.name}」の Runner につながっていません`;
   const need = () => {
-    if (!client.ready) throw new Error(notReady);
+    if (!client.ready) {
+      client.retryNow();
+      throw new Error(notReady);
+    }
   };
   const launcher: ProcessLauncher = {
     os: options.os,
@@ -110,7 +113,11 @@ export function createRemoteRunnerLauncher(client: RunnerClient, options: Remote
       return (await client.request('info', {})).homeDir;
     },
     spawn(spec: LaunchSpec): LaunchedProcess {
-      if (!client.ready) return new FailedProcess(notReady);
+      if (!client.ready) {
+        // つなぎ直しの間が延びていても、使おうとしたらすぐ試す（次の操作でつながっているように）
+        client.retryNow();
+        return new FailedProcess(notReady);
+      }
       const { set, unset } = envDiff(spec.env);
       return client.spawn({ command: spec.command, args: spec.args, cwd: spec.cwd, env: set, envMode: 'merge', unset, hubRelay: true });
     },

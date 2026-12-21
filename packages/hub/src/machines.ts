@@ -55,6 +55,8 @@ export function sshArgs(m: MachineEntry): string[] {
   return [
     '-T',
     '-o', 'BatchMode=yes',
+    // 相手が止まっているときに ssh が自分で失敗し、理由（Connection timed out など）を stderr に残すように（hello の待ち 10 秒より短く）
+    '-o', 'ConnectTimeout=8',
     '-o', 'ServerAliveInterval=15',
     '-o', 'ServerAliveCountMax=3',
     ...(m.sshArgs ?? []),
@@ -64,6 +66,9 @@ export function sshArgs(m: MachineEntry): string[] {
     'attach',
   ];
 }
+
+/** SSH のマシンにつなぎ直すまでの間（ミリ秒。最後の値を繰り返す） */
+export const MACHINE_BACKOFF_MS = [1000, 2000, 5000, 10_000, 30_000, 60_000, 120_000, 300_000];
 
 export class MachineManager {
   private mod: typeof RunnerModule | null = null;
@@ -178,6 +183,8 @@ export class MachineManager {
         this.log(`マシン ${m.name}: ${msg}`);
       },
       onHttp: (req) => this.relay(m.id, req),
+      // 相手が止まっている・眠っているあいだに ssh を起こし続けないよう、30 秒の先も延ばす（使おうとしたときは retryNow ですぐ試す）
+      backoffMs: MACHINE_BACKOFF_MS,
     });
 
     Object.assign(conn, {
@@ -233,8 +240,11 @@ export class MachineManager {
     return AGENT_KINDS.filter((agent) => c.drivers[agent]);
   }
 
+  /** つながっているか。つながっていなければ、つなぎ直しを待たずに試す（フォルダの参照など、使おうとしたとき） */
   ready(machineId: string): boolean {
-    return this.conns.get(machineId)?.client.ready === true;
+    const c = this.conns.get(machineId);
+    if (c && !c.client.ready) c.client.retryNow();
+    return c?.client.ready === true;
   }
 
   status(): MachineStatus[] {

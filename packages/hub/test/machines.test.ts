@@ -106,7 +106,7 @@ describe('SSH のマシン', () => {
   it('ssh の引数は BatchMode と ServerAlive を付け、host の後ろに Runner の attach を置く', () => {
     const m: MachineEntry = { id: 'u', name: 'u', host: 'ubuntu', os: 'linux', sshArgs: ['-p', '2222'] };
     expect(sshArgs(m)).toEqual([
-      '-T', '-o', 'BatchMode=yes', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=3', '-p', '2222', 'ubuntu', '--', 'agentpwa-runner', 'attach',
+      '-T', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=3', '-p', '2222', 'ubuntu', '--', 'agentpwa-runner', 'attach',
     ]);
   });
 
