@@ -65,6 +65,8 @@ class FakeAidb {
   failLists = 0;
   /** describe の応答（スキーマの変更の真似で差し替える） */
   describe: AidbDescribe = DESCRIBE;
+  /** describe の応答を遅らせる（ミリ秒。aidb サーバーで待たされる真似） */
+  describeDelay = 0;
 
   constructor() {
     this.server = http.createServer((req, res) => {
@@ -114,7 +116,11 @@ class FakeAidb {
       this.tickets++;
       return this.send(res, 200, { ticket: `tk_${this.tickets}` });
     }
-    if (p.endsWith('/describe')) return this.send(res, 200, this.describe);
+    if (p.endsWith('/describe')) {
+      const body = this.describe;
+      if (this.describeDelay) return void setTimeout(() => this.send(res, 200, body), this.describeDelay);
+      return this.send(res, 200, body);
+    }
     const m = /\/c\/(\w+)$/.exec(p);
     if (m && req.method === 'GET') {
       if (this.failLists > 0) {
@@ -393,6 +399,80 @@ describe('aidb サーバーが応答しないとき', () => {
     const e = await fetch('http://127.0.0.1:1', { signal: AbortSignal.abort(new DOMException('t', 'TimeoutError')) }).catch((x: unknown) => x);
     expect(isTimeout(e)).toBe(true);
     expect(isTimeout(new TypeError('fetch failed', { cause: Object.assign(new Error('refused'), { code: 'ECONNREFUSED' }) }))).toBe(false);
+  });
+});
+
+describe('describe の中継をまとめる（AP-92MS）', () => {
+  const describes = () => fake.requests.filter((q) => /\/describe(\?|$)/.test(q.url)).length;
+  /** 通知を受けて数え終わるまで待つ（数え直しの describe を数に入れないため） */
+  async function ready() {
+    hub.sync();
+    await until(() => hub.statuses().length === 2 && hub.statuses().every((s) => s.state === 'ok' && s.remaining !== undefined));
+  }
+
+  it('同時に 4 本来ても aidb サーバーへは 1 本だけ送り、全員に同じ結果を返す', async () => {
+    await ready();
+    fake.describeDelay = 100;
+    const before = describes();
+    const rs = await Promise.all([1, 2, 3, 4].map(() => hub.relay('alpha', 'GET', 'describe', {})));
+    expect(describes() - before).toBe(1);
+    for (const r of rs) expect(r).toMatchObject({ status: 200, body: { db: 'alpha' } });
+  });
+
+  it('通知を受けている間は、2 回目からは aidb サーバーへ送らない。クエリ付きはそのまま送る', async () => {
+    await ready();
+    const before = describes();
+    await hub.relay('alpha', 'GET', 'describe', {});
+    await hub.relay('alpha', 'GET', 'describe', {});
+    await hub.relay('alpha', 'GET', 'describe', {});
+    expect(describes() - before).toBe(1);
+    await hub.relay('alpha', 'GET', 'describe', { collection: 'todo' });
+    expect(describes() - before).toBe(2);
+  });
+
+  it('schema が変わったら新しい describe を返し、レコードの変更・reset の後は読み直す', async () => {
+    const changes: AidbChange[] = [];
+    hub.on('change', (_db: string, c: AidbChange) => changes.push(c));
+    await ready();
+    await hub.relay('alpha', 'GET', 'describe', {});
+    const changed = { ...DESCRIBE, collections: [...DESCRIBE.collections, { ...DESCRIBE.collections[0], name: 'memo', prefix: 'M' }] };
+    fake.describe = changed;
+    fake.emit('change', { type: 'schema', db: 'alpha', collection: '*', ts: 't' }, 'b-s1');
+    await until(() => changes.length >= 2);
+    let before = describes();
+    const r = await hub.relay('alpha', 'GET', 'describe', {});
+    expect((r.body as AidbDescribe).collections.map((c) => c.name)).toEqual(['note', 'todo', 'memo']);
+    // schema の比べで読んだものを使う（もう一度は読まない）
+    expect(describes() - before).toBe(0);
+
+    // レコードが増えると件数が変わるので読み直す
+    fake.describe = { ...changed, collections: changed.collections.map((c) => ({ ...c, count: c.count + 1 })) };
+    fake.emit('change', { type: 'created', db: 'alpha', collection: 'todo', id: 'T-4', rev: 1, actor: 'ai:x', ts: 't' }, 'b-2');
+    await until(() => changes.some((c) => c.type === 'created'));
+    before = describes();
+    const r2 = await hub.relay('alpha', 'GET', 'describe', {});
+    expect((r2.body as AidbDescribe).collections[0].count).toBe(2);
+    expect(describes() - before).toBe(1);
+
+    const resets: string[] = [];
+    hub.on('reset', (db: string) => resets.push(db));
+    fake.emit('reset', { db: 'alpha' }, 'b-3');
+    await until(() => resets.length >= 2);
+    before = describes();
+    await hub.relay('alpha', 'GET', 'describe', {});
+    expect(describes() - before).toBeGreaterThanOrEqual(1);
+  });
+
+  it('通知を受けていない DB は手元のものを返さない（毎回 aidb サーバーへ送る）', async () => {
+    await ready();
+    await hub.relay('alpha', 'GET', 'describe', {});
+    for (const s of fake.streams) s.destroy();
+    fake.rejectTickets = 1000;
+    await until(() => hub.statuses().some((s) => s.db === 'alpha' && s.state === 'error'));
+    const before = describes();
+    await hub.relay('alpha', 'GET', 'describe', {});
+    await hub.relay('alpha', 'GET', 'describe', {});
+    expect(describes() - before).toBe(2);
   });
 });
 

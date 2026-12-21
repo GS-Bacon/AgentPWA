@@ -197,7 +197,19 @@ class DbWatcher {
   private ticket: string | undefined;
   private lastEventId: string | undefined;
   private retry: number;
+  /** schema の比べ・数え直しに使う describe（中継の読み込みでは書き換えない。比べる前に新しいものが入ると、変わったことに気付けないため） */
   private describe: AidbDescribe | undefined;
+  /**
+   * 画面からの describe の中継に返す、手元の describe（AP-92MS）。
+   * schema の比べで読んだもの・中継で読んだものを入れ、レコードの変更（件数が変わる）・external・reset で捨てる
+   */
+  private served: AidbDescribe | undefined;
+  /** 中継の describe の読み込み（同時に来た分はこれを待つ） */
+  private describeLoad: Promise<AidbRelayResult> | null = null;
+  /** 捨てるたびに増やす（捨てる前に始めた読み込みの結果を手元に入れないため） */
+  private servedGen = 0;
+  /** schema の比べの途中 */
+  private schemaChecking = false;
   private countTimer: NodeJS.Timeout | null = null;
   /** schema の通知を受けて、describe を読み直して比べるまでの待ち */
   private schemaTimer: NodeJS.Timeout | null = null;
@@ -241,6 +253,34 @@ class DbWatcher {
     this.retry = this.hub.retryMs[0];
     this.abort?.abort();
     this.wake?.();
+  }
+
+  /** 中継に返す describe を捨てる（進行中の読み込みの結果も入れない） */
+  private dropServed(): void {
+    this.served = undefined;
+    this.servedGen++;
+    this.describeLoad = null;
+  }
+
+  /**
+   * 画面からの describe（クエリなし）。通知を受けていて手元にあれば aidb サーバーへ送らずに返す。
+   * 無ければ、同時に来た分の読み込みを 1 本にまとめる（結果は全員に同じものを返す）
+   */
+  readDescribe(): Promise<AidbRelayResult> {
+    const fresh = this.live && !this.schemaPending && !this.schemaChecking;
+    if (fresh && this.served) return Promise.resolve({ status: 200, body: this.served });
+    if (this.describeLoad) return this.describeLoad;
+    const gen = this.servedGen;
+    const p = this.hub.call(this.db, 'GET', 'describe').then((r) => {
+      if (r.status === 200 && gen === this.servedGen && !this.stopped && !this.schemaPending && !this.schemaChecking) this.served = r.body as AidbDescribe;
+      return r;
+    });
+    const clear = () => {
+      if (this.describeLoad === p) this.describeLoad = null;
+    };
+    p.then(clear, clear);
+    this.describeLoad = p;
+    return p;
   }
 
   private setStatus(patch: Partial<AidbDbStatus>): void {
@@ -325,10 +365,15 @@ class DbWatcher {
         // aidb は登録の読み直し（約 15 秒ごと）のたびに、中身が変わっていなくても schema を送ってくる。
         // describe を読み直して前のものと比べ、変わったときだけ画面へ流す（続けて届いたものはまとめて 1 回読む）
         this.schemaPending = change;
+        // 比べ終わるまで、中継は手元の describe を返さない（進行中の読み込みも共有しない）
+        this.servedGen++;
+        this.describeLoad = null;
         this.scheduleSchemaCheck();
         return;
       }
       if (change.type === 'external') this.describe = undefined;
+      // レコードが変わると describe の件数（collections[].count）が変わる
+      this.dropServed();
       if (change.id && change.actor) {
         this.actors.set(change.id, change.actor);
         if (this.actors.size > 500) this.actors.delete(this.actors.keys().next().value as string);
@@ -337,6 +382,7 @@ class DbWatcher {
       this.scheduleCount();
     } else if (e.event === 'reset') {
       this.describe = undefined;
+      this.dropServed();
       this.hub.emit('reset', this.db);
       this.scheduleCount(0);
     }
@@ -357,12 +403,21 @@ class DbWatcher {
     if (!change || this.stopped) return;
     const before = this.describe;
     let same = false;
-    const r = await this.hub.call(this.db, 'GET', 'describe');
+    this.schemaChecking = true;
+    let r: AidbRelayResult;
+    try {
+      r = await this.hub.call(this.db, 'GET', 'describe');
+    } finally {
+      this.schemaChecking = false;
+    }
     if (this.stopped) return;
+    this.dropServed();
     if (r.status === 200) {
       const next = r.body as AidbDescribe;
       same = before !== undefined && sameSchema(before, next);
       this.describe = next;
+      // 比べている間に次の schema が届いていれば、その比べが終わるまで入れない
+      if (!this.schemaPending) this.served = next;
     } else {
       this.describe = undefined;
     }
@@ -810,6 +865,9 @@ export class AidbHub extends EventEmitter {
     }
     const q = new URLSearchParams();
     for (const [k, v] of Object.entries(query)) if (QUERY_KEYS.has(k) && typeof v === 'string') q.set(k, v);
+    // describe は、通知を受けている DB なら手元のものを返し、無ければ同時に来た分を 1 本にまとめる（AP-92MS）
+    const watcher = this.watchers.get(db);
+    if (method === 'GET' && clean === 'describe' && !q.size && watcher) return watcher.readDescribe();
     const path = parts.map(encodeURIComponent).join('/') + (q.size ? `?${q}` : '');
     return this.call(db, method, path, method === 'GET' ? undefined : body ?? {});
   }
