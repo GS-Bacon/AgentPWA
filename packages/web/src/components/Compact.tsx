@@ -26,10 +26,10 @@ export function CompactDivider({ item }: { item: CompactItem }) {
   );
 }
 
-/** 一覧の行に出す圧縮の印。圧縮中と、圧縮したあと次に送るまで出す */
-export function CompactMark({ s }: { s: Pick<SessionSummary, 'compact'> }) {
+/** 一覧の圧縮の印。左の一覧では成功した時点で消す。 */
+export function CompactMark({ s, hideDone = false }: { s: Pick<SessionSummary, 'compact'>; hideDone?: boolean }) {
   const c = s.compact;
-  if (!c) return null;
+  if (!c || (hideDone && c.state === 'done')) return null;
   const detail = compactDetail(c);
   const when = shortDateTime(c.at);
   const hover =
