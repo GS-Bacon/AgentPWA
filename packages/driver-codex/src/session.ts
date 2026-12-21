@@ -81,7 +81,9 @@ export class CodexSession implements DriverSession {
     if (!this.threadId || this.stopped || this.activeTurn || this.turnReady || this.pending.size ||
         this.subagents.running || this.restorations.size || this.draining ||
         this.early.some((message) => message.id !== undefined)) return;
-    return { ...this.opts, initialPrompt: undefined, resumeToken: this.threadId,
+    // 新規スレッドは最初のターンまで履歴が保存されない。再開済みの ID は発言がなくても維持する。
+    const resumeToken = this.opts.resumeToken || this.turnRevision > 0 ? this.threadId : undefined;
+    return { ...this.opts, initialPrompt: undefined, resumeToken,
       model: this.model, effort: this.effort, permissionMode: this.mode };
   }
 

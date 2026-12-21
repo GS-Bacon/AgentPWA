@@ -36,10 +36,10 @@ export async function startWithIdleRelease(
     timer.unref?.();
   }
 
-  async function open() {
+  async function open(resuming: boolean) {
     await closing;
     if (stopped) throw new Error('セッションは停止しています');
-    if (opts.resumeToken && beforeResume) {
+    if (resuming && beforeResume) {
       await beforeResume();
       if (stopped) throw new Error('セッションは停止しています');
     }
@@ -64,7 +64,7 @@ export async function startWithIdleRelease(
     return session;
   }
 
-  await open();
+  await open(!!opts.resumeToken);
   return {
     async send(action: UserAction) {
       if (stopped) throw new Error('セッションは停止しています');
@@ -72,7 +72,7 @@ export async function startWithIdleRelease(
       actions++;
       clearTimeout(timer);
       try {
-        if (!current && !opening) opening = open().finally(() => { opening = undefined; });
+        if (!current && !opening) opening = open(true).finally(() => { opening = undefined; });
         const session = opening ? await opening : current;
         if (stopped || !session) throw new Error('セッションは停止しています');
         await session.send(action);

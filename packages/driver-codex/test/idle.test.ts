@@ -8,9 +8,12 @@ const events: DriverEvent[] = [];
 let session: DriverSession;
 const beforeResume = vi.fn(async () => {});
 
-beforeEach(async () => {
+beforeEach(() => {
   beforeResume.mockClear();
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+});
+
+async function start(initialPrompt?: string, resumeToken?: string) {
   const driver = createDriver({
     beforeResume,
     launch: () => {
@@ -20,9 +23,9 @@ beforeEach(async () => {
     },
     version: async () => 'test',
   });
-  session = await driver.start({ sessionId: 'idle', cwd: '.', permissionMode: 'ask', initialPrompt: '初回' },
+  session = await driver.start({ sessionId: 'idle', cwd: '.', permissionMode: 'ask', initialPrompt, resumeToken },
     (event) => events.push(event));
-});
+}
 
 afterEach(async () => {
   await session.stop();
@@ -35,7 +38,36 @@ function complete() {
   servers[0].notify('turn/completed', { threadId: 'thread-test', turn: { id: 'turn-1', status: 'completed' } });
 }
 
+describe('発言前の自動休止', () => {
+  it('初回の送信は新規スレッドに一度だけ渡し、次の休止からその履歴を再開する', async () => {
+    await start();
+    await session.send({ type: 'set_model', effort: 'high' });
+    await wait();
+    expect(servers[0].child.exitCode).toBe(0);
+    await session.send({ type: 'send', text: '最初の依頼' });
+    expect(beforeResume).toHaveBeenCalledOnce();
+    const calls = servers[1].messages.filter((m) => /^(thread|turn)\//.test(m.method));
+    expect(calls.map((m) => m.method)).toEqual(['thread/start', 'turn/start']);
+    expect(calls[0].params).toMatchObject({ historyMode: 'paginated', config: { model_reasoning_effort: 'high' } });
+    expect(calls[0].params).not.toHaveProperty('threadId');
+    expect(events.filter((e) => e.type === 'message')).toMatchObject([{ role: 'user', text: '最初の依頼' }]);
+    servers[1].notify('turn/completed', { threadId: 'thread-test', turn: { id: 'turn-1', status: 'completed' } });
+    await wait();
+    await session.send({ type: 'send', text: '続き' });
+    expect(servers[2].messages.find((m) => m.method === 'thread/resume')?.params.threadId).toBe('thread-test');
+  });
+
+  it('既存の履歴を開いて発言せずに休止しても同じ ID を再開する', async () => {
+    await start(undefined, 'saved');
+    await wait();
+    await session.send({ type: 'send', text: '続き' });
+    expect(servers[1].messages.find((m) => m.method === 'thread/resume')?.params.threadId).toBe('saved');
+  });
+});
+
 describe('Codex の自動休止', () => {
+  beforeEach(() => start('初回'));
+
   it('起動補助が消えたら本流の終了を待って休止し、次の送信で探索先を確認する', async () => {
     servers[0].notify('item/completed', { threadId: 'thread-test', item: {
       id: 'cmd', type: 'commandExecution', command: 'example', status: 'failed', exitCode: -1,
