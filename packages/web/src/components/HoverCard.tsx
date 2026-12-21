@@ -160,6 +160,18 @@ export function HoverCardHost() {
   }, []);
   const hide = useRef(() => hideRef.current()).current;
   useHideOnMove(shown !== null, hide);
+  // 自動命名などで、ポインターを動かさないまま表示中の説明が変わることがある。
+  const el = shown?.el;
+  useLayoutEffect(() => {
+    if (!el) return;
+    const observer = new MutationObserver(() => {
+      const text = el.getAttribute('data-hover');
+      if (!text || !el.isConnected) hide();
+      else setShown({ el, rect: el.getBoundingClientRect(), text });
+    });
+    observer.observe(el, { attributes: true, attributeFilter: ['data-hover'] });
+    return () => observer.disconnect();
+  }, [el, hide]);
   if (!shown) return null;
   return (
     <HoverCard anchor={shown.rect}>

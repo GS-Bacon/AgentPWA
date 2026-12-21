@@ -14,14 +14,14 @@ export function sessionJob(code?: string, tags?: ProjectTag[]) {
 
 export type SessionJob = ReturnType<typeof sessionJob>;
 
-/** セッション名は変更せず、ホバーとスマホのメニューで確認できるようにする。 */
+/** 一覧と同じ名前を先頭に置き、直近の話題や返答と区別する。 */
 export function sessionDetail({ title, overview }: Session): string {
   const { topic, summarized, reply } = overview ?? {};
-  if (!topic && !reply) return title;
-  const lines = [topic || title];
-  if (reply && reply !== lines[0]) lines.push(`直近の返答　${reply}`);
-  const duplicate = topic === title || (title.endsWith('…') && topic?.startsWith(title.slice(0, -1)));
-  if (topic && !duplicate) lines.push(`名前　${title}`);
-  if (summarized) lines[0] = '要約　' + lines[0];
+  const lines = [title];
+  if (topic && topic !== title) {
+    if (title.endsWith('…') && topic.startsWith(title.slice(0, -1))) lines[0] = topic;
+    else lines.push(`${summarized ? '要約' : '依頼'}　${topic}`);
+  }
+  if (reply && reply !== topic && reply !== title) lines.push(`直近の返答　${reply}`);
   return lines.join('\n');
 }

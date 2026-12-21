@@ -34,7 +34,14 @@ describe('セッションの概要', () => {
     const s = { title: '調査', overview: { topic: '表示崩れの調査。表が対象。', summarized: true, reply: '列幅を修正しました。確認済みです。' } };
     const html = renderToStaticMarkup(createElement(SessionHeading, { s: { ...session, ...s }, job: undefined }));
     expect(html).toContain('>調査</h1>');
-    expect(sessionDetail(s)).toBe('要約　表示崩れの調査。表が対象。\n直近の返答　列幅を修正しました。確認済みです。\n名前　調査');
+    expect(sessionDetail(s)).toBe('調査\n要約　表示崩れの調査。表が対象。\n直近の返答　列幅を修正しました。確認済みです。');
+  });
+
+  it('自動命名後は元の依頼より先に新しい名前を表示する', () => {
+    const topic = '表の幅がずれるので調べてください';
+    expect(sessionDetail({ title: topic, overview: { topic } })).toBe(topic);
+    expect(sessionDetail({ title: '列幅の調査', overview: { topic } })).toBe(`列幅の調査\n依頼　${topic}`);
+    expect(sessionDetail({ title: '表の幅…', overview: { topic } })).toBe(topic);
   });
 
   it('長い名前は詳細で同じ名前を繰り返さない', () => {
