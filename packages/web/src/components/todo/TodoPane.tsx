@@ -34,10 +34,15 @@ import { folderByPath } from '../../lib/projects.ts';
 import { projectHeadStyle } from '../../lib/format.ts';
 import { TodoCreate, TodoDetail } from './TodoDetail.tsx';
 import { TodoTable } from './TodoTable.tsx';
+import { catalogSuppliers, hasPartList, matchesCatalog, numberLedger, partListRows } from '../../lib/partList.ts';
+import { TodoPopout } from './TodoPopout.tsx';
+import { todoHost } from './todoHost.ts';
+import type { TodoLocation } from '../../lib/todoWindow.ts';
 
 /** 端末ごとに覚える見た目の好み（DB ごと） */
 interface Prefs {
   collection?: string;
+  partList?: boolean;
   showDone?: boolean;
   detailWidth?: number;
   sheet?: number;
@@ -112,6 +117,8 @@ export function TodoPane({
   db,
   path,
   agent,
+  standalone,
+  onPopOut,
   lead,
   trail,
   onHeadDragStart,
@@ -121,6 +128,8 @@ export function TodoPane({
   path: string;
   /** 開いたプロジェクトの AI（同じフォルダの Claude と Codex のプロジェクトを見分けて、見出しの名前を選ぶ） */
   agent?: AgentKind;
+  standalone?: TodoLocation;
+  onPopOut?: () => void;
   lead?: React.ReactNode;
   trail?: React.ReactNode;
   /** 見出しをドラッグしてペインを動かす（iPad / Web） */
@@ -136,7 +145,9 @@ export function TodoPane({
   const scrollRef = useRef<HTMLDivElement>(null);
   const [mode, rootWidth] = useWidthMode(rootRef);
 
-  const [prefs, setPrefsState] = useState<Prefs>(() => loadPrefs(db));
+  const [prefs, setPrefsState] = useState<Prefs>(() => ({
+    ...loadPrefs(db), ...(standalone?.coll ? { collection: standalone.coll } : {}),
+  }));
   const setPrefs = (patch: Partial<Prefs>) =>
     setPrefsState((p) => {
       const next = { ...p, ...patch };
@@ -149,20 +160,24 @@ export function TodoPane({
   const [otherTitles, setOtherTitles] = useState<Map<string, string>>(new Map());
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
-  const [selected, setSelected] = useState<string | null>(null);
-  const [detail, setDetail] = useState<'view' | 'new' | null>(null);
+  const [selected, setSelected] = useState<string | null>(standalone?.id ?? null);
+  const [detail, setDetail] = useState<'view' | 'new' | null>(standalone?.id || standalone?.child ? 'view' : null);
   const [flash, setFlash] = useState<Set<string>>(new Set());
-  const [q, setQ] = useState('');
-  const [searchOpen, setSearchOpen] = useState(false);
+  const [q, setQ] = useState(standalone?.query ?? '');
+  const [searchOpen, setSearchOpen] = useState(!!standalone?.query);
+  const [catalogFilter, setCatalogFilter] = useState(standalone?.catalogFilter ?? '');
+  const [ledgerError, setLedgerError] = useState(false);
   const [sheet, setSheet] = useState(() => prefs.sheet ?? 55);
   const [sheetDrag, setSheetDrag] = useState<number | null>(null);
-  const [views, setViews] = useState<Record<string, ViewState>>({});
+  const [views, setViews] = useState<Record<string, ViewState>>(() => standalone?.coll ? {
+    [standalone.coll]: { ...EMPTY_VIEW, value: standalone.value ?? null, questions: !!standalone.questions },
+  } : {});
   /** Hub に残した見た目の好み（コレクションごと。全端末で共有） */
   const [hubPrefs, setHubPrefs] = useState<Record<string, AidbViewPrefs | null>>({});
   /** ui.children で混ぜるほかのコレクションのレコード */
   const [childRecords, setChildRecords] = useState<Record<string, AidbRecord[]>>({});
   /** 開いている、混ぜて出したレコード（部品の詳細の中の Todo など） */
-  const [childSel, setChildSel] = useState<{ collection: string; id: string } | null>(null);
+  const [childSel, setChildSel] = useState<{ collection: string; id: string } | null>(standalone?.child ?? null);
   /** 混ぜて出すコレクションに新しく作る形（「＋ Todo を足す」） */
   const [childNew, setChildNew] = useState<{ collection: string; initial: Record<string, unknown> } | null>(null);
   /** プロジェクトの HTML を開いているコレクション（ui の x-agentpwa.html） */
@@ -183,6 +198,9 @@ export function TodoPane({
     if (!describe) return undefined;
     return describe.collections.find((x) => x.name === prefs.collection) ?? defaultCollection(describe);
   }, [describe, prefs.collection]);
+  useEffect(() => {
+    if (standalone) document.title = `${c?.label || c?.name || 'Todo'} · ${projectName}`;
+  }, [standalone, c, projectName]);
 
   // 通知の受け取りと保存は、いまの値を ref で読む（購読をやり直さないため）
   const recordsRef = useRef(records);
@@ -246,12 +264,22 @@ export function TodoPane({
       if (seq !== loadSeq.current) return;
       // ui.children のレコード（部品ツリーの下に混ぜる Todo など）
       const kids: Record<string, AidbRecord[]> = {};
+      const ledger = numberLedger(d, col);
+      let failed = false;
+      if (ledger) {
+        const fields = ['part', 'job', 'no', 'model', 'status'].filter(k => ledger.fields[k]);
+        kids[ledger.name] = await listAll(db, ledger.name, undefined, fields).catch(() => {
+          failed = true;
+          return [];
+        });
+      }
       for (const ch of col.ui?.children ?? []) {
         if (kids[ch.collection] || !d.collections.some((x) => x.name === ch.collection)) continue;
         kids[ch.collection] = await listAll(db, ch.collection).catch(() => [] as AidbRecord[]);
       }
       if (seq !== loadSeq.current) return;
       setRecords(rs);
+      setLedgerError(failed);
       setChildRecords(kids);
       void loadTitles(d, col, seq);
     } catch (e) {
@@ -449,11 +477,13 @@ export function TodoPane({
   // 列の並びと見せる列（Hub に残した好み。見出しの列はいつも出す）
   const allColumns = useMemo(() => (c ? [...new Set([...defaultColumns(c), 'id', ...Object.keys(c.fields), 'updated_at', 'updated_by', 'created_at'])] : []), [c]);
   const colLayout = useMemo(() => (c ? columnLayout(c, defaultColumns(c), allColumns, hubPrefs[c.name]) : { order: [], shown: [] }), [c, allColumns, hubPrefs]);
+  const partList = hasPartList(c) && !!prefs.partList;
   const columns = useMemo(() => {
+    if (partList && c) return ['number', 'catalog', 'title', 'procure', 'maker', 'job'].filter(k => c.fields[k]);
     const tk = c && titleField(c);
     const shown = colLayout.shown.length ? colLayout.shown : c ? defaultColumns(c) : [];
     return tk && !shown.includes(tk) ? [tk, ...shown] : shown;
-  }, [c, colLayout]);
+  }, [c, colLayout, partList]);
   // ---- タブ（select の項目の値ごとに分ける。例: 分類ごとにタブを表示） ----
   // 項目は ui の x-agentpwa.tabs（このコレクション、無ければほかのコレクションの指定で、同じ名前の select の項目があるもの）、
   // 無ければ画面で選んだ項目。選んだ値は端末ごとに覚え、同じ項目を持つコレクション（部品ツリーなど）と、混ぜる Todo にも効かせる
@@ -485,7 +515,8 @@ export function TodoPane({
     (cc: AidbCollection, r: AidbRecord) => !tabField || tabValue === null || !cc.fields[tabField] || (r[tabField] ?? '') === tabValue,
     [tabField, tabValue],
   );
-  const scoped = useMemo(() => (c ? records.filter((r) => inTab(c, r)) : records), [records, c, inTab]);
+  const rows = useMemo(() => partList ? partListRows(records, childRecords.number ?? []) : records, [partList, records, childRecords.number]);
+  const scoped = useMemo(() => (c ? rows.filter(r => inTab(c, r) && (!partList || matchesCatalog(r, catalogFilter))) : rows), [rows, c, inTab, partList, catalogFilter]);
   const doneCount = c?.workflow ? scoped.filter((r) => isDone(c, r)).length : 0;
   const showDone = prefs.showDone ?? false;
   const view = (c && views[c.name]) || EMPTY_VIEW;
@@ -497,7 +528,7 @@ export function TodoPane({
   const tKey = c ? treeField(c) : undefined;
   const vp: AidbViewPrefs = (c && hubPrefs[c.name]) || {};
   const groupKey = c ? (vp.group === null ? undefined : vp.group && c.fields[vp.group] ? vp.group : c.ui?.group_by && c.fields[c.ui.group_by] ? c.ui.group_by : undefined) : undefined;
-  const treeOn = !!tKey && vp.tree !== false;
+  const treeOn = !partList && !!tKey && vp.tree !== false;
   const setViewPref = (patch: Partial<AidbViewPrefs>) => {
     if (!c) return;
     const next = { ...vp, ...patch };
@@ -513,7 +544,7 @@ export function TodoPane({
         .filter((ch): ch is { collection: string; via: string; coll: AidbCollection } => !!ch.coll && !!ch.coll.fields[ch.via]),
     [c, describe],
   );
-  const mixedOn = vp.mixed !== false;
+  const mixedOn = !partList && vp.mixed !== false;
   const childSets = useMemo<ChildSet[]>(() => (mixedOn ? childDefs.map((ch) => childSet(ch.coll, ch.via, (childRecords[ch.collection] ?? []).filter((r) => inTab(ch.coll, r)))) : []), [mixedOn, childDefs, childRecords, inTab]);
   const sumKey = c ? summaryField(c) : undefined;
   const questionCount = c?.ui?.questions ? scoped.filter((r) => isQuestion(c, r)).length : 0;
@@ -536,9 +567,9 @@ export function TodoPane({
       c,
       records: scoped,
       visible,
-      sort: c.workflow?.sort,
+      sort: partList ? 'number,catalog,title' : c.workflow?.sort,
       tree: treeOn ? tKey : undefined,
-      group: groupKey,
+      group: partList ? undefined : groupKey,
       titles,
       collapsed: new Set(view.collapsed),
       groupsClosed: new Set(view.groupsClosed),
@@ -552,7 +583,7 @@ export function TodoPane({
           }
         : undefined,
     });
-  }, [scoped, c, showDone, q, titles, selected, view, sumKey, treeOn, tKey, groupKey, filtering, childSets, childSel]);
+  }, [scoped, c, showDone, q, titles, selected, view, sumKey, treeOn, tKey, groupKey, filtering, childSets, childSel, partList]);
   const rowCount = items.filter((x) => x.kind === 'row').length;
 
   const remaining = c ? scoped.length - doneCount : 0;
@@ -663,6 +694,18 @@ export function TodoPane({
     clearTodoFocus(focus.n);
     setChildNew(null);
     setChildSel(null);
+    if (focus.restore) {
+      const t = focus.restore;
+      if (t.coll && t.coll !== c.name) navigate(t.coll);
+      setQ(t.query ?? '');
+      setSearchOpen(!!t.query);
+      setCatalogFilter(t.catalogFilter ?? '');
+      setViews(v => ({ ...v, [t.coll ?? c.name]: { ...EMPTY_VIEW, questions: !!t.questions, value: t.value ?? null } }));
+      setSelected(t.id ?? null);
+      setChildSel(t.child ?? null);
+      setDetail(t.id || t.child ? 'view' : null);
+      return;
+    }
     if (focus.coll && focus.coll !== c.name && describe.collections.some((x) => x.name === focus.coll)) {
       navigate(focus.coll, focus.id ?? null);
       return;
@@ -711,7 +754,8 @@ export function TodoPane({
 
   // ---- セッションの入力欄への @ID（Ctrl / ⌘ + クリック、右クリック・長押しのメニュー。lib/aidbRefs.ts） ----
   // どのコレクションの行でも同じ。入る先は、この DB を使うプロジェクトのセッションのうち最後に入力欄を触ったもの
-  const refTarget = useRefTarget(db);
+  const localTarget = useRefTarget(db);
+  const refTarget = standalone ? todoHost()?.target(db) ?? null : localTarget;
   const modHeld = useModHeld();
   const [hovering, setHovering] = useState(false);
   const [rowMenu, setRowMenu] = useState<{ x: number; y: number; id: string; coll: string } | null>(null);
@@ -814,7 +858,7 @@ export function TodoPane({
   // ---- 表示 ----
   const narrow = mode === 'narrow';
   const compactTop = mode !== 'wide';
-  const activeFilters = [view.value !== null, view.questions, showDone, groupKey !== (c?.ui?.group_by && c.fields[c.ui.group_by] ? c.ui.group_by : undefined), !!tKey && !treeOn, childDefs.length > 0 && !mixedOn].filter(Boolean).length;
+  const activeFilters = partList ? Number(view.value !== null) : [view.value !== null, view.questions, showDone, groupKey !== (c?.ui?.group_by && c.fields[c.ui.group_by] ? c.ui.group_by : undefined), !!tKey && !treeOn, childDefs.length > 0 && !mixedOn].filter(Boolean).length;
   // 種類（コレクション）の切り替え。セッションの見出しのモデル・権限モードと同じ小さなボタンで、押すとメニュー
   const collectionSelect =
     collections.length > 1 && c ? (
@@ -943,6 +987,7 @@ export function TodoPane({
           </select>
         </label>
       )}
+      {!partList && <>
       <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--fg-muted)' }}>
         まとめ方
         <select className="select" value={groupKey ?? ''} onChange={(e) => setViewPref({ group: e.target.value || null })}>
@@ -982,6 +1027,7 @@ export function TodoPane({
         </button>
       )}
       {!compactTop && expandButtons}
+      </>}
     </>
   ) : null;
 
@@ -1006,7 +1052,7 @@ export function TodoPane({
       )}
       {c && !compactTop && (
         <span className="todo-stat" data-hover={c.workflow ? '残り（完了以外）の件数' : '件数'}>
-          <b>{c.workflow ? remaining : records.length}</b>
+          <b>{c.workflow ? remaining : rows.length}</b>
           {c.workflow ? ' 残り' : ' 件'}
         </span>
       )}
@@ -1060,6 +1106,12 @@ export function TodoPane({
           <IconRefresh size={14} />
         </button>
       )}
+      {c && !childNew && detail !== 'new' && (
+        <TodoPopout standalone={!!standalone} onPopOut={onPopOut} target={{
+          db, path, agent, coll: c.name, id: detail === 'view' ? selected ?? undefined : undefined,
+          child: childSel, query: q, value: view.value, questions: view.questions, catalogFilter,
+        }} />
+      )}
       {trail}
     </header>
   );
@@ -1070,7 +1122,7 @@ export function TodoPane({
       ? (() => {
           const open = (r: AidbRecord) => !c.workflow || !isDone(c, r);
           const counts = new Map<string, number>();
-          for (const r of records) if (open(r)) counts.set(String(r[tabField] ?? ''), (counts.get(String(r[tabField] ?? '')) ?? 0) + 1);
+          for (const r of rows) if (open(r)) counts.set(String(r[tabField] ?? ''), (counts.get(String(r[tabField] ?? '')) ?? 0) + 1);
           const opts = [...(c.fields[tabField].options ?? []), ...[...counts.keys()].filter((k) => !(c.fields[tabField].options ?? []).includes(k))];
           const choose = (value: string | null) => {
             setSelected(null);
@@ -1081,7 +1133,7 @@ export function TodoPane({
           return (
             <div className="todo-tabs" role="tablist" aria-label={fieldLabel(c, tabField)}>
               <button role="tab" aria-selected={tabValue === null} className={tabValue === null ? 'on' : ''} onClick={() => choose(null)}>
-                すべて <small>{records.filter(open).length}</small>
+                すべて <small>{rows.filter(open).length}</small>
               </button>
               {opts
                 .filter((v) => counts.get(v) || v === tabValue)
@@ -1098,6 +1150,27 @@ export function TodoPane({
     <div ref={topRef} className="todo-top" style={{ marginTop: topHidden ? -topH : 0 }}>
       {head}
       {tabBar}
+      {hasPartList(c) && !showHtml && (
+        <div className="todo-parts">
+          <button className={`btn btn-sm todo-toggle${partList ? ' on' : ''}`} aria-pressed={partList}
+            onClick={() => {
+              setPrefs({ partList: !partList });
+              setPanelOpen(false);
+              scrollRef.current?.scrollTo(0, 0);
+            }}>
+            {partList ? '通常表示に戻す' : '部品番号・型番一覧'}
+          </button>
+          {partList && <>
+            <select className="select" aria-label="型番の絞り込み" value={catalogFilter} onChange={e => setCatalogFilter(e.target.value)}>
+              <option value="">すべての部品</option>
+              <option value="*">型番あり</option>
+              {catalogSuppliers(c?.fields.procure?.options).map(s => <option key={s} value={s}>{s}型番</option>)}
+            </select>
+            <span className="muted">{rowCount} 件</span>
+            {ledgerError && <span role="alert">採番台帳を読めないため、ツリーの値だけを表示しています</span>}
+          </>}
+        </div>
+      )}
       {!compactTop && toolsInner && <div className="todo-tools">{toolsInner}</div>}
       {compactTop && panelOpen && toolsInner && (
         <div className="todo-panel">
@@ -1219,7 +1292,9 @@ export function TodoPane({
             <QuestionBox c={c} records={scoped} titles={titles} onSave={save} onOpen={(id) => onSelect(id, true)} selectedId={selected} />
           ) : rowCount === 0 ? (
             <div className="empty">
-              {tabValue !== null && scoped.length === 0
+              {partList && catalogFilter && !scoped.length
+                ? '該当する型番はありません'
+                : tabValue !== null && scoped.length === 0
                 ? `「${tabLabel(tabValue)}」の${c.label || c.name}はありません`
                 : filtering
                   ? '見つかりません'
@@ -1229,6 +1304,8 @@ export function TodoPane({
             </div>
           ) : (
             <TodoTable
+              key={partList ? 'parts' : 'normal'}
+              partList={partList}
               c={c}
               items={items}
               columns={columns}

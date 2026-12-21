@@ -3,6 +3,10 @@ import { AGENT_LABEL, type AgentKind } from '@agentpwa/shared';
 import type { ReactNode } from 'react';
 import { AGENT_COLOR } from '../lib/format.ts';
 
+export function IconOpenTab() {
+  return <Svg size={14}><path d="M14 4h6v6M20 4l-9 9M18 14v6H4V6h6" /></Svg>;
+}
+
 function Svg({ size = 16, children, fill = false, sw = 2 }: { size?: number; children: ReactNode; fill?: boolean; sw?: number }) {
   return (
     <svg

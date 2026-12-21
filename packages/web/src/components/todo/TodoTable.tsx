@@ -60,6 +60,7 @@ export function TodoTable({
   widths,
   onResizeColumn,
   paneWidth,
+  partList = false,
 }: {
   c: AidbCollection;
   /** まとまりの見出しとレコードの行（buildDisplay で組み立てたもの） */
@@ -90,11 +91,17 @@ export function TodoTable({
   onResizeColumn?: (key: string, width: number | null) => void;
   /** ペインの幅（狭い幅の既定の列の幅に使う） */
   paneWidth?: number;
+  partList?: boolean;
 }) {
   // ドラッグ中の列の幅（離したら onResizeColumn で覚える）
   const [drag, setDrag] = useState<{ key: string; width: number } | null>(null);
   const lastTap = useRef<{ key: string; at: number } | null>(null);
-  const widthOf = (k: string) => (drag?.key === k ? drag.width : widths?.[k] ?? colWidth(c, k, c.fields[k], compact, paneWidth));
+  const widthOf = (k: string) => {
+    const saved = drag?.key === k ? drag.width : widths?.[k];
+    if (saved) return saved;
+    if (partList && k === 'catalog') return compact ? Math.max(152, Math.min(210, paneWidth - 144)) : 280;
+    return colWidth(c, k, c.fields[k], compact, paneWidth);
+  };
   /** 見出しの右端をドラッグして幅を変える（指でも動く）。ダブルクリック・ダブルタップで既定に戻す */
   const startResize = (k: string) => (e: React.PointerEvent) => {
     e.preventDefault();
@@ -146,7 +153,7 @@ export function TodoTable({
   const anyKids = items.some((x) => (x.kind === 'row' && (x.hasKids || x.depth > 0)) || x.kind === 'child');
   const width = columns.reduce((n, k) => n + widthOf(k), 0);
   return (
-    <table className="todo-table" style={{ width, ['--todo-row' as string]: `${rowHeight}px` }}>
+    <table className={partList ? 'todo-table part-list' : 'todo-table'} style={{ width, ['--todo-row' as string]: `${rowHeight}px` }}>
       <colgroup>
         {columns.map((k) => (
           <col key={k} style={{ width: widthOf(k) }} />
@@ -193,12 +200,15 @@ export function TodoTable({
           }
           const r = item.rec;
           return (
-          <tr key={r.id} data-row={r.id} className={[r.id === selectedId ? 'sel' : '', isDone(c, r) ? 'done' : '', item.dim ? 'dim' : '', flash.has(r.id) ? 'flash' : ''].filter(Boolean).join(' ')}>
+          <tr key={partList ? JSON.stringify([r.id, r.number]) : r.id} data-row={r.id} className={[r.id === selectedId ? 'sel' : '', isDone(c, r) ? 'done' : '', item.dim ? 'dim' : '', flash.has(r.id) ? 'flash' : ''].filter(Boolean).join(' ')}>
             {columns.map((k) => {
               const f = c.fields[k];
               const v = r[k];
               // 見出しは人が書ける項目でも表では直さない（押すと詳細を開く）
-              const rw = humanWritable(f) && k !== tKey;
+              const rw = !partList && humanWritable(f) && k !== tKey;
+              if (partList && (k === 'number' || k === 'catalog')) {
+                return <td key={k} className="part-code" onClick={() => onSelect(r.id, true)}>{v ? String(v) : <span className="muted">—</span>}</td>;
+              }
               const isEditing = editing?.id === r.id && editing.key === k;
               const label = `${fieldLabel(c, k)}（${r.id}）`;
               const cls = [k === 'id' ? 'id' : '', k === tKey ? 'title' : '', rw ? 'rw' : '', isEditing ? 'editing' : ''].filter(Boolean).join(' ');

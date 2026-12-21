@@ -9,7 +9,7 @@ import { loadEvents, retainEvents, useStore } from '../lib/store.ts';
 import { displayPath, fileUrl, isViewUrl, samePath, standaloneViewerUrl } from '../lib/viewer.ts';
 import { handleViewerMessage, openViewerTab } from '../lib/viewerBridge.ts';
 import { typingElement } from '../lib/focus.ts';
-import { IconClose } from './Icons.tsx';
+import { IconClose, IconOpenTab } from './Icons.tsx';
 import { PathMarkdown } from './PathMarkdown.tsx';
 
 /** 文字のファイルとして表示する上限 */
@@ -389,9 +389,7 @@ export function FileViewer({
       {/* URL のページは、iPad でも新しいタブで開けるようにする（http のページは、この画面の中に出せないことがある） */}
       {!standalone && tabUrl && (isUrl || !isTouch) && (
         <a className="btn btn-ghost btn-icon-sm" href={tabUrl} target="_blank" rel="noopener noreferrer" aria-label="新しいタブで開く" data-hover={onPopOut ? '新しいタブで開く（このペインは閉じる）' : '新しいタブで開く'} onClick={(e) => openTab(e, sessionId, tabUrl, onPopOut)}>
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
-            <path d="M14 4h6v6M20 4l-9 9M18 14v6H4V6h6" />
-          </svg>
+          <IconOpenTab />
         </a>
       )}
     </>
