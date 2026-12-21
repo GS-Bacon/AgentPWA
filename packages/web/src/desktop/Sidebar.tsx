@@ -8,7 +8,7 @@ import { AGENT_KINDS, type AgentKind } from '@agentpwa/shared';
 import type { SessionSummary } from '@agentpwa/hub/api';
 import { getState, moveProject, needsAnswer, setProjectHidden, useStore, waitingCount } from '../lib/store.ts';
 import { sessionDetail } from '../lib/sessionOverview.ts';
-import { AGENT_LABEL, PROJECT_COLOR_VAR, elapsed, projectListStyle, statusView, timeLabel } from '../lib/format.ts';
+import { AGENT_LABEL, elapsed, projectListStyle, statusView, timeLabel } from '../lib/format.ts';
 import { openSessionInNewPane, openTodo, type LayoutState } from '../lib/layout.ts';
 import { aidbDbFor } from '../lib/aidb.ts';
 import { ProjectSessions } from './ProjectSessions.tsx';
@@ -46,36 +46,32 @@ type OnMenu = (id: string, x: number, y: number) => void;
 /** プロジェクトの見出しの右クリック・長押しでメニューを開く */
 type OnProjectMenu = (p: Project, x: number, y: number) => void;
 
-/** 固定グループでは「後で読む」の印よりも元の状態を示す。 */
-function summaryStatus(s: SessionSummary) {
-  if (s.status === 'idle') return s.unread ? { label: '未読', cls: 'st-unread' } : { label: '既読', cls: 'st-idle' };
-  if (s.status === 'running') return { label: '進行中', cls: 'st-running' };
+/** 「後で読む」は時計で示し、番号欄は元の状態色を保つ。 */
+function sidebarStatus(s: SessionSummary, summary: boolean) {
+  if (summary && s.status === 'idle') return s.unread ? { label: '未読', cls: 'st-unread' } : { label: '既読', cls: 'st-idle' };
+  if (summary && s.status === 'running') return { label: '進行中', cls: 'st-running' };
   return statusView(s.laterSince ? { ...s, laterSince: undefined } : s);
 }
 
 function SideRow({ s, project, color = project?.color, paneNo, selected, now, onOpen, onMenu }: { s: SessionSummary; project?: Project; color?: Project['color']; paneNo?: number; selected: boolean; now: number; onOpen: () => void; onMenu: OnMenu }) {
   const longPress = useLongPress((x, y) => onMenu(s.id, x, y));
   const overview = sessionDetail(s);
-  const status = project ? summaryStatus(s) : statusView(s);
+  const status = sidebarStatus(s, !!project);
+  const stopped = s.status === 'stopped';
+  const quiet = stopped && !s.unread && !selected && !paneNo && !s.pinned;
+  const showTime = !stopped && !s.laterSince && s.status !== 'waiting_input';
+  const detail = project ? `${project.name} · ${status.label}` : status.label;
+  const hint = showTime ? `${detail} · ${timeLabel(s, now)}` : detail;
+  const pane = paneNo ? `ペイン${paneNo}で表示中` : undefined;
+  // 質問・後で読むは印で示し、判断に必要な許可待ちとエラーは文字も残す。
   const sub = project ? null : s.archived ? (
-    <span className="srow-sub ellipsis muted">
-      {s.folderName} · {elapsed(s.updatedAt, now)}
-    </span>
-  ) : s.rank <= 3 && s.status !== 'idle' ? (
-    <span className="srow-sub ellipsis">
-      <span className={`st ${status.cls}`}>{status.label} {elapsed(s.statusSince, now)}</span>
-    </span>
-  ) : s.rank === 5 ? (
-    <span className="srow-sub ellipsis">
-      <span className={`st ${status.cls}`}>{status.label}</span> <span className="muted">· {timeLabel(s, now)}</span>
-    </span>
-  ) : s.status === 'stopped' || s.status === 'error' ? (
-    <span className="srow-sub ellipsis muted">{status.label} · {elapsed(s.updatedAt, now)}</span>
+    <span className="srow-sub ellipsis muted">{s.folderName}{showTime && ` · ${elapsed(s.updatedAt, now)}`}</span>
+  ) : s.status === 'waiting_approval' || s.status === 'error' ? (
+    <span className={`srow-sub st ${status.cls}`}>{status.label}{showTime && ` · ${timeLabel(s, now)}`}</span>
   ) : null;
-  const detail = project ? `${project.name} · ${status.label}` : sub ? undefined : status.label;
   return (
     <div
-      className={`srow${project ? ' summary-row' : ''}${s.rank === 1 ? ' srow-attention' : ''}${selected ? ' selected' : ''}`}
+      className={`srow${quiet ? ' srow-quiet' : ''}${s.rank === 1 ? ' srow-attention' : ''}${selected ? ' selected' : ''}`}
       draggable={!project}
       onDragStart={(e) => {
         e.dataTransfer.setData(DRAG_TYPE, s.id);
@@ -104,32 +100,24 @@ function SideRow({ s, project, color = project?.color, paneNo, selected, now, on
           onMenu(s.id, r.left + 24, r.bottom);
         }
       }}
-      data-hover={detail ? `${overview}\n${detail} · ${timeLabel(s, now)}` : overview}
-      style={{
-        ...(color && projectListStyle(color)),
-        boxShadow: project ? `inset 3px 0 ${color ? PROJECT_COLOR_VAR[color] : 'var(--border)'}` : undefined,
-      }}
+      aria-current={selected || undefined}
+      data-hover={`${overview}\n${hint}`}
+      style={color ? projectListStyle(color) : undefined}
     >
-      {project && <span className={`summary-dot ${status.cls}`} aria-hidden="true" />}
-      {!project && (
-        <span className={`dot ${status.cls}`} aria-hidden="true">
-          ●
-        </span>
-      )}
+      <span className={`srow-status ${status.cls}`} data-hover={pane} aria-hidden="true">
+        {paneNo && <span>{paneNo}</span>}
+      </span>
       <span className="srow-main">
-        <span className="srow-title ellipsis" style={s.rank === 6 ? { fontWeight: 500 } : undefined}>{s.title}</span>
-        {detail && <span className="sr-only">{detail}</span>}
+        <span className="srow-title ellipsis">{s.title}</span>
+        {!sub && !stopped && <span className="sr-only">{detail}</span>}
+        {pane && <span className="sr-only">{pane}</span>}
         {sub}
       </span>
       <PinMark s={project ? { pinned: s.pinned } : s} />
       <AutoWarn s={s} />
       <CompactMark s={s} />
-      {project && <time className="muted">{timeLabel(s, now)}</time>}
-      {paneNo && (
-        <span className={project && selected ? 'pane-tag pane-tag-on' : 'pane-tag'} data-hover={`ペイン${paneNo}で表示中`} aria-label={`ペイン${paneNo}で表示中`}>
-          {paneNo}
-        </span>
-      )}
+      {stopped && <span className="srow-sub muted">{project && <span className="sr-only">{project.name} · </span>}{status.label}</span>}
+      {project && showTime && <time className="muted">{timeLabel(s, now)}</time>}
     </div>
   );
 }
@@ -273,7 +261,7 @@ function ProjectGroup({
             ▸
           </span>
           <AgentIcon agent={p.agent} />
-          <span className="ellipsis" style={{ fontSize: 13, fontWeight: 600 }}>{p.name}</span>
+          <span className="ellipsis">{p.name}</span>
           {!p.registered && <span className="muted" style={{ fontSize: 11, flex: 'none' }}>登録外</span>}
           {p.archived && <span className="muted" style={{ fontSize: 11 }}>保管中</span>}
           {!p.archived && p.hidden && <span className="muted" style={{ fontSize: 11, flex: 'none' }}>非表示</span>}
@@ -413,7 +401,7 @@ export function Sidebar({
   const resize = (px: number) => update(l => ({...l, sidebarWidth: Math.max(200, Math.min(570, window.innerWidth - 260, Math.round(px)))}));
   return (
     <aside className="session-sidebar" style={{ width, flex: 'none', background: 'var(--bg-muted)', display: 'flex', flexDirection: 'column', minHeight: 0 }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '0 12px', height: 40, borderBottom: '1px solid var(--border)', flex: 'none' }}>
+      <div className="sidebar-head">
         <h2 style={{ fontSize: 13, fontWeight: 600, flex: 1 }}>{t("プロジェクト", "Projects")}</h2>
         {total > 0 && (
           <span style={{ fontSize: 12, color: 'var(--attention)', fontWeight: 600 }}>
@@ -461,20 +449,20 @@ export function Sidebar({
         </SettingsPopup>
       )}
       {usageAgents.length > 0 && (
-        <div style={{ padding: '6px 12px', borderBottom: '1px solid var(--border)', flex: 'none', display: 'flex', flexDirection: 'column', gap: 4 }}>
+        <div className="sidebar-usage">
           {usageAgents.map((a) => (
             <UsageCompact key={a} agent={a} usage={usage[a]} now={now} />
           ))}
         </div>
       )}
-      <div style={{ padding: '8px 10px', display: 'flex', gap: 8, borderBottom: '1px solid var(--border)', flex: 'none' }}>
+      <div className="sidebar-search">
         <label htmlFor="side-search" className="sr-only">セッションを検索</label>
-        <input id="side-search" type="search" className="input" placeholder={t("検索…", "Search…")} value={q} onChange={(e) => setQ(e.target.value)} style={{ flex: 1, height: 'var(--control)', padding: '4px 8px' }} />
+        <input id="side-search" type="search" className="input" placeholder={t("検索…", "Search…")} value={q} onChange={(e) => setQ(e.target.value)} />
         <button className="btn" onClick={() => onNew()}>
           <IconPlus size={14} /> {t("新規", "New")}
         </button>
       </div>
-      <div style={{ flex: '1 1 auto', overflowY: 'auto', minHeight: 0 }}>
+      <div className="sidebar-list">
         {(['later', 'active'] as const).map((key) => (
           <SummaryGroup key={key} later={key === 'later'} entries={summaries[key]} row={summaryRow}
             collapsed={collapsed.has(key)} toggle={() => toggleGroup(key)} />
@@ -529,7 +517,7 @@ export function Sidebar({
           onClose={closeProjectMenu}
         />
       )}
-      <div style={{ borderTop: '1px solid var(--border)', padding: '6px 10px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flex: 'none' }}>
+      <div style={{ borderTop: '1px solid var(--border)', padding: '2px 7px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flex: 'none' }}>
         <ConnState />
         <span style={{ flex: 1 }} />
         <button className="btn btn-ghost" style={{ height: 30 }} aria-haspopup="dialog" onClick={(e) => onSettings(settingsPoint(e))}>

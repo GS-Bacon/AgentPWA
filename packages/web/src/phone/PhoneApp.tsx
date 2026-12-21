@@ -253,19 +253,15 @@ function ProjectTabs({ projects, current, total, go }: { projects: Project[]; cu
         }}
         aria-current={on ? 'page' : undefined}
         className={project ? 'project-tab' : undefined}
-        style={{
-          ...(project && projectListStyle(project.color)),
-          flex: 'none', height: 44, padding: '0 10px', display: 'flex', alignItems: 'center', gap: 6, textDecoration: 'none',
-          borderBottom: `2px solid ${on ? 'var(--tab-active)' : 'transparent'}`, color: on ? 'var(--fg)' : 'var(--fg-muted)', fontWeight: on ? 600 : 500, fontSize: 13, whiteSpace: 'nowrap',
-        }}
+        style={project ? projectListStyle(project.color) : undefined}
       >
-        {project ? <><AgentIcon agent={project.agent} />{project.name}</> : 'すべて'}
-        {count > 0 && <span className="count" style={{ minWidth: 16, height: 16 }}>{count}</span>}
+        {project ? <><AgentIcon agent={project.agent} size={13} />{project.name}</> : 'すべて'}
+        {count > 0 && <span className="count">{count}</span>}
       </a>
     );
   };
   return (
-    <nav ref={ref} aria-label={t("プロジェクト", "Projects")} style={{ flex: 'none', display: 'flex', background: 'var(--bg-muted)', borderBottom: '1px solid var(--border)', padding: '0 8px', overflowX: 'auto', scrollbarWidth: 'none' }}>
+    <nav ref={ref} className="project-tabs" aria-label={t("プロジェクト", "Projects")}>
       {tab(null)}
       {projects.map(tab)}
     </nav>
