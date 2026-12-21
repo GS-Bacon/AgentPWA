@@ -152,6 +152,12 @@ describe('セッション間のメッセージ', () => {
 });
 
 describe('Hub の説明（hubGuide）', () => {
+  it('Git Bash では curl に JSON を引数で渡さず、標準入力を使うよう明記する', () => {
+    const guide = buildHubGuide('http://localhost', 'self', 'claude', { titlePending: true })!;
+    expect(guide.includes('Git Bash の curl')).toBe(process.platform === 'win32');
+    expect(guide).toContain("--data-binary @- <<'JSON'");
+  });
+
   it('SSH 先の自動命名には中継の URL と合言葉を使う', () => {
     for (const agent of ['codex', 'claude'] as const) {
       const guide = buildHubGuide('$AGENTPWA_HUB_URL', 'self', agent, { relayed: true, titlePending: true })!;

@@ -198,12 +198,46 @@ describe('セッションの AI からの呼び出し（HTTP）', () => {
     expect(manager.get(id).title).toBe('表の列幅を調整してほしい');
     const names: string[] = [];
     manager.on('session', s => names.push(s.title));
+    for (const title of ['???????????????', ' ? ? ', 'CSV???', '列幅\uFFFD調整']) {
+      expect((await submit(title)).statusCode).toBe(400);
+    }
+    expect(manager.get(id).title).toBe('表の列幅を調整してほしい');
+    expect(names).toEqual([]);
     expect((await submit(' 表の列幅調整 ')).json()).toEqual({ registered: true });
     expect((await submit('別の名前')).json()).toEqual({ registered: false });
     expect(names).toEqual(['表の列幅調整']);
     await manager.action(id, { type: 'send', text: '続けて' });
     expect(manager.get(id).title).toBe('表の列幅調整');
     expect(store!.loadSessions().find(s => s.id === id)).toMatchObject({ title: '表の列幅調整', titlePending: false });
+  });
+
+  it('旧版の疑問符だけの名前は、本人の登録成功と文字数が一致する場合だけ一度復元する', async () => {
+    const { manager, proj } = await setup();
+    const title = '検索結果のページ表示';
+    const broken = '?'.repeat(title.length);
+    async function seed(name: string, registered = true, other = false) {
+      const { id } = await manager.create({ agent: 'claude', cwd: proj, title: name, permissionMode: 'ask' });
+      const summary = 'curl -sS -X POST "http://127.0.0.1:8787/api/sessions/' + (other ? 'other' : id) +
+        '/auto-title" -H "Content-Type: application/json" --data-binary ' + "'" + JSON.stringify({ title }) + "' ; echo ok";
+      store!.insertEvent({ sessionId: id, seq: 20, at: new Date().toISOString(), type: 'tool', name: 'Bash',
+        toolId: 'name', state: 'done', summary, output: JSON.stringify({ registered }) + 'ok' });
+      return id;
+    }
+    const id = await seed(broken);
+    const failed = await seed(broken, false);
+    const other = await seed(broken, true, true);
+    const short = await seed('???');
+    const manual = await seed('手動の名前');
+    manager.repairLegacyTitles();
+    expect(manager.get(id).title).toBe(title);
+    expect(store!.loadSessions().find(s => s.id === id)?.title).toBe(title);
+    expect(manager.get(failed).title).toBe(broken);
+    expect(manager.get(other).title).toBe(broken);
+    expect(manager.get(short).title).toBe('???');
+    expect(manager.get(manual).title).toBe('手動の名前');
+    await manager.update(id, { title: broken });
+    manager.repairLegacyTitles();
+    expect(manager.get(id).title).toBe(broken);
   });
 
   it('本人以外の登録、不正な候補、明示した名前や途中で変更した名前の上書きを防ぐ', async () => {

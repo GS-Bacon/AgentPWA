@@ -33,6 +33,7 @@ function windowsGuide(): string[] {
   return [
     '## Windows での実行',
     '- Bash と PowerShell の構文を混ぜない。実行ファイルはプロジェクト指定のパスを優先し、不明なら Bash は command -v、PowerShell は Get-Command で確認する。',
+    '- Git Bash の curl で Hub に送る JSON は、必ず --data-binary @- とヒアドキュメントで標準入力から渡してください。引数に直接書くと日本語が「?」に化けることがあります。',
     '- PowerShell では 5.1 互換で書く。UTF-8 のファイルは Get-Content -Encoding UTF8。外部コマンドへの日本語のパイプは $OutputEncoding = [Text.UTF8Encoding]::new($false)。JSON は標準入力対応なら標準入力、aidb add は title=値 などの個別引数を使う。',
     '- rg の対象は空白で列挙し、ワイルドカードは -g に渡す。Bash の {a,b} 展開は使わない。外部コマンドを Select-Object -First で打ち切らず、git log -n や rg -m（ファイルごと）、または結果を変数に受けてから絞る。該当なしを許す検索だけ終了コード 1 を区別し、実エラーは残す。',
     '- .git への書き込み・ネットワーク・別の所有者の worktree 操作は読み取りと分け、必要なコマンドだけ所定の承認手順で実行。safe.directory の全体設定や権限モードは変えない。',

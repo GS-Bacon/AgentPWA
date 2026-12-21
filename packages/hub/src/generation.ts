@@ -136,6 +136,9 @@ export async function prepare(host: Host, commit: string | undefined, previous?:
           manager.takeOver(previous);
           previous = undefined;
         } else manager.scheduleAutoResume();
+        // 旧データの読み取りに失敗しても稼働版の切り替えは完了させる。
+        try { manager.repairLegacyTitles(); }
+        catch { console.warn('[hub] 旧版の自動タイトルを復元できませんでした'); }
       },
     };
   } catch (error) {

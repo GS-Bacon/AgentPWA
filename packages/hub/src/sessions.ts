@@ -996,8 +996,34 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
         title.includes(this.tokens.token(id))) {
       throw new HttpError(400, 'タイトルは40文字以内の1行で指定してください');
     }
+    // Windows の curl が引数の日本語だけを「?」に置換すると、英数字が残る場合もある。
+    if (/^[?\s]+$|\?{3,}|\uFFFD/u.test(title)) {
+      throw new HttpError(400, 'タイトルが文字化けしています。JSON は UTF-8 の標準入力から送ってください');
+    }
     await this.update(id, { title });
     return true;
+  }
+
+  /** 旧版で全て「?」になった自動名を一度だけ復元する。手動で名前を付け直した後は再処理しない。 */
+  repairLegacyTitles(): void {
+    const key = 'migration:curl-auto-title';
+    if (this.store.cacheValue(key)) return;
+    for (const rec of this.records.values()) {
+      if (rec.titlePending !== false || rec.archived || !/^\?{3,40}$/.test(rec.title)) continue;
+      // 初回の登録が成功したコマンドだけを対象にする。記録のコマンドは実行しない。
+      for (const ev of this.store.eventsAfter(rec.id, 0, 50)) {
+        if (ev.type !== 'tool' || ev.name !== 'Bash' || ev.state !== 'done' || ev.parentToolId ||
+            !ev.output?.startsWith('{"registered":true}')) continue;
+        const post = /^curl -sS -X POST "http:\/\/127\.0\.0\.1:\d+\/api\/sessions\/([^/"]+)\/auto-title" /.exec(ev.summary);
+        if (!post || post[1] !== rec.id) continue;
+        const body = ev.summary.slice(post[0].length).replace(/^(?:-H "[^"]*" )+/, '');
+        const title = /^--data-binary '\{"title":"([\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー]+)"\}'/u.exec(body)?.[1];
+        if (!title || Array.from(title).length !== rec.title.length) continue;
+        this.patchRecord(rec.id, { title });
+        break;
+      }
+    }
+    this.store.setCacheValue(key, 'done');
   }
 
   /**
