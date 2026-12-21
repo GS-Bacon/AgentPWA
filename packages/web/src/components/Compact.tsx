@@ -1,6 +1,6 @@
 // 会話の圧縮（自動の圧縮・/compact）の表示: 会話の中の区切り線と、一覧の行の印
 import type { SessionSummary } from '@agentpwa/hub/api';
-import { compactDetail, shortDateTime } from '../lib/compact.ts';
+import { compactAmount, compactDetail, shortDateTime } from '../lib/compact.ts';
 import type { Item } from '../lib/transcript.ts';
 import { IconCompact } from './Icons.tsx';
 
@@ -11,11 +11,13 @@ export function CompactDivider({ item }: { item: CompactItem }) {
   const failed = item.state === 'failed';
   const label = failed ? '圧縮失敗' : item.state === 'running' ? '会話を圧縮中' : '会話を圧縮しました';
   const info = [label, compactDetail(item), shortDateTime(item.at)].filter(Boolean).join(' · ');
+  const amount = item.state === 'done' ? compactAmount(item) : '';
+  const accessible = [label, amount, item.summary ? '詳細と要約' : '詳細'].filter(Boolean).join('。');
   return (
     <details className={`compact-sep compact-${item.state}`}>
-      <summary className="compact-line" data-hover={info} aria-label={`${label}。詳細${item.summary ? 'と要約' : ''}`}>
+      <summary className="compact-line" data-hover={info} aria-label={accessible}>
         <IconCompact size={16} />
-        {failed && label}
+        {failed ? label : amount}
       </summary>
       <div className="compact-info">{info}</div>
       {failed && item.error && <div className="compact-error">{item.error}</div>}

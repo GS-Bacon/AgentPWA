@@ -249,7 +249,7 @@ kbd {
 }
 
 /* ---- 会話（トランスクリプト） ---- */
-.transcript { display: flex; flex-direction: column; gap: 10px; padding: 10px 12px; }
+.transcript { --transcript-gap: 10px; display: flex; flex-direction: column; gap: var(--transcript-gap); padding: 10px 12px; }
 /* 会話の下端を基準に浮かせ、ボタンの出入りで本文の高さを変えない。 */
 .answer-jump { position: relative; height: 0; }
 .answer-jump .btn { position: absolute; bottom: 12px; right: 16px; height: 36px; }
@@ -340,8 +340,11 @@ kbd {
  */
 .tools { display: flex; flex-direction: column; gap: 2px; font: 11.5px var(--mono); color: var(--fg-faint); }
 .transcript > .tools { margin: -4px 0; }
-.work-details { min-width: 0; margin: -5px 0; }
-.work-details > button { display: flex; align-items: flex-start; gap: 6px; min-width: 36px; max-width: 100%; min-height: 34px; text-align: left; padding: 8px 0; background: none; border: 0; color: var(--fg-muted); font-size: 12px; line-height: 1.5; cursor: pointer; }
+/* 作業履歴どうしは会話の行間を相殺し、本文との間には半分残す。 */
+.transcript > :is(.work-details, .resolved, .compact-sep) { margin-block: calc(var(--transcript-gap) / -2); }
+.transcript > .compact-sep[open] { margin-bottom: 0; }
+.work-details { min-width: 0; }
+.work-details > button { display: flex; align-items: flex-start; gap: 6px; min-width: 36px; max-width: 100%; min-height: 24px; text-align: left; padding: 3px 0; background: none; border: 0; color: var(--fg-muted); font-size: 12px; line-height: 1.5; cursor: pointer; }
 .work-heading { display: flex; align-items: center; height: 1.5em; flex: none; }
 .work-preview { display: flex; flex-wrap: wrap; gap: 2px 12px; min-width: 0; }
 .work-text { overflow-wrap: anywhere; min-width: 0; }
@@ -366,12 +369,11 @@ kbd {
 .note { font-size: 12px; color: var(--fg-faint); }
 .transcript > .note.st-running { color: var(--fg-muted); }
 .note-error { color: var(--danger); white-space: pre-wrap; }
-.resolved { font: 11.5px var(--mono); color: var(--fg-faint); }
+.resolved { font: 11.5px/18px var(--mono); color: var(--fg-faint); }
 /* 会話の圧縮。区切り線全体で詳細を開閉する */
 .compact-sep { font-size: 12px; color: var(--fg-muted); overflow-wrap: anywhere; }
-.compact-line { display: flex; align-items: center; gap: 8px; min-height: var(--control-sm); cursor: pointer; list-style: none; }
+.compact-line { display: flex; align-items: center; gap: 6px; min-height: 24px; cursor: pointer; list-style: none; }
 .compact-line::-webkit-details-marker { display: none; }
-@media (pointer: coarse) { .compact-line { min-height: var(--control-lg); } }
 .compact-line::before, .compact-line::after { content: ''; flex: 1 1 16px; min-width: 16px; border-top: 1px solid var(--border); }
 .compact-done .compact-line:hover, .compact-done[open] .compact-line { color: var(--link); }
 .compact-running .compact-line { color: var(--running); }
@@ -395,7 +397,7 @@ kbd {
 .subagent-line .tool-name { color: var(--fg); }
 /* 会話に埋め込むとき（ペインが低いとき） */
 .sub-inline { margin: 2px 0 2px 6px; padding-left: 10px; border-left: 1px solid var(--border); max-height: 240px; overflow-y: auto; overscroll-behavior: contain; font: 14px var(--font); color: var(--fg); }
-.sub-inline .transcript { padding: 4px 0; gap: 8px; }
+.sub-inline .transcript { padding: 4px 0; --transcript-gap: 8px; }
 .subpane { display: flex; flex-direction: column; min-height: 0; border-top: 1px solid var(--border); background: var(--bg); position: relative; }
 /* スマホ: 本流の上に全面で重ねる */
 .subpane-full { position: absolute; inset: 0; z-index: 2; border-top: none; }
@@ -440,7 +442,6 @@ kbd {
 .subpane-tool .chev.down { transform: rotate(90deg); }
 .subpane-tool .chev.up { transform: rotate(-90deg); }
 .subpane-body { flex: 1 1 auto; overflow-y: auto; min-height: 0; overscroll-behavior: contain; }
-.sub-transcript { gap: 10px; }
 .sub-prompt { font: 12px var(--mono); color: var(--fg-muted); }
 .sub-prompt button { all: unset; cursor: pointer; display: flex; gap: 6px; align-items: baseline; min-width: 0; max-width: 100%; }
 .sub-prompt .chev { display: inline-flex; align-self: center; color: var(--fg-faint); transition: transform .1s; }

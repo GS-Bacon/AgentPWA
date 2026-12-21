@@ -7,6 +7,16 @@ export function tokenLabel(n: number): string {
   return `${man >= 100 ? Math.round(man) : Math.round(man * 10) / 10}万`;
 }
 
+/** 区切り線には前後の量と、丸める前のトークン数から求めた削減率を出す。 */
+export function compactAmount({ preTokens: before, postTokens: after }: { preTokens?: number; postTokens?: number }): string {
+  if (before === undefined) return after === undefined ? '' : `圧縮後 ${tokenLabel(after)}トークン`;
+  if (after === undefined) return `圧縮前 ${tokenLabel(before)}トークン`;
+  const tokens = `${tokenLabel(before)} → ${tokenLabel(after)}トークン`;
+  if (before <= after) return tokens;
+  const percent = Math.round(((before - after) / before) * 1000) / 10;
+  return percent > 0 ? `${tokens}（−${percent}%）` : tokens;
+}
+
 /** 圧縮のきっかけ */
 export function compactTriggerLabel(trigger: 'auto' | 'manual' | undefined): string | undefined {
   if (trigger === 'auto') return '自動';

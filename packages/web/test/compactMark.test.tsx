@@ -7,14 +7,26 @@ const at = '2026-12-09T05:02:00Z';
 describe('会話の圧縮の区切り線', () => {
   const base = { kind: 'compact', key: 'c1', compactId: '1', at, trigger: 'auto', preTokens: 200_000 } as const;
 
-  it.each(['running', 'done'] as const)('%s は印だけで、要約がなくても詳細を開ける', (state) => {
-    const html = renderToStaticMarkup(<CompactDivider item={{ ...base, state }} />);
+  it.each(['running', 'done'] as const)('%s で圧縮量が不明なら印だけで、要約がなくても詳細を開ける', (state) => {
+    const html = renderToStaticMarkup(<CompactDivider item={{ ...base, state, preTokens: undefined }} />);
     expect(html).toMatch(/^<details class="compact-sep [^"]+">/);
     const line = html.split('</summary>')[0]!;
     expect(line).toContain('<svg');
     expect(line.replace(/<[^>]*>/g, '')).toBe('');
-    expect(line).toMatch(/data-hover="[^"]*自動・約 20万/);
+    expect(line).toMatch(/data-hover="[^"]*自動/);
     expect(html).toContain('<div class="compact-info">');
+  });
+
+  it.each([
+    [200_000, 15_000, '20万 → 1.5万トークン（−92.5%）'],
+    [200_000, undefined, '圧縮前 20万トークン'],
+    [undefined, 9_800, '圧縮後 9,800トークン'],
+    [0, 0, '0 → 0トークン'],
+  ] as const)('完了時の %s → %s を閉じた行と読み上げに出す', (preTokens, postTokens, expected) => {
+    const html = renderToStaticMarkup(<CompactDivider item={{ ...base, state: 'done', preTokens, postTokens }} />);
+    const line = html.split('</summary>')[0]!;
+    expect(line.replace(/<[^>]*>/g, '')).toBe(expected);
+    expect(line).toContain(`aria-label="会話を圧縮しました。${expected}。詳細"`);
   });
 
   it('要約は開いた中に置く', () => {
