@@ -35,7 +35,7 @@ export function projectListStyle(color?: ProjectColor): React.CSSProperties {
 export function projectHeadStyle(color: ProjectColor | undefined): React.CSSProperties {
   if (!color) return {};
   const c = PROJECT_COLOR_VAR[color];
-  return { background: `color-mix(in srgb, ${c} 22%, var(--bg-muted))`, boxSizing: 'border-box', borderLeft: `4px solid ${c}` };
+  return { ...projectListStyle(color), background: `color-mix(in srgb, ${c} 22%, var(--bg-muted))`, boxSizing: 'border-box', borderLeft: `4px solid ${c}` };
 }
 
 export const MODE_LABEL: Record<PermissionMode, string> = {

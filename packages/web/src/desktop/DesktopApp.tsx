@@ -7,7 +7,7 @@ import { api } from '../lib/api.ts';
 import type { SessionSummary } from '@agentpwa/hub/api';
 import { discardIfEmpty, getState, isUnreadOrWaiting, needsAnswer, onSessionCreatedByAgent, onSessionsClosed, onViewRequest, run, sortedSessions, useStore } from '../lib/store.ts';
 import { isRunning, projectHeadStyle } from '../lib/format.ts';
-import { isFolder, projectKey, useProjectColor, type ProjectRef } from '../lib/projects.ts';
+import { isFolder, projectKey, useSessionFolder, type ProjectRef } from '../lib/projects.ts';
 import type { ArchiveSectionProps } from '../App.tsx';
 import { Rail, Sidebar } from './Sidebar.tsx';
 import { ViewerBridges } from '../components/ViewerBridges.tsx';
@@ -44,6 +44,7 @@ import {
 import { decide, useNow } from '../components/Requests.tsx';
 import { AutoWarn, ConnState, SessionMenu, type SessionMenuHandle, StatusDot, StatusLabel } from '../components/common.tsx';
 import { MenuControls } from '../components/SessionControls.tsx';
+import { sessionJob } from '../lib/sessionOverview.ts';
 import { PaneHeadInfo } from './PaneHeadInfo.tsx';
 import { PreviewHeader } from './PreviewHeader.tsx';
 import { ContextLine } from '../components/ContextMeter.tsx';
@@ -186,7 +187,8 @@ function PaneView({
 }) {
   const s = useStore((st) => (pane.sessionId ? st.sessions[pane.sessionId] : undefined));
   const sessions = useStore((st) => st.sessions);
-  const color = useProjectColor(s);
+  const folder = useSessionFolder(s);
+  const job = sessionJob(s?.job, folder?.tags);
   const sessionMenu = useRef<SessionMenuHandle>(null);
   const now = useNow();
   const focused = layout.focused === pane.id;
@@ -341,21 +343,22 @@ function PaneView({
         style={{
           cursor: 'grab', borderTop: `2px solid ${waiting ? 'var(--attention)' : 'transparent'}`,
           // プロジェクトの色（設定画面で選ぶ）で左端の帯と背景を塗り、どのプロジェクトのペインかを見分けやすくする
-          ...projectHeadStyle(color),
+          ...projectHeadStyle(folder?.color),
         }}
       >
-        <div className="session-head-row" style={{ height: 26, padding: '0 2px 0 6px', gap: 6 }}>
+        <div className={job ? 'session-head-row with-job' : 'session-head-row'}>
         {tag}
         {s ? (
           <>
             <StatusDot s={s} now={now} />
-            <PaneHeadInfo s={s} />
+            <PaneHeadInfo s={s} job={job} />
             {/* 権限モード・モデル・エフォートの切り替えは「⋯」メニューに入れる。すべて自動のときだけ印を出す */}
             <AutoWarn s={s} />
             <SessionMenu
               key={s.id}
               ref={sessionMenu}
               s={s}
+              head={job && <span>案件　{job.label}</span>}
               size={24}
               top={(close) => <MenuControls session={s} onPick={close} />}
               extra={[
@@ -388,7 +391,7 @@ function PaneView({
         ) : (
           <span className="muted" style={{ flex: 1, fontSize: 13 }}>空のペイン</span>
         )}
-        {paneButtons}
+        <div className="pane-actions">{paneButtons}</div>
         </div>
         <ContextLine session={s} />
       </header>

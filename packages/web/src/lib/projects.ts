@@ -149,9 +149,9 @@ export function folderOf(info: HubInfo | null, cwd: string, agent: AgentKind): F
   return info?.folders.find((f) => isFolder(f, cwd, agent));
 }
 
-/** セッションのプロジェクトの色。色が無いか、登録外なら undefined */
-export function useProjectColor(s: { cwd: string; agent: AgentKind } | undefined): ProjectColor | undefined {
-  return useStore((st) => (s ? folderOf(st.info, s.cwd, s.agent)?.color : undefined));
+/** 見出しの色と案件名は、セッションと同じフォルダ・AI の設定を使う。 */
+export function useSessionFolder(s: Pick<SessionSummary, 'cwd' | 'agent'> | undefined): FolderEntry | undefined {
+  return useStore((st) => (s ? folderOf(st.info, s.cwd, s.agent) : undefined));
 }
 
 /**

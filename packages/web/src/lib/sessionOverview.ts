@@ -1,11 +1,18 @@
-import type { SessionSummary } from '@agentpwa/hub/api';
+import type { ProjectTag, SessionSummary } from '@agentpwa/hub/api';
 
 type Session = Pick<SessionSummary, 'title' | 'overview' | 'job'>;
 
-/** 一覧と同じ名前を使い、直近のやり取りは詳細だけに出す。 */
-export function sessionHeading(s: Session): string {
-  return (s.job ? s.job.toUpperCase() + ' ' : '') + s.title;
+/** 案件別の一覧と同じく大文字小文字を区別せず、登録から外れた記号も残す。 */
+export function sessionJob(code?: string, tags?: ProjectTag[]) {
+  if (!code) return undefined;
+  const key = code.toLowerCase();
+  const tag = tags?.find(t => t.name.toLowerCase() === key);
+  const name = tag?.name ?? code;
+  const description = tag?.description;
+  return { name, description, label: [name, description].filter(Boolean).join(' ') };
 }
+
+export type SessionJob = ReturnType<typeof sessionJob>;
 
 /** セッション名は変更せず、ホバーとスマホのメニューで確認できるようにする。 */
 export function sessionDetail({ title, overview }: Session): string {

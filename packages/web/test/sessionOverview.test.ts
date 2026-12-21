@@ -1,23 +1,45 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { SessionHeading } from '../src/components/SessionHeading.tsx';
 import { describe, expect, it } from 'vitest';
-import { sessionDetail, sessionHeading } from '../src/lib/sessionOverview.ts';
+import { sessionDetail, sessionJob } from '../src/lib/sessionOverview.ts';
+
+const session = { title: '調査', folderName: 'サンプル', machine: 'local' };
+
+describe('セッションの見出し', () => {
+  it.each([true, false])('案件名はタイトルから分け、プロジェクトはペインだけに表示する（pane=%s）', pane => {
+    const job = sessionJob('abc', [{ name: 'ABC', description: '設計' }]);
+    expect(job?.label).toBe('ABC 設計');
+    const html = renderToStaticMarkup(createElement(SessionHeading, { s: session, job, pane }));
+    expect(html).toContain(pane ? '>調査</h2>' : '>調査</h1>');
+    expect(html).toMatch(/session-job.*>ABC<.*>設計</);
+    expect(html.includes('サンプル · local')).toBe(pane);
+  });
+
+  it('未指定は1行、説明のない案件や登録外の案件は記号だけを残す', () => {
+    const job = sessionJob(undefined, [{ name: 'ABC' }]);
+    expect(job).toBeUndefined();
+    expect(renderToStaticMarkup(createElement(SessionHeading, { s: session, job }))).not.toContain('session-job');
+    expect(sessionJob('abc', [{ name: 'ABC' }])?.label).toBe('ABC');
+    expect(sessionJob('旧案件', [{ name: 'ABC' }])?.label).toBe('旧案件');
+  });
+});
 
 describe('セッションの概要', () => {
   it('概要が届かないときは名前を使う', () => {
-    expect(sessionHeading({ title: '手動の名前' })).toBe('手動の名前');
     expect(sessionDetail({ title: '空', overview: {} })).toBe('空');
   });
 
   it('概要や返答が届いても見出しは一覧と同じ名前を保ち、詳細に要約と返答を残す', () => {
     const s = { title: '調査', overview: { topic: '表示崩れの調査。表が対象。', summarized: true, reply: '列幅を修正しました。確認済みです。' } };
-    expect(sessionHeading(s)).toBe('調査');
-    expect(sessionHeading({ ...s, job: 'abc' })).toBe('ABC 調査');
+    const html = renderToStaticMarkup(createElement(SessionHeading, { s: { ...session, ...s }, job: undefined }));
+    expect(html).toContain('>調査</h1>');
     expect(sessionDetail(s)).toBe('要約　表示崩れの調査。表が対象。\n直近の返答　列幅を修正しました。確認済みです。\n名前　調査');
   });
 
-  it('長い名前は画面幅に合わせて表示し、詳細で同じ名前は繰り返さない', () => {
+  it('長い名前は詳細で同じ名前を繰り返さない', () => {
     const topic = '📖'.repeat(50);
     const s = { title: topic, overview: { topic } };
-    expect(sessionHeading(s)).toBe(topic);
     expect(sessionDetail(s)).toBe(topic);
   });
 });

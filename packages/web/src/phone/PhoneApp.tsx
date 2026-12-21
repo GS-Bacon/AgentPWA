@@ -4,13 +4,14 @@ import { toggleArchive } from '../lib/projectActions.ts';
 // AI はプロジェクトごとに固定なので、プロジェクトのタブの横のアイコンで示す。
 // セッションの詳細へは1画面ずつ遷移する。
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { sessionDetail, sessionHeading } from '../lib/sessionOverview.ts';
+import { SessionHeading } from '../components/SessionHeading.tsx';
+import { sessionDetail, sessionJob } from '../lib/sessionOverview.ts';
 import type { SessionSummary } from '@agentpwa/hub/api';
 import { DEFAULT_AGENT, isAgentKind, type AgentKind } from '@agentpwa/shared';
 import { discardIfEmpty, onSessionCreatedByAgent, onSessionsClosed, onViewRequest, sortedSessions, useStore, waitingCount } from '../lib/store.ts';
 import type { ArchiveSectionProps } from '../App.tsx';
 import { elapsed, projectHeadStyle, projectListStyle, shortPath, statusView, timeLabel } from '../lib/format.ts';
-import { archivedSessions, buildProjects, findProject, folderOf, hiddenSession, listedProjects, useFolderColor, useProjectColor, type Project, type ProjectRef } from '../lib/projects.ts';
+import { archivedSessions, buildProjects, findProject, folderOf, hiddenSession, listedProjects, useFolderColor, useSessionFolder, type Project, type ProjectRef } from '../lib/projects.ts';
 import { setLater } from '../lib/sessionActions.ts';
 import { ApprovalInline, useNow } from '../components/Requests.tsx';
 import { activateOnKey, ArchiveToggle, AutoWarn, BackButton, ConnState, EmptyState, PinMark, SessionMenu, sessionSwipeItems, ShowMoreButton, StatusDot, StatusLabel, useShowMore } from '../components/common.tsx';
@@ -487,7 +488,8 @@ function TodoScreen({ db, path, agent, back }: { db: string; path: string; agent
 
 function DetailScreen({ id, back }: { id: string; back: () => void }) {
   const s = useStore((st) => st.sessions[id]);
-  const color = useProjectColor(s);
+  const folder = useSessionFolder(s);
+  const job = sessionJob(s?.job, folder?.tags);
   const now = useNow();
   if (!s) {
     return (
@@ -499,12 +501,12 @@ function DetailScreen({ id, back }: { id: string; back: () => void }) {
   }
   return (
     <div className="vv-frame" style={{ display: 'flex', flexDirection: 'column', background: 'var(--bg)', paddingBottom: 'var(--safe-bottom)' }}>
-      {/* 見出しは1行（戻る・概要・権限モードとエフォート・状態・メニュー）。下端の線がコンテキストの使用量 */}
-      <header className="session-head" style={{ paddingTop: 'var(--safe-top)', ...projectHeadStyle(color) }}>
+      {/* 案件があるときも高さは44px。下端の線はコンテキストの使用量 */}
+      <header className="session-head" style={{ paddingTop: 'var(--safe-top)', ...projectHeadStyle(folder?.color) }}>
         <div className="session-head-row" style={{ height: 'var(--control-lg)', padding: '0 2px 0 0', gap: 4 }}>
           <BackButton large onClick={back} />
           <StatusDot s={s} now={now} />
-          <h1 className="ellipsis" style={{ flex: '1 1 auto', fontSize: 13, fontWeight: 600 }}>{sessionHeading(s)}</h1>
+          <SessionHeading s={s} job={job} />
           <SessionControls session={s} />
           <SessionMenu
             s={s}
@@ -512,6 +514,7 @@ function DetailScreen({ id, back }: { id: string; back: () => void }) {
             head={
               <>
                 <b style={{ whiteSpace: 'pre-line' }}>{sessionDetail(s)}</b>
+                {job && <span>案件　{job.label}</span>}
                 <span className="muted">{s.folderName}{s.machine ? ` · ${s.machine}` : ''}</span>
               </>
             }
