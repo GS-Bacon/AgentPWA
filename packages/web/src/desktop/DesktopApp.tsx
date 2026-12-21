@@ -6,7 +6,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { api } from '../lib/api.ts';
 import type { SessionSummary } from '@agentpwa/hub/api';
 import { discardIfEmpty, getState, isUnreadOrWaiting, needsAnswer, onSessionCreatedByAgent, onSessionsClosed, onViewRequest, run, sortedSessions, useStore } from '../lib/store.ts';
-import { isRunning, projectHeadStyle } from '../lib/format.ts';
+import { isRunning, projectListStyle } from '../lib/format.ts';
 import { isFolder, projectKey, useSessionFolder, type ProjectRef } from '../lib/projects.ts';
 import type { ArchiveSectionProps } from '../App.tsx';
 import { Rail, Sidebar } from './Sidebar.tsx';
@@ -42,7 +42,7 @@ import {
   type Pane,
 } from '../lib/layout.ts';
 import { decide, useNow } from '../components/Requests.tsx';
-import { AutoWarn, ConnState, SessionMenu, type SessionMenuHandle, StatusDot, StatusLabel } from '../components/common.tsx';
+import { AutoWarn, ConnState, SessionMenu, type SessionMenuHandle, StatusLabel } from '../components/common.tsx';
 import { MenuControls } from '../components/SessionControls.tsx';
 import { sessionJob } from '../lib/sessionOverview.ts';
 import { PaneHeadInfo } from './PaneHeadInfo.tsx';
@@ -210,7 +210,6 @@ function PaneView({
       update((l) => ({ ...l, focused: pane.id, previewFocus: preview ? pane.id : null }));
     }
   };
-  const waiting = needsAnswer(s);
   // ペインが2枚以上見えているときは、フォーカスのあるペインを青い枠で囲み、ほかのペインの中身を少し暗くする（見出しは暗くしない）
   const focusCls = layout.panes.length > 1 || view ? (focused ? ' pane-focused' : ' pane-dim') : '';
   const tag = (
@@ -240,6 +239,14 @@ function PaneView({
 
   const quick = sortedSessions(sessions).filter((x) => !layout.panes.some((p) => p.sessionId === x.id)).slice(0, 6);
 
+  const canCloseOthers = layout.panes.some((p) => p.id !== pane.id && !p.locked);
+  const closeOthers = () => update((l) => closeOtherPanes(l, pane.id));
+  const toggleLock = () => update((l) => togglePaneLock(l, pane.id));
+  const readLater = () => {
+    if (!s || s.archived) return;
+    void setLater(s.id, true);
+    update((l) => closePane(l, pane.id));
+  };
   const paneButtons = (
     <>
       <button
@@ -249,7 +256,7 @@ function PaneView({
         data-hover={pane.locked ? 'ペインのロックを解除' : 'ペインをロック（一括で閉じる対象から外し、別の会話への置き換えを防ぐ）'}
         disabled={isEmptyPane(pane)}
         style={pane.locked ? { color: 'var(--link)', background: 'var(--accent-bg)' } : undefined}
-        onClick={() => update((l) => togglePaneLock(l, pane.id))}
+        onClick={toggleLock}
       >
         <IconPaneLock locked={!!pane.locked} size={14} />
       </button>
@@ -257,8 +264,8 @@ function PaneView({
         className="btn btn-ghost btn-icon-sm"
         aria-label="ほかのペインを閉じる"
         data-hover="ほかのペインを閉じる（ロック中は残す）"
-        disabled={!layout.panes.some((p) => p.id !== pane.id && !p.locked)}
-        onClick={() => update((l) => closeOtherPanes(l, pane.id))}
+        disabled={!canCloseOthers}
+        onClick={closeOthers}
       >
         <IconCloseOthers size={16} />
       </button>
@@ -337,63 +344,67 @@ function PaneView({
       style={{ position: 'relative', minWidth: 0, minHeight: 0, background: 'var(--bg)', display: 'flex', flexDirection: 'column', height: '100%' }}
     >
       <header
-        className="session-head pane-head"
+        className={s ? 'session-head pane-head pane-session' : 'session-head pane-head'}
         draggable
         onDragStart={onHeadDragStart}
         // セッションのペインは、題名とプロジェクトにマウスを載せると枠で詳しく出す（PaneHeadInfo）
         data-hover={s ? undefined : 'ドラッグしてペインを移動・分割'}
-        style={{
-          cursor: 'grab', borderTop: `2px solid ${waiting ? 'var(--attention)' : 'transparent'}`,
-          // プロジェクトの色（設定画面で選ぶ）で左端の帯と背景を塗り、どのプロジェクトのペインかを見分けやすくする
-          ...projectHeadStyle(folder?.color),
-        }}
+        style={s ? projectListStyle(folder?.color) : undefined}
       >
         <div className={job ? 'session-head-row with-job' : 'session-head-row'}>
-        {tag}
-        {s ? (
-          <>
-            <StatusDot s={s} now={now} />
-            <PaneHeadInfo s={s} job={job} />
-            {/* 権限モード・モデル・エフォートの切り替えは「⋯」メニューに入れる。すべて自動のときだけ印を出す */}
-            <AutoWarn s={s} />
-            <SessionMenu
-              key={s.id}
-              ref={sessionMenu}
-              s={s}
-              head={job && <span>案件　{job.label}</span>}
-              size={24}
-              top={(close) => <MenuControls session={s} onPick={close} />}
-              extra={[
-                ...(pane.locked ? [] : [{ label: 'ペインから外す', onClick: () => update((l) => setPaneSession(l, pane.id, null)) }]),
-                ...(s.archived ? [] : [{ label: '未読のまま閉じる', onClick: () => closeKeepUnread(pane.id) }]),
-              ]}
-            />
-            <button className="btn btn-ghost btn-icon-sm" aria-label="成果物" aria-expanded={outputList}
-              data-hover={outputList ? '成果物を閉じる' : '成果物を開く'}
-              style={outputList || view?.fromOutputs ? {color:'var(--link)',background:'var(--accent-bg)'} : undefined}
-              onClick={() => update(l => outputList ? closeViewer(l,pane.id) : openViewer(l,s.id,OUTPUTS))}>
-              <IconFile size={15}/>
-            </button>
-            {!s.archived && (
-              // 「後で読む」の印を付けて（既読にもなる）ペインを閉じる。印はこのセッションに送信・回答すると外れる
-              <button
-                className="btn btn-ghost btn-icon-sm"
-                aria-label="後で読むに追加して閉じる"
-                data-close-pane
-                data-hover="後で読むに追加して閉じる"
-                onClick={() => {
-                  void setLater(s.id, true);
-                  update((l) => closePane(l, pane.id));
-                }}
-              >
-                <IconClock size={14} />
-              </button>
-            )}
-          </>
-        ) : (
-          <span className="muted" style={{ flex: 1, fontSize: 13 }}>空のペイン</span>
-        )}
-        <div className="pane-actions">{paneButtons}</div>
+          {s ? (
+            <>
+              <PaneHeadInfo s={s} job={job} paneNo={index + 1} now={now} />
+              {/* 権限モード・モデル・エフォートの切り替えは「⋯」メニューに入れる。すべて自動のときだけ印を出す */}
+              <AutoWarn s={s} />
+              <div className="pane-commands">
+                <SessionMenu
+                  key={s.id}
+                  ref={sessionMenu}
+                  s={s}
+                  head={job && <span>案件　{job.label}</span>}
+                  size={24}
+                  top={(close) => <>
+                    <MenuControls session={s} onPick={close} />
+                    <div className="pane-overflow">
+                      {!s.archived && <button role="menuitem" onClick={() => { close(); readLater(); }}>後で読むに追加して閉じる</button>}
+                      <button role="menuitem" onClick={() => { close(); toggleLock(); }}>{pane.locked ? 'ペインのロックを解除' : 'ペインをロック'}</button>
+                      <button role="menuitem" disabled={!canCloseOthers} onClick={() => { close(); closeOthers(); }}>ほかのペインを閉じる</button>
+                    </div>
+                  </>}
+                  extra={[
+                    ...(pane.locked ? [] : [{ label: 'ペインから外す', onClick: () => update((l) => setPaneSession(l, pane.id, null)) }]),
+                    ...(s.archived ? [] : [{ label: '未読のまま閉じる', onClick: () => closeKeepUnread(pane.id) }]),
+                  ]}
+                />
+                <button className="btn btn-ghost btn-icon-sm pane-outputs" aria-label="成果物" aria-expanded={outputList}
+                  data-hover={outputList ? '成果物を閉じる' : '成果物を開く'}
+                  style={outputList || view?.fromOutputs ? {color:'var(--link)',background:'var(--accent-bg)'} : undefined}
+                  onClick={() => update(l => outputList ? closeViewer(l,pane.id) : openViewer(l,s.id,OUTPUTS))}>
+                  <IconFile size={15}/>
+                </button>
+                {!s.archived && (
+                  // 「後で読む」の印を付けて（既読にもなる）ペインを閉じる。印はこのセッションに送信・回答すると外れる
+                  <button
+                    className="btn btn-ghost btn-icon-sm"
+                    aria-label="後で読むに追加して閉じる"
+                    data-close-pane
+                    data-hover="後で読むに追加して閉じる"
+                    onClick={readLater}
+                  >
+                    <IconClock size={14} />
+                  </button>
+                )}
+                {paneButtons}
+              </div>
+            </>
+          ) : (
+            <>
+              {tag}
+              <span className="muted" style={{ flex: 1, fontSize: 13 }}>空のペイン</span>
+              <div className="pane-actions">{paneButtons}</div>
+            </>
+          )}
         </div>
         <ContextLine session={s} />
       </header>

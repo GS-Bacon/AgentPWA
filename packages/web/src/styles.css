@@ -968,9 +968,49 @@ body.dragging iframe, body.dragging embed, body.dragging object { pointer-events
 .head-btn[data-full-auto] { color: var(--attention); border-color: var(--attention-border); background: var(--attention-bg); }
 .head-caret { font-size: 8px; color: var(--fg-muted); flex: none; }
 .pane-head .pane-tag { height: 18px; min-width: 18px; }
-/* 案件のある会話は、タイトルの下に一覧と同じ記号と案件名を出す。 */
+.pane-head { cursor: grab; }
+.pane-session { container-type: inline-size; border-left: 3px solid var(--project-color); }
 .pane-head .session-head-row { min-height: 26px; padding: 0 2px 0 6px; gap: 0 6px; flex-wrap: wrap; }
-/* 分割時はタイトルや案件が消える前にペイン操作をまとめて折り返す。 */
+.pane-session .session-head-row { min-height: 28px; padding: 0 4px 0 8px; font-size: 11px; }
+.pane-session time { font-variant-numeric: tabular-nums; }
+.pane-commands { display: flex; align-items: center; gap: 2px; margin-left: auto; }
+.pane-commands .menu-wrap { position: static; }
+.pane-overflow { display: flex; flex-direction: column; }
+.pane-commands .pane-overflow { display: none; }
+.pane-session .session-job b { font-weight: 500; color: var(--project-color); }
+.pane-session .session-heading { container-type: inline-size; }
+.pane-session h2 { line-height: 19px; }
+@container (max-width: 235px) {
+  .pane-session .session-project { display: none; }
+}
+/* 分割時もタイトルに幅を残し、会話の操作とペインの操作を上下に分ける。 */
+@container (max-width: 445px) {
+  .pane-commands { display: grid; grid-template-columns: repeat(3, 24px); gap: 0; }
+  .pane-commands > :last-child { grid-column: 3; }
+  .pane-commands > :nth-last-child(3) { grid-row: 2; grid-column: 1; }
+  .pane-session .session-head-row { padding-left: 5px; column-gap: 5px; }
+  .pane-session .session-head-row:has(.st-approval, .st-question, .auto-warn) time { display: none; }
+}
+@container (max-width: 245px) {
+  .pane-session time { display: none; }
+  .pane-session .pane-head-info { flex-basis: 78px; }
+  .pane-session .session-head-row { row-gap: 2px; }
+  .pane-commands { display: flex; }
+  .pane-commands > button:not(:last-child) { display: none; }
+  .pane-commands .pane-overflow { display: flex; }
+}
+/* タッチ画面では44pxを確保。隠す操作は「⋯」からも選べるようにする。 */
+@media (pointer: coarse), (max-width: 699px) {
+  .pane-commands .menu-wrap > button { min-width: var(--control-lg); min-height: var(--control-lg); }
+  @container (max-width: 640px) {
+    .pane-commands { display: flex; gap: 0; }
+    .pane-commands > button:not(.pane-outputs, :last-child) { display: none; }
+    .pane-commands .pane-overflow { display: flex; }
+  }
+  @container (max-width: 440px) {
+    .pane-commands > .pane-outputs { display: none; }
+  }
+}
 .pane-actions { display: flex; gap: 6px; margin-left: auto; }
 .pane-head-info { flex: 1 1 44px; min-width: 0; display: flex; align-items: center; align-self: stretch; }
 .with-job .pane-head-info { flex-basis: 70px; min-height: 40px; }
