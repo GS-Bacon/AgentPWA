@@ -31,27 +31,79 @@ function aidbBase() {
 }
 
 let base;
-export async function api(method, p, body, actor = ACTOR) {
+let fetchImpl = (...a) => fetch(...a);
+/** 接続の失敗のときに試し直すまでの間（ミリ秒）。この数だけ試し直す */
+let retryDelays = [2_000, 5_000, 10_000];
+
+/** 試験用: fetch と試し直しの間を差し替える（引数を省けば元に戻す） */
+export function _setTransport({ fetch: f, delays, url, token } = {}) {
+  fetchImpl = f ?? ((...a) => fetch(...a));
+  retryDelays = delays ?? [2_000, 5_000, 10_000];
+  base = url ? { url, token: token ?? 'test' } : undefined;
+}
+
+/** fetch の失敗（HTTP の応答が無い）の原因（ECONNREFUSED・ECONNRESET・UND_ERR_SOCKET など）。分からなければ '' */
+export function causeOf(e) {
+  const c = e?.cause;
+  const code = c?.code ?? c?.errors?.find?.((x) => x?.code)?.code;
+  return String(code ?? c?.message ?? '');
+}
+
+/** 1 回だけ送る。HTTP の応答が無ければ connFailed（接続の失敗）か timeout の印を付けて投げる */
+async function send(method, p, body, actor) {
   base ??= aidbBase();
-  const res = await fetch(base.url + p, {
-    method,
-    headers: {
-      Authorization: `Bearer ${base.token}`,
-      'X-Aidb-Actor': encodeURIComponent(actor),
-      ...(body ? { 'Content-Type': 'application/json' } : {}),
-    },
-    body: body ? JSON.stringify(body) : undefined,
-    signal: AbortSignal.timeout(30_000),
-  });
+  let res;
+  try {
+    res = await fetchImpl(base.url + p, {
+      method,
+      headers: {
+        Authorization: `Bearer ${base.token}`,
+        'X-Aidb-Actor': encodeURIComponent(actor),
+        ...(body ? { 'Content-Type': 'application/json' } : {}),
+      },
+      body: body ? JSON.stringify(body) : undefined,
+      signal: AbortSignal.timeout(30_000),
+    });
+  } catch (e) {
+    const timeout = e?.name === 'TimeoutError' || e?.name === 'AbortError';
+    const cause = timeout ? 'timeout' : causeOf(e);
+    const err = new Error(`aidb ${method} ${p} に届かない: ${e?.message ?? e}${cause ? `（${cause}）` : ''}`, { cause: e });
+    err.code = timeout ? 'AIDB_TIMEOUT' : 'AIDB_CONN';
+    // 接続を断られた（何も届いていない）か
+    err.refused = /ECONNREFUSED/.test(cause);
+    throw err;
+  }
   const text = await res.text();
-  if (!res.ok) throw new Error(`aidb ${method} ${p} → ${res.status} ${text.slice(0, 400)}`);
+  if (!res.ok) {
+    const err = new Error(`aidb ${method} ${p} → ${res.status} ${text.slice(0, 400)}`);
+    err.status = res.status;
+    throw err;
+  }
   return text ? JSON.parse(text) : null;
+}
+
+/**
+ * aidb の API を呼ぶ。接続の失敗（HTTP の応答が無い）のときは、aidb サーバーを確かめて（止まっていれば起こす）間をあけて試し直す。
+ * POST は届いていると二重になるので、接続を断られた（ECONNREFUSED）ときだけ試し直す。時間切れは GET・PATCH だけ試し直す
+ */
+export async function api(method, p, body, actor = ACTOR) {
+  for (let i = 0; ; i++) {
+    try {
+      return await send(method, p, body, actor);
+    } catch (e) {
+      const again = e.code === 'AIDB_CONN' || e.code === 'AIDB_TIMEOUT';
+      const safe = method !== 'POST' || (e.code === 'AIDB_CONN' && e.refused);
+      if (!again || !safe || i >= retryDelays.length) throw e;
+      await new Promise((r) => setTimeout(r, retryDelays[i]));
+      await ensureServer().catch(() => {});
+    }
+  }
 }
 
 /** aidb のサーバーが止まっていれば起こす。届かなければ code AIDB_DOWN で投げる */
 export async function ensureServer() {
   try {
-    await api('GET', '/describe');
+    await send('GET', '/describe', undefined, ACTOR);
     return;
   } catch {
     /* 起こす */
@@ -61,15 +113,17 @@ export async function ensureServer() {
   } catch {
     /* 下で確かめる */
   }
+  let last;
   for (let i = 0; i < 30; i++) {
     try {
-      await api('GET', '/describe');
+      await send('GET', '/describe', undefined, ACTOR);
       return;
-    } catch {
+    } catch (e) {
+      last = e;
       await new Promise((r) => setTimeout(r, 500));
     }
   }
-  const e = new Error(`aidb の DB ${DB} に届かない`);
+  const e = new Error(`aidb の DB ${DB} に届かない${last ? `: ${last.message}` : ''}`);
   e.code = 'AIDB_DOWN';
   throw e;
 }
@@ -96,6 +150,58 @@ export async function ready(collection, filter) {
 export const createTodo = (values, actor) => api('POST', '/c/todo', values, actor);
 export const updateTodo = (id, values, actor) => api('PATCH', `/r/${id}`, values, actor);
 export const addComment = (todo, body, actor) => api('POST', '/c/comment', { todo, body }, actor);
+/**
+ * Todo にコメントを足して項目を直す（夜の作業の後）。コメントが失敗しても項目の更新は試す（状態が doing のまま残らないように）。
+ * 返り値: { ok, left?: { comment?, values? }, error? }。left は、まだ書けていないもの（retryTouch に渡す）
+ */
+export async function touchTodo(id, values, comment, actor) {
+  const errors = [];
+  let commentLeft = false;
+  let valuesLeft = false;
+  if (comment) {
+    try {
+      await addComment(id, comment, actor);
+    } catch (e) {
+      commentLeft = true;
+      errors.push(e.message);
+    }
+  }
+  try {
+    await updateTodo(id, values, actor);
+  } catch (e) {
+    valuesLeft = true;
+    errors.push(e.message);
+  }
+  if (!commentLeft && !valuesLeft) return { ok: true };
+  return { ok: false, left: { id, actor, ...(commentLeft ? { comment } : {}), ...(valuesLeft ? { values } : {}) }, error: errors.join(' / ') };
+}
+
+/** touchTodo で書けなかったものを、もう一度まとめて書く。コメントは、同じ本文のものが付いていなければ足す（二重にしない） */
+export async function retryTouch(left) {
+  const errors = [];
+  let comment = left.comment;
+  let values = left.values;
+  if (comment) {
+    try {
+      const have = await query('comment', { todo: left.id });
+      if (!have.some((c) => c.body === comment)) await addComment(left.id, comment, left.actor);
+      comment = undefined;
+    } catch (e) {
+      errors.push(e.message);
+    }
+  }
+  if (values) {
+    try {
+      await updateTodo(left.id, values, left.actor);
+      values = undefined;
+    } catch (e) {
+      errors.push(e.message);
+    }
+  }
+  if (!comment && !values) return { ok: true };
+  return { ok: false, left: { ...left, comment, values }, error: errors.join(' / ') };
+}
+
 export const isHuman = (actor) => typeof actor === 'string' && actor.startsWith('human:');
 
 // ---- スキーマ ----

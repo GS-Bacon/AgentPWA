@@ -43,7 +43,7 @@ import {
 } from './lib.mjs';
 import { integrate } from './integrate.mjs';
 import { prune, pruneSummary } from './prune-worktrees.mjs';
-import { addComment, cmdImportIssues, cmdWake, createTodo, ensureServer, nightActor, nightTodos, query, updateTodo } from './todo.mjs';
+import { cmdImportIssues, cmdWake, createTodo, ensureServer, nightActor, nightTodos, query, retryTouch, touchTodo, updateTodo } from './todo.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const argv = process.argv.slice(2);
@@ -354,15 +354,30 @@ async function work(todos) {
   return Promise.all(jobs);
 }
 
-/** Todo にコメントを足して項目を直す。失敗しても夜の作業は止めず、報告に残す */
+/** 更新できなかった Todo（handleResults の最後にもう一度試す） */
+const touchLeft = [];
+
+/** Todo にコメントを足して項目を直す。失敗しても夜の作業は止めず、最後にもう一度試す */
 async function touch(id, values, comment, agent) {
   if (dryRun) return;
-  const actor = nightActor(agent);
-  try {
-    if (comment) await addComment(id, comment, actor);
-    await updateTodo(id, values, actor);
-  } catch (e) {
-    R.other.push(`${id} を更新できなかった: ${e.message.slice(0, 200)}`);
+  const r = await touchTodo(id, values, comment, nightActor(agent));
+  if (r.ok) return;
+  log(`${id} を更新できなかった（後でもう一度試す）: ${r.error}`);
+  touchLeft.push(r.left);
+}
+
+/** 更新できなかった Todo をまとめて試し直す。最後まで失敗したものを報告に残す */
+async function retryTouches() {
+  if (!touchLeft.length) return;
+  await ensureServer().catch((e) => log(`aidb を確かめられない: ${e.message}`));
+  for (const left of touchLeft.splice(0)) {
+    const r = await retryTouch(left);
+    if (r.ok) {
+      log(`${left.id} を試し直して更新した`);
+      continue;
+    }
+    const what = [r.left.comment ? 'コメント' : '', r.left.values ? `状態（${r.left.values.status ?? '?'}）` : ''].filter(Boolean).join('と');
+    R.other.push(`${left.id} の${what}を更新できなかった: ${r.error.slice(0, 300)}`);
   }
 }
 
@@ -607,6 +622,7 @@ async function main() {
         ensureDeps(p.codex, log);
       }
       await handleResults(await work(todos));
+      await retryTouches();
     }
   }
 
