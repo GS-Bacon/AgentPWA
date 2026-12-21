@@ -6,21 +6,29 @@ import { projectKey, type Project } from '../src/lib/projects.ts';
 import { Sidebar } from '../src/desktop/Sidebar.tsx';
 import { jobGroups, setJobFolds } from '../src/desktop/ProjectSessions.tsx';
 
+const sample = vi.hoisted(() => ({ sessions: {} as Record<string, SessionSummary> }));
+
 vi.mock('../src/lib/store.ts', async original => {
   const store = await original<typeof import('../src/lib/store.ts')>();
   const folder = { name: 'サンプル', path: '/sample', agent: 'codex', tags: [{ name: 'A' }] };
   const info = { folders: [folder], aidb: { links: [{ path: folder.path, db: 'sample' }] } };
   const aidb = { sample: { state: 'ok', remaining: 8, questions: 1 } };
-  const state = { ...store.getState(), info, aidb };
+  const state = { ...store.getState(), info, aidb, get sessions() { return sample.sessions; } };
   return { ...store, useStore: (select: (s: typeof state) => unknown) => select(state) };
 });
 vi.mock('../src/lib/aidbRefs.ts', () => ({ useDescribe: () => undefined }));
 
 const key = projectKey('/sample', 'codex');
-function renderSidebar(collapsed: string[]) {
+function renderSidebar(collapsed: string[], session?: Partial<SessionSummary>, open = false) {
+  const at = '2026-01-01T00:00:00Z';
+  sample.sessions = session ? { s: {
+    id: 's', title: 'サンプルの会話', agent: 'codex', cwd: '/sample', job: 'A', updatedAt: at, statusSince: at,
+    ...session,
+  } as SessionSummary } : {};
+  const panes = open ? [{ id: 'one', sessionId: 's' }] : [];
   const noop = () => {};
   return renderToStaticMarkup(createElement(Sidebar, {
-    layout: { panes: [], custom: [], focused: null, sidebarOpen: true, collapsed, groupedProjects: [key] },
+    layout: { panes, custom: [], focused: open ? 'one' : null, sidebarOpen: true, collapsed, groupedProjects: [key] },
     update: noop, onNew: noop, onStartIn: noop, onViewer: noop, archivedOpen: false, setArchivedOpen: noop, onSettings: noop,
   }));
 }
@@ -29,6 +37,41 @@ function project(key: string, ...jobs: (string | undefined)[]): Project {
   const sessions = jobs.map((job, i) => ({ job, id: String(i) }) as SessionSummary);
   return { key, name: key, path: '/sample', agent: 'codex', registered: true, sessions, waiting: 0 };
 }
+
+describe('左一覧の状態とペイン番号', () => {
+  it('質問の状態は読み上げに残し、固定グループと案件の両方に同じ番号を出す', () => {
+    const html = renderSidebar([], { status: 'waiting_input', rank: 2 }, true);
+    expect(html.match(/class="srow-status st-question"[^>]*><span>1<\/span>/g)).toHaveLength(2);
+    expect(html).toContain('ペイン1で表示中');
+    expect(html).toContain('サンプル · 質問');
+    expect(html).not.toContain('srow-sub');
+    expect(html).not.toContain('<time');
+  });
+
+  it('後で読むの時計を残して、補足と経過時間を省く', () => {
+    const html = renderSidebar([], { status: 'idle', laterSince: '2026-01-01T00:00:00Z', rank: 5 });
+    expect(html).toContain('aria-label="後で読む"');
+    expect(html).toContain('class="pin-mark"');
+    expect(html).not.toContain('srow-sub');
+    expect(html).not.toContain('<time');
+  });
+
+  it('許可待ちは番号欄と会話の補足の両方で伝える', () => {
+    const html = renderSidebar([], { status: 'waiting_approval', rank: 1 });
+    expect(html).toContain('class="srow-status st-approval"');
+    expect(html).toContain('class="srow-sub st st-approval">許可待ち');
+  });
+
+  it('停止行は開いたら通常の大きさに戻し、停止時間は表示しない', () => {
+    const stopped = { status: 'stopped', rank: 6 } as const;
+    expect(renderSidebar([], stopped)).toContain('srow-quiet');
+    const html = renderSidebar([], stopped, true);
+    expect(html).not.toContain('srow-quiet');
+    expect(html).toContain('>停止</span>');
+    expect(html).not.toContain('停止 ·');
+    expect(renderSidebar([], { ...stopped, unread: true, rank: 3 })).not.toContain('srow-quiet');
+  });
+});
 
 describe('左一覧の案件別表示', () => {
   it('プロジェクトを畳んでも Todo の残りと質問が設定と追加の隣に残る', () => {
