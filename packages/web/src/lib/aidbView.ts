@@ -229,13 +229,13 @@ export function buildDisplay(opts: {
   /** 混ぜるレコードのうち出すもの（完了を隠す・検索など） */
   childVisible?: (coll: AidbCollection, r: AidbRecord) => boolean;
   /** 検索の最中なら、混ぜるレコードが合う行も合うとみなす */
-  childSearch?: (coll: AidbCollection, r: AidbRecord) => boolean;
+  childSearch?: (coll: AidbCollection, r: AidbRecord, parent: AidbRecord) => boolean;
 }): DisplayItem[] {
   const { c, tree, group, titles, collapsed, groupsClosed, expandAll } = opts;
-  const sorted = sortRecords(opts.records, c, opts.sort);
+  const sorted = sortRecords(opts.records, c, opts.sort, titles);
   const children = opts.children ?? [];
   const kidsOf = (r: AidbRecord) => children.flatMap((cs) => (cs.byParent.get(r.id) ?? []).filter((x) => !opts.childVisible || opts.childVisible(cs.coll, x)).map((x) => ({ coll: cs.coll, rec: x })));
-  const visible = opts.childSearch ? (r: AidbRecord) => opts.visible(r) || kidsOf(r).some((k) => opts.childSearch!(k.coll, k.rec)) : opts.visible;
+  const visible = opts.childSearch ? (r: AidbRecord) => opts.visible(r) || kidsOf(r).some((k) => opts.childSearch!(k.coll, k.rec, r)) : opts.visible;
   const withChildren = (row: DisplayItem & { kind: 'row' }): DisplayItem[] => [row, ...kidsOf(row.rec).map((k) => ({ kind: 'child' as const, rec: k.rec, coll: k.coll, depth: row.depth + 1 }))];
 
   const rowsOf = (list: AidbRecord[]): DisplayItem[] => {
@@ -292,7 +292,8 @@ export function buildDisplay(opts: {
   const buckets = new Map<string, AidbRecord[]>();
   for (const r of sorted) {
     const v = r[group];
-    const k = v === undefined || v === null || v === '' ? '' : String(Array.isArray(v) ? v[0] : v);
+    const k = Array.isArray(v) ? v.map(x => groupLabel(c, group, String(x), titles)).join('、')
+      : typeof v === 'boolean' ? v ? 'オン' : 'オフ' : String(v ?? '');
     const b = buckets.get(k) ?? [];
     b.push(r);
     buckets.set(k, b);
@@ -316,4 +317,19 @@ export function buildDisplay(opts: {
     if (!closed) out.push(...rows);
   }
   return out;
+}
+
+/** 可視行を末尾からたどる。次の兄弟が残る深さの幹だけを子孫の行にも通す。 */
+export function treeBranches(items: DisplayItem[]): boolean[][] {
+  const result: boolean[][] = [];
+  const next: boolean[] = [];
+  for (let i = items.length - 1; i >= 0; i--) {
+    const item = items[i];
+    const depth = item.kind === 'group' ? 0 : item.depth;
+    while (next.length < depth) next.push(false);
+    next.length = depth;
+    result[i] = [...next];
+    if (depth > 0) next[depth - 1] = true;
+  }
+  return result;
 }

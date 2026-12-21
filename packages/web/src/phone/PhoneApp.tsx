@@ -663,7 +663,7 @@ export function PhoneApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProps)
     );
   }
   if (route.name === 'todo') {
-    return <TodoScreen db={route.db} path={route.path} agent={route.agent} back={back} />;
+    return <TodoScreen key={route.db} db={route.db} path={route.path} agent={route.agent} back={back} />;
   }
   if (route.name === 'new') {
     return <NewSessionForm project={route.project} fullscreen onClose={back} onCreated={(s) => go(`#/s/${s.id}`, true)} />;

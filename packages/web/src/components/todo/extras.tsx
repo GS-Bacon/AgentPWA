@@ -1,5 +1,4 @@
 // aidb の Todo のペインの部品（段階3）: 質問の箱、列の選び方、部品の詳細の中の Todo の一覧。
-import { useEffect, useRef, useState } from 'react';
 import type { AidbCollection, AidbRecord } from '@agentpwa/hub/api';
 import { fieldLabel, isDone, titleField } from '../../lib/aidb.ts';
 import { answerField, isQuestion, questionTextField, summaryField, valueColor } from '../../lib/aidbView.ts';
@@ -72,8 +71,9 @@ export function QuestionBox({
   );
 }
 
-/** 列の選び方（見せる・隠す、上下の並べ替え）。Hub に残すので全端末で同じになる */
-export function ColumnMenu({
+/** 列の選び方（見せる・隠す、上下の並べ替え）。通常の表は全端末、番号一覧は端末内で記憶する */
+export function ColumnSettings({
+  fixed, local,
   c,
   order,
   shown,
@@ -81,21 +81,13 @@ export function ColumnMenu({
   onReset,
 }: {
   c: AidbCollection;
+  fixed: string[];
+  local: boolean;
   order: string[];
   shown: string[];
   onChange: (order: string[], shown: string[]) => void;
   onReset: () => void;
 }) {
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLSpanElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const close = (e: PointerEvent) => {
-      if (!ref.current?.contains(e.target as Node)) setOpen(false);
-    };
-    document.addEventListener('pointerdown', close);
-    return () => document.removeEventListener('pointerdown', close);
-  }, [open]);
   const move = (k: string, d: -1 | 1) => {
     const i = order.indexOf(k);
     const j = i + d;
@@ -105,40 +97,33 @@ export function ColumnMenu({
     onChange(next, next.filter((x) => shown.includes(x)));
   };
   return (
-    <span className="menu-wrap" ref={ref}>
-      <button className="btn btn-sm" aria-expanded={open} onClick={() => setOpen(!open)}>
-        列 ▾
-      </button>
-      {open && (
-        <div className="menu todo-colmenu" role="dialog" aria-label="列">
-          {order.map((k, i) => (
-            <div key={k} className="todo-colrow">
-              <label>
-                <input
-                  type="checkbox"
-                  checked={shown.includes(k)}
-                  onChange={(e) => onChange(order, e.target.checked ? order.filter((x) => x === k || shown.includes(x)) : shown.filter((x) => x !== k))}
-                />
-                <span className="ellipsis">{fieldLabel(c, k)}</span>
-                {c.fields[k]?.human === 'rw' && <span data-hover="人が直せる" style={{ color: 'var(--fg-faint)' }}>✎</span>}
-              </label>
-              <button className="btn-x" aria-label={`${fieldLabel(c, k)} を上へ`} disabled={i === 0} onClick={() => move(k, -1)}>
-                ↑
-              </button>
-              <button className="btn-x" aria-label={`${fieldLabel(c, k)} を下へ`} disabled={i === order.length - 1} onClick={() => move(k, 1)}>
-                ↓
-              </button>
-            </div>
-          ))}
-          <div className="menu-foot" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span>全端末で共通</span>
-            <button className="btn btn-sm" onClick={onReset}>
-              既定に戻す
-            </button>
-          </div>
+    <div className="tv-columns">
+      {order.map((k, i) => (
+        <div key={k} className="todo-colrow">
+          <label>
+            <input
+              type="checkbox"
+              checked={shown.includes(k)} disabled={fixed.includes(k)}
+              onChange={(e) => onChange(order, e.target.checked ? order.filter((x) => x === k || shown.includes(x)) : shown.filter((x) => x !== k))}
+            />
+            <span className="ellipsis">{fieldLabel(c, k)}</span>
+            {c.fields[k]?.human === 'rw' && <span data-hover="人が直せる" style={{ color: 'var(--fg-faint)' }}>✎</span>}
+          </label>
+          <button className="btn-x" aria-label={`${fieldLabel(c, k)} を上へ`} disabled={i === 0} onClick={() => move(k, -1)}>
+            ↑
+          </button>
+          <button className="btn-x" aria-label={`${fieldLabel(c, k)} を下へ`} disabled={i === order.length - 1} onClick={() => move(k, 1)}>
+            ↓
+          </button>
         </div>
-      )}
-    </span>
+      ))}
+      <div className="menu-foot" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <span>{local ? 'この端末のみ' : '全端末で共通'}</span>
+        <button className="btn btn-sm" onClick={onReset}>
+          既定に戻す
+        </button>
+      </div>
+    </div>
   );
 }
 

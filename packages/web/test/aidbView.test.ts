@@ -2,7 +2,9 @@
 import { describe, expect, it } from 'vitest';
 import { catalogSuppliers, hasPartList, matchesCatalog, partListRows } from '../src/lib/partList.ts';
 import type { AidbCollection, AidbRecord } from '@agentpwa/hub/api';
-import { answerField, buildDisplay, childSet, columnLayout, countBy, isQuestion, matchFilter, questionTextField, summaryField, treeField, valueColor } from '../src/lib/aidbView.ts';
+import { cycleOrder, emptyQuery, matchCondition, readQuery, type Operator, type Query } from '../src/lib/todoQuery.ts';
+import { standaloneTodoParams, todoHash } from '../src/lib/todoWindow.ts';
+import { treeBranches, answerField, buildDisplay, childSet, columnLayout, countBy, isQuestion, matchFilter, questionTextField, summaryField, treeField, valueColor } from '../src/lib/aidbView.ts';
 
 const todo: AidbCollection = {
   name: 'todo',
@@ -193,3 +195,54 @@ describe('ほかのコレクションを混ぜる（ui.children）', () => {
 function isDoneLike(c: AidbCollection, r: AidbRecord): boolean {
   return !!c.workflow && c.workflow.done.includes(String(r[c.workflow.status]));
 }
+
+describe('一覧の条件と枝線', () => {
+  it('昇順・降順・解除の順で巡回し、複数キーの優先順を保つ', () => {
+    const first = cycleOrder([], 'title');
+    expect(first).toEqual([{ key: 'title', desc: false }]);
+    const next = cycleOrder([...first, { key: 'status', desc: true }], 'title');
+    expect(next[0].desc).toBe(true);
+    expect(cycleOrder(next, 'title')).toEqual([{ key: 'status', desc: true }]);
+    expect(cycleOrder(next, 'est')).toEqual([{ key: 'est', desc: false }]);
+  });
+
+  it('数と空欄、複数選択、日付と関連先の見出しを判定する', () => {
+    const row = rec('T-02', { est: 0, title: '', tags: ['青', '赤'], parent: 'T-11' });
+    const match = (key: string, op: Operator, ...values: string[]) =>
+      matchCondition(row, todo, { key, op, values }, new Map([['T-11', '試験片']]));
+    expect(match('est', 'has')).toBe(true);
+    expect(match('est', 'max', '0')).toBe(true);
+    expect(match('est', 'min', '1')).toBe(false);
+    expect(match('title', 'empty')).toBe(true);
+    expect(match('parent', 'contains', '試験')).toBe(true);
+    expect(match('tags', 'in', '緑', '赤')).toBe(true);
+    expect(match('created_at', 'before', '2026-12-01')).toBe(true);
+    expect(match('created_at', 'after', '2026-12-02')).toBe(false);
+  });
+
+  it('列の条件は別タブに渡し、不正な形の条件は使わない', () => {
+    const conditions: Query = { filters: [{ key: 'title', op: 'contains', values: ['軸 & 板'] }], order: cycleOrder([], 'title') };
+    const hash = todoHash({ db: 'demo', path: '.', coll: 'todo', conditions });
+    expect(standaloneTodoParams({ search: '?todo=1', hash })?.conditions).toEqual(conditions);
+    expect(readQuery('not-json')).toEqual(emptyQuery);
+    expect(readQuery('{"order":[null],"filters":[{"key":"x","op":"eq","values":[]}]}')).toEqual(emptyQuery);
+  });
+
+  it('親の下で自然順に並べ、最後の兄弟とグループ境界で幹が止まる', () => {
+    const records = [rec('a', { title: 'A' }), rec('b', { parent: 'a', title: 'P10' }),
+      rec('c', { parent: 'a', title: 'P2' }), rec('d', { parent: 'c' }), rec('e', { parent: 'b' })];
+    const items = buildDisplay({ c: todo, records, sort: 'title', tree: 'parent', titles: new Map(),
+      visible: () => true, collapsed: new Set(), groupsClosed: new Set(), expandAll: false });
+    expect(items.map(x => x.kind === 'row' && x.rec.id)).toEqual(['a', 'c', 'd', 'b', 'e']);
+    expect(treeBranches([...items, { kind: 'group', key: 'g', label: '', records: [], closed: false }, ...items]))
+      .toEqual([[], [true], [true, false], [false], [false, false], [], [], [true], [true, false], [false], [false, false]]);
+  });
+
+  it('子の検索一致でも親のプロパティ条件をすり抜けない', () => {
+    const items = buildDisplay({ c: todo, records: [rec('a', { est: 1 }), rec('b', { est: 2 })],
+      visible: () => false, titles: new Map(), collapsed: new Set(), groupsClosed: new Set(), expandAll: true,
+      children: [childSet(todo, 'parent', [rec('c', { parent: 'a' }), rec('d', { parent: 'b' })])],
+      childSearch: (_c, _r, parent) => parent.est === 2 });
+    expect(items.map(x => x.kind !== 'group' && x.rec.id)).toEqual(['b', 'd']);
+  });
+});

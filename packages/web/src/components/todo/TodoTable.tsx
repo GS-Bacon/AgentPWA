@@ -2,12 +2,14 @@
 import { useEffect, useRef, useState } from 'react';
 import type { AidbCollection, AidbField, AidbRecord } from '@agentpwa/hub/api';
 import { fieldLabel, humanWritable, isDone, titleField, toInput } from '../../lib/aidb.ts';
-import { countBy, isQuestion, summaryField, valueColor, type DisplayItem } from '../../lib/aidbView.ts';
+import { countBy, treeBranches, isQuestion, summaryField, valueColor, type DisplayItem } from '../../lib/aidbView.ts';
 import { FieldValue, LineInput, LongInput, SelectOptions } from './fields.tsx';
+import { Branches, TreeToggle } from './TodoCards.tsx';
+import { FieldActions, type Controls } from './TodoControls.tsx';
 import { activateOnKey } from '../common.tsx';
 
 /** 列の幅の下限と上限（px。ドラッグで変えるとき） */
-const MIN_COL = 48;
+const MIN_COL = 84;
 const MAX_COL = 900;
 
 /**
@@ -15,7 +17,7 @@ const MAX_COL = 900;
  * 次の列（状態など）が見えるようにする
  */
 function colWidth(c: AidbCollection, k: string, f: AidbField | undefined, compact: boolean, paneWidth = 0): number {
-  if (k === titleField(c)) return compact ? Math.round(Math.max(180, Math.min(320, paneWidth * 0.62))) : 320;
+  if (k === titleField(c)) return compact ? Math.round(Math.max(180, Math.min(240, paneWidth * 0.48))) : 248;
   if (k === 'id') return compact ? 64 : 76;
   if (k === 'rev') return 48;
   if (k === 'created_at' || k === 'updated_at') return 96;
@@ -32,7 +34,7 @@ function colWidth(c: AidbCollection, k: string, f: AidbField | undefined, compac
     case 'longtext':
       return 240;
     default:
-      return 140;
+      return 120;
   }
 }
 
@@ -61,6 +63,7 @@ export function TodoTable({
   onResizeColumn,
   paneWidth = 0,
   partList = false,
+  controls,
 }: {
   c: AidbCollection;
   /** まとまりの見出しとレコードの行（buildDisplay で組み立てたもの） */
@@ -92,15 +95,16 @@ export function TodoTable({
   /** ペインの幅（狭い幅の既定の列の幅に使う） */
   paneWidth?: number;
   partList?: boolean;
+  controls: Controls;
 }) {
   // ドラッグ中の列の幅（離したら onResizeColumn で覚える）
   const [drag, setDrag] = useState<{ key: string; width: number } | null>(null);
   const lastTap = useRef<{ key: string; at: number } | null>(null);
   const widthOf = (k: string) => {
     const saved = drag?.key === k ? drag.width : widths?.[k];
-    if (saved) return saved;
-    if (partList && k === 'catalog') return compact ? Math.max(152, Math.min(210, paneWidth - 144)) : 280;
-    return colWidth(c, k, c.fields[k], compact, paneWidth);
+    if (saved) return Math.max(MIN_COL, saved);
+    if (partList && k === 'catalog') return compact ? Math.max(152, Math.min(210, paneWidth - 144)) : 190;
+    return Math.max(MIN_COL, 62 + fieldLabel(c, k).length * 12, colWidth(c, k, c.fields[k], compact, paneWidth));
   };
   /** 見出しの右端をドラッグして幅を変える（指でも動く）。ダブルクリック・ダブルタップで既定に戻す */
   const startResize = (k: string) => (e: React.PointerEvent) => {
@@ -149,7 +153,8 @@ export function TodoTable({
     return editable[back ? i - 1 : i + 1];
   };
 
-  // ツリーの行が1つでもあれば、見出しの列に開く・畳むの印の場所を取る
+  // 同じ深さの行は子の有無によらず文字の開始位置をそろえる。
+  const branches = treeBranches(items);
   const anyKids = items.some((x) => (x.kind === 'row' && (x.hasKids || x.depth > 0)) || x.kind === 'child');
   const width = columns.reduce((n, k) => n + widthOf(k), 0);
   return (
@@ -163,7 +168,10 @@ export function TodoTable({
         <tr>
           {columns.map((k) => (
             <th key={k} data-hover={c.fields[k]?.description ?? fieldLabel(c, k)}>
-              {fieldLabel(c, k)}
+              <div className="tv-column">
+                <span className="ellipsis">{fieldLabel(c, k)}</span>
+                <FieldActions controls={controls} field={k} />
+              </div>
               {onResizeColumn && (
                 <span
                   className={`todo-colresize${drag?.key === k ? ' on' : ''}`}
@@ -180,13 +188,14 @@ export function TodoTable({
         </tr>
       </thead>
       <tbody>
-        {items.map((item) => {
+        {items.map((item, index) => {
           if (item.kind === 'group') return <GroupRow key={`g:${item.key}`} c={c} item={item} span={columns.length} summaryKey={summaryKey} onToggle={onToggleGroup} />;
           if (item.kind === 'child') {
             const sel = selectedChild?.collection === item.coll.name && selectedChild.id === item.rec.id;
             return (
               <ChildRow
-                key={`c:${item.coll.name}:${item.rec.id}`}
+                key={`c:${item.coll.name}:${item.rec.id}:${index}`}
+                lines={branches[index]}
                 parent={c}
                 item={item}
                 columns={columns}
@@ -306,22 +315,12 @@ export function TodoTable({
                       setEditing({ id: r.id, key: k });
                     } else onSelect(r.id, true);
                   }}
-                  style={k === tKey && (item.depth > 0 || item.hasKids || anyKids) ? { paddingLeft: 4 + item.depth * 16 } : undefined}
+                  style={k === tKey && (item.depth > 0 || item.hasKids || anyKids) ? { paddingLeft: 6 + item.depth * 8 } : undefined}
                 >
-                  {k === tKey && (item.hasKids || anyKids) && (
-                    <button
-                      className="todo-tw"
-                      aria-label={item.open ? '畳む' : '開く'}
-                      aria-expanded={item.hasKids ? item.open : undefined}
-                      tabIndex={item.hasKids ? 0 : -1}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        if (item.hasKids) onToggle(r.id);
-                      }}
-                    >
-                      {item.hasKids ? (item.open ? '▼' : '▶') : ''}
-                    </button>
-                  )}
+                  {k === tKey && <Branches lines={branches[index]} />}
+                  {k === tKey && anyKids && (item.hasKids
+                    ? <TreeToggle open={item.open} toggle={() => onToggle(r.id)} />
+                    : <span className="tv-leaf" aria-hidden="true" />)}
                   {k === tKey && isQuestion(c, r) && <span className="todo-q" data-hover="人に聞くもの">?</span>}
                   {value}
                 </td>
@@ -369,6 +368,7 @@ function GroupRow({ c, item, span, summaryKey, onToggle }: { c: AidbCollection; 
 
 /** ほかのコレクションのレコードを、親の行の下に混ぜて出す行（部品ツリーの下の Todo など）。押すと詳細で開く */
 function ChildRow({
+  lines,
   parent,
   item,
   columns,
@@ -378,6 +378,7 @@ function ChildRow({
   titles,
   onOpen,
 }: {
+  lines: boolean[];
   parent: AidbCollection;
   item: Extract<DisplayItem, { kind: 'child' }>;
   columns: string[];
@@ -396,7 +397,9 @@ function ChildRow({
       {columns.map((k) => {
         if (k === titleKey) {
           return (
-            <td key={k} className="title" style={{ paddingLeft: 4 + item.depth * 16 + 16 }} data-hover={`${cc.label || cc.name} ${r.id}`}>
+            <td key={k} className="title" style={{ paddingLeft: 6 + item.depth * 8 }} data-hover={`${cc.label || cc.name} ${r.id}`}>
+              <Branches lines={lines} />
+              <span className="tv-leaf" aria-hidden="true" />
               <span className="todo-child-dot" style={{ background: sk ? valueColor(cc, sk, r[sk]) : 'var(--fg-faint)' }} />
               {isQuestion(cc, r) && <span className="todo-q">?</span>}
               {ct ? String(r[ct] ?? '') : r.id}

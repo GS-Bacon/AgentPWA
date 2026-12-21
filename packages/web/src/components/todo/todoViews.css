@@ -1,0 +1,201 @@
+/* 一覧の共通パターンは docs/ui-guidelines.md を参照。ペインの幅で表とカードを切り替える。 */
+.tv-flat {
+  --tv-accent: #80bcff;
+  --tv-quiet: #a1acbb;
+  --tv-rule: #a9bed41a;
+  --tv-hover: #a7c1df10;
+  --tv-panel: #18212c;
+  --tv-step: 8px;
+  min-width: 0;
+  font-size: 12px;
+  container-type: inline-size;
+}
+.tv-flat .todo-top { background: #0f151d; }
+.tv-flat .todo-head { flex-wrap: nowrap; min-height: 34px; padding: 0 6px; gap: 3px; background: #131c28; border-bottom: 0; }
+.tv-flat :is(.todo-head, .todo-detail-head, .todo-backbar) .btn:not(.btn-primary),
+.tv-action, .tv-db, .tv-tabs button, .tv-views button, .tv-panel button:not(.btn-primary), .tv-flat .tv-link {
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  background: none; color: var(--tv-quiet); border: 0; border-radius: 0; cursor: pointer; font-size: 12px;
+  min-height: 26px; padding: 0 6px; touch-action: manipulation;
+}
+.tv-flat button:focus-visible, .tv-flat select:focus-visible, .tv-flat input:focus-visible {
+  outline: 2px solid var(--link); outline-offset: -2px;
+}
+.tv-flat .todo-head .btn-icon-sm, .tv-flat .tv-action {
+  padding: 0; width: 28px; height: 28px; flex: none; position: relative;
+}
+.tv-flat .tv-db { min-width: 0; max-width: 25%; font-weight: 600; color: var(--fg); }
+.tv-db svg, .tv-tabs svg { width: 14px; flex: none; }
+.tv-tabs, .tv-views {
+  position: relative; display: flex; align-items: center; min-width: 0; gap: 2px;
+  overflow-x: auto; scrollbar-width: none;
+}
+.tv-tabs { flex: 1; }
+.tv-tabs button, .tv-views button { position: relative; flex: none; white-space: nowrap; padding: 0 8px; }
+.tv-tabs button { min-height: 34px; font-size: 13px; font-weight: 600; }
+.tv-tabs small { font-size: 11px; font-weight: 400; font-variant-numeric: tabular-nums; }
+.tv-flat button:disabled { opacity: .5; cursor: default; }
+.tv-flat :is(.tv-action, .tv-tabs button, .tv-views button, .tv-db, .tv-panel button:not(.btn-primary), .tv-panel label):hover:not(:disabled) {
+  color: var(--fg); background-color: var(--tv-hover);
+}
+.tv-flat button[aria-pressed=true], .tv-flat .tv-link, .tv-flat .tv-code { color: var(--tv-accent); }
+.tv-flat .tv-tabs button[aria-pressed=true] { color: var(--fg); }
+.tv-flat .tv-tabs button[aria-pressed=true] :is(svg, small) { color: var(--tv-accent); }
+.tv-flat :is(.tv-tabs button,.tv-views button,.tv-tools .tv-action)[aria-pressed=true]::after {
+  content: ''; position: absolute; bottom: 0; height: 2px; left: 6px; right: 6px; background: var(--blue);
+}
+.tv-flat .tv-tabs button[aria-pressed=true]::after { inset-inline: 0; }
+.tv-filter[aria-pressed=true] svg { fill: currentColor; }
+.tv-tools { display: flex; align-items: center; padding: 5px 8px; gap: 5px; }
+.tv-views button svg, .tv-column svg { width: 14px; }
+.tv-count { white-space: nowrap; font-size: 12px; color: var(--tv-quiet); }
+.tv-search { display: flex; align-items: center; gap: 5px; color: var(--tv-quiet); padding: 0 5px; }
+.tv-tools .tv-search, .tv-tools .tv-compact select {
+  border: 0; border-radius: 0; border-bottom: 1px solid #a9bed438; background: none;
+  max-width: 196px; min-width: 0; flex: 1; height: 28px; margin-left: auto;
+}
+.tv-search input { height: 100%; min-width: 0; width: 100%; font-size: 13px; background: transparent; border: none; }
+.tv-search svg { flex: none; }
+.tv-compact { display: flex; align-items: center; min-width: 0; gap: 2px; }
+.tv-tools .tv-compact select { padding: 0 5px; min-width: 72px; max-width: 116px; font-size: 12px; color: var(--fg); }
+.tv-flat option { background: var(--tv-panel); color: var(--fg); }
+.tv-flat .todo-tabs { background: none; border: 0; }
+.tv-flat .todo-backbar { padding: 1px 6px; }
+.tv-flat .todo-top [role=alert] { color: var(--attention); padding: 4px 8px; }
+.tv-flat .todo-table { min-width: 100%; font-size: 12.5px; }
+.tv-flat .todo-table :is(td, th) { border: 0; padding: 0 7px; }
+.tv-flat .todo-table th { height: 30px; background: #161e28; color: var(--tv-quiet); padding-right: 6px; }
+.tv-flat .todo-table td, .tv-card { border-bottom: 1px solid var(--tv-rule); }
+.tv-flat .todo-table tr:hover td, .tv-card:hover, .tv-flat .todo-table td.rw:hover { background-color: #1a2635; }
+.tv-flat .todo-table tr.sel td, .tv-card.sel { background-color: var(--accent-bg); }
+.tv-flat .todo-table.part-list td.part-code { padding-block: 3px; }
+.tv-flat .todo-table .part-code:first-child { color: var(--tv-accent); }
+.tv-column { display: flex; align-items: center; }
+.tv-column .ellipsis { flex: 1; min-width: 0; }
+.tv-column:has([aria-pressed=true]) .ellipsis { color: var(--tv-accent); }
+.tv-flat .tv-column .tv-action { width: 24px; height: 26px; gap: 0; }
+.tv-column sup { font-size: 9px; }
+.tv-flat .todo-colresize { width: 7px; }
+.tv-flat .todo-table tr.grp td { height: 27px; }
+
+/* 与えられた深さの幹と枝。左一覧の project-job と srow に合わせる。 */
+.tv-lines { position: absolute; left: 6px; inset-block: 0; display: flex; pointer-events: none; }
+.tv-lines i { position: relative; width: var(--tv-step); --weight: 1px; --branch: color-mix(in srgb, var(--project-color) 57%, var(--bg-muted)); }
+.tv-lines i:first-child { --weight: 2px; --branch: color-mix(in srgb, var(--project-color) 68%, var(--bg-muted)); }
+.tv-lines :is(.continue,.join)::before, .tv-lines .join::after {
+  position: absolute; content: ''; left: 0; top: 0; bottom: -1px; width: var(--weight); background: var(--branch);
+}
+.tv-lines .join:not(.continue)::before { bottom: calc(50% + 1px - var(--weight)); }
+.tv-lines .join::after { top: calc(50% - 1px); height: var(--weight); width: calc(var(--tv-step) - 2px); }
+.tv-flat .todo-tw { color: var(--tv-quiet); width: 16px; vertical-align: middle; }
+.tv-flat .todo-tw svg { vertical-align: middle; }
+.tv-flat :is(.todo-tw,.tv-group)[aria-expanded=true] svg { transform: rotate(90deg); }
+.tv-flat .todo-table tr:not(.sel):has(.todo-tw) td, .tv-card.parent:not(.sel) { background-color: #121b26; }
+
+.tv-card { position: relative; display: flex; align-items: center; min-width: 0; }
+.tv-flat .tv-leaf { display: inline-block; width: 16px; flex: none; }
+.tv-card .todo-tw, .tv-card .tv-leaf { width: 20px; }
+.tv-card .todo-tw { height: 40px; }
+.tv-card .tv-leaf::before, .tv-flat .todo-table .tv-leaf::before {
+  display: inline-block; content: ''; width: 5px; height: 5px; margin: 0 5px 2px;
+  background: var(--project-color); opacity: .6; border-radius: 50%;
+}
+.tv-card.child .tv-leaf::before, .tv-flat .todo-table .child .tv-leaf::before { display: none; }
+.tv-record, .tv-group {
+  background: none; border: none; color: var(--fg); text-align: left; font-size: 13px;
+  padding: 4px 8px 4px 2px; min-height: 43px; line-height: 1.45; flex: 1; min-width: 0; overflow-wrap: anywhere; cursor: pointer;
+}
+.tv-group { display: flex; align-items: center; gap: 6px; width: 100%; background: var(--bg-muted); padding-left: 8px; min-height: 32px; }
+.tv-card.dim .tv-record, .tv-card.done .tv-record { color: var(--fg-muted); }
+.tv-card.done .tv-record > span:first-child { text-decoration: line-through; }
+.tv-card.flash { animation: todo-flash 1.6s ease-out; }
+.tv-card.parent .tv-record > span:first-child { font-weight: 600; }
+.tv-card.child .tv-record { color: var(--question); }
+.tv-meta { display: flex; flex-wrap: wrap; gap: 1px 9px; font-size: 11.5px; color: var(--tv-quiet); line-height: 1.4; }
+.tv-meta span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.tv-meta i, .tv-lane i { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 5px; }
+.tv-code { font: 12px var(--mono); }
+.tv-board { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(172px, 1fr); gap: 14px; padding: 6px 8px; }
+.tv-lane { padding: 5px; border-bottom: 1px solid #a9bed433; font-weight: 600; overflow-wrap: anywhere; }
+.tv-lane small { color: var(--fg-muted); }
+.tv-board .tv-record { padding-block: 9px; text-wrap: balance; }
+.tv-flat.ref-mode .tv-record { cursor: copy; }
+.tv-flat .todo-detail-head { padding-block: 2px; }
+.tv-flat .todo-qcard { border: none; border-radius: 0; border-bottom: 1px solid var(--tv-rule); }
+
+.tv-shade { position: absolute; inset: 0; z-index: 15; background: #01050b73; display: flex; justify-content: flex-end; }
+.tv-panel {
+  position: absolute; top: 36px; right: 6px; background: var(--tv-panel);
+  width: min(304px, 100%); max-height: calc(100% - 40px); display: flex; flex-direction: column;
+  outline: 0; font-size: 13px; min-width: 0;
+}
+.tv-panel.db { right: auto; left: 4px; }
+.tv-panel.settings { inset: 0 0 0 auto; max-height: 100%; }
+.tv-caption, .tv-line, .tv-options label { display: flex; align-items: center; gap: 6px; }
+.tv-caption { flex: none; border-bottom: 1px solid var(--tv-rule); font-size: 14px; padding: 5px 8px 5px 12px; }
+.tv-caption strong { flex: 1; overflow-wrap: anywhere; }
+.tv-options { overflow: auto; overscroll-behavior: contain; padding: 6px 12px 10px; }
+.tv-panel .tv-options :is(button:not(.btn-primary,.btn-x), label) {
+  display: flex; justify-content: flex-start; width: 100%; white-space: normal; text-align: left;
+  min-height: 31px; padding: 4px; color: var(--fg); font-size: 13px; height: auto; overflow-wrap: anywhere;
+}
+.tv-panel .tv-options button[aria-pressed=true] { color: var(--tv-accent); background: var(--accent-bg); }
+.tv-panel .tv-options button[aria-pressed=true]::before { content: '✓'; }
+.tv-panel .tv-options .tv-link { color: var(--tv-accent); }
+.tv-panel small { margin-left: auto; color: var(--tv-quiet); }
+.tv-options h4 { font-size: 13px; margin: 9px 0 5px; }
+.tv-options input[type=checkbox] { accent-color: var(--tv-accent); width: 15px; height: 15px; margin: 0 3px 0 0; }
+.tv-options :is(.input, .select) {
+  display: block; width: 100%; background: #0e151e; margin: 5px 0; border: 0; border-bottom: 1px solid #afc7e233;
+  border-radius: 0; min-height: 32px; height: auto; padding: 4px 8px; font-size: 13px;
+}
+.tv-options .todo-colrow { padding: 0; }
+.tv-options .todo-colrow label { min-width: 0; }
+.tv-options .todo-colrow .btn-x { min-height: 26px; padding: 0; }
+.tv-options .todo-colrow .btn-x:disabled { opacity: .35; cursor: default; }
+.tv-options .menu-foot { font-size: 11px; color: var(--tv-quiet); }
+.tv-panel .tv-options .menu-foot button { width: auto; }
+.tv-panel .tv-options .todo-legend button { width: auto; font-size: 12px; min-height: 24px; }
+.tv-panel .tv-options .todo-sumbar { margin: 8px 0 4px; height: 6px; border-radius: 0; }
+.tv-panel .tv-options .todo-sumbar button[aria-pressed=true]::before { content: none; }
+.tv-panel .tv-options .todo-sumbar button { width: auto; min-height: 0; padding: 0; font-size: 0; }
+.tv-line { justify-content: space-between; margin-top: 6px; }
+.tv-line .btn-primary { margin-left: auto; border: 0; border-radius: 0; background: #2365a9; height: 32px; }
+.tv-line button:first-child { flex: 1; }
+.tv-panel .tv-options .tv-line button:not(:first-child) { width: auto; flex: none; }
+.tv-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; }
+.tv-choices { overflow: auto; max-height: min(38vh, 320px); }
+.tv-choices span { min-width: 0; overflow-wrap: anywhere; }
+.tv-flat.tv-small .todo-head { min-height: 36px; padding-inline: 4px; gap: 1px; }
+.tv-small .tv-db { padding: 0 3px; gap: 2px; }
+.tv-small .tv-tabs button { min-height: 36px; font-size: 12px; padding: 0 5px; gap: 3px; }
+.tv-small .tv-tabs small { display: none; }
+.tv-small .tv-tools {
+  display: grid; grid-template-columns: minmax(0,1.2fr) minmax(0,1fr) auto 34px 34px;
+  gap: 4px; padding: 4px 6px 5px;
+}
+.tv-small .tv-views { grid-area: 1/1/2/3; gap: 1px; }
+.tv-small .tv-views button { flex: 1 0 auto; min-height: 30px; padding: 0 3px; }
+.tv-small .tv-count { grid-area: 1/3; font-size: 11px; }
+.tv-small .tv-tools .tv-action { height: 32px; width: 34px; }
+.tv-small .tv-tools > .tv-filter { grid-area: 1/4; }
+.tv-small .tv-tools > .tv-action:not(.tv-filter) { grid-area: 1/5; }
+.tv-small .tv-search { grid-area: 2/1; margin: 0; border: none; width: 100%; height: 32px; max-width: none; }
+.tv-small .tv-search input { font-size: 16px; }
+.tv-small .tv-compact { grid-area: 2/2/3/6; background: var(--bg-muted); }
+.tv-small .tv-compact .select { width: 100%; min-width: 0; max-width: none; height: 32px; border: 0; }
+.tv-small .tv-board { display: block; padding: 5px 7px; }
+.tv-small .tv-lane { background: var(--bg-muted); }
+.tv-small .tv-panel:not(.settings) { inset: auto 0 0; width: 100%; max-height: 88%; }
+.tv-small .tv-panel.settings { width: min(304px,94%); }
+.tv-small .tv-panel .tv-options :is(button:not(.btn-primary,.btn-x), label) { min-height: 36px; }
+.tv-small .tv-panel .tv-options .todo-sumbar button { min-height: 0; }
+.tv-small .tv-options :is(.input, .select) { font-size: 16px; min-height: 36px; }
+@container (max-width: 540px) {
+  .tv-views svg, .tv-tabs svg { display: none; }
+  .tv-flat .tv-db { max-width: 23%; }
+}
+@container (max-width: 370px) {
+  .tv-flat .tv-views button { font-size: 11px; padding-inline: 2px; }
+  .tv-flat .tv-db svg { display: none; }
+}

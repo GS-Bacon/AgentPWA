@@ -217,15 +217,18 @@ export function sameValue(a: unknown, b: unknown): boolean {
   return JSON.stringify(n(a)) === JSON.stringify(n(b));
 }
 
+const textOrder = new Intl.Collator('ja', { numeric: true });
+
 /** 並べ替え（workflow.sort のような "a,-b" の形。aidb と同じく、無い値は後ろ） */
-export function sortRecords(rs: AidbRecord[], c: AidbCollection, sort: string | undefined): AidbRecord[] {
+export function sortRecords(rs: AidbRecord[], c: AidbCollection, sort: string | undefined, titles?: Map<string, string>): AidbRecord[] {
   const keys = (sort || 'created_at')
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean)
     .map((s) => (s.startsWith('-') ? { k: s.slice(1), dir: -1 } : { k: s, dir: 1 }));
   const rankOf = (k: string, v: unknown): number | string | null => {
-    if (v === undefined || v === null || v === '') return null;
+    if (v === undefined || v === null || v === '' || (Array.isArray(v) && !v.length)) return null;
+    if (titles && c.fields[k]?.type === 'relation') return cellText(c.fields[k], v, titles);
     // select は選択肢の順で並べる（priority の high, mid, low など）
     const opts = c.fields[k]?.type === 'select' ? c.fields[k].options : undefined;
     if (opts && typeof v === 'string') return opts.indexOf(v);
@@ -238,7 +241,8 @@ export function sortRecords(rs: AidbRecord[], c: AidbCollection, sort: string | 
       if (x === y) continue;
       if (x === null) return 1;
       if (y === null) return -1;
-      return (x < y ? -1 : 1) * dir;
+      const diff = typeof x === 'string' && typeof y === 'string' ? textOrder.compare(x, y) : x < y ? -1 : 1;
+      if (diff) return diff * dir;
     }
     return 0;
   });

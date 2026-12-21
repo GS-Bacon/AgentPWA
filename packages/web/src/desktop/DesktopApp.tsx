@@ -294,6 +294,12 @@ function PaneView({
         style={{ position: 'relative', minWidth: 0, minHeight: 0, background: 'var(--bg)', display: 'flex', flexDirection: 'column', height: '100%' }}
       >
         <TodoPane
+          key={pane.todo.db}
+          onSwitchDb={(target) => update(l => {
+            const existing = l.panes.find(p => p.todo?.db === target.db);
+            if (existing) return { ...l, focused: existing.id };
+            return { ...l, panes: l.panes.map(p => p.id === pane.id ? { ...p, todo: target } : p) };
+          })}
           db={pane.todo.db}
           path={pane.todo.path}
           agent={pane.todo.agent}
