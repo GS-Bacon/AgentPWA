@@ -161,13 +161,21 @@ describe('Hub の説明（hubGuide）', () => {
     }
   });
 
-  it('このPCの Codex にのみ共通の検証環境と対象 OS の手順を伝える', () => {
-    const local = buildHubGuide('http://localhost', 'test', 'codex')!;
+  it.each(['claude', 'codex'] as const)('%s にこのPCでだけ共通の検証環境と対象 OS の手順を伝える', (agent) => {
+    const local = buildHubGuide('http://localhost', 'test', agent)!;
     expect(local).toContain('playwright-core');
     expect(local.includes('Select-Object -First')).toBe(process.platform === 'win32');
-    for (const guide of [buildHubGuide('http://localhost', 'test', 'claude'),
-      buildHubGuide('$AGENTPWA_HUB_URL', 'test', 'codex', { relayed: true })]) {
-      expect(guide).not.toMatch(/playwright-core|Select-Object -First/);
+    expect(local.includes('command -v')).toBe(process.platform === 'win32');
+    const remote = buildHubGuide('$AGENTPWA_HUB_URL', 'test', agent, { relayed: true })!;
+    expect(remote).not.toMatch(/playwright-core|Select-Object -First|command -v/);
+  });
+
+  it.each(['claude', 'codex'] as const)('%s に一覧の形式を示し、Claude にだけ編集前の読み取りを案内する', (agent) => {
+    for (const relayed of [false, true]) {
+      const guide = buildHubGuide(relayed ? '$AGENTPWA_HUB_URL' : 'http://localhost', 'test', agent, { relayed })!;
+      expect(guide).toContain('JSON 配列');
+      expect(/Read .*Edit/.test(guide)).toBe(agent === 'claude');
+      expect(guide.includes('heredoc')).toBe(agent === 'claude');
     }
   });
     it.each(['claude', 'codex'] as const)('%s のローカルの本体開発に限り準備手順を案内する', (agent) => {

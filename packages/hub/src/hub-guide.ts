@@ -31,8 +31,9 @@ function browserGuide(): string[] {
 
 function windowsGuide(): string[] {
   return [
-    '## Windows PowerShell での実行',
-    '- 5.1 互換で書く。UTF-8 のファイルは Get-Content -Encoding UTF8。外部コマンドへの日本語のパイプは $OutputEncoding = [Text.UTF8Encoding]::new($false)。JSON は標準入力対応なら標準入力、aidb add は title=値 などの個別引数を使う。',
+    '## Windows での実行',
+    '- Bash と PowerShell の構文を混ぜない。実行ファイルはプロジェクト指定のパスを優先し、不明なら Bash は command -v、PowerShell は Get-Command で確認する。',
+    '- PowerShell では 5.1 互換で書く。UTF-8 のファイルは Get-Content -Encoding UTF8。外部コマンドへの日本語のパイプは $OutputEncoding = [Text.UTF8Encoding]::new($false)。JSON は標準入力対応なら標準入力、aidb add は title=値 などの個別引数を使う。',
     '- rg の対象は空白で列挙し、ワイルドカードは -g に渡す。Bash の {a,b} 展開は使わない。外部コマンドを Select-Object -First で打ち切らず、git log -n や rg -m（ファイルごと）、または結果を変数に受けてから絞る。該当なしを許す検索だけ終了コード 1 を区別し、実エラーは残す。',
     '- .git への書き込み・ネットワーク・別の所有者の worktree 操作は読み取りと分け、必要なコマンドだけ所定の承認手順で実行。safe.directory の全体設定や権限モードは変えない。',
     '- 制限環境で親フォルダが読めない場合は Vite・Vitest・esbuild が Access is denied、os.userInfo() が使えない場合は tsx が uv_os_get_passwd ENOMEM になる。既知の制約に当たる検証は最初から許可された検証手順を使い、同じ条件で繰り返さない。sandbox の起動自体が失敗したら実行有無を確かめ、書き込みを重複させない。',
@@ -85,7 +86,11 @@ export function buildHubGuide(hubUrl: string | undefined, sessionId: string, age
       : `Hub の API は ${hubUrl} にあります。このセッションの ID は \`${me}\` です。API を呼ぶときは、ヘッダー \`X-AgentPWA-Session: ${me}\`${token ? ` と \`X-AgentPWA-Token: ${token}\`（このセッションの合言葉）` : ''}を付けます。`,
     ...(token ? ['合言葉はこのセッション専用です。ファイルやほかのセッションへのメッセージに書き写さないでください。'] : []),
     'AI が使えるのは、この説明にある操作と、読むだけの GET の API です。それ以外（許可の承認、権限モード・プロジェクト・Hub の設定の変更など）は、ヘッダーを付けても付けなくても 403 になります。必要ならユーザーに画面で操作してもらってください。',
-    ...(agent === 'codex' && !relayed ? [
+    ...(agent === 'claude' ? [
+      '- 既存のソースを直すときは、対象ファイルごとに Read で該当箇所を読んでから Edit を使う。Grep やシェルでの表示だけでは未読扱い。Python の -c や heredoc での書き換えは避ける。',
+      '- 不明なコマンドや引数はプロジェクトの手順や --help で確認する。失敗時は原因を直してから再試行する。',
+    ] : []),
+    ...(!relayed ? [
       '', ...(process.platform === 'win32' ? windowsGuide() : []),
       ...browserGuide(),
     ] : []),
@@ -117,7 +122,7 @@ export function buildHubGuide(hubUrl: string | undefined, sessionId: string, age
     '## ほかのセッションにメッセージを送る',
     'ユーザーに頼まれたときや、別のセッションと作業を分担・確認したいときは、ほかのセッションにメッセージを送れます。相手の AI は問いません。',
     '',
-    '相手を探す（アーカイブしていないセッションの id・title・agent・project・cwd・status の一覧）:',
+    '相手を探す（アーカイブしていないセッションの一覧）。成功時の応答は JSON 配列です。配列を直接走査し、各要素の id・title・agent・project・cwd・status を参照してください。',
     '',
     ...request(agent, { relayed, token, method: 'GET', url: `${hubUrl}/api/sessions?brief=1`, me }),
     '',
