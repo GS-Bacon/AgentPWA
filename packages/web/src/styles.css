@@ -629,12 +629,9 @@ kbd {
 .settings-popup > .dialog { position: absolute; max-height: calc(100% - 8px); max-width: calc(100% - 8px); }
 .settings-popup-settings { width: min(720px, 100%); height: min(760px, 100%); }
 .settings-popup-project { width: 352px; }
-.settings-popup-order { width: 340px; }
-.settings-popup-project .dialog-head, .settings-popup-order .dialog-head { flex: none; padding: 4px 6px 4px 14px; }
-.settings-popup-project .dialog-head h2, .settings-popup-order .dialog-head h2 { font-size: 13px; }
+.settings-popup-project .dialog-head { flex: none; padding: 4px 6px 4px 14px; }
+.settings-popup-project .dialog-head h2 { font-size: 13px; }
 .settings-popup-project .dialog-body { overscroll-behavior: contain; }
-.settings-popup-order .project-edit-list { flex: 0 1 auto; }
-.settings-popup > .settings-popup-order { max-height: min(640px, 100% - 8px); }
 .dialog-foot { padding: 12px var(--gutter); border-top: 1px solid var(--border); background: var(--bg-muted); display: flex; gap: 8px; justify-content: flex-end; }
 
 /* ---- メニュー ---- */
@@ -721,7 +718,7 @@ kbd {
   --stem: 2px;
   --job-height: 26px;
 }
-.project-tree-head, .project-edit-head, .project-tab {
+.project-tree-head, .project-tab {
   --fg-muted: color-mix(in srgb, var(--gray) 80%, var(--fg));
   border-left: 4px solid var(--project-color);
   background: color-mix(in srgb, var(--project-color) 18%, var(--bg-muted));
@@ -1102,8 +1099,7 @@ body.dragging iframe, body.dragging embed, body.dragging object { pointer-events
 .usage-left,.usage-date { font-size:11px; line-height:16px; white-space:nowrap; }
 .session-sidebar { position:relative; container-type:inline-size; max-width:max(200px,100vw - 260px); }
 .sidebar-head, .sidebar-search, .sidebar-usage { display: flex; flex: none; border-bottom: 1px solid var(--border); }
-.sidebar-head { align-items: center; gap: 8px; padding: 0 8px; min-height: 32px; }
-.sidebar-head .btn { height: 30px; }
+.sidebar-head { align-items: center; padding: 0 8px; min-height: 32px; font-size: 13px; font-weight: 600; }
 .sidebar-usage { flex-direction: column; gap: 2px; padding: 3px 7px; }
 .sidebar-search { padding: 4px 6px; gap: 5px; }
 .sidebar-search input[type=search] { flex: 1; min-width: 0; height: 30px; padding: 4px 8px; }
@@ -1117,8 +1113,7 @@ body.dragging iframe, body.dragging embed, body.dragging object { pointer-events
 @container (max-width:279px) { .usage-date { display:none; } }
 @container (max-width:234px) {
   .usage-left { display:none; }
-  .sidebar-head { gap: 3px; padding-inline: 4px; }
-  .sidebar-head h2 { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sidebar-head { padding-inline: 4px; }
 }
 .session-choice { display:grid; grid-template-columns:78px minmax(0,1fr); align-items:center; padding:2px 12px; font-size:12px; }
 .session-choice select { font:inherit; color:var(--fg); background:var(--bg-inset); padding:3px; min-width:0; height:26px; border:1px solid var(--border); }
@@ -1299,23 +1294,7 @@ section[data-pane]:focus-visible { outline: none; }
 
 .project-palette { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
 .project-value { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; margin-top: 8px; font-size: 12px; }
-/* 左の一覧のプロジェクト編集。スクロールを止めるのはつまみの上だけ。 */
-.project-edit-help { padding: 8px 12px; font-size: 12px; border-bottom: 1px solid var(--border); }
-.project-edit-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
-.project-edit-row { position: relative; border-bottom: 1px solid var(--border); }
-.project-edit-row[data-edge]::after {
-  content: ''; position: absolute; left: 0; right: 0; height: 2px; background: var(--link); pointer-events: none;
-}
-.project-edit-row[data-edge="before"]::after { top: 0; }
-.project-edit-row[data-edge="after"]::after { bottom: 0; }
-.project-edit-head { display: flex; align-items: center; }
-.project-edit-head[data-moving="true"] { background: color-mix(in srgb, var(--link) 15%, transparent); }
-.project-edit-head .project-toggle { height: 44px; padding-right: 14px; font-size: 13px; font-weight: 600; }
-.project-edit-head .project-toggle > svg:last-child { margin-left: auto; color: var(--fg-muted); flex: none; }
-.project-edit-head .project-toggle[aria-expanded="true"] > svg:last-child { color: var(--link); }
-.project-edit-head small { white-space: nowrap; }
-.project-grip { width: 38px; height: 44px; padding: 0; touch-action: none; cursor: grab; user-select: none; -webkit-touch-callout: none; }
-.project-grip:active { cursor: grabbing; }
+/* 一覧から開くプロジェクト設定 */
 .project-edit-fields { background: var(--bg); padding: 10px 14px 14px; overflow-wrap: anywhere; }
 .project-edit-fields .project-palette { display: grid; grid-template-columns: auto repeat(5, 1fr); gap: 8px; margin: 12px 0; }
 .project-edit-fields .project-palette > span { grid-row: span 2; }

@@ -16,7 +16,7 @@ export function settingsPoint(e: MouseEvent<HTMLElement>): SettingsPoint {
 interface Props {
   point?: SettingsPoint;
   title: string;
-  kind: 'project' | 'order' | 'settings';
+  kind: 'project' | 'settings';
   onClose: () => void;
   children: ReactNode;
 }
