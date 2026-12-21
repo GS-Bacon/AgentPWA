@@ -39,6 +39,14 @@ function project(key: string, ...jobs: (string | undefined)[]): Project {
 }
 
 describe('左一覧の状態とペイン番号', () => {
+  it('プロジェクト見出しに編集や対応待ちの件数を重ねず、固定グループと個別設定を残す', () => {
+    const html = renderSidebar([], { status: 'waiting_input', rank: 2 });
+    expect(html).toContain('確認・未読・進行中');
+    expect(html).toContain('のプロジェクト設定');
+    expect(html).not.toContain('プロジェクトを編集');
+    expect(html).not.toContain('対応待ち');
+  });
+
   it('質問の状態は読み上げに残し、固定グループと案件の両方に同じ番号を出す', () => {
     const html = renderSidebar([], { status: 'waiting_input', rank: 2 }, true);
     expect(html.match(/class="srow-status st-question"[^>]*><span>1<\/span>/g)).toHaveLength(2);

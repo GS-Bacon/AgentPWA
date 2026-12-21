@@ -609,9 +609,7 @@ export function DesktopApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProp
   useLayoutEffect(() => playLandings(layout), [layout]);
   const isFinePointer = useMemo(() => window.matchMedia('(pointer: fine)').matches, []);
 
-  // 未読（確認待ちも含む）と、確認待ち（許可・質問のカードが出ている）
-  const unread = sortedSessions(sessions).filter(isUnreadOrWaiting);
-  const asking = sortedSessions(sessions).filter(needsAnswer);
+  const asking = Object.values(sessions).filter(needsAnswer);
 
   // アーカイブ・削除されたセッションのペインを閉じる（どの端末で操作しても届く）。並びの自動保存からも外れる
   useEffect(() => {
@@ -988,11 +986,6 @@ export function DesktopApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProp
         <h1 style={{ fontSize: 13, fontWeight: 600 }} data-hover={hint}>AgentPWA</h1>
         <span style={{ flex: '1 1 auto' }} />
         <ConnState />
-        <button className="btn btn-sm" onClick={nextUnread} disabled={unread.length === 0} data-hover={`許可待ち・質問・未読のセッションへ順に移動${keys.nextUnread ? `（${comboLabel(keys.nextUnread)}）` : ''}`}>
-          対応待ちへ
-          {isFinePointer && keys.nextUnread && <kbd>{comboLabel(keys.nextUnread)}</kbd>}
-          {unread.length > 0 && <span className="count">{unread.length}</span>}
-        </button>
         <button className={`btn btn-sm${asking.length ? ' btn-attention' : ''}`} onClick={nextAsking} disabled={asking.length === 0} data-hover={`許可・質問が出ているセッションへ順に移動${keys.nextAsking ? `（${comboLabel(keys.nextAsking)}）` : ''}`}>
           許可・質問へ
           {isFinePointer && keys.nextAsking && <kbd>{comboLabel(keys.nextAsking)}</kbd>}

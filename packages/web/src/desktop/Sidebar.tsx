@@ -13,14 +13,13 @@ import { AGENT_LABEL, elapsed, paneStatus, projectListStyle, timeLabel } from '.
 import { openSessionInNewPane, openTodo, type LayoutState } from '../lib/layout.ts';
 import { aidbDbFor } from '../lib/aidb.ts';
 import { ProjectSessions } from './ProjectSessions.tsx';
-import { archivedSessions, buildProjects, folderOf, listedProjects, projectKey, sidebarGroups, type Project, type ProjectRef, type SidebarEntry } from '../lib/projects.ts';
+import { archivedSessions, buildProjects, folderOf, listedProjects, projectDropIndex, projectKey, sidebarGroups, type Project, type ProjectRef, type SidebarEntry } from '../lib/projects.ts';
 import { useNow } from '../components/Requests.tsx';
 import { ArchiveToggle, AutoWarn, ConnState, ContextMenu, EmptyState, PinMark, sessionMenuItems, ShowMoreButton, UsageCompact, useLongPress, useShowMore } from '../components/common.tsx';
 import { CompactMark } from '../components/Compact.tsx';
 import { AgentIcon, IconClock, IconGear, IconGlobe, IconPlus, IconSidebar, IconTodo } from '../components/Icons.tsx';
 import { ProjectSettings } from '../components/ProjectSettings.tsx';
 import { SettingsPopup, settingsPoint, type SettingsPoint } from './SettingsPopup.tsx';
-import { ProjectEditor } from './ProjectEditor.tsx';
 
 export const DRAG_TYPE = 'application/x-agentpwa-session';
 // dragover 中は getData が読めないので、ロック済みの会話を移そうとしているかの判定に使う。
@@ -34,11 +33,9 @@ const PROJECT_DRAG_TYPE = 'application/x-agentpwa-project';
 function dropProject(from: string, target: string, after: boolean): void {
   const folders = getState().info?.folders ?? [];
   const i = folders.findIndex((f) => projectKey(f.path, f.agent) === from);
-  let to = folders.findIndex((f) => projectKey(f.path, f.agent) === target);
+  const to = folders.findIndex((f) => projectKey(f.path, f.agent) === target);
   if (i < 0 || to < 0 || from === target) return;
-  if (after) to++;
-  if (i < to) to--;
-  void moveProject(folders[i], to);
+  void moveProject(folders[i], projectDropIndex(i, after ? to + 1 : to));
 }
 
 type Update = (fn: (s: LayoutState) => LayoutState) => void;
@@ -336,9 +333,9 @@ export function Sidebar({
   const sessions = useStore((s) => s.sessions);
   const info = useStore((s) => s.info);
   const usage = useStore((s) => s.usage);
-  const [popup, setPopup] = useState<{ point: SettingsPoint; key?: string } | null>(null);
+  const [popup, setPopup] = useState<{ point: SettingsPoint; key: string } | null>(null);
   const folders = info?.folders ?? [];
-  const index = popup?.key ? folders.findIndex((f) => projectKey(f.path, f.agent) === popup.key) : -1;
+  const index = popup ? folders.findIndex((f) => projectKey(f.path, f.agent) === popup.key) : -1;
   const folder = folders[index];
   const [q, setQ] = useState('');
   const now = useNow();
@@ -396,31 +393,12 @@ export function Sidebar({
       onOpen={() => update((l) => openSessionInNewPane(l, s.id))} onMenu={onMenu} />
   );
   const usageAgents = AGENT_KINDS.filter((a) => usage[a].length > 0);
-  const total = waitingCount(sessions);
   const start = useRef(0);
   const width = layout.sidebarWidth ?? 300;
   const resize = (px: number) => update(l => ({...l, sidebarWidth: Math.max(200, Math.min(570, window.innerWidth - 260, Math.round(px)))}));
   return (
     <aside className="session-sidebar" style={{ width, flex: 'none', background: 'var(--bg-muted)', display: 'flex', flexDirection: 'column', minHeight: 0 }}>
-      <div className="sidebar-head">
-        <h2 style={{ fontSize: 13, fontWeight: 600, flex: 1 }}>{t("プロジェクト", "Projects")}</h2>
-        {total > 0 && (
-          <span style={{ fontSize: 12, color: 'var(--attention)', fontWeight: 600 }}>
-            対応待ち {total} 件
-          </span>
-        )}
-        {folders.length > 0 && (
-          <button
-            className="btn btn-link"
-            aria-label="プロジェクトを編集"
-            aria-haspopup="dialog"
-            data-hover="プロジェクトの設定と並べ替え"
-            onClick={(e) => setPopup({ point: settingsPoint(e) })}
-          >
-            編集
-          </button>
-        )}
-      </div>
+      <h2 className="sidebar-head">{t("プロジェクト", "Projects")}</h2>
       <div role="separator" className="sidebar-resize" tabIndex={0} aria-orientation="vertical" aria-label="一覧の幅" aria-valuenow={width} aria-valuemin={200} aria-valuemax={570}
         data-hover="ドラッグで幅を変更・ダブルクリックで元に戻す"
         onPointerDown={e => {
@@ -436,11 +414,6 @@ export function Sidebar({
           else return;
           e.preventDefault();
         }} />
-      {popup && !popup.key && (
-        <SettingsPopup kind="order" title="プロジェクトの編集" point={popup.point} onClose={() => setPopup(null)}>
-          <ProjectEditor folders={folders} />
-        </SettingsPopup>
-      )}
       {popup && folder && (
         <SettingsPopup key={popup.key} kind="project" title={`${folder.name}（${AGENT_LABEL[folder.agent]}）の設定`}
           point={popup.point} onClose={() => setPopup(null)}>
