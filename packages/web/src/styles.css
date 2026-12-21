@@ -202,10 +202,11 @@ kbd {
 
 /* 左一覧は枝線まで行の背景を通し、プロジェクト色は見出しと枝線で示す。 */
 .sidebar-list, .project-tabs { font-family: 'BIZ UDPGothic', 'BIZ UDPゴシック', 'Hiragino Sans', var(--font); }
-.sidebar-list { flex: 1 1 auto; overflow-y: auto; min-height: 0; }
+.sidebar-list { flex: 1 1 auto; overflow-y: auto; min-height: 0; background: var(--bg); }
+.sidebar-list .archive-head { background: var(--bg); }
 .srow {
   display: flex; align-items: center; gap: 5px; padding: 4px 5px 4px 8px; min-height: 29px;
-  background: var(--bg-muted); border-bottom: 1px solid var(--border-muted);
+  background: var(--bg); border-bottom: 1px solid var(--border-muted);
   cursor: pointer; color: inherit; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
 }
 .srow:hover { background: var(--btn-bg); }
@@ -237,7 +238,7 @@ kbd {
 .srow-status > span { color: color-mix(in srgb, currentColor 74%, var(--fg)); }
 .summary-head {
   position: sticky; top: 0; z-index: 2; display: flex; min-height: 26px; padding: 0 12px 0 8px;
-  border-bottom: 1px solid var(--border); background: var(--bg-muted);
+  border-bottom: 1px solid var(--border); background: var(--bg);
 }
 .summary-head:hover { background: var(--btn-bg); }
 .summary-head .project-toggle { font-size: 13px; padding-block: 2px; font-weight: 400; }
