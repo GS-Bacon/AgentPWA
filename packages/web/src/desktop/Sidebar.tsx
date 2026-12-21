@@ -9,7 +9,7 @@ import { AGENT_KINDS, type AgentKind } from '@agentpwa/shared';
 import type { SessionSummary } from '@agentpwa/hub/api';
 import { getState, moveProject, needsAnswer, setProjectHidden, useStore, waitingCount } from '../lib/store.ts';
 import { sessionDetail } from '../lib/sessionOverview.ts';
-import { AGENT_LABEL, elapsed, projectListStyle, statusView, timeLabel } from '../lib/format.ts';
+import { AGENT_LABEL, elapsed, paneStatus, projectListStyle, timeLabel } from '../lib/format.ts';
 import { openSessionInNewPane, openTodo, type LayoutState } from '../lib/layout.ts';
 import { aidbDbFor } from '../lib/aidb.ts';
 import { ProjectSessions } from './ProjectSessions.tsx';
@@ -51,7 +51,7 @@ type OnProjectMenu = (p: Project, x: number, y: number) => void;
 function sidebarStatus(s: SessionSummary, summary: boolean) {
   if (summary && s.status === 'idle') return s.unread ? { label: '未読', cls: 'st-unread' } : { label: '既読', cls: 'st-idle' };
   if (summary && s.status === 'running') return { label: '進行中', cls: 'st-running' };
-  return statusView(s.laterSince ? { ...s, laterSince: undefined } : s);
+  return paneStatus(s);
 }
 
 function SideRow({ s, project, color = project?.color, paneNo, selected, now, onOpen, onMenu }: { s: SessionSummary; project?: Project; color?: Project['color']; paneNo?: number; selected: boolean; now: number; onOpen: () => void; onMenu: OnMenu }) {

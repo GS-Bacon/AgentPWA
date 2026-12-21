@@ -91,6 +91,11 @@ export function statusView(s: SessionSummary): StatusView {
   }
 }
 
+/** 左一覧と会話ペインの番号は「後で読む」を付けても元の状態色を保つ。 */
+export function paneStatus(s: SessionSummary): StatusView {
+  return statusView(s.laterSince ? { ...s, laterSince: undefined } : s);
+}
+
 /** 経過時間（例: 4分 / 3時間 / 2日） */
 export function elapsed(fromIso: string, now = Date.now()): string {
   const sec = Math.max(0, Math.floor((now - Date.parse(fromIso)) / 1000));

@@ -197,6 +197,14 @@ export function SessionMenu({
   const close = useCallback(() => setAnchor(null), []);
   useImperativeHandle(ref, () => ({ openAt: (x, y) => setAnchor({ x, y }) }), []);
   useDismiss(anchor === 'button', wrap, close);
+  // 分割したペインの端でメニューが画面外に出る場合は、右クリックと同じ位置補正を使う。
+  useLayoutEffect(() => {
+    if (anchor !== 'button' || !wrap.current?.closest('.pane-session')) return;
+    const menu = wrap.current.querySelector('[role="menu"]');
+    if (!menu) return;
+    const { left, top, bottom } = menu.getBoundingClientRect();
+    if (left < 0 || bottom > window.innerHeight) setAnchor({ x: left, y: top });
+  }, [anchor]);
   const items = anchor ? [...(extra ?? []), ...sessionMenuItems(s)] : [];
   const controls = anchor && (
     <>

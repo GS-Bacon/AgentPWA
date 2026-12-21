@@ -1,5 +1,8 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { PaneHeadInfo } from '../src/desktop/PaneHeadInfo.tsx';
+import type { SessionSummary } from '@agentpwa/hub/api';
+import { AGENT_KINDS } from '@agentpwa/shared';
 import { SessionHeading } from '../src/components/SessionHeading.tsx';
 import { describe, expect, it } from 'vitest';
 import { sessionDetail, sessionJob } from '../src/lib/sessionOverview.ts';
@@ -22,6 +25,39 @@ describe('セッションの見出し', () => {
     expect(renderToStaticMarkup(createElement(SessionHeading, { s: session, job }))).not.toContain('session-job');
     expect(sessionJob('abc', [{ name: 'ABC' }])?.label).toBe('ABC');
     expect(sessionJob('旧案件', [{ name: 'ABC' }])?.label).toBe('旧案件');
+  });
+});
+
+describe.each(AGENT_KINDS)('%s の会話ペイン', agent => {
+  const now = Date.parse('2026-01-01T00:06:00Z');
+  function render(extra: Partial<SessionSummary>) {
+    const s = {
+      ...session, agent, status: 'running', rank: 4, statusSince: '2026-01-01T00:00:00Z',
+      pendingApprovals: [], pendingQuestions: [], ...extra,
+    } as SessionSummary;
+    return renderToStaticMarkup(createElement(PaneHeadInfo, { s, job: sessionJob('ABC'), paneNo: 2, now }));
+  }
+  it('作業中は番号の枠で状態を示し、名前と案件の後に時間を置く', () => {
+    const html = render({});
+    expect(html).toContain('aria-label="ペイン2 · 作業中 · 6分"');
+    expect(html).toMatch(/srow-status st-running.*<span>2<\/span>.*調査.*ABC.*<time.*>6分</);
+    expect(html).not.toContain('st-dot');
+  });
+  it('後で読むの質問も元の状態色を使い、未解決の間だけ文字を添える', () => {
+    const extra = { status: 'waiting_input', rank: 5, laterSince: '2026-01-01T00:01:00Z' } as const;
+    const html = render({ ...extra, pendingQuestions: [{} as SessionSummary['pendingQuestions'][number]] });
+    expect(html).toContain('srow-status st-question');
+    expect(html).toContain('>質問</span>');
+    expect(render(extra)).not.toContain('>質問</span>');
+  });
+  it('許可待ちを文字でも示し、アーカイブ時は待ち表示と時間を外す', () => {
+    const s: Partial<SessionSummary> = {
+      status: 'waiting_approval', rank: 1, pendingApprovals: [{} as SessionSummary['pendingApprovals'][number]],
+    };
+    expect(render(s)).toContain('>許可待ち</span>');
+    const archived = render({ ...s, archived: true });
+    expect(archived).toContain('アーカイブ済み');
+    expect(archived).not.toMatch(/>許可待ち<|<time/);
   });
 });
 
