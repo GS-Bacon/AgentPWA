@@ -115,6 +115,7 @@ function EditBox({ initial, busy, onSubmit, onCancel }: { initial: string; busy:
     <div className="msg-edit">
       <Textarea
         autoGrow
+        autoComplete="off"
         ref={ref}
         rows={1}
         value={text}

@@ -388,6 +388,7 @@ export function Composer({ session, files }: { session: SessionSummary; files: F
         <label className="sr-only" htmlFor={`c-${session.id}`}>指示を入力</label>
         <Textarea
           autoGrow
+          autoComplete="off"
           id={`c-${session.id}`}
           ref={ref}
           rows={1}

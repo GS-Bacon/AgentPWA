@@ -600,6 +600,12 @@ textarea[data-grow] { field-sizing: content; overflow-y: auto; }
 /* 空のとき、長いプレースホルダーが折り返して入力欄が2行にならないようにする
    （Chrome / Safari は空の textarea の scrollHeight にプレースホルダーの高さを含めるため） */
 .composer-row .textarea:placeholder-shown { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* スマホでキーボードが出ている間は、ボタンの大きさを保ったまま折り返しと上下の余白を減らす。 */
+@media (max-width: 699px) {
+  html.kb-open .composer { padding: 2px 3px; }
+  html.kb-open .composer-row { gap: 3px; }
+  html.kb-open .composer-row .textarea { padding-inline: 6px; }
+}
 /* @ID（aidb のレコードの参照）。docs/architecture.md の 5.2「セッションからの参照」 */
 .composer.ref-target { outline: 2px solid var(--link); outline-offset: -2px; }
 .ref-chip { max-width: 320px; padding-left: 0; }

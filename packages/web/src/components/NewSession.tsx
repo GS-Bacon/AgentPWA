@@ -243,6 +243,7 @@ export function NewSessionForm({
         {t("最初の指示（プロジェクトごとに下書き保存）", "First message (draft saved per project)")}
         <Textarea
           rows={4}
+          autoComplete="off"
           placeholder={t("例: web/ に PWA の雛形を作って", "Example: Create a PWA in web/")}
           disabled={busy}
           value={prompt}
