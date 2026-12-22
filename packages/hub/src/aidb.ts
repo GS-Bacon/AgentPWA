@@ -14,6 +14,7 @@ import type { AidbChange, AidbCollection, AidbDbStatus, AidbDescribe, AidbInfo, 
 import type { Store } from './db.ts';
 import type { AidbConfig, HubConfig } from './config.ts';
 import { AIDB_DB_NAME } from './config.ts';
+import { markWork } from './stall-watch.ts';
 
 /** 中継してよいパス（DB の下）。削除・スキーマの変更・claim・batch などは画面から使わないので通さない */
 const ROUTES: { method: string; re: RegExp }[] = [
@@ -369,6 +370,7 @@ class DbWatcher {
   }
 
   private onSse(e: { event: string; data: string; id?: string }): void {
+    markWork(`aidb の通知 ${e.event}`);
     if (e.id) this.lastEventId = e.id;
     let data: Record<string, unknown> = {};
     try {

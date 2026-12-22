@@ -34,6 +34,7 @@ import { isLocalClient, type Notifier, type Presence } from './notifier.ts';
 import { createWebBuildReader } from './web-build.ts';
 import { WsBroadcaster } from './ws-broadcast.ts';
 import { resolveRevealPath, revealKind, revealWithFileManager, type RevealFn } from './reveal.ts';
+import { markWork } from './stall-watch.ts';
 
 declare module 'fastify' {
   interface FastifyRequest {
@@ -216,6 +217,8 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
 
   // すべてのリクエスト（静的ファイルと WebSocket を含む）で利用者を確認する
   app.addHook('onRequest', async (req, reply) => {
+    // イベントループの止まりの見張りに、どの要求の処理が始まったかを残す（route はパターン。ID は入らない）
+    markWork(`HTTP ${req.method} ${req.routeOptions?.url ?? '(不明)'}`);
     const r = checkRequest(req.headers, config);
     if (!r.ok) {
       // 許可されていない Tailscale ユーザーは「許可待ち」として覚え、許可された端末の設定タブに出す
@@ -964,6 +967,7 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
     });
     // Web からの送信は REST で受ける。WebSocket で受けるのは presence と stream だけ
     socket.on('message', (data: Buffer) => {
+      markWork('WebSocket の受信');
       if (!checkRequest(req.headers, config).ok) return socket.close(1008, 'access revoked');
       let m: ClientMessage;
       try {

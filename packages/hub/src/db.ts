@@ -1,7 +1,8 @@
 // SQLite への保存（Node 組み込みの node:sqlite を使う。ネイティブモジュールのビルドが要らない）。
-import { DatabaseSync } from 'node:sqlite';
+import { DatabaseSync, type StatementSync } from 'node:sqlite';
 import type { Handoff, SessionEvent } from '@agentpwa/shared';
 import type { SessionRecord } from './state.ts';
+import { noteSync } from './stall-watch.ts';
 
 /** GET /api/sessions/:id/events が1回に返すイベントの上限（これより多いときは after をずらして続きを取る） */
 export const EVENTS_PAGE = 5000;
@@ -70,7 +71,7 @@ export class Store {
     this.db = new DatabaseSync(file);
     this.db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;');
     this.db.exec(SCHEMA);
-    this.stmts = {
+    this.stmts = timeStatements({
       upsertSession: this.db.prepare(
         'INSERT INTO sessions (id, data, updated_at) VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at',
       ),
@@ -110,7 +111,7 @@ export class Store {
       cacheSet: this.db.prepare(
         'INSERT INTO hub_cache (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at',
       ),
-    };
+    });
   }
 
   /** セッションとそのイベントをすべて消す（元に戻せない） */
@@ -286,10 +287,15 @@ export class Store {
   }
 
   transaction<T>(fn: () => T): T {
+    const start = performance.now();
     this.db.exec('BEGIN');
     try {
       const r = fn();
+      // COMMIT はディスクへの書き出しを待つことがあるので、中身と分けて添える
+      const commit = performance.now();
       this.db.exec('COMMIT');
+      const end = performance.now();
+      noteSync('DB transaction', end - start, () => `COMMIT ${Math.round(end - commit)}ms`);
       return r;
     } catch (e) {
       this.db.exec('ROLLBACK');
@@ -300,4 +306,55 @@ export class Store {
   close(): void {
     this.db.close();
   }
+}
+
+/**
+ * 用意した文の all・get・run・iterate を測り、SLOW_SYNC_MS 以上かかったら文の名前・セッション・行数を WARN に残す（AP-1G11）。
+ * node:sqlite は同期なので、遅い文はそのままイベントループを止める
+ */
+function timeStatements<T extends Record<string, StatementSync>>(stmts: T): T {
+  const out = {} as Record<string, StatementSync>;
+  for (const [name, stmt] of Object.entries(stmts)) out[name] = timeStatement(name, stmt);
+  return out as T;
+}
+
+function sessionOf(args: unknown[]): string {
+  return typeof args[0] === 'string' ? `・${args[0].slice(0, 8)}` : '';
+}
+
+function timeStatement(name: string, stmt: StatementSync): StatementSync {
+  const label = `DB ${name}`;
+  return new Proxy(stmt, {
+    get(target, key) {
+      const v = Reflect.get(target, key, target) as unknown;
+      if (typeof v !== 'function') return v;
+      if (key === 'all' || key === 'get' || key === 'run') {
+        return (...args: unknown[]) => {
+          const start = performance.now();
+          const r = (v as (...a: unknown[]) => unknown).apply(target, args);
+          noteSync(label, performance.now() - start, () => {
+            const rows = Array.isArray(r) ? `${r.length} 行` : key === 'run' ? `${String((r as { changes?: unknown })?.changes ?? '?')} 行` : '';
+            return `${rows}${sessionOf(args)}`;
+          });
+          return r;
+        };
+      }
+      if (key === 'iterate') {
+        return function* (...args: unknown[]) {
+          // 読み手の処理の時間も含む（どちらも同期で、そのあいだループは止まる）
+          const start = performance.now();
+          let n = 0;
+          try {
+            for (const row of (v as (...a: unknown[]) => Iterable<unknown>).apply(target, args)) {
+              n++;
+              yield row;
+            }
+          } finally {
+            noteSync(label, performance.now() - start, () => `${n} 行${sessionOf(args)}`);
+          }
+        };
+      }
+      return (v as (...a: unknown[]) => unknown).bind(target);
+    },
+  });
 }

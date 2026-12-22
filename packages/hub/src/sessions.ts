@@ -12,6 +12,7 @@ import { StepTimer } from './hub-log.ts';
 import { SessionTokens } from './session-token.ts';
 import { EVENTS_PAGE, type Store } from './db.ts';
 import { restoreOverview, updateOverview } from './overview.ts';
+import { markWork } from './stall-watch.ts';
 import { applyEvent, clearLater, effectiveEvents, isEmptySession, markLater, markRead, markUnread, newRecord, normalizeRecord, recoverAfterRestart, sortRecords, titleFromPrompt, toSummary, type SessionRecord } from './state.ts';
 
 /** フォークで新しいセッションに写すイベント（会話の表示に要るもの） */
@@ -178,6 +179,7 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
 
   /** 保存済みのセッションを読み込み、前回の Hub で作業中だったものを stopped にする。 */
   init(): void {
+    markWork('セッションの読み込み');
     for (const loaded of this.store.loadSessions()) {
       const rec = normalizeRecord(loaded);
       // 前回、何も書き込まれないまま残った空のセッションは消す
@@ -1381,6 +1383,7 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
 
   /** イベントに seq と時刻（省略時は今）を付けて保存・適用・配信する。 */
   private record(id: string, ev0: SessionEventData, at?: string): void {
+    markWork(`イベントの記録 ${ev0.type}`);
     const rec = this.records.get(id);
     if (!rec) return;
     const ev = capEvent(ev0);

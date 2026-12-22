@@ -12,6 +12,7 @@ import { MachineManager } from './machines.ts';
 import { AccessRequests } from './access.ts';
 import { prepare, type Generation } from './generation.ts';
 import { serve, watchDeployment } from './live-update.ts';
+import { startStallWatch } from './stall-watch.ts';
 
 export { prepare };
 const HOST = '127.0.0.1';
@@ -56,6 +57,8 @@ async function main(): Promise<void> {
   const hubLog = new HubLog(path.join(config.dataDir, 'logs'), {
     extra: () => ({ dbMb: Math.round((fileSize(dbPath) + fileSize(`${dbPath}-wal`)) / 1048576), sessions: sessionCounts() }),
   }).start();
+  // イベントループの止まりを見張り、止まったら原因の手がかりを WARN に残す（AP-1G11）
+  const stopStallWatch = startStallWatch();
   const store = new Store(dbPath);
 
   // セッションの中の AI が Hub の API を呼べるよう、子プロセスに URL を伝える（driver-claude の hub-guide.ts）
@@ -114,6 +117,7 @@ async function main(): Promise<void> {
     machines.close();
     await active.app.close();
     store.close();
+    stopStallWatch();
     hubLog.stop();
     process.exit(0);
   };
