@@ -55,6 +55,28 @@ export function ContextLine({ session }: { session?: SessionSummary }) {
   );
 }
 
+function TokenDetail({ session }: { session: SessionSummary }) {
+  const stats = session.context;
+  if (!stats?.tokens && !stats?.totals) return null;
+  return (
+    <div className="token-breakdown">
+      {(['tokens', 'totals'] as const).map(key => {
+        const row = stats[key];
+        if (!row) return null;
+        const rate = row.input > 0 ? percentText(row.cached / row.input * 100) : undefined;
+        return (
+          <div key={key}>
+            <strong>{key === 'tokens' ? '直近の呼び出し' : 'スレッド累計'}</strong>
+            <div>入力 {row.input.toLocaleString()} ・ 出力 {row.output.toLocaleString()}</div>
+            <div>入力のうち再利用 {row.cached.toLocaleString()}{rate && `（${rate}%）`}</div>
+            <div>新規入力 {(row.input - row.cached).toLocaleString()}</div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 /** メニューの中の「コンテキスト」の欄（棒と数字）。値が無ければ出さない */
 export function ContextDetail({ session }: { session: SessionSummary }) {
   const u = usageOf(session);
@@ -79,6 +101,7 @@ export function ContextDetail({ session }: { session: SessionSummary }) {
           )}
         </span>
       </div>
+      <TokenDetail session={session} />
     </>
   );
 }

@@ -23,12 +23,23 @@ export function isEffort(value: unknown): value is EffortLevel {
 }
 
 /** last の合計はキャッシュ入力・推論出力も含む。累計や内訳を加算しない。 */
+function breakdown(value?: Wire) {
+  if (!value) return;
+  const { inputTokens: input, cachedInputTokens: cached, outputTokens: output } = value;
+  if ([input, cached, output].every(n => Number.isSafeInteger(n) && n >= 0) && cached <= input) {
+    return { input, cached, output };
+  }
+}
+
 export function contextEvent(usage: Wire | null | undefined): Extract<DriverEvent, { type: 'context' }> | undefined {
   const usedTokens = usage?.last?.totalTokens;
   if (!Number.isSafeInteger(usedTokens) || usedTokens < 0) return;
   const windowTokens = usage?.modelContextWindow;
+  const tokens = breakdown(usage?.last);
+  const totals = breakdown(usage?.total);
   return {
     type: 'context', usedTokens,
+    ...(tokens && { tokens }), ...(totals && { totals }),
     ...(Number.isSafeInteger(windowTokens) && windowTokens > 0 ? { windowTokens } : {}),
   };
 }

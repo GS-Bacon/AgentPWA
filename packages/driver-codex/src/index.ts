@@ -9,7 +9,7 @@ import { createLocalAttachmentStore, type AttachmentStore } from './attachments.
 import type { ProcessLauncher } from './launcher.ts';
 import { listCommands } from './commands.ts';
 import { findMessageTurn } from './history.ts';
-import { listModels } from './models.ts';
+import { listModels, StartupModels } from './models.ts';
 
 export type { ProcessLauncher, LaunchedProcess, LaunchSpec, RunResult, MachineOs } from './launcher.ts';
 export type { AttachmentStore } from './attachments.ts';
@@ -67,6 +67,7 @@ export function createDriver(runtime: {
   beforeResume?: () => Promise<unknown>;
   resolveCwd?: (cwd: string) => string;
 }): AgentDriver {
+  const startupModels = new StartupModels();
   const attachments = runtime.attachments ?? (runtime.allowLocalAttachments === false ? undefined : createLocalAttachmentStore());
   // 一覧取得・フォークでは推論を始めず、毎回接続を閉じる。SSH も通常の起動役を通す。
   async function withRpc<T>(cwd: string, run: (rpc: RpcClient, cwd: string) => Promise<T>): Promise<T> {
@@ -87,7 +88,10 @@ export function createDriver(runtime: {
     supportsAttachments: !!attachments,
     supportsRewind: true,
     listCommands: (cwd) => withRpc(cwd, listCommands),
-    listModels: (cwd) => withRpc(cwd, listModels),
+    listModels: (cwd) => {
+      startupModels.clear();
+      return withRpc(cwd, listModels);
+    },
     forkToken: (target) => withRpc(target.cwd, async (rpc, cwd) => {
       const turn = await findMessageTurn(rpc, target.resumeToken, target.messageId);
       // 同一ターンの steer まで含めると、Hub が写す会話の範囲と一致しない。
@@ -122,7 +126,7 @@ export function createDriver(runtime: {
         const denied = environmentAuth(process.env);
         if (denied) throw new Error(denied.detail);
         const rpc = new RpcClient(runtime.launch(options.cwd), 20_000, runtime.killProcessTree);
-        return new CodexSession(rpc, options, publish, attachments);
+        return new CodexSession(rpc, options, publish, attachments, startupModels);
       }, runtime.idleTimeoutMs, runtime.beforeResume);
     },
   };

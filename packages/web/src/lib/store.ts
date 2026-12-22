@@ -273,6 +273,7 @@ export function retainEvents(id: string): () => void {
   if (t) {
     clearTimeout(t);
     dropTimers.delete(id);
+    syncStream();
   }
   let done = false;
   return () => {
@@ -302,22 +303,20 @@ export function retainEvents(id: string): () => void {
       syncStream();
     };
     dropTimers.set(id, setTimeout(drop, EVENTS_IDLE_MS));
+    syncStream();
   };
 }
 
-// ---- 断片（message_delta）を受け取るセッション ----
-// 履歴を持っている・読み込み中のセッションだけを Hub に伝え、ほかのセッションの断片は送ってもらわない
-// （読み込んでいないセッションのイベントはどのみち捨てる）。断片以外のイベントは全部届く。
-
+// 履歴を一時保持していても、閉じた会話の詳細は購読しない。再表示時に差分を取得する。
 let streamSent: string | null = null;
 
 function syncStream(extra?: string): void {
   if (!ws || ws.readyState !== 1 /* WebSocket.OPEN */) return;
-  const ids = [...new Set([...Object.keys(state.events), ...loading.keys(), ...(extra ? [extra] : [])])].sort();
+  const ids = [...new Set([...Object.keys(state.events).filter(id => !dropTimers.has(id)), ...loading.keys(), ...(extra ? [extra] : [])])].sort();
   const key = ids.join(',');
   if (key === streamSent) return;
   streamSent = key;
-  sendToHub({ type: 'stream', sessions: ids });
+  sendToHub({ type: 'stream', sessions: ids, details: true });
 }
 
 // ---- WebSocket ----
@@ -516,11 +515,22 @@ function onMessage(m: ServerMessage): void {
       if (reconnected) for (const db of Object.keys(state.aidb)) notifyAidb(db, null);
       // 再接続時: 読み込み済みのセッションは差分を取り直し、通信の失敗で読み込めなかったセッションは読み直す
       for (const id of failedLoads) if (!sessions[id]) failedLoads.delete(id);
-      for (const id of new Set([...Object.keys(state.events), ...failedLoads])) void loadEvents(id);
+      for (const id of new Set([...Object.keys(state.events), ...failedLoads])) {
+        if (!dropTimers.has(id)) void loadEvents(id);
+      }
       // つなぎ直した接続には、断片を受け取るセッションを伝え直す
       streamSent = null;
       syncStream();
       for (const l of connectedListeners) l();
+      break;
+    }
+    case 'stream_ready': {
+      for (const [id, seq] of Object.entries(m.latest)) {
+        // 購読より HTTP が先に完了したときだけ再取得する。通信失敗時は通常の再試行に任せる。
+        void Promise.resolve(loading.get(id)).then(() => {
+          if (state.events[id] && !dropTimers.has(id) && !failedLoads.has(id) && lastSeqOf(id) < seq) void loadEvents(id);
+        });
+      }
       break;
     }
     case 'session': {

@@ -186,6 +186,15 @@ describe('断片のまとめ送り', () => {
       expect(evs(a.got)[0].event).toMatchObject({ text: 'こんにちは' });
       // b には断片を送らず、発言は送る
       expect(evs(b.got).map((m) => m.event.type)).toEqual(['message']);
+      b.ws.send(JSON.stringify({ type: 'stream', sessions: [other.id], details: true }));
+      await until(() => b.got.some(m => m.type === 'stream_ready' && other.id in m.latest));
+      emit({ type: 'tool', toolId: 'hidden', name: 'test', state: 'done', summary: '非表示' });
+      await until(() => b.got.some(m => m.type === 'session' && m.session.id === s.id && m.session.lastSeq === start + 5));
+      b.ws.send(JSON.stringify({ type: 'stream', sessions: [s.id], details: true }));
+      await until(() => b.got.some(m => m.type === 'stream_ready' && m.latest[s.id] === start + 5));
+      emit({ type: 'message', messageId: 'm2', role: 'assistant', text: '表示中' });
+      await until(() => evs(b.got).length >= 2);
+      expect(evs(b.got).map(m => m.event.seq)).toEqual([start + 4, start + 6]);
       a.ws.close();
       b.ws.close();
     } finally {

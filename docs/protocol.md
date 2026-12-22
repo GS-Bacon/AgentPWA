@@ -149,7 +149,7 @@ Hub ができる前でも、各 Driver を単独で開発・確認できるよ�
 
 | プロトコル | Claude Code 側 |
 |---|---|
-| 起動 | `claude -p --output-format stream-json --input-format stream-json --verbose --include-partial-messages --permission-mode <mode> --permission-prompt-tool stdio --allow-dangerously-skip-permissions`。子プロセスは起動役（`local` / `ssh`。`ssh` と、設定で Runner を通す `local` は、そのマシンの Runner に起動させる。docs/architecture.md の 6.4）を通して起動する（共通の起動役が `packages/shared` に入るまでは Driver 内に起動役を持つ）。プロセスは最初の送信で起動し、ターンが終わっても標準入力を開いたまま次の指示を待つ。返答待ち（idle）のまま 20 分使われなければプロセスを終わらせ（バックグラウンド作業が動いている間は待つ）、次の送信で `--resume` して起動し直す。状態は idle のまま |
+| 起動 | `claude -p --output-format stream-json --input-format stream-json --verbose --include-partial-messages --permission-mode <mode> --permission-prompt-tool stdio --allow-dangerously-skip-permissions`。子プロセスは起動役（`local` / `ssh`。`ssh` と、設定で Runner を通す `local` は、そのマシンの Runner に起動させる。docs/architecture.md の 6.4）を通して起動する（共通の起動役が `packages/shared` に入るまでは Driver 内に起動役を持つ）。プロセスは最初の送信で起動し、ターンが終わっても標準入力を開いたまま次の指示を待つ。返答待ち（idle）のまま既定 5〜20 分使われなければプロセスを終わらせ（バックグラウンド作業が動いている間は待つ）、次の送信で `--resume` して起動し直す。状態は idle のまま |
 | 送信 | 標準入力に `{"type":"user","message":{"role":"user","content":"…"},"parent_tool_use_id":null}` を1行で書く。実行中に送ったものは CLI 側で次のターンに回る |
 | 添付ファイル | PNG / JPEG / GIF / WebP（3.75MB まで）は `content` を配列にして `{"type":"image","source":{"type":"base64","media_type":…,"data":…}}` で渡す。それ以外は Hub のPCの一時フォルダ（`<tmp>/agentpwa-attachments/<sessionId>/`）に保存し、本文の後ろにパスを書き足して Read ツールで読ませる。このフォルダは起動時に `--add-dir` で渡すので、確認なしで読める。起動役を差し替えたときは、いまは画像だけ受け付ける。SSH 先のマシン（Runner）では、起動役の `writeTemp` でそのマシンの一時フォルダに保存して同じように渡す（フェーズ3） |
 | スラッシュコマンド | 一覧は、CLI を短く起動して制御要求 `{"subtype":"initialize"}` を送り、応答の `commands`（`name` / `description` / `argumentHint`）を使う（API は呼ばない）。`__` で始まる内部用は除く。実行は本文をそのまま送る（`/context` などの出力は、モデル `<synthetic>` の assistant メッセージで届く）。ただし引数つきの `/model <名前>` と `/effort <段階>` は CLI に送らず、`set_model` と同じ処理にする（Hub と Web の表示をそろえるため。`default` / `auto` は既定に戻す） |
@@ -357,6 +357,7 @@ SSH 先のマシンは、そのマシンで常駐する Runner（`packages/runne
 | 2026-12-13 | 17 | 選べるモデルの一覧（3.2）。`ModelInfo` と `AgentDriver.listModels`（任意）を追加。Hub は `GET /api/agents/:agent/models` で Web に渡し、Web はモデルの選択肢とモデルごとのエフォートの選択肢に使う。足しただけで、Codex 側は `model/list` から一覧を返す対応をお願いしたい（Codex への依頼） | Claude |
 | 2026-12-20 | 19 | Hub が送り元に保存する `peer_sent` を `SessionEvent` に追加（3.8）。`DriverEvent` と受信形式は従来通り。両 Driver とも変更不要。 | Codex |
 | 2026-12-20 | 20 | `message_delta` と `message` に任意の `phase` を追加。途中経過は `progress`、本文に残す回答や通知は `answer`。確定時の指定を優先し、不明な場合は省略できる。`progressMessageIds` は種類が不明な場合もツール開始とターンの区切りからまとめる対象を判定する。既存の Driver は変更不要。 | Codex |
+| 2026-12-22 | 20 | context に直近の tokens とスレッド累計の totals を任意追加。各値は input（再利用分込み）、cached（再利用分）、output。通知は差分でなく絶対値。内訳のない旧版は従来どおり。共通の休止時間の判定 adaptiveIdleMs を追加。 | Codex |
 | 2026-12-22 | 20 | 申し送りの整形・分離関数と Handoff を追加（3.8）。Driver の契約は変更なし。 | Codex |
 | 2026-12-20 | 20 | 共通の AI 一覧・表示名・識別子の判定を追加し、同じ一覧からセッション間メッセージの送信元を判定。既存の通信形式と Driver 契約は変更なし。 | Codex |
 | 2026-12-20 | 20 | `tool.exitCode?: number` を追加。Codex はコマンドの完了時に通知された整数を保存し、夜間の原因別集計に使う。既存の state はそのまま。過去の履歴や他の Driver では省略可。 | Codex |

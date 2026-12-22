@@ -77,18 +77,30 @@ describe('課金経路の拒否', () => {
   });
 });
 
+it('起動時に認証済みの設定を再利用し、送信前に再検査する', async () => {
+  const { start, server } = setup();
+  const session = await start();
+  const count = () => server.messages.filter(m => m.method === 'config/read').length;
+  expect(count()).toBe(1);
+  await session.send({ type: 'send', text: '確認' });
+  expect(count()).toBe(2);
+  expect(server.messages.some(m => m.method === 'account/rateLimits/read')).toBe(true);
+});
+
 describe('コンテキストの使用量（v12）', () => {
+  const tokens = { input: 8000, cached: 6000, output: 2000 };
+  const totals = { input: 80000, cached: 60000, output: 10000 };
   const last = { inputTokens: 8_000, cachedInputTokens: 6_000, cacheWriteInputTokens: 1_000, outputTokens: 2_000, reasoningOutputTokens: 500, totalTokens: 10_000 };
 
   it('返答ごとに本流の直近の合計を送り、累計やキャッシュ・推論を二重に数えない', async () => {
     const { start, server, events } = setup();
     const session = await start({ initialPrompt: '最初の指示' });
-    const total = { ...last, totalTokens: 90_000 };
+    const total = { inputTokens: totals.input, cachedInputTokens: totals.cached, outputTokens: totals.output, totalTokens: 90_000 };
     for (const [i, usedTokens] of [10_000, 12_000].entries()) {
       const turnId = `turn-${i + 1}`;
       server.notify('item/completed', { threadId: 'thread-test', item: { type: 'agentMessage', id: `answer-${i}`, text: '返答' } });
       server.tokenUsage('thread-test', turnId, { ...last, totalTokens: usedTokens }, 200_000, total);
-      expect(events.at(-1)).toEqual({ type: 'context', usedTokens, windowTokens: 200_000 });
+      expect(events.at(-1)).toEqual({ type: 'context', usedTokens, windowTokens: 200_000, tokens, totals });
       server.notify('turn/completed', { threadId: 'thread-test', turn: { id: turnId, status: 'completed' } });
       expect(events.at(-1)).toMatchObject({ type: 'status', status: 'idle' });
       if (i === 0) await session.send({ type: 'send', text: '次の指示' });
@@ -96,9 +108,9 @@ describe('コンテキストの使用量（v12）', () => {
     // 完了通知の後の使用量や、圧縮で減った値も現在値として扱う。
     server.tokenUsage('thread-test', 'turn-2', { ...last, totalTokens: 500 });
     expect(events.filter((e) => e.type === 'context')).toEqual([
-      { type: 'context', usedTokens: 10_000, windowTokens: 200_000 },
-      { type: 'context', usedTokens: 12_000, windowTokens: 200_000 },
-      { type: 'context', usedTokens: 500, windowTokens: 200_000 },
+      { type: 'context', usedTokens: 10_000, windowTokens: 200_000, tokens, totals },
+      { type: 'context', usedTokens: 12_000, windowTokens: 200_000, tokens, totals },
+      { type: 'context', usedTokens: 500, windowTokens: 200_000, tokens, totals: tokens },
     ]);
   });
 
@@ -107,7 +119,7 @@ describe('コンテキストの使用量（v12）', () => {
     server.tokenUsage('thread-test', 'turn-1', last, null);
     server.tokenUsage('thread-test', 'turn-1', { ...last, totalTokens: 0 }, null);
     expect(events.slice(-2)).toEqual([
-      { type: 'context', usedTokens: 10_000 }, { type: 'context', usedTokens: 0 },
+      { type: 'context', usedTokens: 10_000, tokens, totals: tokens }, { type: 'context', usedTokens: 0, tokens, totals: tokens },
     ]);
   });
 
@@ -121,7 +133,7 @@ describe('コンテキストの使用量（v12）', () => {
   it.each([undefined, 0, -1, 0.5, '200000', Number.MAX_SAFE_INTEGER + 1])('不明・不正な上限 %j は省略する', async (modelContextWindow) => {
     const { start, server, events } = setup(); await start();
     server.notify('thread/tokenUsage/updated', { threadId: 'thread-test', turnId: 'turn-1', tokenUsage: { last, modelContextWindow } });
-    expect(events.at(-1)).toEqual({ type: 'context', usedTokens: 10_000 });
+    expect(events.at(-1)).toEqual({ type: 'context', usedTokens: 10_000, tokens });
   });
 
   it('子スレッド・別スレッド・スレッド ID のない通知は使用量を上書きしない', async () => {
@@ -146,11 +158,11 @@ describe('コンテキストの使用量（v12）', () => {
     };
     await start({ resumeToken });
     expect(events.filter((e) => e.type === 'context')).toEqual([
-      { type: 'context', usedTokens: 11_000, windowTokens: 200_000 },
+      { type: 'context', usedTokens: 11_000, windowTokens: 200_000, tokens, totals: tokens },
     ]);
     expect(events.findIndex((e) => e.type === 'context')).toBeGreaterThan(events.findIndex((e) => e.type === 'resume_token'));
     server.tokenUsage(threadId, 'next-turn', last);
-    expect(events.at(-1)).toEqual({ type: 'context', usedTokens: 10_000, windowTokens: 200_000 });
+    expect(events.at(-1)).toEqual({ type: 'context', usedTokens: 10_000, windowTokens: 200_000, tokens, totals: tokens });
   });
 
   it('使用量の通知がない再開では推測値を送らず、停止後の通知も送らない', async () => {

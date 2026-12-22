@@ -8,7 +8,7 @@ import { useViewingSession } from '../lib/notify.ts';
 import { relPath } from '../lib/format.ts';
 import { captureHistoryPosition, watchHistoryStart } from '../lib/historyScroll.ts';
 import { unarchiveSession } from '../lib/sessionActions.ts';
-import { buildItems, buildSubagents, latestAnswerKey, reuseItems, rewoundEvents, workStartedAt, type Item, type SubagentInfo, type ToolItem } from '../lib/transcript.ts';
+import { latestAnswerKey, transcriptSnapshot, type TranscriptSnapshot, workStartedAt, type Item, type SubagentInfo, type ToolItem } from '../lib/transcript.ts';
 import { SubagentLine, SubCtx, SubPane, subLabel, subOfRequest, useSubCtx, type SubLayout, type SubPaneState } from './Subagents.tsx';
 import { ApprovalCard, QuestionCard, useNow } from './Requests.tsx';
 import { IconChevron, IconSend } from './Icons.tsx';
@@ -263,13 +263,14 @@ const MIN_SPLIT_HEIGHT = 360;
  * 中身を開いているときは、そのまま見ているタブを変えない。終わっても勝手には畳まない。
  * full（スマホ）では自動では出さない（画面を奪わないため）。
  */
-function useSubagents(session: SessionSummary, events: Parameters<typeof buildSubagents>[0] | undefined, full: boolean) {
+function useSubagents(session: SessionSummary, snapshot: TranscriptSnapshot | undefined, full: boolean) {
+  const events = snapshot?.events;
   const subs = useMemo(() => {
-    const list = buildSubagents(events ?? []);
+    const list = snapshot?.subs ?? [];
     // CLI ごと止まったセッションでは、動いたままの記録も止まったものとして出す
     const dead = session.status === 'stopped' || session.status === 'error';
     return dead ? list.map((s): SubagentInfo => (s.state === 'running' ? { ...s, state: 'stopped', progress: undefined } : s)) : list;
-  }, [events, session.status]);
+  }, [snapshot?.subs, session.status]);
   const [ui, setUi] = useState<SubPaneState>({ visible: false, active: null, body: false });
   const known = useRef<{ sessionId: string; ids: Set<string> } | null>(null);
 
@@ -329,18 +330,15 @@ export function SessionView({
   const rawEvents = useThrottledStore((s) => s.events[session.id], 100);
   // 表示している間は、このセッションの通知を出さない（Hub に presence で伝える）
   useViewingSession(session.id);
-  // 巻き戻した範囲は、会話にもサブエージェントの一覧にも出さない
-  const events = useMemo(() => rawEvents && rewoundEvents(rawEvents), [rawEvents]);
-  // 変わっていない行は前の項目を使い回す（ItemView の memo が効くように）
-  const prevItems = useRef<{ id: string; items: Item[] } | null>(null);
-  const items = useMemo(() => {
-    const prev = prevItems.current?.id === session.id ? prevItems.current.items : undefined;
-    const next = reuseItems(prev, buildItems(events ?? [], { foldWork: { running: session.status === 'running' } }));
-    prevItems.current = { id: session.id, items: next };
-    return next;
-  }, [events, session.id, session.status]);
+  const previousSnapshot = useRef<TranscriptSnapshot | undefined>(undefined);
+  const snapshot = useMemo(() => rawEvents && transcriptSnapshot(rawEvents, session.status === 'running',
+    previousSnapshot.current?.events[0]?.sessionId === session.id ? previousSnapshot.current : undefined),
+    [rawEvents, session.id, session.status]);
+  useLayoutEffect(() => { previousSnapshot.current = snapshot; }, [snapshot]);
+  const events = snapshot?.events;
+  const items = snapshot?.items ?? [];
   const full = subLayout === 'full';
-  const { subs, ui, setUi } = useSubagents(session, events, full);
+  const { subs, ui, setUi } = useSubagents(session, snapshot, full);
   const area = useRef<HTMLDivElement>(null);
   const [short, setShort] = useState(false);
   const layout: SubLayout = full ? 'full' : short ? 'inline' : 'split';

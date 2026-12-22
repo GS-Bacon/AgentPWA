@@ -1,15 +1,16 @@
 // 1つの Claude セッション（claude CLI の子プロセス）を管理する。
 //
 // - プロセスは送信が必要になったときに起動し、ターンが終わっても標準入力を開いたまま次の指示を待つ。
-// - 返答待ち（idle）のまま一定時間（既定 20 分）使われなければ、プロセスを終わらせてメモリを空ける。
+// - 返答待ち（idle）のまま一定時間（既定は空きメモリに応じて決める）使われなければ、プロセスを終わらせてメモリを空ける。
 // - プロセスが無い状態で送信されたら、`--resume <session_id>` で起動し直してから送る（Hub 再起動後の再開も同じ）。
 // - 子プロセスは起動役（ProcessLauncher）を通して起動する（local / ssh を Driver から切り離すため）。
 // - 許可要求は `--permission-prompt-tool stdio` で、標準出力の control_request（can_use_tool）として受け、
 //   Hub からの approve / answer で決めた結果を標準入力の control_response で返す。
 //   MCP ツールは使わない（SSH 先の CLI から Hub 内の MCP サーバーに届かないため。docs/architecture.md の 6.4）。
 import { randomUUID } from 'node:crypto';
+import { freemem, totalmem } from 'node:os';
 import readline from 'node:readline';
-import { EFFORT_LEVELS, type Attachment, type DriverEvent, type DriverSession, type EffortLevel, type PermissionMode, type SessionStatus, type StartOptions, type UserAction } from '@agentpwa/shared';
+import { adaptiveIdleMs, EFFORT_LEVELS,type Attachment, type DriverEvent, type DriverSession, type EffortLevel, type PermissionMode, type SessionStatus, type StartOptions, type UserAction } from '@agentpwa/shared';
 import { buildUserContent, type AttachmentStore } from './attachments.ts';
 import { withHubEnv } from './hub-guide.ts';
 import type { LaunchedProcess, ProcessLauncher } from './launcher.ts';
@@ -30,8 +31,13 @@ const STOP_TIMEOUT_MS = 3000;
 const KILL_WAIT_MS = 1000;
 /** こちらから送った制御要求（権限モードの切り替えなど）の応答を待つ上限 */
 const CONTROL_TIMEOUT_MS = 15_000;
-/** 返答待ち（idle）のまま使われなかったプロセスを終わらせるまでの時間の既定（次の送信で --resume して続ける） */
-export const DEFAULT_IDLE_TIMEOUT_MS = 20 * 60_000;
+/**
+ * 返答待ち（idle）のまま使われなかったプロセスを終わらせるまでの時間の既定（次の送信で --resume して続ける）。
+ * 空きメモリが少ないほど短くする（shared の adaptiveIdleMs）。予約するたびにその時点のメモリで決める
+ */
+export function defaultIdleTimeoutMs(): number {
+  return adaptiveIdleMs(freemem(), totalmem());
+}
 
 /** claude CLI に返す許可の決定（can_use_tool への応答）。 */
 export type PermissionResult =
@@ -70,7 +76,7 @@ export interface ClaudeSessionDeps {
   configDir?: string;
   /**
    * 返答待ち（idle）のまま、この時間使われなかったプロセスを終わらせる（メモリを空けるため。会話は次の送信で --resume して続ける）。
-   * バックグラウンド作業が動いている間は終わらせない。0 で終わらせない。省略時は DEFAULT_IDLE_TIMEOUT_MS
+   * バックグラウンド作業が動いている間は終わらせない。0 で終わらせない。省略時は defaultIdleTimeoutMs()（空きメモリに応じた長さ）
    */
   idleTimeoutMs?: number;
   /**
@@ -249,7 +255,7 @@ export class ClaudeSession implements DriverSession {
   private scheduleIdleClose(): void {
     if (this.idleTimer) clearTimeout(this.idleTimer);
     this.idleTimer = null;
-    const ms = this.deps.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS;
+    const ms = this.deps.idleTimeoutMs ?? defaultIdleTimeoutMs();
     if (ms <= 0 || this.status !== 'idle' || !this.proc || this.stopped) return;
     this.idleTimer = setTimeout(() => this.onIdleTimeout(), ms);
     this.idleTimer.unref?.();

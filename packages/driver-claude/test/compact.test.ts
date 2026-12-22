@@ -41,7 +41,7 @@ describe('会話の圧縮', () => {
     expect(compacts(m.map(statusDone).events)).toEqual([]);
     const b = m.map(boundary()).events;
     expect(compacts(b)).toEqual([{ type: 'compact', compactId: 'compact-u-start', state: 'done', trigger: 'manual', preTokens: 30118, postTokens: 9305 }]);
-    // 圧縮した後の量をコンテキストの使用量にする
+    // 圧縮した後の量をコンテキストの使用量にする（内訳は分からないので付けない）
     expect(b.filter((e) => e.type === 'context')).toEqual([{ type: 'context', usedTokens: 9305 }]);
     const s = compacts(m.map(summary).events);
     expect(s).toHaveLength(1);

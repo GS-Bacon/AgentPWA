@@ -972,7 +972,12 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
         return;
       }
       if (m?.type === 'stream') {
-        broadcaster.setStream(socket, Array.isArray(m.sessions) ? m.sessions.filter((s): s is string => typeof s === 'string') : []);
+        const added = broadcaster.setStream(socket,
+          Array.isArray(m.sessions) ? m.sessions.filter((s): s is string => typeof s === 'string') : [], m.details === true);
+        if (added.length) {
+          const latest = Object.fromEntries(added.map(id => [id, manager.lastSeq(id) ?? 0]));
+          send({ type: 'stream_ready', latest });
+        }
         return;
       }
       if (m?.type !== 'presence' || !opts.presence) return;

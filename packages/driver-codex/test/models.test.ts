@@ -19,6 +19,26 @@ const model = (name: string, priority: number) => ({
     .map((reasoningEffort) => ({ reasoningEffort, description: '説明' })),
 });
 
+it('同一アカウントの連続起動だけで一覧を使い回し、認証は毎回確認する', async () => {
+  const servers: FakeServer[] = [];
+  const driver = createDriver({
+    launch: () => {
+      const server = new FakeServer();
+      server.account = { type: 'chatgpt', email: servers.length < 2 ? 'first' : 'second' };
+      servers.push(server);
+      return server.launch();
+    },
+    version: async () => 'test',
+  });
+  for (const id of ['a', 'b', 'c']) {
+    const session = await driver.start({ sessionId: id, cwd: '.', permissionMode: 'ask' }, () => {});
+    await session.stop();
+  }
+  const calls = (method: string) => servers.map(s => s.messages.filter(m => m.method === method).length);
+  expect(calls('model/list')).toEqual([1, 0, 1]);
+  expect(calls('account/read')).toEqual([1, 1, 1]);
+});
+
 describe('モデルの一覧', () => {
   it('全ページから表示対象を優先順に返し、共有型のエフォートだけを残す', async () => {
     const { driver, server, launch } = setup();

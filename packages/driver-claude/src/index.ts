@@ -27,7 +27,7 @@ export interface ClaudeDriverOptions {
   resolveDefaults?: boolean;
   /** 画像以外の添付ファイルの置き場所。省略時は local ならこのPCの一時フォルダ、それ以外は画像だけ受け付ける */
   attachments?: AttachmentStore;
-  /** 返答待ちのまま使われなかったプロセスを終わらせるまでの時間（ミリ秒、0 で終わらせない）。省略時は 20 分 */
+  /** 返答待ちのまま使われなかったプロセスを終わらせるまでの時間（ミリ秒、0 で終わらせない）。省略時は空きメモリに応じた長さ（shared の adaptiveIdleMs） */
   idleTimeoutMs?: number;
   /**
    * Claude in Chrome をつなぐか（プロセスを起動するたびに聞く。true で --chrome）。Chrome の拡張は CLI と同じPCで

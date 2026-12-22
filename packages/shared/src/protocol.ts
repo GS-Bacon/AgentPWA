@@ -10,6 +10,21 @@
 
 export const PROTOCOL_VERSION = 20;
 
+/** 入力はキャッシュ再利用分を含む。出力は推論を含む報告値。 */
+export interface TokenBreakdown {
+  input: number;
+  cached: number;
+  output: number;
+}
+
+/** 待機に入るたび、空き容量と空き率の厳しい方に合わせて休止を早める。 */
+export function adaptiveIdleMs(free: number, total: number): number {
+  const gib = free / 2 ** 30;
+  const ratio = total > 0 ? free / total : 1;
+  const minutes = gib < 2 || ratio < 0.10 ? 5 : gib < 4 || ratio < 0.20 ? 10 : 20;
+  return minutes * 60_000;
+}
+
 /** 登録順が画面の表示順。表示名は保存済みのセッション間メッセージでも使うため、一意にして維持する。 */
 export const AGENT_LABEL = { claude: 'Claude', codex: 'Codex' } as const;
 export type AgentKind = keyof typeof AGENT_LABEL;
@@ -428,7 +443,7 @@ export type DriverEvent =
    * usedTokens に入れる。windowTokens はそのモデルのコンテキストの上限（分かったときだけ）。差分ではなく現在値を送る。
    * Hub と Web はこのイベントの値を「現在の使用量」として扱い、UI は usedTokens / windowTokens の割合を出す。
    */
-  | { type: 'context'; usedTokens: number; windowTokens?: number }
+  | { type: 'context'; usedTokens: number; windowTokens?: number; tokens?: TokenBreakdown; totals?: TokenBreakdown }
   /**
    * v16: 会話の圧縮（コンテキストが上限に近づいたときの自動の要約や、ユーザーの /compact）。
    * 始まったとき（running）と終わったとき（done / failed）に、同じ compactId で送る。後のものが前のものを上書きするが、

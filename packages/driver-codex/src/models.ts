@@ -21,6 +21,22 @@ export async function loadModels(rpc: RpcClient): Promise<Wire[]> {
   return models;
 }
 
+/** 同じ Driver・フォルダ・アカウントの連続起動だけで一覧を共有。認証と使用枠は共有しない。 */
+export class StartupModels {
+  private last?: { scope: string; at: number; models: Wire[] };
+
+  clear() { this.last = undefined; }
+
+  async read(rpc: RpcClient, scope?: string, requested?: string | null) {
+    const prev = this.last;
+    if (scope && prev?.scope === scope && Date.now() - prev.at < 60_000 &&
+        (!requested || prev.models.some(m => m.model === requested || m.id === requested))) return prev.models;
+    const models = await loadModels(rpc);
+    if (scope && models.length) this.last = { scope, at: Date.now(), models };
+    return models;
+  }
+}
+
 export async function listModels(rpc: RpcClient): Promise<ModelInfo[]> {
   const models = await loadModels(rpc);
   // 現行の model/list は表示対象だけを返す。hidden を使う版にも対応し、

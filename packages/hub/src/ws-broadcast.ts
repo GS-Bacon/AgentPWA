@@ -2,8 +2,7 @@
 // - 全部の接続へ同じものを送るメッセージは、JSON を1回だけ作って使い回す（接続ごとに JSON.stringify しない）。
 // - 発話の断片（message_delta）はセッションごとに少しためて、続いた断片を1件にまとめて送る。
 //   ほかのイベントが来たら、先にためた断片を送ってから送る（seq の順は崩さない）。
-// - 断片は、Web が「stream」で伝えたセッション（イベントを読み込んでいるもの）にだけ送る。
-//   伝えていない接続（古い版の画面）には、今までどおり全部送る。
+// - 詳細の購読に対応する Web には、表示中の会話のイベントだけ送る。旧版は断片だけを絞る。
 import type { SessionEvent } from '@agentpwa/shared';
 import type { ServerMessage } from './api.ts';
 
@@ -41,7 +40,7 @@ export function coalesceDeltas(deltas: readonly DeltaEvent[]): { event: DeltaEve
 
 export class WsBroadcaster {
   /** 接続 → 断片を受け取るセッション（null ならすべて） */
-  private clients = new Map<WsSink, { stream: Set<string> | null }>();
+  private clients = new Map<WsSink, { stream: Set<string> | null; details?: boolean }>();
   /** セッション → ためている断片 */
   private pending = new Map<string, { deltas: DeltaEvent[]; timer: NodeJS.Timeout }>();
 
@@ -59,10 +58,15 @@ export class WsBroadcaster {
     this.clients.delete(sock);
   }
 
-  /** その接続に断片を送るセッションを決める（Web の stream メッセージ） */
-  setStream(sock: WsSink, sessions: readonly string[]): void {
+  /** 新しく購読した会話だけ、購読開始時点の末尾を知らせる。 */
+  setStream(sock: WsSink, sessions: readonly string[], details = false): string[] {
     const c = this.clients.get(sock);
-    if (c) c.stream = new Set(sessions.slice(0, MAX_STREAM_SESSIONS));
+    if (!c) return [];
+    const next = new Set(sessions.slice(0, MAX_STREAM_SESSIONS));
+    const added = details ? [...next].filter(id => !c.details || !c.stream?.has(id)) : [];
+    c.stream = next;
+    c.details = details;
+    return added;
   }
 
   /** 全部の接続へ送る（JSON は1回だけ作る） */
@@ -86,7 +90,12 @@ export class WsBroadcaster {
       return;
     }
     this.flush(ev.sessionId);
-    this.broadcast({ type: 'event', event: ev });
+    let raw: string | undefined;
+    for (const [socket, client] of this.clients) {
+      if (client.details && !client.stream?.has(ev.sessionId)) continue;
+      raw ??= JSON.stringify({ type: 'event', event: ev });
+      write(socket, raw);
+    }
   }
 
   /** セッションを削除した（ためている断片は捨てる） */

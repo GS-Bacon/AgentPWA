@@ -23,13 +23,23 @@ describe('コンテキストの使用量', () => {
   it('入力・キャッシュ・出力の合計を送り、result で上限を付ける', () => {
     const m = new StreamMapper();
     const a = ctx(m.map(assistant('msg_1', { input_tokens: 2, cache_creation_input_tokens: 9387, cache_read_input_tokens: 17685, output_tokens: 3 })).events);
-    expect(a).toEqual([{ type: 'context', usedTokens: 27077 }]);
-    expect(ctx(m.map(result).events)).toEqual([{ type: 'context', usedTokens: 27077, windowTokens: 1000000 }]);
+    // 内訳の入力はキャッシュの読み書きを含み、cached はキャッシュから読んだ分
+    const t1 = { input: 27074, cached: 17685, output: 3 };
+    expect(a).toEqual([{ type: 'context', usedTokens: 27077, tokens: t1 }]);
+    expect(ctx(m.map(result).events)).toEqual([{ type: 'context', usedTokens: 27077, windowTokens: 1000000, tokens: t1 }]);
     // 同じ値は送り直さない
     expect(ctx(m.map(result).events)).toEqual([]);
     // 上限が分かった後は、assistant の時点で上限も付ける
     expect(ctx(m.map(assistant('msg_2', { input_tokens: 5, cache_read_input_tokens: 30000, output_tokens: 10 })).events)).toEqual([
-      { type: 'context', usedTokens: 30015, windowTokens: 1000000 },
+      { type: 'context', usedTokens: 30015, windowTokens: 1000000, tokens: { input: 30005, cached: 30000, output: 10 } },
+    ]);
+  });
+
+  it('合計が同じでも内訳が変われば送り直す', () => {
+    const m = new StreamMapper();
+    m.map(assistant('msg_1', { input_tokens: 100, output_tokens: 20 }));
+    expect(ctx(m.map(assistant('msg_2', { input_tokens: 10, cache_read_input_tokens: 90, output_tokens: 20 })).events)).toEqual([
+      { type: 'context', usedTokens: 120, tokens: { input: 100, cached: 90, output: 20 } },
     ]);
   });
 

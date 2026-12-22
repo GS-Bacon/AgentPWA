@@ -205,6 +205,8 @@ class DbWatcher {
    */
   private served: AidbDescribe | undefined;
   /** 中継の describe の読み込み（同時に来た分はこれを待つ） */
+  // 同じ一覧を複数のペインから読む間だけ共有する。通知が生きている間は完了後も最長 1 秒。
+  private lists = new Map<string, { promise: Promise<AidbRelayResult>; until: number }>();
   private describeLoad: Promise<AidbRelayResult> | null = null;
   /** 捨てるたびに増やす（捨てる前に始めた読み込みの結果を手元に入れないため） */
   private servedGen = 0;
@@ -249,6 +251,8 @@ class DbWatcher {
 
   /** 間を空けずにつなぎ直す（設定のトークンが変わったときなど） */
   reconnect(): void {
+    this.live = false;
+    this.dropServed();
     this.ticket = undefined;
     this.retry = this.hub.retryMs[0];
     this.abort?.abort();
@@ -256,7 +260,32 @@ class DbWatcher {
   }
 
   /** 中継に返す describe を捨てる（進行中の読み込みの結果も入れない） */
+  invalidateLists(): void {
+    this.lists.clear();
+  }
+
+  readList(path: string): Promise<AidbRelayResult> {
+    const previous = this.lists.get(path);
+    if (previous && previous.until > Date.now()) return previous.promise;
+    this.lists.delete(path);
+    let length = Infinity;
+    const promise = this.hub.call(this.db, 'GET', path, undefined, n => { length = n; });
+    if (this.lists.size >= 16) this.lists.delete(this.lists.keys().next().value!);
+    const entry = { promise, until: Infinity };
+    this.lists.set(path, entry);
+    const expire = () => {
+      if (this.lists.get(path) === entry) this.lists.delete(path);
+    };
+    promise.then(result => {
+      if (result.status !== 200 || !this.live || this.stopped || length > 64_000) return expire();
+      entry.until = Date.now() + 1000;
+      setTimeout(expire, 1000).unref();
+    }, expire);
+    return promise;
+  }
+
   private dropServed(): void {
+    this.invalidateLists();
     this.served = undefined;
     this.servedGen++;
     this.describeLoad = null;
@@ -316,6 +345,7 @@ class DbWatcher {
         if (!this.stopped) throw new Error('aidb サーバーとの接続が切れました');
       } catch (e) {
         this.live = false;
+        this.dropServed();
         if (this.stopped) break;
         // 通知を受けている途中で aidb サーバーが止まったとき（チケットはあるので call を通らない）。起動できたらすぐつなぎ直す
         if (isRefused(e) && (await this.hub.ensureServer())) {
@@ -364,6 +394,7 @@ class DbWatcher {
       if (change.type === 'schema') {
         // aidb は登録の読み直し（約 15 秒ごと）のたびに、中身が変わっていなくても schema を送ってくる。
         // describe を読み直して前のものと比べ、変わったときだけ画面へ流す（続けて届いたものはまとめて 1 回読む）
+        this.invalidateLists();
         this.schemaPending = change;
         // 比べ終わるまで、中継は手元の describe を返さない（進行中の読み込みも共有しない）
         this.servedGen++;
@@ -691,7 +722,7 @@ export class AidbHub extends EventEmitter {
     const changedLinks = JSON.stringify(links) !== JSON.stringify(this.linkList);
     this.linkList = links;
     const dbs = new Set(links.map((l) => l.db));
-    const tokens = JSON.stringify([this.settings?.token, this.settings?.dbTokens]);
+    const tokens = JSON.stringify([this.base(), this.settings?.token, this.settings?.dbTokens]);
     const tokenChanged = tokens !== this.lastToken;
     this.lastToken = tokens;
     let changed = changedLinks;
@@ -775,7 +806,7 @@ export class AidbHub extends EventEmitter {
   }
 
   /** aidb サーバーを呼ぶ（Hub の中で使う。sub は DB の下のパスとクエリ） */
-  async call(db: string, method: string, sub: string, body?: unknown): Promise<AidbRelayResult> {
+  async call(db: string, method: string, sub: string, body?: unknown, received?: (length: number) => void): Promise<AidbRelayResult> {
     const s = this.settings;
     if (!s) return { status: 503, body: aidbError('aidb_disabled', 'Hub の設定ファイルに aidb のトークンがありません') };
     const token = s.token || (s.dbTokens && Object.hasOwn(s.dbTokens, db) ? s.dbTokens[db] : undefined);
@@ -812,6 +843,7 @@ export class AidbHub extends EventEmitter {
     }
     this.recovered();
     const text = await res.text();
+    received?.(text.length);
     let parsed: unknown = null;
     try {
       parsed = text ? JSON.parse(text) : null;
@@ -866,10 +898,22 @@ export class AidbHub extends EventEmitter {
     const q = new URLSearchParams();
     for (const [k, v] of Object.entries(query)) if (QUERY_KEYS.has(k) && typeof v === 'string') q.set(k, v);
     // describe は、通知を受けている DB なら手元のものを返し、無ければ同時に来た分を 1 本にまとめる（AP-92MS）
-    const watcher = this.watchers.get(db);
+    // 設定の変更から再同期までの間、古い接続権限で得た結果は共有しない。
+    const current = JSON.stringify([this.base(), this.settings.token, this.settings.dbTokens]);
+    const watcher = current === this.lastToken ? this.watchers.get(db) : undefined;
     if (method === 'GET' && clean === 'describe' && !q.size && watcher) return watcher.readDescribe();
+    q.sort();
     const path = parts.map(encodeURIComponent).join('/') + (q.size ? `?${q}` : '');
-    return this.call(db, method, path, method === 'GET' ? undefined : body ?? {});
+    if (method === 'GET') {
+      if (watcher && clean.startsWith('c/')) return watcher.readList(path);
+      return this.call(db, method, path);
+    }
+    watcher?.invalidateLists();
+    try {
+      return await this.call(db, method, path, body ?? {});
+    } finally {
+      this.watchers.get(db)?.invalidateLists();
+    }
   }
 
   /** コレクションの見た目の好み（無ければ null） */

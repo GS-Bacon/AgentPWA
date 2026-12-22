@@ -197,15 +197,15 @@ export function buildItems(events: SessionEvent[], opts: { inner?: boolean; suba
         const pos = toolIndex.get(ev.toolId);
         if (pos) {
           const it = items[pos.item] as Extract<Item, { kind: 'tools' }>;
-          const tools = [...it.tools];
+          // ここでは新しい配列を組み立て中。完成後の項目や前回の描画結果には触れない。
+          const tools = it.tools;
           tools[pos.tool] = { ...tools[pos.tool], ...tool, paths: tool.paths ?? tools[pos.tool].paths, output: tool.output ?? tools[pos.tool].output };
-          items[pos.item] = { ...it, tools };
           break;
         }
         const last = items[items.length - 1];
         if (last?.kind === 'tools') {
           toolIndex.set(ev.toolId, { item: items.length - 1, tool: last.tools.length });
-          items[items.length - 1] = { ...last, tools: [...last.tools, tool] };
+          last.tools.push(tool);
         } else {
           toolIndex.set(ev.toolId, { item: items.length, tool: 0 });
           items.push({ kind: 'tools', key: `t${ev.seq}`, tools: [tool] });
@@ -401,6 +401,64 @@ export function rewoundEvents(events: SessionEvent[]): SessionEvent[] {
     out.push(ev);
   }
   return out;
+}
+
+export interface TranscriptSnapshot {
+  events: SessionEvent[];
+  running: boolean;
+  items: Item[];
+  subs: SubagentInfo[];
+  tailKey?: string;
+  rewound: boolean;
+}
+
+/** 同じ発話の続きだけなら、折りたたみ位置を保ったまま末尾だけを更新できる。 */
+function appendText(prev: TranscriptSnapshot, extra: SessionEvent[]): Item[] | undefined {
+  const last = prev.events.at(-1);
+  if (!prev.tailKey || last?.type !== 'message_delta' || last.parentToolId) return;
+  let text = '';
+  for (const ev of extra) {
+    if (ev.type !== 'message_delta' || ev.parentToolId || ev.messageId !== last.messageId || ev.phase !== last.phase) return;
+    text += ev.text;
+  }
+  const row = prev.items.at(-1);
+  const entry = row?.kind === 'work' ? row.entries.at(-1) : row;
+  if (!row || entry?.kind !== 'assistant' || !entry.streaming || entry.key !== prev.tailKey) return;
+  const updated = { ...entry, text: entry.text + text };
+  const items = prev.items.slice(0, -1);
+  if (row.kind === 'work') {
+    // 空白だけの経過が初めて表示対象になる場合、以前の行のプレビューも変わり得る。
+    if (!entry.text.trim()) return;
+    items.push({ ...row, entries: [...row.entries.slice(0, -1), updated], previewText: updated.text });
+  } else items.push(updated);
+  return items;
+}
+
+/** ストアは末尾への追記、過去ページの前置、または全置換。境界が同じ追記だけを差分処理する。 */
+export function transcriptSnapshot(raw: SessionEvent[], running: boolean, prev?: TranscriptSnapshot): TranscriptSnapshot {
+  const length = prev?.events.length ?? 0;
+  if (prev && length && prev.running === running && raw.length > length &&
+      prev.events[0] === raw[0] && prev.events[length - 1] === raw[length - 1] && !prev.rewound) {
+    const extra = raw.slice(length);
+    const items = extra.every(e => e.type === 'context' || e.type === 'usage') ? prev.items : appendText(prev, extra);
+    if (items) {
+      return { ...prev, events: raw, items };
+    }
+  }
+  const events = rewoundEvents(raw);
+  const items = reuseItems(prev?.items, buildItems(events, { foldWork: { running } }));
+  const last = events.at(-1);
+  let tailKey: string | undefined;
+  if (last?.type === 'message_delta' && !last.parentToolId) {
+    let i = events.length - 1;
+    while (i > 0) {
+      const before = events[i - 1];
+      if (before.type !== 'message_delta' || before.messageId !== last.messageId || before.parentToolId) break;
+      i--;
+    }
+    tailKey = 'a' + events[i].seq;
+  }
+  return { events, running, items, subs: buildSubagents(events), tailKey, rewound: events !== raw };
 }
 
 /** unified diff を行ごとの種類に分ける */

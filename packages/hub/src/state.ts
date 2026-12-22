@@ -46,7 +46,7 @@ export interface SessionRecord {
   /** このセッションを作った AI のセッション（AI が Hub の API で作ったときだけ） */
   parentSessionId?: string;
   /** コンテキストの使用量（Driver が送った最新の context） */
-  context?: { usedTokens: number; windowTokens?: number };
+  context?: SessionSummary['context'];
   /** 最新の会話の圧縮（ユーザーが次に送るまで残す。古い記録には無い） */
   compact?: CompactInfo;
   overview?: SessionSummary['overview'];
@@ -164,7 +164,10 @@ export function applyEvent(rec: SessionRecord, ev: SessionEvent): SessionRecord 
       break;
     case 'context':
       // 上限が届かなかったとき（プロセスを起動し直した直後など）は、前の上限を使う
-      r.context = { usedTokens: ev.usedTokens, windowTokens: ev.windowTokens ?? rec.context?.windowTokens };
+      r.context = {
+        usedTokens: ev.usedTokens, windowTokens: ev.windowTokens ?? rec.context?.windowTokens,
+        ...(ev.tokens && { tokens: ev.tokens }), ...(ev.totals && { totals: ev.totals }),
+      };
       break;
     case 'compact': {
       const prev = rec.compact?.compactId === ev.compactId ? rec.compact : undefined;

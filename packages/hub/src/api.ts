@@ -84,7 +84,7 @@ export interface SessionSummary {
   /** このセッションを作った AI のセッション（AI が Hub の API で作ったときだけ）。Web はこれを見て自動で開く */
   parentSessionId?: string;
   /** コンテキストの使用量（Driver が送る context の値）。windowTokens は上限が分かったときだけ */
-  context?: { usedTokens: number; windowTokens?: number };
+  context?: Pick<Extract<DriverEvent, { type: 'context' }>, 'usedTokens' | 'windowTokens' | 'tokens' | 'totals'>;
   /**
    * 最新の会話の圧縮（Driver が送る compact の値。要約の本文は持たない）。ユーザーが次に送ると外れる。
    * 一覧と会話の下に「圧縮中」「圧縮しました」を出すのに使う
@@ -689,6 +689,8 @@ export interface DeleteSessionResult {
 
 /** WebSocket で Hub から Web へ送るメッセージ */
 export type ServerMessage =
+  /** 詳細の購読を開始した時点の末尾。履歴の取得と購読の行き違いを補う。 */
+  | { type: 'stream_ready'; latest: Record<string, number> }
   | { type: 'hello'; sessions: SessionSummary[]; info: HubInfo }
   | { type: 'session'; session: SessionSummary }
   /** セッションを削除したとき（各端末はペインを閉じ、件数を数え直す） */
@@ -724,7 +726,7 @@ export type ServerMessage =
 export type ClientMessage =
   | { type: 'presence'; active: boolean; sessions: string[]; endpoint?: string }
   /**
-   * stream: 発話の断片（message_delta）を受け取るセッション（イベントを読み込んでいるもの）。送るたびに置き換える。
-   * 一度も送らない接続には、すべてのセッションの断片を送る。断片以外のイベントは、これに関係なく全部送る
+   * stream: 購読するセッションを送るたびに置き換える。details 指定時は詳細全体を絞る。
+   * 旧版は断片だけを絞る。未指定の接続には全部送る。
    */
-  | { type: 'stream'; sessions: string[] };
+  | { type: 'stream'; sessions: string[]; details?: boolean };

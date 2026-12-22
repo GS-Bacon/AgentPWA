@@ -1,6 +1,6 @@
 // claude CLI の stream-json 出力（1行1件）を DriverEvent に変換する。
 // 状態（status）の管理は session.ts が行い、ここでは出力の正規化だけをする。
-import type { DriverEvent, PermissionMode } from '@agentpwa/shared';
+import type { DriverEvent, PermissionMode, TokenBreakdown } from '@agentpwa/shared';
 import { fromClaudePermissionMode, summarizeTool, toolPaths } from './permissions.ts';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -97,6 +97,8 @@ export class StreamMapper {
   /** コンテキストの使用量（本流の直近の API 呼び出しのモデルとトークン数、最後に送った値） */
   private ctxModel = '';
   private ctxUsed = 0;
+  /** 直近の API 呼び出しのトークンの内訳（入力はキャッシュの読み書きを含む。圧縮の後は内訳が分からないので消す） */
+  private ctxTokens: TokenBreakdown | undefined;
   /** モデル → コンテキストの上限（result の modelUsage[].contextWindow で分かる） */
   private ctxWindows = new Map<string, number>();
   private ctxSent = '';
@@ -222,10 +224,14 @@ export class StreamMapper {
     const u = m.usage;
     if (!u || m.model === '<synthetic>') return undefined;
     const n = (v: unknown) => (typeof v === 'number' && v > 0 ? v : 0);
-    const used = n(u.input_tokens) + n(u.cache_read_input_tokens) + n(u.cache_creation_input_tokens) + n(u.output_tokens);
+    const cached = n(u.cache_read_input_tokens);
+    const input = n(u.input_tokens) + cached + n(u.cache_creation_input_tokens);
+    const output = n(u.output_tokens);
+    const used = input + output;
     if (used === 0) return undefined;
     if (typeof m.model === 'string' && m.model) this.ctxModel = m.model;
     this.ctxUsed = used;
+    this.ctxTokens = { input, cached, output };
     return this.contextEvent();
   }
 
@@ -244,10 +250,14 @@ export class StreamMapper {
   private contextEvent(): DriverEvent | undefined {
     if (this.ctxUsed === 0) return undefined;
     const windowTokens = this.ctxWindows.get(this.ctxModel);
-    const key = `${this.ctxUsed}/${windowTokens ?? ''}`;
+    const t = this.ctxTokens;
+    const key = `${this.ctxUsed}/${windowTokens ?? ''}/${t ? `${t.input},${t.cached},${t.output}` : ''}`;
     if (key === this.ctxSent) return undefined;
     this.ctxSent = key;
-    return windowTokens ? { type: 'context', usedTokens: this.ctxUsed, windowTokens } : { type: 'context', usedTokens: this.ctxUsed };
+    const ev: DriverEvent = { type: 'context', usedTokens: this.ctxUsed };
+    if (windowTokens) ev.windowTokens = windowTokens;
+    if (t) ev.tokens = { ...t };
+    return ev;
   }
 
   /** サブエージェント内の assistant メッセージ（完成版だけ。途中経過の stream_event は CLI が送らない） */
@@ -379,6 +389,7 @@ export class StreamMapper {
     const events: DriverEvent[] = [ev];
     if (post) {
       this.ctxUsed = post;
+      this.ctxTokens = undefined;
       const ctx = this.contextEvent();
       if (ctx) events.push(ctx);
     }

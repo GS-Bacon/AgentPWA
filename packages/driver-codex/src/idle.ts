@@ -1,3 +1,5 @@
+import { freemem, totalmem } from 'node:os';
+import { adaptiveIdleMs } from '@agentpwa/shared';
 import type { DriverEvent, DriverSession, StartOptions, UserAction } from '@agentpwa/shared';
 import type { CodexSession } from './session.ts';
 
@@ -6,7 +8,7 @@ export async function startWithIdleRelease(
   opts: StartOptions,
   emit: (event: DriverEvent) => void,
   create: (options: StartOptions, publish: typeof emit) => CodexSession,
-  timeout = 20 * 60_000,
+  timeoutMs?: number,
   beforeResume?: () => Promise<unknown>,
 ): Promise<DriverSession> {
   let current: CodexSession | undefined;
@@ -20,7 +22,9 @@ export async function startWithIdleRelease(
 
   function schedule() {
     clearTimeout(timer);
-    if (stopped || !idle || !current || actions || timeout <= 0) return;
+    if (stopped || !idle || !current || actions) return;
+    const timeout = timeoutMs ?? adaptiveIdleMs(freemem(), totalmem());
+    if (timeout <= 0) return;
     timer = setTimeout(() => {
       const next = current?.resumeOptions();
       if (!next || !current) return schedule();

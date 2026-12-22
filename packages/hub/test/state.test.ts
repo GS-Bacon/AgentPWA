@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { DriverEvent, SessionEvent } from '@agentpwa/shared';
+import { adaptiveIdleMs, type DriverEvent, type SessionEvent } from '@agentpwa/shared';
 import { AUTO_RESUME_MAX, applyEvent, clearLater, isUnread, markLater, markRead, markUnread, newRecord, rankOf, recoverAfterRestart, sortRecords, titleFromPrompt, type SessionRecord } from '../src/state.ts';
 
 function rec(id = 's1', now = '2026-11-24T00:00:00.000Z'): SessionRecord {
@@ -15,6 +15,19 @@ function play(r: SessionRecord, events: DriverEvent[], startMinute = 1): Session
   });
   return cur;
 }
+
+it('待機開始時の空き容量と割合で 5・10・20 分を選ぶ', () => {
+  const idle = (free: number, total: number) => adaptiveIdleMs(free * 2 ** 30, total * 2 ** 30) / 60_000;
+  expect([idle(1, 4), idle(3, 64), idle(2, 8), idle(6, 32), idle(4, 16)]).toEqual([5, 5, 10, 10, 20]);
+});
+
+it('トークン内訳は絶対値で置換し、内訳なしの通知に古い値を残さない', () => {
+  const tokens = { input: 100, cached: 80, output: 3 };
+  const ev = { type: 'context', usedTokens: 103, windowTokens: 500, tokens, totals: tokens } as const;
+  const current = play(rec(), [ev, ev]);
+  expect(current.context?.totals).toEqual(tokens);
+  expect(play(current, [{ type: 'context', usedTokens: 80 }]).context).toEqual({ usedTokens: 80, windowTokens: 500 });
+});
 
 describe('状態遷移', () => {
   it('starting → running → waiting_approval → running → idle', () => {

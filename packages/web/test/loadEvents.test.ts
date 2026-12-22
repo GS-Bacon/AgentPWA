@@ -38,6 +38,18 @@ afterEach(() => {
 });
 
 describe('loadEvents', () => {
+  it('購読前に取得した履歴より新しい末尾があれば差分を一度だけ補う', async () => {
+    events.mockResolvedValueOnce([ev(1)]).mockResolvedValueOnce([ev(2)]);
+    await store.loadEvents('s1');
+    const ready = { type: 'stream_ready', latest: { s1: 2 } } as const;
+    store.handleServerMessage(ready);
+    await vi.advanceTimersByTimeAsync(0);
+    store.handleServerMessage(ready);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(events).toHaveBeenCalledTimes(2);
+    expect(store.getState().events.s1).toHaveLength(2);
+  });
+
   it('長い会話は末尾だけを読み、古いページを二重取得せずライブの続きも残す', async () => {
     store.getState().sessions.s1.lastSeq = 2000;
     before.mockResolvedValueOnce(Array.from({ length: 501 }, (_, i) => ev(1500 + i)));
@@ -212,14 +224,18 @@ describe('WebSocket のイベント', () => {
     store.connect();
     events.mockResolvedValue([ev(1)]);
     hello(['s1', 's2']);
-    expect(sent).toEqual([{ type: 'stream', sessions: [] }]);
+    expect(sent).toEqual([{ type: 'stream', sessions: [], details: true }]);
     await store.loadEvents('s1');
     expect(sent).toEqual([
-      { type: 'stream', sessions: [] },
-      { type: 'stream', sessions: ['s1'] },
+      { type: 'stream', sessions: [], details: true },
+      { type: 'stream', sessions: ['s1'], details: true },
     ]);
     // 同じなら送り直さない
     await store.loadEvents('s1');
     expect(sent).toHaveLength(2);
+    const release = store.retainEvents('s1');
+    release();
+    expect(sent.at(-1)).toEqual({ type: 'stream', sessions: [], details: true });
+    expect(store.getState().events.s1).toHaveLength(1);
   });
 });

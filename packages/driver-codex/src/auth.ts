@@ -9,20 +9,29 @@ export function environmentAuth(env: NodeJS.ProcessEnv): AuthCheck | undefined {
 }
 
 export async function inspectAuth(rpc: RpcClient, cwd?: string): Promise<AuthCheck> {
+  return (await inspectAccess(rpc, cwd)).auth;
+}
+
+/** 検査した設定をそのまま起動に使い、二度目の読み出しで内容が変わるのも防ぐ。 */
+export async function inspectAccess(rpc: RpcClient, cwd?: string): Promise<{ auth: AuthCheck; config: Wire; scope?: string }> {
   const { config } = await rpc.request('config/read', { includeLayers: false, ...(cwd ? { cwd } : {}) });
-  if (!config || typeof config !== 'object') return { ok: false, auth: 'unknown', detail: '有効な設定を確認できません' };
+  const denied = (auth: AuthCheck) => ({ auth, config: {} });
+  if (!config || typeof config !== 'object') return denied({ ok: false, auth: 'unknown', detail: '有効な設定を確認できません' });
   // 任意の接続先や OpenAI プロバイダーの上書きは、ChatGPT ログインがあっても許可しない。
   if ((config.model_provider && config.model_provider !== 'openai') || config.model_providers?.openai ||
       config.forced_login_method === 'api' || config.openai_base_url) {
-    return { ok: false, auth: 'api_key', detail: 'API または独自プロバイダーの設定があります。ChatGPT 標準接続だけを利用できます' };
+    return denied({ ok: false, auth: 'api_key', detail: 'API または独自プロバイダーの設定があります。ChatGPT 標準接続だけを利用できます' });
   }
   const { account } = await rpc.request('account/read', { refreshToken: false });
-  if (!account) return { ok: false, auth: 'none', detail: 'codex login で ChatGPT にログインしてください' };
-  if (account.type === 'chatgpt') return { ok: true, auth: 'subscription' };
-  if (['apiKey', 'amazonBedrock', 'gcp'].includes(account.type)) {
-    return { ok: false, auth: 'api_key', detail: '従量課金の認証が選ばれています。起動しません' };
+  if (!account) return denied({ ok: false, auth: 'none', detail: 'codex login で ChatGPT にログインしてください' });
+  if (account.type === 'chatgpt') {
+    const scope = account.email ? JSON.stringify([cwd, account.email, account.planType, config.model]) : undefined;
+    return { auth: { ok: true, auth: 'subscription' }, config, scope };
   }
-  return { ok: false, auth: 'unknown', detail: 'ChatGPT ログインであることを確認できません' };
+  if (['apiKey', 'amazonBedrock', 'gcp'].includes(account.type)) {
+    return denied({ ok: false, auth: 'api_key', detail: '従量課金の認証が選ばれています。起動しません' });
+  }
+  return denied({ ok: false, auth: 'unknown', detail: 'ChatGPT ログインであることを確認できません' });
 }
 
 export function rateSnapshots(result: Wire): Wire[] {

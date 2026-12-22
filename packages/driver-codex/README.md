@@ -8,7 +8,7 @@
 
 Windows のサンドボックスの起動補助が見つからないという実行エラーを受けた場合は、休止可能になってから約 1 秒で手放します。次回の送信で Hub が既定のローカル実行ファイルの探索先を再確認します。実行中のターンや子の作業は中断せず、失敗した命令は自動再送しません。明示指定された実行ファイルや SSH 先をローカルの別の版に切り替えることもありません。
 
-20 分間操作がない idle の会話では、子の作業・応答待ち・復元処理がないことを確認して app-server を終了します。Hub の会話は idle のままです。次の送信時は認証を再確認し、保存済みの thread ID で `thread/resume` します。初回の指示は送り直しません。再開時はプロセスの起動と履歴の復元に時間がかかり、プロセス内だけに保持していた一時状態は引き継がれません。
+空きメモリに応じて 5〜20 分間操作がない idle の会話では、子の作業・応答待ち・復元処理がないことを確認して app-server を終了します。Hub の会話は idle のままです。次の送信時は認証を再確認し、保存済みの thread ID で `thread/resume` します。初回の指示は送り直しません。再開時はプロセスの起動と履歴の復元に時間がかかり、プロセス内だけに保持していた一時状態は引き継がれません。
 
 最初のターン前に休止した場合は、同じ Hub セッションの中で `thread/start` を使い、新しい ID を通知します。Hub から起動し直す場合も、起動・設定・終了の記録しかない Codex セッションに限って同じ扱いにします。既存の会話を開いたまま発言せずに休止した場合は、元の ID で再開します。
 
@@ -72,7 +72,7 @@ Hub の説明には両エージェント共通で作業中の逐次報告を減�
 | 使用量 | `account/rateLimits/read` と `account/rateLimits/updated`。使用率、リセット時刻、`windowDurationMins` を通知する |
 | 会話の圧縮（v16） | `contextCompaction` の `item/started` / `item/completed` → 同じ項目 ID の `compact`（running / done）。旧 `thread/compacted` だけの場合は ID を発行して done を送る。両方が届いた場合は同じ圧縮にまとめる。圧縮は `tool` にしない |
 | モデルの一覧（v17） | `listModels(cwd)` で認証検査後に `model/list` の全ページを取得し、表示対象を `ModelInfo[]` に変換。推論せず接続を閉じる。起動役経由にも対応 |
-| コンテキストの使用量（v12） | 本流の `thread/tokenUsage/updated` の `tokenUsage.last.totalTokens` → `context.usedTokens`、`tokenUsage.modelContextWindow` → `windowTokens`。累計の `total` は使わず、キャッシュ入力・推論出力を加算しない。使用量が不明・不正なら送らず、上限が不明・不正なら省く |
+| コンテキストの使用量（v12） | 本流の `thread/tokenUsage/updated` の `tokenUsage.last.totalTokens` → `context.usedTokens`、`tokenUsage.modelContextWindow` → `windowTokens`。直近 `last` と累計 `total` の入力・再利用・出力は別途 `tokens` と `totals` に渡し、コンテキストの使用量には加算しない。使用量が不明・不正なら送らず、上限が不明・不正なら省く |
 
 承認の選択肢はサーバーの `availableDecisions` に限定します。`allow` は `accept`、`allow_session` は `acceptForSession`、`deny` は `decline`（なければ `cancel`）です。ファイル承認に選択肢指定がない場合は3種類とも使えます。補足文 `note` を返す欄はないため、理由を通知し、追加指示として送るよう案内します。別クライアント等で解決された要求は、決定が通知に含まれないため、承認カードを保守的に `deny` として閉じます。
 
@@ -95,6 +95,8 @@ Driver は手動の [`thread/compact/start`](https://developers.openai.com/codex
 ## モデルの一覧（v17）
 
 `listModels(cwd)` は同じ起動役で app-server を短く起動し、環境変数、有効な `config/read`（作業フォルダの設定を含む）、`account/read` を通常の開始と同じ認証検査に通します。推論やスレッド作成は行わないため、推論を継続するときの利用枠検査は呼びません。成功・失敗のどちらでも接続を閉じます。
+
+連続起動では、同じ Driver・フォルダ・アカウント・プラン・設定モデルの一覧を最大 60 秒間再利用します。ユーザーがモデル一覧を取得するときや指定モデルが見つからない場合は取り直します。認証と利用上限はこのキャッシュの対象外です。
 
 `model/list` の `nextCursor` がなくなるまで取得し、`model` → `value`、`displayName` → `label`、`description`、`isDefault` を返します。`supportedReasoningEfforts` と `defaultReasoningEffort` は共有型の `low` / `medium` / `high` / `xhigh` / `max` だけを使い、対応するエフォートがなければ `efforts: []` にします。共有型にない既定エフォートは省きます。「既定」の選択肢は一覧に加えません。
 

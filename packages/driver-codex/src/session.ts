@@ -1,13 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import type { ApprovalDecision, DriverEvent, DriverSession, EffortLevel, MessagePhase, PermissionMode, StartOptions, UserAction } from '@agentpwa/shared';
-import { assertPlanQuota, environmentAuth, inspectAuth } from './auth.ts';
+import { assertPlanQuota, environmentAuth, inspectAccess } from './auth.ts';
 import { contextEvent, emitUsage, fileChanges, isEffort, permissions, toolEvent } from './mapping.ts';
 import { RpcClient, RpcRequestError, type RpcId, type Wire } from './rpc.ts';
 import { buildUserInput, type AttachmentStore } from './attachments.ts';
 import { loadSkills, slashCommand } from './commands.ts';
 import { findMessageTurn, loadTurns } from './history.ts';
 import { Subagents } from './subagents.ts';
-import { loadModels } from './models.ts';
+import type { StartupModels } from './models.ts';
 import { CompactionTracker } from './compaction.ts';
 
 type Pending = { id: RpcId; params: Wire; kind: 'approval' | 'question'; method: string; choices?: ApprovalDecision[] };
@@ -48,7 +48,7 @@ export class CodexSession implements DriverSession {
   private turnRevision = 0;
   private compactions: CompactionTracker;
 
-  constructor(private rpc: RpcClient, private opts: StartOptions, private emit: (event: DriverEvent) => void, private attachments: AttachmentStore | undefined) {
+  constructor(private rpc: RpcClient, private opts: StartOptions, private emit: (event: DriverEvent) => void, private attachments: AttachmentStore | undefined, private startupModels: StartupModels) {
     this.compactions = new CompactionTracker(emit);
     this.mode = opts.permissionMode;
     this.model = opts.model;
@@ -91,9 +91,8 @@ export class CodexSession implements DriverSession {
     this.emit({ type: 'status', status: 'starting' });
     try {
       await this.rpc.initialize();
-      await this.guard(false);
-      const { config } = await this.rpc.request('config/read', { cwd: this.opts.cwd, includeLayers: false });
-      this.models = await loadModels(this.rpc);
+      const { config, scope } = await this.guard(false);
+      this.models = await this.startupModels.read(this.rpc, scope, this.model);
       const defaultModel = this.models.find((m) => m.isDefault);
       this.defaultModel = config.model ?? defaultModel?.model;
       this.configuredEffort = config.model_reasoning_effort ?? undefined;
@@ -204,7 +203,7 @@ export class CodexSession implements DriverSession {
       if (this.threadId) await this.halt(env.detail!);
       throw new Error(env.detail);
     }
-    const auth = await inspectAuth(this.rpc, this.opts.cwd);
+    const { auth, config, scope } = await inspectAccess(this.rpc, this.opts.cwd);
     if (!auth.ok) {
       if (this.threadId) await this.halt(auth.detail!);
       throw new Error(auth.detail);
@@ -219,6 +218,7 @@ export class CodexSession implements DriverSession {
       }
     }
     if (this.stopped) throw new Error('セッションは停止しています');
+    return { config, scope };
   }
 
   private async halt(message: string) {

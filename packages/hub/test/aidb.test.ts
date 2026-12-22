@@ -243,6 +243,27 @@ describe('プロジェクトと DB の結び付き', () => {
 describe('中継', () => {
   beforeEach(() => hub.sync());
 
+  it('同じ一覧だけをまとめ、更新時は通知を待たずに読み直す', async () => {
+    await until(() => hub.statuses().every(s => s.state === 'ok'));
+    const count = () => fake.requests.filter(q => q.url.includes('/c/todo?') && q.url.includes('limit=37')).length;
+    const read = () => hub.relay('alpha', 'GET', 'c/todo', { limit: '37', offset: '0' });
+    const results = await Promise.all([read(), hub.relay('alpha', 'GET', 'c/todo', { offset: '0', limit: '37' })]);
+    expect(results.map(r => r.status)).toEqual([200, 200]);
+    await read();
+    expect(count()).toBe(1);
+    await hub.relay('alpha', 'GET', 'c/todo', { limit: '37', offset: '1' });
+    expect(count()).toBe(2);
+    await hub.relay('alpha', 'PATCH', 'r/T-1', {}, { title: '更新' });
+    await read();
+    expect(count()).toBe(3);
+    let changed = false;
+    hub.on('change', (db: string) => { if (db === 'alpha') changed = true; });
+    fake.emit('change', { type: 'updated', db: 'alpha', collection: 'todo', id: 'T-1', rev: 3, ts: 't' }, 'a-3');
+    await until(() => changed);
+    await read();
+    expect(count()).toBe(4);
+  });
+
   it('結び付いた DB の決まったパスだけを、トークンを付けて送る', async () => {
     const r = await hub.relay('alpha', 'GET', 'c/todo', { filter: '{"status":"todo"}', limit: '5', token: 'x', evil: 'y' });
     expect(r.status).toBe(200);

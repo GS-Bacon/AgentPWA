@@ -247,6 +247,13 @@ describe('セッション間のメッセージ', () => {
 });
 
 describe('Hub の説明（hubGuide）', () => {
+  it('通常の案内を短く保ち、連絡の詳細は必要時に取得する', () => {
+    const guide = buildHubGuide('http://localhost', 'test', 'codex', { titlePending: true, token: 'example' })!;
+    expect(guide.length).toBeLessThan(2100);
+    expect(guide).not.toContain('brief=1&here');
+    expect(guide).toContain('保存・転送禁止');
+  });
+
   it('Git Bash では curl に JSON を引数で渡さず、標準入力を使うよう明記する', () => {
     const guide = buildHubGuide('http://localhost', 'self', 'claude', { titlePending: true })!;
     expect(guide.includes('Git Bash の curl')).toBe(process.platform === 'win32');

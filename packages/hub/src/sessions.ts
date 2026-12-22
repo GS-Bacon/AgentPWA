@@ -339,6 +339,10 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
     return sortRecords([...this.records.values()]).map((r) => this.summary(r));
   }
 
+  lastSeq(id: string): number | undefined {
+    return this.records.get(id)?.lastSeq;
+  }
+
   get(id: string): SessionSummary {
     return this.summary(this.mustGet(id));
   }
@@ -1287,9 +1291,12 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
         }
         creation?.timing.lap('認証');
       }
-      const refs = creation?.prompt ? await this.expandRefs(rec.cwd, creation.prompt) : undefined;
-      if (refs) creation?.timing.lap('参照');
-      const jobs = await this.guideJobs(rec);
+      // 認証済みの同じフォルダで、参照本文と案件候補は独立して取得できる。
+      const [refs, jobs] = await Promise.all([
+        creation?.prompt ? this.expandRefs(rec.cwd, creation.prompt) : undefined,
+        this.guideJobs(rec),
+      ]);
+      if (refs || jobs === null || jobs.length) creation?.timing.lap('参照と案件候補');
       const current = this.mustGet(id);
       const guide = { titlePending: current.titlePending, jobs: current.job ? [] : jobs };
       if (this.shuttingDown) throw new HttpError(503, 'Hub を終了しています');
