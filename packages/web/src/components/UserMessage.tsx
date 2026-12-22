@@ -6,7 +6,7 @@
 // - フォーク: このターンまでの会話を引き継ぐ新しいセッションを作って開く
 import { useEffect, useRef, useState } from 'react';
 import { Textarea } from './Textarea.tsx';
-import { parsePeerMessage, splitAidbRefs, type AttachmentInfo, type PeerSession, type RewindRestore } from '@agentpwa/shared';
+import { parsePeerMessage, splitAidbRefs, splitHandoffs, type AttachmentInfo, type PeerSession, type RewindRestore } from '@agentpwa/shared';
 import type { SessionSummary } from '@agentpwa/hub/api';
 import { api } from '../lib/api.ts';
 import { openSession, run, setDraft, showInfo, showToast, useStore } from '../lib/store.ts';
@@ -231,9 +231,10 @@ export function SentMessage({ session, to, text, at }: Pick<UserMessageProps, 's
 
 export function UserMessage({ session, messageId, text: raw, at, attachments, rewindable, last }: UserMessageProps) {
   // 要約にも全文にも、Hub が付けた送り元や @ID の読み方の段落を含めない。
-  const peer = parsePeerMessage(raw);
-  const refs = splitAidbRefs(peer?.text ?? raw);
-  const text = refs?.text ?? peer?.text ?? raw;
+  const { text: main, notes } = splitHandoffs(raw);
+  const peer = parsePeerMessage(main);
+  const refs = splitAidbRefs(peer?.text ?? main);
+  const text = refs?.text ?? peer?.text ?? main;
   const features = useStore((s) => s.info?.agents[session.agent]);
   const [mode, setMode] = useState<'view' | 'edit' | 'rewind'>('view');
   const [busy, setBusy] = useState(false);
@@ -307,5 +308,12 @@ export function UserMessage({ session, messageId, text: raw, at, attachments, re
       {mode === 'rewind' && <RewindDialog text={text} onClose={(r) => (r ? void rewind(r) : setMode('view'))} />}
     </div>
   );
-  return peer ? <PeerMessage direction="received" peer={peer.from} text={text}>{body}</PeerMessage> : body;
+  return <>
+    {peer ? <PeerMessage direction="received" peer={peer.from} text={text}>{body}</PeerMessage> : body}
+    {notes.map(({ from, topic, text }) => (
+      <PeerMessage key={from.sessionId + ':' + topic} direction="received" peer={from} text={`申し送り（${topic}）${text}`}>
+        <div className="msg-user-wrap"><div className="msg-user">申し送り（{topic}）{'\n'}{text}</div></div>
+      </PeerMessage>
+    ))}
+  </>;
 }

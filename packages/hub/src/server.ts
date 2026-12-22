@@ -1,3 +1,4 @@
+import { operationGuide } from './hub-guide.ts';
 import { readRules } from './notice-rules.ts';
 import { collectOutputs } from './outputs.ts';
 import { archiveProject, previewProject, trashProject, restoreProject } from './project-lifecycle.ts';
@@ -422,12 +423,22 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
     const accepted = hubLog?.client(req.body, header(req.headers['user-agent'])) ?? false;
     return reply.code(accepted ? 204 : 202).send();
   });
+  app.get('/api/guide', async (_req, reply) => reply.type('text/plain; charset=utf-8').send(operationGuide()));
   // brief=1 は、AI がメッセージの宛先を探すための短い一覧（アーカイブしていないものだけ。hub-guide.ts）
-  app.get<{ Querystring: { brief?: string } }>('/api/sessions', async (req) => {
+  app.get<{ Querystring: { brief?: string; here?: string; active?: string; id?: string; limit?: string } }>('/api/sessions', async (req) => {
     const list = manager.list();
     if (!req.query.brief) return list;
+    const { here, active, id, limit } = req.query;
+    const me = callerSession(req);
+    if ((here !== undefined && here !== '1') || (active !== undefined && active !== '1')) throw new HttpError(400, 'here と active は 1 を指定してください');
+    if (here && !me) throw new HttpError(403, 'here はセッションからのみ指定できます');
+    const cwd = here && me ? manager.get(me).cwd : undefined;
+    if (limit !== undefined && !/^(?:[1-9]\d?|100)$/.test(limit)) throw new HttpError(400, 'limit は1〜100です');
     return list
       .filter((s) => !s.archived)
+      .filter(s => (!cwd || (s.cwd === cwd && s.id !== me)) && (!id || s.id === id) &&
+        (!active || ['starting', 'running', 'waiting_input', 'waiting_approval'].includes(s.status)))
+      .slice(0, limit ? Number(limit) : undefined)
       .map((s) => ({ id: s.id, title: s.title, agent: s.agent, project: s.folderName, cwd: s.cwd, status: s.status }));
   });
 
@@ -620,6 +631,19 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
   app.post<{ Params: { id: string } }>('/api/sessions/:id/action', { bodyLimit: ACTION_BODY_LIMIT }, async (req) => {
     // AI が別のセッションから送ったときは、送り元を X-AgentPWA-Session で渡す（セッション間のメッセージ、v13）。
     // セッションの AI と名乗らないこのPCのプログラムは send だけ（許可の承認・権限モードの変更などはユーザーだけ）
+    const body = req.body as { type?: unknown; text?: unknown; topic?: unknown; attachments?: unknown };
+    if (body?.type === 'handoff') {
+      const sender = callerSession(req);
+      if (!sender) throw new HttpError(403, '申し送りはセッションからだけ受け付けます');
+      if (body.attachments !== undefined || typeof body.topic !== 'string' || body.topic.length > 80 || !body.topic.trim() ||
+          /[\r\n]/.test(body.topic) || Array.from(body.topic).length > 40 ||
+          typeof body.text !== 'string' || body.text.length > 400 || !body.text.trim() || Array.from(body.text).length > 200 ||
+          body.text.split(/\r\n?|\n/).length > 2) {
+        throw new HttpError(400, '添付なしで話題は1行40字、本文は2行200字以内で指定してください');
+      }
+      manager.handoff(req.params.id, sender, body.topic.trim(), body.text.trim());
+      return { ok: true, queued: true };
+    }
     const action = parseAction(req.body);
     if (isRestricted(req) && action.type !== 'send') throw new HttpError(403, 'AI・このPCのプログラムからは send だけを送れます（承認・回答・権限モードの変更などは AgentPWA の画面から）');
     const token = (req.body as {sendId?: unknown}).sendId;

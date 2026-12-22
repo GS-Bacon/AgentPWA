@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
-import { AGENT_KINDS, formatAidbRefs, formatPeerMessage, type SessionEvent } from '@agentpwa/shared';
+import { AGENT_KINDS, formatAidbRefs, formatHandoffs, formatPeerMessage, type SessionEvent } from '@agentpwa/shared';
 import type { SessionSummary } from '@agentpwa/hub/api';
 import { peerSummary } from '../src/components/PeerMessage.tsx';
 import { SentMessage, UserMessage } from '../src/components/UserMessage.tsx';
@@ -19,6 +19,17 @@ const text = '動作を確認しました。\n補足の内容です。';
 const props = { session, at, messageId: 'm', last: true, rewindable: false };
 
 describe('セッション間のメッセージ', () => {
+  it.each(AGENT_KINDS)('%s の申し送りは発言とは別の行に表示し、入力履歴には戻さない', (agent) => {
+    const from = { sessionId: 'other', title: '確認係', agent };
+    const raw = formatHandoffs('元の依頼', [{ from, topic: '仕様', text }]);
+    const html = renderToStaticMarkup(<UserMessage {...props} text={raw} />);
+    expect(html).toContain('元の依頼');
+    expect(html).toContain('申し送り（仕様）');
+    expect(html).toContain('確認係');
+    expect(html).not.toMatch(/補足|AgentPWA|sessionId/);
+    expect(historyOf([{ type: 'message', sessionId: 'me', messageId: 'm', seq: 1, at, role: 'user', text: raw }])).toEqual(['元の依頼']);
+  });
+
   it.each(AGENT_KINDS)('%s との送受信を区別し、最初は要約だけ出す', (agent) => {
     const peer = { sessionId: 'other', title: '確認係', agent };
     const raw = formatAidbRefs(formatPeerMessage(peer, text), 'test');

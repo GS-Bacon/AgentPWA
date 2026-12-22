@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { formatPeerMessage, parsePeerMessage, type AgentDriver, type AgentKind, type DriverSession, type StartOptions, type UserAction } from '@agentpwa/shared';
+import { formatPeerMessage, parsePeerMessage, splitHandoffs, type AgentDriver, type AgentKind, type DriverSession, type StartOptions, type UserAction } from '@agentpwa/shared';
 import type { HubConfig } from '../src/config.ts';
 import { Store } from '../src/db.ts';
 import { buildHubGuide } from '../src/hub-guide.ts';
@@ -14,6 +14,7 @@ import { SessionManager } from '../src/sessions.ts';
 function recorder(kind: AgentKind) {
   const starts: StartOptions[] = [];
   const actions: { sessionId: string; action: UserAction }[] = [];
+  const control = { reject: false };
   const driver: AgentDriver = {
     kind,
     checkAuth: async () => ({ ok: true, auth: 'subscription' }),
@@ -21,10 +22,13 @@ function recorder(kind: AgentKind) {
       starts.push(opts);
       emit({ type: 'resume_token', token: `t-${opts.sessionId}` });
       emit({ type: 'status', status: 'idle' });
-      return { send: async (action) => void actions.push({ sessionId: opts.sessionId, action }), stop: async () => {} };
+      return { send: async (action) => {
+        if (control.reject) throw new Error('受け付け失敗');
+        actions.push({ sessionId: opts.sessionId, action });
+      }, stop: async () => {} };
     },
   };
-  return { driver, starts, actions };
+  return { driver, starts, actions, control };
 }
 
 let dir: string;
@@ -69,6 +73,97 @@ async function setup() {
 }
 
 describe('セッション間のメッセージ', () => {
+  it('申し送りでは起動せず、再起動後の通常発言に最新版だけを一度添える', async () => {
+    const { manager, claude, codex, a, b, config } = await setup();
+    await manager.action(a.id, { type: 'send', text: '準備' });
+    await manager.action(b.id, { type: 'send', text: '作業' });
+    await manager.stop(a.id);
+    const before = manager.get(a.id);
+    const count = claude.starts.length;
+    manager.handoff(a.id, b.id, '検証', '古い内容');
+    manager.handoff(a.id, b.id, '検証', '新しい内容');
+    manager.handoff(a.id, b.id, '仕様', '変更点');
+    expect(claude.starts).toHaveLength(count);
+    expect(manager.get(a.id)).toEqual(before);
+    expect(manager.events(b.id, 0).at(-1)).toMatchObject({ type: 'peer_sent', text: expect.stringContaining('次回の申し送り') });
+    await manager.shutdown();
+    store!.close();
+    store = new Store(path.join(dir, 'hub.db'));
+    const next = new SessionManager(store, new Map([['claude', claude.driver], ['codex', codex.driver]]), config);
+    next.init();
+    for (const text of ['/compact', '続けて', '次']) await next.action(a.id, { type: 'send', text });
+    const received = claude.actions.slice(-3).map(x => splitHandoffs((x.action as {text: string}).text));
+    expect(received).toMatchObject([
+      { text: '/compact', notes: [] },
+      { text: '続けて', notes: [{ from: { sessionId: b.id, agent: 'codex' }, topic: '検証', text: '新しい内容' }, { text: '変更点' }] },
+      { text: '次', notes: [] },
+    ]);
+    await next.shutdown();
+  });
+
+  it('送信失敗時は保留し、同時送信の片方だけに添える。満杯でも同一話題は更新できる', async () => {
+    const { manager, claude, a, b } = await setup();
+    for (let i = 0; i < 10; i++) manager.handoff(a.id, b.id, String(i), '旧');
+    expect(() => manager.handoff(a.id, b.id, '追加', '新')).toThrow('10件');
+    manager.handoff(a.id, b.id, '0', '最新版');
+    claude.control.reject = true;
+    const send = () => manager.action(a.id, { type: 'send', text: '確認' });
+    await expect(send()).rejects.toThrow('受け付け失敗');
+    expect(store!.handoffs(a.id).notes).toHaveLength(10);
+    claude.control.reject = false;
+    await Promise.all([send(), send()]);
+    const notes = claude.actions.flatMap(x => x.action.type === 'send' ? splitHandoffs(x.action.text).notes : []);
+    expect(notes).toHaveLength(10);
+    expect(notes.at(-1)?.text).toBe('最新版');
+    expect(store!.handoffs(a.id).notes).toHaveLength(0);
+  });
+
+  it('受け渡し中の更新を消さず、別の送り元の同じ話題を分ける。削除時は保留も消す', async () => {
+    const { manager, config, a, b } = await setup();
+    const c = await manager.create({ agent: 'codex', cwd: config.folders[1].path, permissionMode: 'ask', title: '別の担当' });
+    manager.handoff(b.id, a.id, '設計', '初版');
+    manager.handoff(b.id, c.id, '設計', '別件');
+    const batch = store!.handoffs(b.id);
+    expect(batch.notes).toHaveLength(2);
+    manager.handoff(b.id, a.id, '設計', '更新');
+    store!.ackHandoffs(b.id, batch.through);
+    expect(store!.handoffs(b.id).notes).toMatchObject([{ text: '更新' }]);
+    store!.deleteSession(a.id);
+    expect(store!.handoffs(b.id).notes).toEqual([]);
+  });
+
+  it('HTTP: 認証済みセッションだけが短い申し送りを登録できる。宛先を絞れて受信時には割り込まない', async () => {
+    const { manager, config, codex, a, b } = await setup();
+    const app = await buildServer({ manager, config, configPath: path.join(dir, 'config.json'), fakeAgents: [] });
+    const H = { 'tailscale-user-login': 'me@example.com', host: 'testhost.example.ts.net' };
+    const headers = { ...H, 'x-agentpwa-session': a.id, 'x-agentpwa-token': manager.sessionToken(a.id) };
+    const note = { type: 'handoff', topic: '検証', text: '変更あり' };
+    const post = (payload: object, id = b.id, h: Record<string, string> = headers) =>
+      app.inject({ method: 'POST', url: `/api/sessions/${id}/action`, headers: h, payload });
+    const get = (url: string) => app.inject({ method: 'GET', url, headers });
+    try {
+      const list = await get('/api/sessions?brief=1&here=1&limit=1');
+      expect(list.json()).toMatchObject([{ id: b.id }]);
+      expect((await get('/api/sessions?brief=1&active=1')).json()).toEqual([]);
+      expect((await get('/api/sessions?brief=1&id=' + b.id)).json()).toMatchObject([{ id: b.id }]);
+      expect((await get('/api/sessions?brief=1&limit=0')).statusCode).toBe(400);
+      expect((await get('/api/guide')).body).toContain('/view');
+      expect((await post(note, b.id, H)).statusCode).toBe(403);
+      expect((await post(note, a.id)).statusCode).toBe(400);
+      for (const patch of [{ topic: '' }, { text: 'a\nb\nc' }, { text: '字'.repeat(201) }, { attachments: [] }]) {
+        expect((await post({ ...note, ...patch })).statusCode).toBe(400);
+      }
+      expect((await post(note)).json()).toEqual({ ok: true, queued: true });
+      expect(codex.actions).toHaveLength(0);
+      await manager.action(b.id, { type: 'send', text: '続行' });
+      expect(codex.actions[0].action).toMatchObject({ text: expect.stringContaining('変更あり') });
+      await manager.update(b.id, { archived: true });
+      expect((await post(note)).statusCode).toBe(409);
+    } finally {
+      await app.close();
+    }
+  });
+
   it('Hub 再起動後も保存した会話に送り元付きで一度だけ届ける', async () => {
     const { manager, claude, codex, a, b, config } = await setup();
     await manager.action(a.id, { type: 'send', text: '準備' });
@@ -196,6 +291,11 @@ describe('Hub の説明（hubGuide）', () => {
     it.each(['claude', 'codex'] as const)('%s に途中経過だけを短くする指示を一度渡す', (agent) => {
     const guide = buildHubGuide('http://localhost', 'test', agent)!;
     expect(guide.match(/必要な経過報告は原則一文/g)).toHaveLength(1);
+    expect(guide).toContain('途中経過の発言は原則不要');
+    expect(guide).toContain('brief.mjs');
+    expect(guide).toContain('handoff');
+    expect(guide).toContain('/api/guide');
+    expect(guide).not.toContain('/api/projects');
     expect(guide).toContain('質問・承認・重要な問題はすぐに伝え');
     expect(guide).toContain('最終回答の内容と詳しさは従来どおり');
   });

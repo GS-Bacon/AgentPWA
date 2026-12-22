@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { findAidbRefIds, splitAidbRefs, type SessionEvent } from '@agentpwa/shared';
+import { findAidbRefIds, splitAidbRefs, splitHandoffs, type SessionEvent } from '@agentpwa/shared';
 import type { SessionOutput } from './api.ts';
 import { effectiveEvents } from './state.ts';
 
@@ -26,7 +26,7 @@ export function collectOutputs(cwd: string, events: SessionEvent[], db?: string)
     if (e.type !== 'message' || e.parentToolId) continue;
     if (e.role === 'user') {
       pending.clear();
-      const ref = splitAidbRefs(e.text);
+      const ref = splitAidbRefs(splitHandoffs(e.text).text);
       const ids = ref && ref.db === db ? findAidbRefIds(ref.text) : [];
       todo = ids.length === 1 ? ids[0] : undefined;
     } else {

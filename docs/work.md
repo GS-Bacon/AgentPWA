@@ -16,6 +16,18 @@ node scripts/work.mjs start list-view SessionView
 
 ## 個別の検証
 
+長い検査ログや検索結果は、必要な行だけ取得します。範囲を絞れない場合は `node scripts/brief.mjs` に標準入力で渡すと、3000字を超える出力を冒頭・エラー候補・末尾に絞れます。終了コードは元のコマンドのものを確認してください。抜粋から漏れた診断は元のログで確認します。
+
+Windows PowerShell での例
+
+```powershell
+$OutputEncoding = [Text.UTF8Encoding]::new($false)
+$result = git diff --stat
+$code = $LASTEXITCODE
+$result | node scripts/brief.mjs
+exit $code
+```
+
 ```sh
 node scripts/work.mjs check scripts/nightly/command-metrics.test.mjs packages/web/test/workDetails.test.tsx
 node scripts/work.mjs preview http://127.0.0.1:5173/

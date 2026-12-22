@@ -1,6 +1,6 @@
 // SQLite への保存（Node 組み込みの node:sqlite を使う。ネイティブモジュールのビルドが要らない）。
 import { DatabaseSync } from 'node:sqlite';
-import type { SessionEvent } from '@agentpwa/shared';
+import type { Handoff, SessionEvent } from '@agentpwa/shared';
 import type { SessionRecord } from './state.ts';
 
 /** GET /api/sessions/:id/events が1回に返すイベントの上限（これより多いときは after をずらして続きを取る） */
@@ -24,6 +24,10 @@ CREATE INDEX IF NOT EXISTS events_delta ON events (session_id, message_id) WHERE
 CREATE TABLE IF NOT EXISTS send_receipts (
   session_id TEXT NOT NULL, token TEXT NOT NULL, accepted INTEGER NOT NULL,
   PRIMARY KEY (session_id, token)
+);
+CREATE TABLE IF NOT EXISTS handoffs (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT, recipient TEXT NOT NULL, sender TEXT NOT NULL,
+  topic TEXT NOT NULL, data TEXT NOT NULL, UNIQUE(recipient, sender, topic)
 );
 CREATE TABLE IF NOT EXISTS output_links (
   session_id TEXT NOT NULL, db TEXT NOT NULL, path TEXT NOT NULL, rid TEXT NOT NULL,
@@ -82,6 +86,9 @@ export class Store {
       overviewEvents: this.db.prepare("SELECT data FROM events WHERE session_id = ? AND type IN ('message', 'compact', 'rewound') ORDER BY seq DESC"),
       maxSeq: this.db.prepare('SELECT MAX(seq) AS m FROM events WHERE session_id = ?'),
       deleteSession: this.db.prepare('DELETE FROM sessions WHERE id = ?'),
+      handoffs: this.db.prepare('SELECT seq, data FROM handoffs WHERE recipient = ? ORDER BY seq'),
+      putHandoff: this.db.prepare('INSERT OR REPLACE INTO handoffs(recipient,sender,topic,data) VALUES (?,?,?,?)'),
+      ackHandoffs: this.db.prepare('DELETE FROM handoffs WHERE recipient = ? AND seq <= ?'),
       deleteEvents: this.db.prepare('DELETE FROM events WHERE session_id = ?'),
       pushAll: this.db.prepare('SELECT data FROM push_subs ORDER BY updated_at'),
       pushSet: this.db.prepare(
@@ -111,10 +118,28 @@ export class Store {
     this.transaction(() => {
       this.db.prepare('DELETE FROM output_links WHERE session_id=?').run(sessionId);
       this.db.prepare('DELETE FROM send_receipts WHERE session_id=?').run(sessionId);
+      this.db.prepare('DELETE FROM handoffs WHERE recipient=? OR sender=?').run(sessionId, sessionId);
       this.stmts.deleteEvents.run(sessionId);
       this.stmts.deleteSession.run(sessionId);
       this.stmts.refDeleteSession.run(sessionId);
     });
+  }
+
+  /** 同一の送り元と話題は最新だけを残す。更新にも新しい連番を振る。 */
+  putHandoff(id: string, note: Handoff): boolean {
+    const pending = this.handoffs(id).notes;
+    if (pending.length >= 10 && !pending.some(n => n.from.sessionId === note.from.sessionId && n.topic === note.topic)) return false;
+    this.stmts.putHandoff.run(id, note.from.sessionId, note.topic, JSON.stringify(note));
+    return true;
+  }
+
+  handoffs(id: string): { notes: Handoff[]; through: number } {
+    const rows = this.stmts.handoffs.all(id) as { seq: number; data: string }[];
+    return { notes: rows.map(r => JSON.parse(r.data) as Handoff), through: rows.at(-1)?.seq ?? 0 };
+  }
+
+  ackHandoffs(id: string, through: number): void {
+    this.stmts.ackHandoffs.run(id, through);
   }
 
   /** aidb のレコードの参照（入力欄の @ID）を、送ったセッションと一緒に覚える。first は最初の発言で送ったか */

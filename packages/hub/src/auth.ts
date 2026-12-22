@@ -109,7 +109,7 @@ const RESTRICTED_WRITES = new Set([
   'POST /api/sessions/:id/job', // 自分の未指定の案件だけ（server.ts）
   'POST /api/sessions/:id/auto-title', // 合言葉を確認した本人の初回登録だけ（server.ts）
   'POST /api/sessions', // セッションの作成（「すべて自動」は作成元が「すべて自動」のときだけ。sessions.ts）
-  'POST /api/sessions/:id/action', // send だけ（添付なし。送り元の段落を付ける）
+  'POST /api/sessions/:id/action', // 添付なしの send と、認証済みセッションからの handoff
   'POST /api/sessions/:id/view', // ビュワーのペインにページ・ファイルを開く
   'PATCH /api/projects', // # の候補（tags）とビュワーの URL（viewerUrl）だけ。server.ts で本文を確かめる
 ]);

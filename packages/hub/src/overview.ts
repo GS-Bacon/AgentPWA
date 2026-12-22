@@ -1,4 +1,4 @@
-import { parsePeerMessage, splitAidbRefs, type SessionEventData, type SessionEvent } from '@agentpwa/shared';
+import { parsePeerMessage, splitAidbRefs, splitHandoffs, type SessionEventData, type SessionEvent } from '@agentpwa/shared';
 import type { SessionOverview } from './api.ts';
 
 /** 見出しとホバー用の短い抜粋。コードブロックやリンク先は出さない。 */
@@ -30,7 +30,8 @@ export function updateOverview(prev: SessionOverview, ev: SessionEventData): Ses
     const reply = excerpt(ev.text, 140);
     return reply ? { ...prev, reply } : prev;
   }
-  const text = splitAidbRefs(ev.text)?.text ?? ev.text;
+  const main = splitHandoffs(ev.text).text;
+  const text = splitAidbRefs(main)?.text ?? main;
   const body = parsePeerMessage(text)?.text ?? text.replace(/^\[AgentPWA\] このPCのプログラム[^\n]*\n\n/, '');
   if (/^\[AgentPWA\] Hub の再起動|^\/compact\b/.test(body)) return prev;
   const topic = excerpt(body, 120);

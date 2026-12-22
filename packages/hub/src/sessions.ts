@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { setImmediate } from 'node:timers/promises';
 import os from 'node:os';
-import { DEFAULT_PERMISSION_MODE, EFFORT_LEVELS, PERMISSION_MODES, formatPeerMessage, type AgentDriver, type AgentKind, type AuthCheck, type DriverEvent, type DriverSession, type EffortLevel, type ModelInfo, type PermissionMode, type SessionEvent, type SessionEventData, type SlashCommand, type UserAction } from '@agentpwa/shared';
+import { DEFAULT_PERMISSION_MODE, EFFORT_LEVELS, PERMISSION_MODES, formatHandoffs, formatPeerMessage, type AgentDriver, type AgentKind, type AuthCheck, type DriverEvent, type DriverSession, type EffortLevel, type ModelInfo, type PermissionMode, type SessionEvent, type SessionEventData, type SlashCommand, type UserAction } from '@agentpwa/shared';
 import type { AidbDescribe, CreateSessionRequest, DeleteSessionResult, ProjectTag, SessionSummary, UpdateSessionRequest, UsageInfo } from './api.ts';
 import { findAllowedFolder, isModeAllowed, isModelName, projectDefaultMode, MODEL_INVALID, type HubConfig } from './config.ts';
 import { buildHubGuide } from './hub-guide.ts';
@@ -119,6 +119,7 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
   // 起動済みの Driver は所有者の参照だけを保持する。世代の切り替えは同期的で、イベントの再送は不要。
   private destination = { receive: (id: string, ev: DriverEvent) => this.onDriverEvent(id, ev) };
   private live = new Map<string, DriverSession>();
+  private delivering = new Set<string>();
   private starting = new Map<string, Promise<DriverSession>>();
   private usage = new Map<AgentKind, Map<string, UsageInfo>>();
   private authCache = new Map<string, { at: number; value: AuthCheck }>();
@@ -153,6 +154,7 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
   inherit(previous: SessionManager): void {
     this.records = previous.records;
     this.live = previous.live;
+    this.delivering = previous.delivering;
     this.usage = previous.usage;
     this.closed = previous.closed;
     this.tokens = previous.tokens;
@@ -745,6 +747,27 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
     return true;
   }
 
+  /** 受信側にはイベントも送らず、起動・割り込み・既読の変更をしない。 */
+  handoff(id: string, sender: string, topic: string, text: string): void {
+    const rec = this.mustGet(id);
+    this.requireActive(rec);
+    if (rec.archived) throw new HttpError(409, 'アーカイブ済みのセッションです');
+    if (isEmptySession(rec)) throw new HttpError(409, '未開始のセッションには申し送りできません');
+    const from = this.peerSender(id, sender);
+    if (!this.store.putHandoff(id, { from, topic, text })) {
+      throw new HttpError(409, '申し送りは宛先ごとに10件までです。既存の話題を更新するかTodoに記録してください');
+    }
+    this.record(sender, { type: 'peer_sent', to: { sessionId: id, title: rec.title, agent: rec.agent },
+      text: `次回の申し送り（${topic}）${text}` });
+  }
+
+  private peerSender(id: string, sender: string) {
+    const from = this.records.get(sender);
+    if (!from) throw new HttpError(400, '送り元のセッションが見つかりません');
+    if (from.id === id) throw new HttpError(400, '自分のセッションには送れません');
+    return { sessionId: from.id, title: from.title, agent: from.agent };
+  }
+
   /**
    * 操作を Driver に渡す。fromSessionId は、AI が Hub の API で別のセッションから送ったときの送り元
    * （X-AgentPWA-Session）。送り元があれば send だけを受け付け、送り元を先頭に書いた本文にして渡す（v13）。
@@ -761,19 +784,18 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
     }
     let sentText: string | undefined;
     if (fromSessionId) {
-      const from = this.records.get(fromSessionId);
-      if (!from) throw new HttpError(400, '送り元のセッションが見つかりません');
-      if (from.id === id) throw new HttpError(400, '自分のセッションには送れません');
+      const from = this.peerSender(id, fromSessionId);
       if (action.type !== 'send') throw new HttpError(400, 'ほかのセッションからは send だけを送れます');
       if (action.attachments?.length) throw new HttpError(400, 'ほかのセッションからはファイルを添付できません');
       sentText = action.text;
-      action = { type: 'send', text: formatPeerMessage({ sessionId: from.id, title: from.title, agent: from.agent }, action.text) };
+      action = { type: 'send', text: formatPeerMessage(from, action.text) };
     }
     if (action.type === 'set_permission_mode') return this.setPermissionMode(id, action.mode);
     if (action.type === 'set_model') return this.setModel(id, action);
     if (action.type === 'send' && action.attachments?.length && !this.driverFor(rec.agent, rec.cwd)?.supportsAttachments) {
       throw new HttpError(400, `${rec.agent} のセッションでは、まだファイルを添付できません`);
     }
+    const withNotes = action.type === 'send' && !from.localProgram && !action.text.trimStart().startsWith('/');
     if (action.type === 'send' && !fromSessionId && !from.localProgram) action = { ...action, text: this.todoCommand(rec.cwd, action.text) };
     const first = isEmptySession(rec);
     const timing = new StepTimer();
@@ -813,14 +835,26 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
       }
       timing.lap('Driver の起動');
     }
+    // 参照の展開後に添える。受け渡し中に別の発言が届いても同じ申し送りを付けない。
+    const batch = withNotes && !this.delivering.has(id) ? this.store.handoffs(id) : undefined;
     try {
       this.requireActive(rec);
+      if (batch?.through && action.type === 'send') {
+        this.delivering.add(id);
+        action = { ...action, text: formatHandoffs(action.text, batch.notes) };
+      }
       await s.send(action);
     } catch (e) {
       throw new HttpError(409, (e as Error).message);
     } finally {
+      if (batch?.through) this.delivering.delete(id);
       timing.lap('Driver への受け渡し');
       timing.warnIfSlow(`操作（${rec.agent} の ${action.type}）`);
+    }
+    // 後処理の失敗を発言自体の失敗と扱うと、画面からの再送が二重に届く。
+    if (batch?.through) {
+      try { this.store.ackHandoffs(id, batch.through); }
+      catch { console.warn('[hub] 受け渡した申し送りの削除に失敗しました'); }
     }
     // 相手の Driver が受け付けたときだけ、送り元にも案内の段落を付ける前の本文を残す。
     if (fromSessionId && sentText !== undefined) {

@@ -1,5 +1,5 @@
 // 入力欄の履歴（ターミナルのように、↑ でそのセッションで前に送った発言を呼び出す）
-import type { SessionEvent } from '@agentpwa/shared';
+import { splitHandoffs, type SessionEvent } from '@agentpwa/shared';
 
 /** 別のセッションの AI から届いた発言の書き出し（Hub が先頭に付ける。自分で打った発言ではないので履歴に入れない） */
 const FROM_SESSION = '[AgentPWA] ';
@@ -13,7 +13,7 @@ export function historyOf(events: readonly SessionEvent[] | undefined): string[]
   const out: string[] = [];
   for (const ev of events ?? []) {
     if (ev.type !== 'message' || ev.role !== 'user' || ev.parentToolId) continue;
-    const text = ev.text.trim();
+    const text = splitHandoffs(ev.text).text.trim();
     if (!text || text.startsWith(FROM_SESSION)) continue;
     if (out[out.length - 1] !== text) out.push(text);
   }

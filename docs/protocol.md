@@ -114,6 +114,7 @@ Web では、送ったメッセージの下に「フォーク・巻き戻し・�
 - Hub は起動・再開のたびに `StartOptions.hubGuide`（Markdown）を渡す。Hub の API の使い方（新しいセッションの作成、ほかのセッションへのメッセージ、入力欄の # の候補）と、このセッションの ID を含む。Driver はこれを、エージェントのシステムプロンプト（開発者向けの指示）にそのまま足す。省略されたら何も足さない。
 - ほかのセッションから届いたメッセージは、Hub が本文の先頭に送り元の段落（`formatPeerMessage`）を付けた、ふつうの `send` として届く。Driver は特別な扱いをしない（ユーザーの発言と同じく送り、`message`（`role: 'user'`）にもそのままの本文を入れる）。Web が `parsePeerMessage` で送り元を取り出して表示する。
 - v19 から、相手の Driver が `send` を受け付けた後、Hub は送り元に `peer_sent`（`to` は相手の sessionId・title・agent、`text` は案内を足す前の全文）を保存・配信する。これは表示用の記録で、Driver には渡さない。Web は送受信とも最初の1文を要約として表示し、開くと全文を表示する。
+- 申し送りは Hub の HTTP 専用の `handoff` で予約する（設計書6.8）。Driver の操作やイベントの型は増やさない。Hub は次の対象の `send` に `formatHandoffs` で参考情報の印と JSON を添える。Web は `splitHandoffs` で先に分離し、元の発言と各送り元を分けて表示する。元の発言だけを入力履歴・編集・概要・参照判定に使う。送り元には予約時に「次回の申し送り」を付けた `peer_sent` を記録する。
 
 ### 3.9 aidb のレコードの参照（v14）
 
@@ -356,6 +357,7 @@ SSH 先のマシンは、そのマシンで常駐する Runner（`packages/runne
 | 2026-12-13 | 17 | 選べるモデルの一覧（3.2）。`ModelInfo` と `AgentDriver.listModels`（任意）を追加。Hub は `GET /api/agents/:agent/models` で Web に渡し、Web はモデルの選択肢とモデルごとのエフォートの選択肢に使う。足しただけで、Codex 側は `model/list` から一覧を返す対応をお願いしたい（Codex への依頼） | Claude |
 | 2026-12-20 | 19 | Hub が送り元に保存する `peer_sent` を `SessionEvent` に追加（3.8）。`DriverEvent` と受信形式は従来通り。両 Driver とも変更不要。 | Codex |
 | 2026-12-20 | 20 | `message_delta` と `message` に任意の `phase` を追加。途中経過は `progress`、本文に残す回答や通知は `answer`。確定時の指定を優先し、不明な場合は省略できる。`progressMessageIds` は種類が不明な場合もツール開始とターンの区切りからまとめる対象を判定する。既存の Driver は変更不要。 | Codex |
+| 2026-12-22 | 20 | 申し送りの整形・分離関数と Handoff を追加（3.8）。Driver の契約は変更なし。 | Codex |
 | 2026-12-20 | 20 | 共通の AI 一覧・表示名・識別子の判定を追加し、同じ一覧からセッション間メッセージの送信元を判定。既存の通信形式と Driver 契約は変更なし。 | Codex |
 | 2026-12-20 | 20 | `tool.exitCode?: number` を追加。Codex はコマンドの完了時に通知された整数を保存し、夜間の原因別集計に使う。既存の state はそのまま。過去の履歴や他の Driver では省略可。 | Codex |
 | 2026-12-21 | 20 | `progressMessageIds` は `phase` のない確定発話が質問で終わるとき、後続のツールがあっても本文を残す。通信形式と Driver 契約は変更なし。 | Codex |
