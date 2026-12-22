@@ -838,7 +838,7 @@ export function DesktopApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProp
     };
   }, []);
 
-  // 同じ会話を一覧から開き直したときも、右端に移した組を画面内に入れる
+  // 選択先が変わったときや、同じ会話の位置が変わったときにペインを画面内に入れる
   const focusedIndex = layout.panes.findIndex((p) => p.id === layout.focused);
   useEffect(() => {
     const el = document.querySelector(`[data-pane="${layout.focused}"]`);

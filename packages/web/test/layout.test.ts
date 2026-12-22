@@ -1,7 +1,7 @@
 // iPad・Web のペインの並びと操作
 import { describe, expect, it } from 'vitest';
 import {
-  closeOtherPanes, closePane, dismissPopped, dropSession, movePane, paneZoneAt, openSessionInNewPane, openTodo, openTodoRef,
+  closeOtherPanes, closePane, dismissPopped, dropSession, movePane, paneZoneAt, openSessionInNewPane, openTodo, openTodoRef, selectSidebarSession,
   closeViewer, columnSpans, resizeColumns, resizePreview, restoreLayout, openViewer, popOutViewer, restorePopped, setPaneSession, syncCustom, togglePaneLock, type LayoutState,
 } from '../src/lib/layout.ts';
 
@@ -146,10 +146,27 @@ describe('共通ヘッダーのプレビュー', () => {
     expect(next.previewFocus).toBeNull();
   });
 
-  it('左の空ペインも上下に積んだ会話も、一覧で開いた分だけ右端に移す', () => {
+  it('左の一覧で表示中の会話を選ぶと、列の順番と幅を保ったまま選択する', () => {
+    const s = resizeColumns({ ...base(), focused: 'b' }, 0, 0.1);
+    const selected = syncCustom(selectSidebarSession(s, 's1'));
+    expect(selected).toMatchObject({ focused: 'a', panes: s.panes, custom: s.custom });
+    expect(syncCustom(selectSidebarSession({ ...selected, passiveFocus: 'a' }, 's1'))).toEqual(selected);
+  });
+
+  it('左の一覧から会話に戻っても上下の分割とプレビューを保つ', () => {
+    const stacked = syncCustom(movePane(base(), 'a', 'b', 'top'));
+    const s = resizePreview(openViewer(stacked, 's1', 'a.html'), 'a', 0.4);
+    expect(syncCustom(selectSidebarSession(s, 's1'))).toEqual({ ...s, passiveFocus: null, previewFocus: null });
+  });
+
+  it('左の一覧で未表示の会話を選ぶと、空ペインを再利用して右端に開く', () => {
     const blank = setPaneSession(base(), 'a', null);
-    const opened = syncCustom(openSessionInNewPane(blank, 's3'));
+    const opened = syncCustom(selectSidebarSession(blank, 's3'));
     expect(opened.panes.map((p) => p.sessionId)).toEqual(['s2', 's3']);
+    expect(opened.focused).toBe('a');
+  });
+
+  it('通知などから上下に積んだ会話を開くと、その会話だけ右端に移す', () => {
     const stacked = syncCustom(movePane(openViewer(base(), 's1', 'a.html'), 'a', 'b', 'top'));
     const next = syncCustom(openSessionInNewPane(stacked, 's1'));
     expect(next.custom.map((c) => c.rows.map((r) => r.paneId))).toEqual([['b'], ['a']]);

@@ -11,7 +11,7 @@ import type { SessionSummary } from '@agentpwa/hub/api';
 import { getState, moveProject, needsAnswer, setProjectHidden, useStore, waitingCount } from '../lib/store.ts';
 import { sessionDetail } from '../lib/sessionOverview.ts';
 import { AGENT_LABEL, elapsed, paneStatus, projectListStyle, timeLabel } from '../lib/format.ts';
-import { openSessionInNewPane, openTodo, type LayoutState } from '../lib/layout.ts';
+import { openTodo, selectSidebarSession, type LayoutState } from '../lib/layout.ts';
 import { aidbDbFor } from '../lib/aidb.ts';
 import { ProjectSessions } from './ProjectSessions.tsx';
 import { archivedSessions, buildProjects, folderOf, listedProjects, projectDropIndex, projectKey, sidebarGroups, type Project, type ProjectRef, type SidebarEntry } from '../lib/projects.ts';
@@ -52,7 +52,8 @@ function sidebarStatus(s: SessionSummary, summary: boolean) {
   return paneStatus(s);
 }
 
-function SideRow({ s, project, color = project?.color, paneNo, selected, now, onOpen, onMenu }: { s: SessionSummary; project?: Project; color?: Project['color']; paneNo?: number; selected: boolean; now: number; onOpen: () => void; onMenu: OnMenu }) {
+function SideRow({ s, project, color = project?.color, paneNo, selected, now, update, onMenu }: { s: SessionSummary; project?: Project; color?: Project['color']; paneNo?: number; selected: boolean; now: number; update: Update; onMenu: OnMenu }) {
+  const onOpen = () => update((l) => selectSidebarSession(l, s.id));
   const longPress = useLongPress((x, y) => onMenu(s.id, x, y));
   const overview = sessionDetail(s);
   const status = sidebarStatus(s, !!project);
@@ -302,7 +303,7 @@ function ProjectGroup({
           onNew={job => onNew(p, job)} keep={s => s.pinned || s.rank <= 5 || paneNo.has(s.id)}
           row={s => (
             <SideRow key={s.id} s={s} now={now} paneNo={paneNo.get(s.id)} selected={s.id === focusedSession}
-              onOpen={() => update(l => openSessionInNewPane(l, s.id))} onMenu={onMenu} />
+              update={update} onMenu={onMenu} />
           )} />
       )}
     </div>
@@ -391,7 +392,7 @@ export function Sidebar({
   const archivedPage = useShowMore(archived, (s) => paneNo.has(s.id));
   const summaryRow = ({ session: s, project }: SidebarEntry) => (
     <SideRow key={s.id} s={s} project={project} now={now} paneNo={paneNo.get(s.id)} selected={s.id === focusedSession}
-      onOpen={() => update((l) => openSessionInNewPane(l, s.id))} onMenu={onMenu} />
+      update={update} onMenu={onMenu} />
   );
   const usageAgents = AGENT_KINDS.filter((a) => usage[a].length > 0);
   const start = useRef(0);
@@ -465,7 +466,7 @@ export function Sidebar({
             {(archivedOpen || query) && (
               <>
                 {archivedPage.shown.map((s) => (
-                  <SideRow key={s.id} s={s} color={folderOf(info, s.cwd, s.agent)?.color} now={now} paneNo={paneNo.get(s.id)} selected={s.id === focusedSession} onOpen={() => update((l) => openSessionInNewPane(l, s.id))} onMenu={onMenu} />
+                  <SideRow key={s.id} s={s} color={folderOf(info, s.cwd, s.agent)?.color} now={now} paneNo={paneNo.get(s.id)} selected={s.id === focusedSession} update={update} onMenu={onMenu} />
                 ))}
                 <ShowMoreButton rest={archivedPage.rest} onClick={archivedPage.more} />
               </>

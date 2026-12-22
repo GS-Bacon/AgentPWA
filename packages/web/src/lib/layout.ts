@@ -197,7 +197,14 @@ export function setPaneSession(s: LayoutState, paneId: string, sessionId: string
   return { ...s, panes: s.panes.map((p) => (p.id === paneId ? { id: p.id, sessionId } : p)), focused: paneId, previewFocus: null };
 }
 
-/** 一覧・新規・通知から開くときは、既に表示中でも会話とプレビューをまとめて右端へ移す。 */
+/** 左の一覧では表示中の会話をその場で選び、未表示の会話だけ右端に開く。 */
+export function selectSidebarSession(s: LayoutState, sessionId: string): LayoutState {
+  const existing = s.panes.find((p) => p.sessionId === sessionId);
+  if (!existing) return openSessionInNewPane(s, sessionId);
+  return { ...s, focused: existing.id, passiveFocus: null, previewFocus: null };
+}
+
+/** 通知や「対応待ちへ」などから開くときは、表示中でも会話とプレビューをまとめて右端へ移す。 */
 export function openSessionInNewPane(s: LayoutState, sessionId: string): LayoutState {
   const existing = s.panes.find((p) => p.sessionId === sessionId);
   const empty = s.panes.find((p) => p.id === s.focused && isEmptyPane(p));
