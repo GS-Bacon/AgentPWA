@@ -261,6 +261,11 @@ textarea[data-grow] { field-sizing: content; overflow-y: auto; }
 .row-sub { font-size: 12px; color: var(--fg-muted); }
 .row-compact { flex-direction: row; align-items: center; gap: 12px; }
 .row-compact .row-title { font-size: 14px; }
+.row-compact .row-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.row-project { min-height: var(--control-lg); gap: 6px; padding-left: 6px; }
+.row-project .srow-status { min-width: 10px; }
+.row-compact:has(.auto-warn, .compact-mark-failed) { flex-wrap: wrap; }
+.row-compact:has(.auto-warn, .compact-mark-failed) .row-main { flex-basis: 5em; }
 .codebox {
   background: var(--bg-inset);
   padding: 8px 10px; font: 12px/1.55 var(--mono); white-space: pre-wrap; word-break: break-word;

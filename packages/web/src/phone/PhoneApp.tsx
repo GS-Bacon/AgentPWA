@@ -85,14 +85,12 @@ function useRoute(): [Route, (hash: string, replace?: boolean) => void] {
   return [route, go];
 }
 
-/** セッションの行。「すべて」ではプロジェクト名（と AI のアイコン）、プロジェクトのタブではマシン名を添える */
+/** 「すべて」のときだけ所属を添え、プロジェクト内の通常行はタイトルを1行で示す。 */
 function PhoneRow({ s, now, onOpen, showProject }: { s: SessionSummary; now: number; onOpen: () => void; showProject: boolean }) {
-  const place = showProject ? (
+  const place = showProject && (
     <>
       <AgentIcon agent={s.agent} size={12} /> {s.folderName || shortPath(s.cwd)}
     </>
-  ) : (
-    s.machine
   );
   if (s.rank <= 3) {
     const approval = s.pendingApprovals[0];
@@ -110,7 +108,7 @@ function PhoneRow({ s, now, onOpen, showProject }: { s: SessionSummary; now: num
         </div>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
           <h3 className="row-title">{s.title}</h3>
-          <p className="row-sub">{place}</p>
+          {place && <p className="row-sub">{place}</p>}
         </div>
         {approval && <ApprovalInline session={s} req={approval} />}
         {question && <p style={{ fontSize: 14, lineHeight: 1.5 }}>{question.prompt}</p>}
@@ -119,26 +117,21 @@ function PhoneRow({ s, now, onOpen, showProject }: { s: SessionSummary; now: num
     );
   }
   const status = statusView(s);
+  const showStatus = !s.archived && (s.status === 'error' || s.status === 'stopped');
   return (
-    <div className="row row-compact" onClick={onOpen} role="button" tabIndex={0} onKeyDown={activateOnKey(onOpen)}>
-      <span className={`dot ${status.cls}`} aria-hidden="true">●</span>
-      <div style={{ flex: '1 1 auto', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
+    <div className={`row row-compact${showProject ? '' : ' row-project'}`} onClick={onOpen} role="button" tabIndex={0} onKeyDown={activateOnKey(onOpen)}>
+      {showProject ? <span className={`dot ${status.cls}`} aria-hidden="true">●</span>
+        : <span className={`srow-status ${status.cls}`} aria-hidden="true" />}
+      <div className="row-main">
         <span className="row-title ellipsis">{s.title}</span>
-        <span className="muted ellipsis" style={{ fontSize: 12 }}>
-          {s.rank === 4 ? (
-            <>
-              {showProject && <>{place} · </>}
-              <span className="mono">{s.activity ?? status.label + '…'}</span>
-            </>
-          ) : (
-            <>{place}{!s.archived && (s.status !== 'idle' || s.laterSince) && <span className={status.cls}> · {status.label}</span>}</>
-          )}
-        </span>
+        {place && <span className="row-sub ellipsis">{place}</span>}
+        {!showStatus && <span className="sr-only">{status.label}</span>}
       </div>
+      {showStatus && <span className={`st ${status.cls}`}>{status.label}</span>}
       <PinMark s={s} />
       <AutoWarn s={s} />
       <CompactMark s={s} />
-      <span className="muted" style={{ fontSize: 12, flex: 'none' }}>{s.archived ? elapsed(s.updatedAt, now) : timeLabel(s, now)}</span>
+      {(showProject || s.archived) && <span className="muted" style={{ fontSize: 12, flex: 'none' }}>{s.archived ? elapsed(s.updatedAt, now) : timeLabel(s, now)}</span>}
     </div>
   );
 }
@@ -321,14 +314,10 @@ function ListScreen({ projectKey, archivedOpen, setArchivedOpen, go }: ArchiveSe
     </SwipeRow>
   );
   const total = waitingCount(sessions);
-  // ピン止めを先頭にまとめ、残りを「対応待ち / 作業中 / 後で読む / アイドル」に分ける。アイドルとアーカイブ済みは多いと長いので、LIST_PAGE 件ずつ出す
-  const pinned = list.filter((s) => s.pinned);
-  const rest = list.filter((s) => !s.pinned);
-  const mine = rest.filter((s) => !s.archived && s.rank <= 3);
-  const running = rest.filter((s) => !s.archived && s.rank === 4);
-  const later = rest.filter((s) => !s.archived && s.rank === 5);
-  const idle = rest.filter((s) => s.archived || s.rank === 6);
-  const idlePage = useShowMore(idle);
+  // 並び順は sortedSessions に任せ、末尾の履歴だけを従来どおり分割する。
+  const isHistory = (s: SessionSummary) => !s.pinned && (s.archived || s.rank === 6);
+  const historyPage = useShowMore(list.filter(isHistory));
+  const visible = [...list.filter(s => !isHistory(s)), ...historyPage.shown];
   const archivedPage = useShowMore(archived);
   const newHash = project ? `#/new?cwd=${encodeURIComponent(project.path)}&agent=${project.agent}` : '#/new';
   // aidb の Todo（docs/architecture.md の 5.2）。DB が結び付いたプロジェクトでは、一覧の先頭に「Todo n・? m」の行を出す
@@ -419,17 +408,9 @@ function ListScreen({ projectKey, archivedOpen, setArchivedOpen, go }: ArchiveSe
             action={!query && canCreate ? { label: t("新しいセッションを始める", "Start a new session"), onClick: () => go(newHash) } : undefined}
           />
         )}
-        {pinned.length > 0 && <h2 className="list-heading">ピン止め · {pinned.length}</h2>}
-        {pinned.map(row)}
-        {mine.length > 0 && <h2 className="list-heading">対応待ち · {mine.length}</h2>}
-        {mine.map(row)}
-        {running.length > 0 && <h2 className="list-heading">作業中 · {running.length}</h2>}
-        {running.map(row)}
-        {later.length > 0 && <h2 className="list-heading">後で読む · {later.length}</h2>}
-        {later.map(row)}
-        {idle.length > 0 && <h2 className="list-heading">{project?.archived ? '会話履歴' : 'アイドル'} · {idle.length}</h2>}
-        {idlePage.shown.map(row)}
-        <ShowMoreButton rest={idlePage.rest} onClick={idlePage.more} className="show-more show-more-lg" />
+        {project?.archived && list.length > 0 && <h2 className="list-heading">会話履歴 · {list.length}</h2>}
+        {visible.map(row)}
+        <ShowMoreButton rest={historyPage.rest} onClick={historyPage.more} className="show-more show-more-lg" />
         {!project && archivedProjects.length > 0 && <>
           <ArchiveToggle large label="アーカイブ済みのプロジェクト" open={archiveProjectsOpen} count={archivedProjects.length} onToggle={() => setArchiveProjectsOpen(!archiveProjectsOpen)} />
           {archiveProjectsOpen && archivedProjects.map((p) => (
