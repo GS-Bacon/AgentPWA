@@ -11,6 +11,7 @@
 // --url           プロジェクトの viewerUrl の先頭を読み替える
 // --dry-run       変える内容を表示するだけ
 //
+// 写した時点で動いていたセッションは止まったものにする（元の PC の Hub で続いているので、新しい Hub で自動で再開させない）。
 // 書き換える前に config.json と hub.db を <名前>.bak-migrate-<時刻> に写す。データフォルダは AGENTPWA_DATA_DIR（既定 ~/.agentpwa）、
 // claude の設定フォルダは CLAUDE_CONFIG_DIR（既定 ~/.claude）。Hub を止めた状態で流すこと。
 import fs from 'node:fs';
@@ -68,6 +69,8 @@ function mapPath(p) {
 
 /** claude CLI が会話の記録を置くフォルダ名（packages/driver-claude の projectDirName と同じ） */
 const projectDirName = (cwd) => cwd.replace(/[^a-zA-Z0-9]/g, '-');
+/** 動いている状態（packages/hub の state.ts の ACTIVE と同じ） */
+const ACTIVE = ['starting', 'running', 'waiting_approval', 'waiting_input'];
 
 const dataDir = process.env.AGENTPWA_DATA_DIR || path.join(os.homedir(), '.agentpwa');
 const claudeDir = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
@@ -129,16 +132,33 @@ const dbPath = path.join(dataDir, 'hub.db');
 const db = fs.existsSync(dbPath) ? new DatabaseSync(dbPath) : null;
 const updates = [];
 if (db) {
+  let moved = 0;
+  let halted = 0;
   for (const row of db.prepare('SELECT id, data FROM sessions').all()) {
     const rec = JSON.parse(row.data);
-    if (kept(rec.cwd)) continue;
-    const m = mapPath(rec.cwd);
-    if (!m) continue;
-    if (rec.agent === 'claude') claudeDirs.set(projectDirName(rec.cwd), projectDirName(m));
-    rec.cwd = m;
-    updates.push([row.id, JSON.stringify(rec)]);
+    let changed = false;
+    // 写した時点で動いていたセッションは、元の PC の Hub で続いている。新しい Hub が起動したときに
+    // 自動で再開すると同じ作業が二重に走るので、止まったものにして自動の再開の印も外す
+    if (ACTIVE.includes(rec.status) || rec.autoResume) {
+      if (ACTIVE.includes(rec.status)) {
+        rec.status = 'stopped';
+        rec.statusReason = '元の PC の Hub から写したときに動いていました。続けるには返信してください';
+      }
+      delete rec.autoResume;
+      halted++;
+      changed = true;
+    }
+    const m = kept(rec.cwd) ? undefined : mapPath(rec.cwd);
+    if (m) {
+      if (rec.agent === 'claude') claudeDirs.set(projectDirName(rec.cwd), projectDirName(m));
+      rec.cwd = m;
+      moved++;
+      changed = true;
+    }
+    if (changed) updates.push([row.id, JSON.stringify(rec)]);
   }
-  changes.push(`hub.db: セッション ${updates.length} 件の作業フォルダを読み替える`);
+  changes.push(`hub.db: セッション ${moved} 件の作業フォルダを読み替える`);
+  if (halted) changes.push(`hub.db: 動いていたセッション ${halted} 件を止まったものにする（自動では再開しない）`);
 }
 
 // ---- claude の会話の記録のフォルダ ----
