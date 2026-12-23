@@ -589,6 +589,15 @@ SSH 先の CLI から見ると、`127.0.0.1` は自分のマシンです。そ�
 - 移設で変わるもの: PWA の URL（`tailscale serve` のホスト名）が変わるので、ホーム画面の PWA を入れ直し、Web Push の通知を許可し直します。
 - Hub を複数置いて同期することはしません。PWA の接続先は常に1つです。
 
+#### Linux に置くとき
+
+1. Node.js（現行 LTS）・git・`claude`・`codex`（使うなら）を入れ、Hub を動かす worktree（夜の作業の決まりでは Hub の worktree は `AgentPWA-hub`）で `npm ci` と `npm run build` をします。
+2. 元の PC のデータフォルダ（`~/.agentpwa`）と、`~/.claude`・`~/.codex` を写します。
+3. Hub を起動する前に `node scripts/linux/migrate-data.mjs --map '<元のホーム>=<新しいホーム>' [--keep '<元の PC に残すフォルダ>' --keep-machine <元の PC のマシン id>] --dry-run` で読み替えを確かめ、`--dry-run` を外して流します。設定ファイルのプロジェクトのフォルダ・ルートフォルダ、`hub.db` のセッションの作業フォルダ、claude CLI の会話の記録のフォルダ名（`~/.claude/projects/<作業フォルダの英数字以外を - にしたもの>`）を読み替えます。`--keep` の下のプロジェクトは、元の PC（SSH のマシン）のものになります（先に `machines` に足しておく）。
+4. `node scripts/linux/install-services.mjs --start` で、Hub と Runner を systemd --user のユニット（`agentpwa-hub`・`agentpwa-runner`）として常駐させます。Runner は Hub と別のユニットにします（Hub のユニットを止めたときに、Runner まで一緒に止めないため）。Hub は止まるとき 0 で終わり、ユニットは `Restart=on-failure` なので、反映（`scripts/nightly/deploy-hub.mjs`）で止めている間に systemd が古い版を起動し直すことはありません。ログアウト後も動かすには `loginctl enable-linger` をします。
+5. `tailscale serve --bg --https=443 http://127.0.0.1:<port>` で公開します（`tailscale set --operator=$USER` をしておくと sudo が要らない）。
+- 元の PC の Hub を止めずに試すとき、新しい Hub を元の PC の Runner にそのままつながないこと。Runner はつながる Hub を1つに限り、新しい Hub が `hello` を送ると、前の Hub の CLI をすべて終わらせます。元の PC では、環境変数 `AGENTPWA_RUNNER_SOCKET`（別の名前付きパイプ）と `AGENTPWA_RUNNER_DIR`（別のフォルダ）を変えた2つ目の Runner を起動し、マシンの `runnerCommand` には同じ環境変数を付けて `attach` するコマンドを書きます。切り替えたあとは、元の Runner に戻してかまいません。
+
 ### 6.6 共通プロトコルへの変更案（起動役、未反映）
 
 `packages/shared` を変えます。反映したら docs/protocol.md の変更履歴に追記します。

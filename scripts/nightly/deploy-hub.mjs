@@ -3,10 +3,11 @@
 //
 //   node scripts/nightly/deploy-hub.mjs [--wait-until HH:MM] [--dry-run] [--detach]
 //
-// --detach: このプロセスの木の外（WMI）で自分を起動し直して、すぐ戻る。セッションの中の AI が使うとき用
+// --detach: このプロセスの木の外（Windows は WMI、Linux は systemd-run --user）で自分を起動し直して、すぐ戻る。セッションの中の AI が使うとき用
 // 結果は ~/.agentpwa/nightly/deploy.log。互換更新はセッションを保ったまま、基盤更新だけ停止を待つ。
 // 新しい予約が入ると古い待ちは降りる。Runner のプロセスは更新しない。
 import { canPreviewWeb, canReload, passive, requestSwitch, webOnly } from './live-update.mjs';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -48,8 +49,19 @@ async function healthy(to) {
   return false;
 }
 
+const WIN = process.platform === 'win32';
+/** Linux で Hub を常駐させる systemd --user のユニット（scripts/linux/install-services.mjs が作る） */
+const HUB_UNIT = 'agentpwa-hub.service';
+const hasHubUnit = () => !WIN && run('systemctl', ['--user', 'cat', HUB_UNIT]).code === 0;
+
 function hubPid() {
-  const r = run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `(Get-NetTCPConnection -State Listen -LocalPort ${new URL(HUB_URL).port || 80} -ErrorAction SilentlyContinue | Select-Object -First 1).OwningProcess`]);
+  const port = new URL(HUB_URL).port || 80;
+  if (!WIN) {
+    // 自分のユーザーのプロセスなら、ss が待ち受けているプロセスの PID を出す
+    const m = /pid=(\d+)/.exec(run('ss', ['-Hltnp', `sport = :${port}`]).out);
+    return m ? Number(m[1]) : null;
+  }
+  const r = run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `(Get-NetTCPConnection -State Listen -LocalPort ${port} -ErrorAction SilentlyContinue | Select-Object -First 1).OwningProcess`]);
   const pid = Number(r.out.trim());
   return Number.isInteger(pid) && pid > 0 ? pid : null;
 }
@@ -58,8 +70,33 @@ function stopHub() {
   const pid = hubPid();
   if (pid) {
     log(`Hub を止める（PID ${pid}）`);
-    run('taskkill', ['/PID', String(pid), '/T', '/F']);
+    if (WIN) run('taskkill', ['/PID', String(pid), '/T', '/F']);
+    else if (hasHubUnit()) run('systemctl', ['--user', 'stop', HUB_UNIT]);
+    else {
+      try {
+        process.kill(pid, 'SIGTERM');
+      } catch {
+        /* もう止まっている */
+      }
+    }
   }
+}
+
+/**
+ * Linux: systemd --user のユニットがあればそれで起動する（Hub は止まるとき 0 で終わり、ユニットは
+ * Restart=on-failure なので、止めている間に systemd が古い版を起動し直すことはない）。
+ * ユニットが無ければ、セッションから切り離して直接起動する
+ */
+function startHubLinux() {
+  if (hasHubUnit()) {
+    const r = run('systemctl', ['--user', 'start', HUB_UNIT]);
+    if (r.code !== 0) throw new Error(`Hub を起動できない: ${r.out}${r.err}`);
+    return;
+  }
+  const dir = path.join(hubTree, 'packages', 'hub');
+  const out = fs.openSync(path.join(DATA_DIR, 'hub-codex.stdout.log'), 'a');
+  const err = fs.openSync(path.join(DATA_DIR, 'hub-codex.stderr.log'), 'a');
+  spawn(process.execPath, ['dist/main.mjs'], { cwd: dir, detached: true, stdio: ['ignore', out, err] }).unref();
 }
 
 const HUB_TASK = 'AgentPWA Hub';
@@ -72,6 +109,7 @@ const HUB_TASK = 'AgentPWA Hub';
  * Hub と CLI が巻き込まれる（2026-12-11 に実際に起きた）。タスクが無いときだけ WMI で起動する
  */
 function startHub() {
+  if (!WIN) return startHubLinux();
   const script = path.join(DATA_DIR, 'start-hub.ps1');
   if (!fs.existsSync(script)) throw new Error(`起動用のスクリプトが無い: ${script}`);
   const task = run('powershell.exe', [
@@ -151,7 +189,7 @@ async function main() {
   const justWeb = files.every(webOnly);
   const live = canReload(files, info);
   const lockChanged = !since || files.includes('package-lock.json');
-  if (files.some((f) => f.startsWith('packages/runner/'))) notes.push('Runner（packages/runner）が変わった。Runner の再起動は CLI を全部止めるので、使っていないときに手で（~/.agentpwa/start-runner.ps1）');
+  if (files.some((f) => f.startsWith('packages/runner/'))) notes.push('Runner（packages/runner）が変わった。Runner の再起動は CLI を全部止めるので、使っていないときに手で（' + (WIN ? '~/.agentpwa/start-runner.ps1' : 'systemctl --user restart agentpwa-runner') + '）');
   log(`deploy ${since ? since.slice(0, 7) : '?'} → ${to.slice(0, 7)}（${files.length} ファイル、${onlyFiles ? 'ファイルだけ' : justWeb ? 'Web だけ' : live ? 'セッションを保って更新' : 'Hub の再起動が要る'}）`);
   if (dryRun) return { result: 'dry-run', from, to, notes: [...notes, files.join(', ')] };
   if (superseded()) return { result: 'superseded', from, to, notes };
@@ -248,7 +286,7 @@ async function main() {
   return { result: back ? 'rolled_back' : 'failed', from, to, notes };
 }
 
-/** WMI で自分を起動し直す（呼んだセッションが終わるのを待てるように） */
+/** WMI（Linux は systemd-run）で自分を起動し直す（呼んだセッションが終わるのを待てるように） */
 function detach() {
   const node = process.execPath;
   const self = fileURLToPath(import.meta.url);
@@ -258,6 +296,7 @@ function detach() {
     const d = new Date(Date.now() + 12 * 60 * 60 * 1000);
     rest.push('--wait-until', `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`);
   }
+  if (!WIN) return detachLinux(node, self, rest);
   const cmd = `"${node}" "${self}" ${rest.join(' ')}`;
   const r = run('powershell.exe', [
     '-NoProfile',
@@ -266,6 +305,27 @@ function detach() {
     `$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = '${cmd.replace(/'/g, "''")}'; CurrentDirectory = '${hubTree.replace(/'/g, "''")}' }; $r.ReturnValue`,
   ]);
   const ok = r.out.trim() === '0';
+  log(`deploy: detach ${ok ? 'started' : 'failed ' + r.out + r.err}`);
+  process.stdout.write(JSON.stringify({ result: ok ? 'scheduled' : 'failed', notes: ok ? ['互換更新は作業中でも反映する。結果は ~/.agentpwa/nightly/deploy.log'] : [r.out + r.err] }) + '\n');
+}
+
+/**
+ * Linux: systemd-run --user で別のユニットとして起動する（Hub のユニットを止めても巻き込まれない）。
+ * systemd が使えなければ、セッションから切り離した子プロセスにする
+ */
+function detachLinux(node, self, rest) {
+  const env = Object.entries(process.env).filter(([k]) => k === 'PATH' || k.startsWith('AGENTPWA_')).map(([k, v]) => `--setenv=${k}=${v}`);
+  const r = run('systemd-run', ['--user', '--collect', '--quiet', `--working-directory=${hubTree}`, ...env, node, self, ...rest]);
+  let ok = r.code === 0;
+  if (!ok) {
+    log(`deploy: systemd-run を使えない（${(r.out + r.err).trim()}）。切り離した子プロセスで起動する`);
+    try {
+      spawn(node, [self, ...rest], { cwd: hubTree, detached: true, stdio: 'ignore' }).unref();
+      ok = true;
+    } catch (e) {
+      r.err += String(e);
+    }
+  }
   log(`deploy: detach ${ok ? 'started' : 'failed ' + r.out + r.err}`);
   process.stdout.write(JSON.stringify({ result: ok ? 'scheduled' : 'failed', notes: ok ? ['互換更新は作業中でも反映する。結果は ~/.agentpwa/nightly/deploy.log'] : [r.out + r.err] }) + '\n');
 }
