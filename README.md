@@ -11,13 +11,13 @@ PC で Claude Code と Codex に 3 つの作業を並行して依頼し、予約
 
 ## Windows で始める
 
-**現在は [ソース ZIP](https://github.com/GS-Bacon/AgentPWA/archive/refs/heads/main.zip) から試せます。** [GitHub Releases](https://github.com/GS-Bacon/AgentPWA/releases) に Windows x64 版が公開されたら、通常はインストーラーを選んでください。
+**[Windows x64 用インストーラーをダウンロード](https://github.com/GS-Bacon/AgentPWA/releases/download/v0.1.0-beta.3/AgentPWA-0.1.0-beta.3-windows-x64-Setup.exe)**（v0.1.0-beta.3）　未署名のベータ版です。[リリースページ](https://github.com/GS-Bacon/AgentPWA/releases/tag/v0.1.0-beta.3)で SHA-256 を確認できます。
 
 | 入手するファイル | 初回設定と再設定 | 次回からの起動 |
 | --- | --- | --- |
-| ソース ZIP（`main.zip`） | [Node.js](https://nodejs.org/) 24 以上と npm を用意し、展開先の `setup-windows.cmd` を開く | `start-windows.cmd` |
 | インストーラー（`…-windows-x64-Setup.exe`） | 実行すると初回設定が開く。再設定はスタートメニューの「AgentPWA Setup」 | スタートメニューの「AgentPWA」 |
-| 配布 ZIP（`…-windows-x64.zip`） | 展開先の `setup-windows.cmd` を開く | `start-windows.cmd` |
+| [配布 ZIP](https://github.com/GS-Bacon/AgentPWA/releases/download/v0.1.0-beta.3/AgentPWA-0.1.0-beta.3-windows-x64.zip)（`…-windows-x64.zip`） | 展開先の `setup-windows.cmd` を開く | `start-windows.cmd` |
+| [ソース ZIP](https://github.com/GS-Bacon/AgentPWA/archive/refs/heads/main.zip)（`main.zip`） | [Node.js](https://nodejs.org/) 24 以上と npm を用意し、展開先の `setup-windows.cmd` を開く | `start-windows.cmd` |
 
 インストーラーと配布 ZIP は Node.js と管理表用の AIDB を同梱しています。Git や npm を別途入れる必要はありません。ソース版で管理表を使う場合は [AIDB の準備](docs/diagnostics.md#aidb) も必要です。
 
@@ -82,7 +82,7 @@ AgentPWA は [MIT ライセンス](LICENSE) で配布しています。
 
 AgentPWA lets you control Codex and Claude Code on your PC from a browser on your PC, phone or tablet. Sign in to at least one CLI first.
 
-1. To try the [source ZIP](https://github.com/GS-Bacon/AgentPWA/archive/refs/heads/main.zip), install Node.js 24+ and npm. The Windows x64 installer and ZIP, when available on [Releases](https://github.com/GS-Bacon/AgentPWA/releases), include Node.js and AIDB.
+1. Download the [Windows x64 installer](https://github.com/GS-Bacon/AgentPWA/releases/download/v0.1.0-beta.3/AgentPWA-0.1.0-beta.3-windows-x64-Setup.exe) or [ZIP](https://github.com/GS-Bacon/AgentPWA/releases/download/v0.1.0-beta.3/AgentPWA-0.1.0-beta.3-windows-x64.zip). Both include Node.js and AIDB. This [beta release](https://github.com/GS-Bacon/AgentPWA/releases/tag/v0.1.0-beta.3) is unsigned. For the [source ZIP](https://github.com/GS-Bacon/AgentPWA/archive/refs/heads/main.zip), install Node.js 24+ and npm.
 2. Run the installer or extract the ZIP and run `setup-windows.cmd`. Choose your AI. Start AgentPWA from the Start menu or run `start-windows.cmd` for a ZIP installation.
 3. Open [AgentPWA on this PC](http://127.0.0.1:8787/), select **Start a new session → New project**, choose a folder and send your first request. You can skip the database setup.
 4. For mobile access, sign in to Tailscale with the same account on both devices. Enable HTTPS with Tailscale Serve during setup, then open **Settings → General → Hub → Connect phone** on the PC and scan the QR code.
