@@ -34,6 +34,8 @@ const dataDir = process.env.AGENTPWA_DATA_DIR || path.join(os.homedir(), '.agent
 const unitDir = path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'systemd', 'user');
 // systemd のユニットでは % と空白を含む値を引用する
 const q = (s) => `"${String(s).replace(/%/g, '%%').replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+// WorkingDirectory= と StandardOutput= は引用を受け付けない（行の残りがそのままパスになる）ので、% だけを逃がす
+const p = (s) => String(s).replace(/%/g, '%%');
 const envLines = [
   `Environment=${q(`PATH=${process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin'}`)}`,
   ...Object.entries(process.env)
@@ -56,7 +58,7 @@ Description=AgentPWA Runner（CLI を起動・中継する）
 
 [Service]
 Type=simple
-WorkingDirectory=${q(path.join(tree, 'packages', 'runner'))}
+WorkingDirectory=${p(path.join(tree, 'packages', 'runner'))}
 ExecStart=${q(node)} bin/agentpwa-runner.mjs serve
 ${envLines.join('\n')}
 Restart=on-failure
@@ -73,11 +75,11 @@ After=agentpwa-runner.service network-online.target
 
 [Service]
 Type=simple
-WorkingDirectory=${q(path.join(tree, 'packages', 'hub'))}
+WorkingDirectory=${p(path.join(tree, 'packages', 'hub'))}
 ExecStart=${q(node)} dist/main.mjs
 ${envLines.join('\n')}
-StandardOutput=append:${path.join(dataDir, 'hub-codex.stdout.log')}
-StandardError=append:${path.join(dataDir, 'hub-codex.stderr.log')}
+StandardOutput=append:${p(path.join(dataDir, 'hub-codex.stdout.log'))}
+StandardError=append:${p(path.join(dataDir, 'hub-codex.stderr.log'))}
 Restart=on-failure
 RestartSec=5
 
