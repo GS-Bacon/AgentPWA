@@ -5,7 +5,6 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DatabaseSync } from 'node:sqlite';
 import { withJobMemory } from '../job-memory.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -211,68 +210,7 @@ export function runUntil(cmd, args, { cwd, logFile, deadline, env, stdin }) {
 
 // ---- 公開リポジトリへの漏れの確かめ ----
 
-/**
- * 公開してはいけない語の一覧。設定ファイル（プロジェクトの名前・パス・タグ・マシン・許可したユーザー）と、
- * hub.db のセッションの題から作る。AgentPWA 自身の名前は除く
- */
-export function forbiddenTerms() {
-  const terms = new Set();
-  const add = (v) => {
-    if (typeof v !== 'string') return;
-    const t = v.trim();
-    if (t.length >= 4 && !/^agentpwa/i.test(t)) terms.add(t);
-  };
-  const cfg = readJson(path.join(DATA_DIR, 'config.json'), {});
-  add(cfg.machineName);
-  for (const u of cfg.allowedUsers ?? []) add(u);
-  for (const f of cfg.folders ?? []) {
-    add(f.name);
-    add(f.path);
-    for (const t of f.tags ?? []) if (typeof t?.name === 'string' && t.name.length >= 2) terms.add(t.name);
-  }
-  for (const m of cfg.machines ?? []) {
-    add(m.name);
-    add(m.host);
-  }
-  // Windows の制限下では userInfo() が失敗するため、保護対象のホームを直接取得する。
-  add(os.homedir());
-  try {
-    const db = new DatabaseSync(path.join(DATA_DIR, 'hub.db'), { readOnly: true });
-    for (const r of db.prepare("SELECT json_extract(data, '$.title') AS title FROM sessions").all()) {
-      if (typeof r.title === 'string' && r.title.trim().length >= 6) terms.add(r.title.trim());
-    }
-    db.close();
-  } catch {
-    /* DB が読めなくても、設定ファイルの分で確かめる */
-  }
-  return [...terms];
-}
-
-/** text に一覧の語が入っていれば、その語（の頭）を返す。タグのような短い語は前後が英数字でないときだけ */
-export function findLeaks(text, terms) {
-  const hits = [];
-  const lower = text.toLowerCase();
-  for (const t of terms) {
-    if (t.length < 4) {
-      const re = new RegExp(`(^|[^A-Za-z0-9])${t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^A-Za-z0-9]|$)`, 'i');
-      if (re.test(text)) hits.push(t);
-    } else if (lower.includes(t.toLowerCase())) {
-      hits.push(t.length > 20 ? `${t.slice(0, 20)}…` : t);
-    }
-  }
-  return hits;
-}
-
-/** コミットの範囲（base..head）のメッセージと、足した行に漏れが無いか */
-export function leaksInCommits(tree, range, terms) {
-  const msgs = must('git', ['-C', tree, 'log', '--format=%B', range]);
-  const diff = must('git', ['-C', tree, 'diff', range.replace('..', '...'), '--unified=0']);
-  const added = diff
-    .split('\n')
-    .filter((l) => l.startsWith('+') && !l.startsWith('+++'))
-    .join('\n');
-  return findLeaks(`${msgs}\n${added}`, terms);
-}
+export { forbiddenTerms, leaksInCommits } from './publication.mjs';
 
 /** 変えたファイルの一覧（base..head） */
 export function changedFiles(tree, range) {

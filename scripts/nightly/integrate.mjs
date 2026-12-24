@@ -63,7 +63,7 @@ function integrateLocked({ todo, agent, branch, source = 'origin', review = fals
   if (files.includes('scripts/nightly/night-settings.json')) return fail('夜の権限の設定は夜の作業では変えない', '', files);
 
   const leaks = leaksInCommits(tree, range, forbiddenTerms());
-  if (leaks.length) return fail('公開リポジトリに書いてはいけない語が入っている', `語: ${leaks.join(' / ')}`, files);
+  if (leaks.length) return fail('公開検査で停止しました', leaks.join(' / '));
 
   const pick = gitTry(tree, 'cherry-pick', '--allow-empty', ...commits);
   if (pick.code !== 0) return fail('main と衝突して取り込めない', pick.err.slice(-1500), files);

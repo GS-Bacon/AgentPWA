@@ -30,7 +30,7 @@ function schedule(tree, from, to) {
 
 function checkLeaks(tree, range, terms) {
   const leaks = leaksInCommits(tree, range, terms);
-  if (leaks.length) throw new Error(`公開できない語がコミットに入っている: ${leaks.join(', ')}`);
+  if (leaks.length) throw new Error(`公開検査で停止しました。${leaks.join(', ')}`);
 }
 
 // 元のハッシュを維持する。衝突したときに作業中のファイルやインデックスを残さない。
