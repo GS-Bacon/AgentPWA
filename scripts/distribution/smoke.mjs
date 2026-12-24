@@ -12,7 +12,7 @@ import { chromium } from 'playwright-core';
 const root = path.resolve(process.argv[2]);
 const win = process.platform === 'win32';
 const node = path.join(root, 'runtime', win ? 'node.exe' : 'node');
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'AgentPWA test '));
+const tmp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'AgentPWA test ')));
 const project = path.join(tmp, '試験 project');
 const config = path.join(tmp, 'config.json');
 const home = path.join(tmp, '.aidb');

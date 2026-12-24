@@ -16,7 +16,7 @@ afterEach(() => {
 });
 
 function setup() {
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ap-project-')));
+  const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'ap-project-')));
   const cwd = path.join(root, '共有');
   fs.mkdirSync(cwd);
   fs.writeFileSync(path.join(cwd, 'sample'), 'test');

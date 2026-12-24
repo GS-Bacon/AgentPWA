@@ -33,7 +33,7 @@ const HOST = 'testhost.example.ts.net';
 const H = { 'tailscale-user-login': 'me@example.com', host: HOST };
 
 beforeEach(async () => {
-  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agentpwa-files-'));
+  dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'agentpwa-files-')));
   proj = path.join(dir, 'proj');
   fs.mkdirSync(path.join(proj, 'slides', 'img'), { recursive: true });
   fs.writeFileSync(path.join(proj, 'slides', 'index.html'), '<html><img src="img/a.png"></html>');

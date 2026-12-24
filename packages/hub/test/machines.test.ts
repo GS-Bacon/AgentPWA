@@ -29,7 +29,7 @@ async function cleanupNow() {
 afterEach(cleanupNow);
 
 async function setup(opts: { codexModule?: CodexDriverModule | null; codexPath?: string } = {}) {
-  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'agentpwa-machine-')));
+  const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'agentpwa-machine-')));
   const runnerDir = path.join(dir, 'runner');
   const socketPath =
     process.platform === 'win32' ? `\\\\.\\pipe\\agentpwa-runner-hubtest-${crypto.randomBytes(5).toString('hex')}` : path.join(dir, 'r.sock');

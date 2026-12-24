@@ -56,7 +56,7 @@ function deps(): ProjectDeps {
 }
 
 beforeEach(() => {
-  dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'agentpwa-proj-')));
+  dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'agentpwa-proj-')));
   root = path.join(dir, 'work');
   fs.mkdirSync(path.join(root, 'alpha'), { recursive: true });
   fs.mkdirSync(path.join(root, 'beta', 'inner'), { recursive: true });
