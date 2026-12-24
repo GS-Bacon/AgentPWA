@@ -60,12 +60,9 @@ jobs:
         run: |
           New-Item -ItemType Directory -Path dist/release
           $zip = "dist/release/AgentPWA-$env:VERSION-windows-x64.zip"
-          tar.exe -a -cf $zip -C dist AgentPWA
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          [IO.Compression.ZipFile]::CreateFromDirectory((Resolve-Path dist/AgentPWA).Path, $zip, 'Optimal', $true)
           $test = Join-Path $env:RUNNER_TEMP '配布 test'
-          New-Item -ItemType Directory -Path $test
-          tar.exe -xf $zip -C $test
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          [IO.Compression.ZipFile]::ExtractToDirectory($zip, $test)
           node scripts/distribution/smoke.mjs "$test/AgentPWA"
       - name: 配布ファイルのハッシュを記録
         working-directory: dist/release
