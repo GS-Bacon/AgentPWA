@@ -64,6 +64,8 @@ jobs:
           $test = Join-Path $env:RUNNER_TEMP '配布 test'
           [IO.Compression.ZipFile]::ExtractToDirectory($zip, $test)
           node scripts/distribution/smoke.mjs "$test/AgentPWA"
+      - name: インストーラーを作成し、新規導入・更新・削除を検証
+        run: ./scripts/distribution/installer.ps1
       - name: 配布ファイルのハッシュを記録
         working-directory: dist/release
         run: |

@@ -8,9 +8,11 @@
 
 [30秒の操作例](examples/tour.html) はダウンロードしてブラウザで再生できます。架空のデータを使った説明です。AI が1種類なら別の会話へ渡せます。
 
-**Windows で始める**　[Releases](https://github.com/GS-Bacon/AgentPWA/releases) にある `AgentPWA-…-windows-x64.zip` は Node.js・AIDB 同梱です。未公開の場合は [ソース ZIP](https://github.com/GS-Bacon/AgentPWA/archive/refs/heads/main.zip) と Node.js 24 以上・npm を用意します。ログイン済みの Codex または Claude Code を用意し、展開先で `setup-windows.cmd` → AI を選択 → 未起動なら `start-windows.cmd` を開きます。PC は http://127.0.0.1:8787/ 、スマホは同じ本人の Tailscale で PC の設定の接続用 QR を使います。管理表は [AIDB の準備](docs/diagnostics.md) を参照してください。AgentPWA は MIT ライセンスです。AI のプランや通信サービスにはそれぞれの料金が適用されます。
+**Windows で始める**　ログイン済みの Codex または Claude Code を用意し、[Releases](https://github.com/GS-Bacon/AgentPWA/releases) の `…-windows-x64-Setup.exe` を実行します。初回設定で AI を選び、スタートメニューの「AgentPWA」から起動します。設定のやり直しは「AgentPWA Setup」です。PC は http://127.0.0.1:8787/ 、スマホは同じ本人の Tailscale で PC の設定の接続用 QR を使います。
 
-**Quick start**　Extract the Windows x64 release ZIP (includes Node.js and AIDB). For a source ZIP, install Node.js 24+, npm and optionally [AIDB](docs/diagnostics.md). Sign in to Codex or Claude Code. Run `setup-windows.cmd`, choose one AI or both, then run `start-windows.cmd` if needed. Open http://127.0.0.1:8787/ and create a project. For a phone, use the same Tailscale account, enable Serve and scan the QR in Settings → Hub. AI plan and network fees may apply.
+EXE と配布 ZIP は Node.js・AIDB 同梱です。ZIP は展開して `setup-windows.cmd` → `start-windows.cmd` の順に開きます。未公開の場合は [ソース ZIP](https://github.com/GS-Bacon/AgentPWA/archive/refs/heads/main.zip) と Node.js 24 以上・npm を用意します。[AIDB の準備](docs/diagnostics.md) も参照してください。AgentPWA は MIT ライセンスです。AI のプランや通信サービスにはそれぞれの料金が適用されます。
+
+**Quick start**　Sign in to Codex or Claude Code. Run the Windows x64 installer, choose your AI and launch AgentPWA from Start. The installer and release ZIP include Node.js and AIDB. For a source ZIP, install Node.js 24+, npm and optionally [AIDB](docs/diagnostics.md). For either ZIP, extract it and run `setup-windows.cmd`, then `start-windows.cmd`. Open http://127.0.0.1:8787/ and create a project. For a phone, use the same Tailscale account, enable Serve and scan the QR in Settings → Hub. AI plan and network fees may apply.
 
 iPhone / iPad / Web から、PC で動く Claude Code と Codex の複数セッションを同時に操作する PWA です。返答待ちのセッションを優先して表示します。
 
@@ -104,9 +106,11 @@ Codex のセッションは、初期設定では表示確認用のフェイク�
 - 自動起動をやめるときは、スタートアップフォルダ（エクスプローラーで `shell:startup`）の `AgentPWA Hub.cmd` を消します。
 - tailnet への公開をやめるときは `tailscale serve --https=443 off` です。
 
-### 更新
+### 更新とアンインストール
 
-ZIP 版は作業終了後に Hub を閉じ、設定・会話（既定は `~/.agentpwa`）と管理表を退避します。旧版を残して新版を別の場所に展開し、自動起動を登録済みなら上記の手順で解除してから新版で再設定します。旧版に戻すときは退避時のデータを使用してください。Git 版は次の手順です。
+作業終了後に Hub を閉じ、設定・会話（既定は `~/.agentpwa`）と管理表を退避します。同梱の AIDB が動いている場合は、他で使用中でないことを確認してからインストール先（既定は `%LOCALAPPDATA%\Programs\AgentPWA`）の `bin\aidb.cmd stop` で停止します。EXE 版は新版のインストーラーで更新し、削除は Windows の「インストールされているアプリ」から行います。設定・会話・管理表と Tailscale の設定は残ります。
+
+ZIP 版は旧版を残して新版を別の場所に展開し、自動起動を登録済みなら上記の手順で解除してから新版で再設定します。旧版に戻すときは退避時のデータを使用してください。Git 版は次の手順です。
 
 ```sh
 git pull
