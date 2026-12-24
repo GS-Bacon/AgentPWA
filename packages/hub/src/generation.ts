@@ -87,7 +87,7 @@ export async function prepare(host: Host, commit: string | undefined, previous?:
 
   // aidb の Todo（docs/architecture.md の 5.2）。設定ファイルに aidb のトークンがあるときだけ、結び付いた DB の変更の通知を受ける
   // aidb サーバーが止まっていれば（PC の再起動のあとなど）、つなぐときに `aidb start` で起動する
-  const aidb = new AidbHub(config, { startServer: startAidbServer });
+  const aidb = new AidbHub(config, { startServer: () => startAidbServer(undefined, config.aidb?.url) });
   aidb.on('links', () => manager.emit('config'));
   // 変更の通知の種類を数える（画面の読み直しの引き金になるので、多すぎないかを夜の集計で見る）
   aidb.on('change', (_db: string, change: { type: string }) => hubLog.count(`aidb change ${change.type}`));

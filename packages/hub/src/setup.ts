@@ -1,3 +1,4 @@
+import { bundled } from './distribution.ts';
 // 初回セットアップ（npm run setup）。対話しながら、できるところは自動で設定する。
 //   1. 必要なもの（Node.js、選んだ CLI とログイン、Tailscale）を確かめる
 //   2. 設定ファイルを作り、Tailscale のユーザーとホームフォルダを自動で入れる
@@ -20,6 +21,7 @@ import { findTailscale, tailscaleStatus, phoneConnection } from './tailscale.ts'
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, '../../..');
 const yes = process.argv.includes('--yes') || process.argv.includes('-y');
+const setupCommand = bundled ? 'setup-windows.cmd' : 'npm run setup';
 const interactive = process.stdin.isTTY && !yes;
 
 const ok = (s: string) => console.log(`  ✓ ${s}`);
@@ -32,7 +34,7 @@ let rl: ReturnType<typeof createInterface> | undefined;
 async function confirm(q: string, def: boolean): Promise<boolean> {
   if (yes) return true;
   if (!interactive) {
-    info(`${q} → 対話できないので飛ばします（npm run setup -- --yes で「はい」と答えます）`);
+    info(`${q} → 対話できないので飛ばします`);
     return false;
   }
   rl ??= createInterface({ input: process.stdin, output: process.stdout });
@@ -56,6 +58,7 @@ function run(cmd: string, args: string[], cwd = repoRoot): Promise<number> {
 function nodeVersionOk(): boolean {
   // node:sqlite をフラグなしで使えるのは 22.13 から
   const [major, minor] = process.versions.node.split('.').map(Number);
+  if (process.platform === 'win32') return major >= 24;
   return major > 22 || (major === 22 && minor >= 13);
 }
 
@@ -77,6 +80,11 @@ function startupScriptPath(): string | undefined {
 }
 
 function startupScript(repo: string, log: string): string {
+  if (bundled) {
+    const dir = repo.replaceAll('%', '%%');
+    return ['@echo off', 'chcp 65001 >nul', 'setlocal DisableDelayedExpansion', `cd /d "${dir}" || exit /b 1`,
+      'start "AgentPWA Hub" /min "runtime\\node.exe" packages\\hub\\dist\\main.mjs', ''].join('\r\n');
+  }
   // 最小化したウィンドウで npm start を動かす（ウィンドウを閉じると Hub が止まる）。出力はログファイルへ
   return ['@echo off', 'rem AgentPWA の Hub をログオン時に起動する（npm run setup が作成）', `cd /d "${repo}"`, `start "AgentPWA Hub" /min cmd /c "npm start >> "${log}" 2>&1"`, ''].join('\r\n');
 }
@@ -89,8 +97,7 @@ async function main(): Promise<void> {
   step(1, '必要なものを確かめます');
   if (nodeVersionOk()) ok(`Node.js ${process.versions.node}`);
   else {
-    warn(`Node.js ${process.versions.node} は古すぎます。22.13 以上（現行の LTS）を入れてください: https://nodejs.org/`);
-    problems++;
+    throw new Error(`Node.js ${process.platform === 'win32' ? '24' : '22.13'} 以上が必要です。Install Node.js from https://nodejs.org/`);
   }
 
   const loaded = loadConfig();
@@ -147,8 +154,12 @@ async function main(): Promise<void> {
   }
 
   // ---- 3. ビルド ----
-  step(3, 'Web をビルドします');
-  if ((await run('npm', ['run', 'build'])) === 0) ok('ビルドしました');
+  step(3, bundled ? '配布ファイルを確認します' : 'Web をビルドします');
+  if (bundled) {
+    for (const file of ['packages/web/dist/index.html', 'packages/hub/dist/main.mjs', 'aidb/dist/cli.js']) {
+      if (!fs.existsSync(path.join(repoRoot, file))) throw new Error(file + ' がありません。再インストールしてください');
+    }
+  } else if ((await run('npm', ['run', 'build'])) === 0) ok('ビルドしました');
   else {
     warn('ビルドに失敗しました。上のエラーを確かめてください。');
     problems++;
@@ -161,7 +172,7 @@ async function main(): Promise<void> {
   if (state === 'busy') {
     warn('別のサービスを公開しないよう HTTPS の設定を飛ばします。');
   } else if (!ts?.running) {
-    warn('Tailscale が使えないので飛ばします。あとで npm run setup をもう一度実行してください。');
+    info(`スマホを使う場合は Tailscale にログイン後、${setupCommand} を再実行してください。`);
   } else {
     url = (await phoneConnection(config.port, ts)).url;
     if (url) ok(`公開済みです: ${url ?? ''}`);
@@ -198,22 +209,22 @@ async function main(): Promise<void> {
   }
 
   // ---- 起動 ----
-  info('管理表は Node.js 24 以上で aidb の npm link を済ませ、プロジェクトの AIDB で選びます。');
+  if (!bundled) info('管理表は Node.js 24 以上で aidb の npm link を済ませ、プロジェクトの AIDB で選びます。');
   info('スマホ用 QR は PC の「設定 → Hub」で確認できます。');
   if (state === 'busy') {
     warn('ポートが使用中か Hub が応答しません。別のサービスと設定の port を確認してください。 / Check port ' + config.port);
     problems++;
   } else if (state === 'ready') {
     ok(`Hub は動いています（http://127.0.0.1:${config.port}）。設定の変更は自動で読み直されます。`);
-  } else if (startup && fs.existsSync(startup) && (await confirm('いま Hub を起動しますか？', true))) {
+  } else if (!bundled && startup && fs.existsSync(startup) && (await confirm('いま Hub を起動しますか？', true))) {
     await run('cmd', ['/c', startup]);
     ok('起動しました（最小化したウィンドウ「AgentPWA Hub」）。');
   } else {
-    info('Hub は未起動です。start-windows.cmd または npm start で起動してください。 / Hub offline.');
+    info(`Hub は未起動です。${bundled ? 'start-windows.cmd' : 'start-windows.cmd または npm start'} で起動してください。 / Hub offline.`);
   }
 
   console.log('');
-  if (problems > 0) console.log(`! ${problems} 件の問題があります。上の「!」の行を直してから、もう一度 npm run setup を実行してください。`);
+  if (problems > 0) console.log(`! ${problems} 件の問題があります。上の「!」の行を直してから、もう一度 ${setupCommand} を実行してください。`);
   else console.log('セットアップが終わりました。');
   console.log(`  このPCから:     http://127.0.0.1:${config.port}/`);
   if (url) {

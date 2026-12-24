@@ -1,3 +1,4 @@
+import { bundled } from './distribution.ts';
 // Hub の起動。127.0.0.1 でだけ待ち受ける（外への公開は tailscale serve に任せる）。
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -20,6 +21,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 
 /** 起動したときのリポジトリのコミット（夜の反映が、動いている版と origin/main を比べるのに使う） */
 function gitCommit(): string | undefined {
+  if (bundled) return undefined;
   try {
     return execFileSync('git', ['-C', here, 'rev-parse', 'HEAD'], { encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000 }).trim() || undefined;
   } catch {

@@ -1,0 +1,109 @@
+name: Windows distribution
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/windows-distribution.yml'
+      - 'scripts/distribution/**'
+      - 'packages/hub/src/distribution.ts'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: '版番号（例 0.1.0-beta.1）'
+        type: string
+        required: true
+      draft:
+        description: '検証後に非公開のリリース下書きを作成する'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 35
+    env:
+      VERSION: ${{ inputs.version || '0.0.0-beta.0' }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: 版番号を確認
+        run: |
+          if ($env:VERSION -cnotmatch '\A\d+\.\d+\.\d+(-beta\.\d+)?\z') { throw 'Invalid version' }
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build:checked
+      - name: README に掲載した公式 aidb の取得元を確認
+        id: source
+        run: |
+          $link = [regex]::Match((Get-Content README.md -Raw), '\[aidb\]\(https://github\.com/(GS-Bacon/[A-Za-z0-9_-]+)\)')
+          if (!$link.Success) { throw 'Missing aidb source link' }
+          "repository=$($link.Groups[1].Value)" >> $env:GITHUB_OUTPUT
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          repository: ${{ steps.source.outputs.repository }}
+          ref: a4fadd73d0bdb32c24dc026d5dbd25cc353fd2b5
+          path: dist/aidb-source
+          persist-credentials: false
+      - name: 配布対象を組み立てる
+        run: node scripts/distribution/package.mjs "$env:VERSION" dist/aidb-source dist/AgentPWA
+      - name: ZIP を別の場所に展開して検証
+        run: |
+          New-Item -ItemType Directory -Path dist/release
+          $zip = "dist/release/AgentPWA-$env:VERSION-windows-x64.zip"
+          tar.exe -a -cf $zip -C dist AgentPWA
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $test = Join-Path $env:RUNNER_TEMP '配布 test'
+          New-Item -ItemType Directory -Path $test
+          tar.exe -xf $zip -C $test
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node scripts/distribution/smoke.mjs "$test/AgentPWA"
+      - name: 配布ファイルのハッシュを記録
+        working-directory: dist/release
+        run: |
+          Get-ChildItem -File | Sort-Object Name | ForEach-Object {
+            (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant() + '  ' + $_.Name
+          } | Set-Content -Encoding ascii SHA256SUMS.txt
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: windows-x64
+          path: dist/release/*
+          if-no-files-found: error
+          retention-days: 5
+          compression-level: 0
+
+  draft:
+    needs: verify
+    if: github.event_name == 'workflow_dispatch' && inputs.draft && github.repository == 'GS-Bacon/AgentPWA'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: windows-x64
+          path: release
+      - run: cd release && sha256sum -c SHA256SUMS.txt
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-path: 'release/*'
+      - name: 下書きだけを作成（公開は保守者が行う）
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          flags=()
+          if [[ "$VERSION" == *-beta.* ]]; then flags+=(--prerelease); fi
+          gh release create "v$VERSION" release/* --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --title "AgentPWA v$VERSION" --generate-notes --draft "${flags[@]}"

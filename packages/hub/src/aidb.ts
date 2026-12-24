@@ -1,3 +1,4 @@
+import { bundled, bundledAidb, checkBundledAidb } from './distribution.ts';
 import { aidbEnv } from './redact.ts';
 // aidb の Todo（docs/architecture.md の 5.2）。
 // - プロジェクトのフォルダと aidb の DB を結び付ける（設定ファイルの folders の aidb、無ければフォルダの .aidb を aidb の登録から探す）
@@ -81,10 +82,12 @@ const STALLED_MESSAGE = 'aidb サーバーが応答しません。しばらく�
  * このPCの aidb サーバーを `aidb start` で起動する（aidb は起動したサーバーが答えるまで待ってから終わる）。
  * サーバーは aidb が切り離して起動するので、Hub が終わっても残る
  */
-export function startAidbServer(timeoutMs = 30_000): Promise<void> {
+export async function startAidbServer(timeoutMs = 30_000, url?: string): Promise<void> {
+  if (bundled) await checkBundledAidb(url);
   return new Promise((resolve, reject) => {
     // aidb は npm の全体に入れたコマンド（Windows では aidb.cmd）なので、シェルを通して探す。引数は固定
-    const child = spawn('aidb start', { shell: true, windowsHide: true, env: aidbEnv(), stdio: 'ignore' });
+    const opts = { windowsHide: true, env: aidbEnv(), stdio: 'ignore' as const };
+    const child = bundled ? spawn(process.execPath, [bundledAidb, 'start'], opts) : spawn('aidb start', { ...opts, shell: true });
     const timer = setTimeout(() => child.kill(), timeoutMs);
     child.on('error', (e) => {
       clearTimeout(timer);

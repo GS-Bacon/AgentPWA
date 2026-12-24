@@ -1,3 +1,4 @@
+import { bundled, bundledAidb, checkBundledAidb } from './distribution.ts';
 import { aidbEnv } from './redact.ts';
 // 利用者が選んだ登録済みローカルプロジェクトでだけ、公式 CLI の定型操作を行う。
 import fs from 'node:fs';
@@ -18,8 +19,8 @@ type Cli = (args: string[], input?: string) => Promise<unknown>;
 export async function cli(args: string[], input?: string) {
   const win = process.platform === 'win32';
   // npm の Windows 用起動ファイルから実体を特定し、利用者のパスをシェルに渡さない。
-  let script = '';
-  if (win) {
+  let script = bundled ? bundledAidb : '';
+  if (win && !bundled) {
     const bin = path.join(process.env.APPDATA ?? '', 'npm');
     const shim = path.join(bin, 'aidb.cmd');
     const target = path.isAbsolute(shim) && fs.existsSync(shim)
@@ -29,7 +30,7 @@ export async function cli(args: string[], input?: string) {
     script = path.join(bin, target);
   }
   try {
-    const command = promisify(execFile)(win ? process.execPath : 'aidb', win ? [script, ...args] : args,
+    const command = promisify(execFile)(script ? process.execPath : 'aidb', script ? [script, ...args] : args,
       { windowsHide: true, env: aidbEnv(), timeout: 30000, encoding: 'utf8' });
     command.child.stdin?.on('error', () => {});
     command.child.stdin?.end(input);
@@ -57,6 +58,10 @@ export async function prepareDb(config: HubConfig, file: string, input: { path?:
     const existing = fs.lstatSync(root, { throwIfNoEntry: false });
     if (existing && (!existing.isDirectory() || existing.isSymbolicLink())) throw new HttpError(400, '.aidb の場所を確認してください');
     if (!fs.statSync(dir, {throwIfNoEntry:false})?.isDirectory()) throw new HttpError(400, '登録先のフォルダが見つかりません');
+    if (bundled) {
+      try { await checkBundledAidb(config.aidb?.url); }
+      catch (e) { throw new HttpError(409, (e as Error).message); }
+    }
     const registry = await run(['dbs']) as { dbs: Record<string,string> };
     const same = Object.entries(registry.dbs).find(([, p]) => !path.relative(root, p));
     let db = explicit ?? same?.[0];
