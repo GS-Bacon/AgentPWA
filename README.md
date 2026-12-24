@@ -1,123 +1,109 @@
 # AgentPWA
 
-**PC で依頼 → スマホで回答 → 別の会話へ引き継ぎ**
+**PC で動く Codex や Claude Code をスマホから操作できる個人用の Web アプリです。**
+PC で始めた会話をスマホで開き、AI からの質問に答えたり、変更を許可したりできます。PC だけでも使えます。
 
-| 0秒 | 6秒 | 12秒 | 18秒 | 24秒 |
-|---|---|---|---|---|
-| 基本の Todo を作成 | AI が案内板の枚数を質問 | 通知から「2枚」と回答 | 「会話に渡す」で別の AI に依頼 | 掲示案を隣のペインで確認 |
+[Windows 版](#windows-で始める) · [スマホ接続](#スマホを接続する) · [困ったとき](#困ったとき) · [English](#quick-start)
 
-[30秒の操作例](examples/tour.html) はダウンロードしてブラウザで再生できます。架空のデータを使った説明です。AI が1種類なら別の会話へ渡せます。
+<a href="docs/images/desktop.png"><img src="docs/images/desktop.png" width="74%" alt="PC で複数の会話を一覧し、読書会の案内板を AI に依頼する画面"></a> <a href="docs/images/phone.png"><img src="docs/images/phone.png" width="24%" alt="スマホで同じ会話を開き、案内板の枚数と矢印の向きを回答する画面"></a>
 
-**Windows で始める**　ログイン済みの Codex または Claude Code を用意し、[Releases](https://github.com/GS-Bacon/AgentPWA/releases) の `…-windows-x64-Setup.exe` を実行します。初回設定で AI を選び、スタートメニューの「AgentPWA」から起動します。設定のやり直しは「AgentPWA Setup」です。PC は http://127.0.0.1:8787/ 、スマホは同じ本人の Tailscale で PC の設定の接続用 QR を使います。
+PC で「読書会の案内板を作って」と依頼し、外出先で「2枚でお願いします。矢印は右向きに」と答える例です。画面は架空のデータを使って撮影しています。
 
-EXE と配布 ZIP は Node.js・AIDB 同梱です。ZIP は展開して `setup-windows.cmd` → `start-windows.cmd` の順に開きます。未公開の場合は [ソース ZIP](https://github.com/GS-Bacon/AgentPWA/archive/refs/heads/main.zip) と Node.js 24 以上・npm を用意します。[AIDB の準備](docs/diagnostics.md) も参照してください。AgentPWA は MIT ライセンスです。AI のプランや通信サービスにはそれぞれの料金が適用されます。
+## Windows で始める
 
-**Quick start**　Sign in to Codex or Claude Code. Run the Windows x64 installer, choose your AI and launch AgentPWA from Start. The installer and release ZIP include Node.js and AIDB. For a source ZIP, install Node.js 24+, npm and optionally [AIDB](docs/diagnostics.md). For either ZIP, extract it and run `setup-windows.cmd`, then `start-windows.cmd`. Open http://127.0.0.1:8787/ and create a project. For a phone, use the same Tailscale account, enable Serve and scan the QR in Settings → Hub. AI plan and network fees may apply.
+**現在は [ソース ZIP](https://github.com/GS-Bacon/AgentPWA/archive/refs/heads/main.zip) から試せます。** [GitHub Releases](https://github.com/GS-Bacon/AgentPWA/releases) に Windows x64 版が公開されたら、通常はインストーラーを選んでください。
 
-iPhone / iPad / Web から、PC で動く Claude Code と Codex の複数セッションを同時に操作する PWA です。返答待ちのセッションを優先して表示します。
+| 入手するファイル | 初回設定と再設定 | 次回からの起動 |
+| --- | --- | --- |
+| ソース ZIP（`main.zip`） | [Node.js](https://nodejs.org/) 24 以上と npm を用意し、展開先の `setup-windows.cmd` を開く | `start-windows.cmd` |
+| インストーラー（`…-windows-x64-Setup.exe`） | 実行すると初回設定が開く。再設定はスタートメニューの「AgentPWA Setup」 | スタートメニューの「AgentPWA」 |
+| 配布 ZIP（`…-windows-x64.zip`） | 展開先の `setup-windows.cmd` を開く | `start-windows.cmd` |
 
-- PC で動いている `claude` CLI（と `codex` CLI）を、スマホやタブレットから操作できます（許可・質問への回答、モデルの切り替え、ファイルの表示など）。
-- 使うのは、ログイン済みの CLI です。Claude は Pro / Max / Team のサブスクリプション、Codex は ChatGPT のプランの枠で動きます。API キーを検出すると起動を止めます。[Claude の追加利用](https://support.claude.com/en/articles/12429409-manage-usage-credits-for-paid-claude-plans)を有効にしている場合、プラン上限を超えると追加料金が発生し得ます。
-- 公開は Tailscale の tailnet の中だけです（`tailscale serve`）。インターネットには公開しません。
+インストーラーと配布 ZIP は Node.js と管理表用の AIDB を同梱しています。Git や npm を別途入れる必要はありません。ソース版で管理表を使う場合は [AIDB の準備](docs/diagnostics.md#aidb) も必要です。
 
-[開発への参加](CONTRIBUTING.md) · [Driver の追加](docs/add-driver.md) · [認証と利用範囲](docs/codex-auth.md)
+### 最初の会話
 
-### ビュワーの例
+1. **PC で使う AI にログインします。** Codex は `codex login` で ChatGPT に、[Claude Code](https://docs.claude.com/claude-code) は `claude` を起動してログインします。どちらか一つで始められます。
+2. **上の表の初回設定を実行します。** `codex`、`claude`、`both`（両方）から選びます。PC だけで使う場合は Tailscale の設定を飛ばせます。Windows へのログオン時に自動起動するかも選べます。
+3. AgentPWA を起動し、PC のブラウザで [http://127.0.0.1:8787/](http://127.0.0.1:8787/) を開きます。
+4. **「新しいセッションを始める」→「新しいプロジェクト」** で作業フォルダと AI を選びます。まずは管理表を「後で設定」のままにして、「プロジェクトを作成」を押します。
+5. 「このフォルダにあるファイルを変更せず、内容を簡単に説明して」と入力し、**「セッションを開始」** を押します。
 
-添付対応の会話から [examples/viewer.html](examples/viewer.html) のパスを開き、備品を選び「会話の下書きに入れる」を押します。スマホは戻る、PC はビュワーの閉じるボタンで会話に戻り、本人が確認して送信します。ファイルを別のプロジェクトにコピーしても試せます。外部ページとして置くときは信頼できる HTTPS のページだけを使ってください。例では親フレームへ接続確認だけを送り、返答した親のオリジンへ架空の文字列を渡します。実データには親のオリジンを事前に限定してください。Hub の API や操作の承認は使いません。
+AgentPWA が管理するのは、ここから始めた会話です。デスクトップアプリの過去の会話は自動で取り込みません。Windows では Codex デスクトップアプリ付属の CLI も探します。ログインの可否はセットアップで確認できます。
+
+## スマホを接続する
+
+1. PC とスマホに [Tailscale](https://tailscale.com/download) を入れ、自分のアカウントで両方にログインします。
+2. PC で初回設定を再実行し、`tailscale serve` の設定を選びます。案内が出たら MagicDNS と HTTPS 証明書を有効にします。
+3. PC の AgentPWA で **「設定」→「一般」→「Hub」→「スマホ接続用 QR」** を押します。スマホで QR を読み取り、PC と同じ会話を開きます。
+4. iPhone・iPad では Safari の共有メニューで「ホーム画面に追加」を選ぶと、アプリとして開けます。通知は「設定」→「通知」で端末ごとに選びます。
+
+スマホを閉じても作業は PC で続きます。外出中も PC と AgentPWA のサーバー（Hub）を起動したままにし、PC がスリープしないようにしてください。
 
 ## できること
 
-- **セッションの一覧**: プロジェクト（作業フォルダと AI の組）ごとにまとめ、許可待ち・質問待ち・未読を先頭に出します。ピン止め、「未読にする」、「後で読む」の印を付けられ、全端末で共有します。iPad・Web の左の一覧では、先頭の「後で読む」と「確認・未読・進行中」で全プロジェクトの対象セッションをまとめて確認できます。待ちの件数をアプリアイコンのバッジに出します。
-- **通知**: 許可待ち・質問・完了・エラー（と aidb の Todo）を、画面の中のトースト、ブラウザの通知、Web Push、Hub のPCの Windows の通知で知らせます。見ているセッションの出来事は知らせません。設定タブの「通知」で、端末ごとに方法と種類を選べます（[docs/architecture.md](docs/architecture.md) の 5.3）。
-- **ペイン**: iPad / Web ではペインを何枚でも並べられます。見出しをドラッグして列の間への差し込みや上下分割ができ、並びは端末ごとに自動で復元します。iPhone は1画面ずつ遷移します。
-- **操作**: 許可・質問への回答、中断（Esc）、権限モード（毎回確認 / 編集は自動 / 自動承認 / すべて自動 / 計画のみ）、モデルとエフォートの切り替え、コンテキストと使用量の表示。
-- **入力欄**: ファイルや画像の添付、`/` でスラッシュコマンド、`@` でファイル、`#` でプロジェクトごとの候補（案件の記号など）を補完します。
-- **会話**: ツールの呼び出しを1行にまとめて表示し、サブエージェントの中身はサブペインに出します。送った発言のフォーク・巻き戻し・編集・コピーができます（Claude）。
-- **ファイルビュワー**: 会話の中のパスやリンクから、HTML のスライド・画像・PDF・Markdown・ソースを PWA の中で開きます（プロジェクトの下と、パソコン版 Google ドライブなど）。
-- **セッションどうしの連携**: セッションの中の AI が、新しいセッションを作ったり、ほかのセッション（Claude でも Codex でも）にメッセージを送ったりできます。
-- **アーカイブと削除**、Hub を再起動しても続きから再開できる履歴の保存。
+- **会話をまとめて確認**　許可待ち・質問待ち・未読の会話を優先表示します。PC や iPad では複数の会話とファイルを並べられます。
+- **作業を指示**　画像やファイルを添付し、モデルや権限を切り替えられます。`@` でファイル、`#` で案件、`/` でコマンドの候補を表示します。
+- **成果物を確認**　HTML、画像、PDF、Markdown、ソースコードを会話から開けます。「設定」→「一般」→「プロジェクト横断検索」では発言、ファイルのパス、管理表を検索できます。
+- **別の会話に引き継ぐ**　管理表で「基本」を選ぶと Todo を使えます。スマホで回答を保存し、「会話に渡す」で同じ管理表を使う別の会話に送れます。AI が一種類でも使えます。
 
-詳しい仕様は [docs/architecture.md](docs/architecture.md) にあります。
+[30秒の操作例](examples/tour.html) はダウンロードしてブラウザで再生できます。架空の展示会の準備を例に、PC での依頼からスマホでの回答、別の会話への引き継ぎまでを紹介します。
 
-### スマホからの引き継ぎ
+[案件と成果物の使い方](docs/daily-use.md) · [管理表の共有](docs/templates.md) · [ビュワーの例](examples/viewer.html)
 
-同じ DB のプロジェクトで AI に架空の備品の課題を作り、確認事項を質問欄（question）に記録してもらいます。通知から Todo を開き、回答を保存します。詳細の「会話に渡す」から同じ DB の新しいセッションを選びます。別の AI でも同じ AI でも使えます。下書きの `@ID` に「最新の回答を読み、作業結果をこの行に記録して」と追記し、送信します。関連する会話はその行から開けます。
+## 困ったとき
 
-音声で下書きするときは OS のキーボードのマイクを使い、改行を続けず内容を確認します。音声の処理先は端末の設定に依存します。
+| 症状 | 確認すること |
+| --- | --- |
+| PC で画面が開かない | 上の表の起動方法で Hub を起動します。`EADDRINUSE` が出たら、すでに Hub が動いていないか、別のアプリがポートを使っていないか確認します。 |
+| AI が使えない、Codex が表示確認用になる | PC で CLI のログインを確認し、初回設定で使う AI を選び直します。起動中なら作業終了後に Hub を再起動します。 |
+| スマホで開けない | PC の `127.0.0.1` はスマホでは使えません。両方の Tailscale の接続とアカウントを確認し、QR の HTTPS アドレスを開きます。 |
+| Windows が発行元を確認できない | 未署名の配布版では警告が出る場合があります。公式の配布元で `SHA256SUMS.txt` とファイルのハッシュを照合し、確認できなければ実行しないでください。 |
 
-## 必要なもの
+[接続と管理表の診断](docs/diagnostics.md) · [不具合報告の手順](CONTRIBUTING.md) · [GitHub Issues](https://github.com/GS-Bacon/AgentPWA/issues)
 
-- **ソースからの導入は Node.js 24 以上と npm**（Hub 単体は 22.13 以上。Windows 配布版は同梱の Node.js を使用）: https://nodejs.org/
-- **使う AI を一つ以上** 用意します。Codex は `codex login` で ChatGPT に、Claude Code は `claude` CLI にログインしてください: https://docs.claude.com/claude-code
-  - `ANTHROPIC_API_KEY` などの API キーが設定されていると、従量課金を避けるためにセッションを起動しません。
-- **Tailscale**（スマホやタブレットから使うとき）: このPCと端末の両方に入れて、同じ tailnet にログインします。https://tailscale.com/download
-  - Tailscale の管理画面で **MagicDNS** と **HTTPS 証明書**を有効にしておきます（無効なら、セットアップの途中で有効にするための URL が出ます）。
+## 更新とアンインストール
 
-Windows で動作を確認しています。macOS / Linux でも動く作りですが、自動起動の設定はしません。
+作業が終わったら Hub のウィンドウを閉じます。同梱の AIDB が動いている場合は、他で使っていないことを確認し、インストール先または ZIP の展開先で `.\bin\aidb.cmd stop` を実行します。更新前に設定・会話（Windows の既定は `%USERPROFILE%\.agentpwa`）と管理表をバックアップしてください。
+
+- **インストーラー版**　新版の EXE を実行して更新します。既定の場所は `%LOCALAPPDATA%\Programs\AgentPWA` です。削除は Windows の「インストールされているアプリ」から行います。設定・会話・管理表は残ります。
+- **ZIP 版**　旧版を残して別のフォルダに新版を展開し、初回設定をやり直します。自動起動を登録した場合は、先に `shell:startup` を開いて旧版の `AgentPWA Hub.cmd` を削除します。旧版に戻すときは更新前のバックアップを使います。
+- **Tailscale**　アンインストール後も接続設定は残ります。AgentPWA 専用に設定した 443 番の転送を解除するには、PC で `tailscale serve --https=443 off` を実行します。
+
+## セキュリティと利用条件
+
+- 本人専用です。Hub は `127.0.0.1` で待ち受け、スマホからは Tailscale Serve を経由します。新規設定では本人のログインだけを許可します。インターネットに一般公開しないでください。
+- AI の実行には本人の CLI のログインを使います。API キーなどを検出した場合は起動を止めます。AI の契約や通信サービスの料金は別途かかる場合があります。[Claude の追加利用](https://support.claude.com/en/articles/12429409-manage-usage-credits-for-paid-claude-plans) と [Codex の認証と利用範囲](docs/codex-auth.md) を確認してください。
+- 公開 Issue に認証情報、設定ファイル、会話ログ、脆弱性の詳細を投稿しないでください。
+
+AgentPWA は [MIT ライセンス](LICENSE) で配布しています。
+
+## Quick start
+
+AgentPWA lets you control Codex and Claude Code on your PC from a browser on your PC, phone or tablet. Sign in to at least one CLI first.
+
+1. To try the [source ZIP](https://github.com/GS-Bacon/AgentPWA/archive/refs/heads/main.zip), install Node.js 24+ and npm. The Windows x64 installer and ZIP, when available on [Releases](https://github.com/GS-Bacon/AgentPWA/releases), include Node.js and AIDB.
+2. Run the installer or extract the ZIP and run `setup-windows.cmd`. Choose your AI. Start AgentPWA from the Start menu or run `start-windows.cmd` for a ZIP installation.
+3. Open [AgentPWA on this PC](http://127.0.0.1:8787/), select **Start a new session → New project**, choose a folder and send your first request. You can skip the database setup.
+4. For mobile access, sign in to Tailscale with the same account on both devices. Enable HTTPS with Tailscale Serve during setup, then open **Settings → General → Hub → Connect phone** on the PC and scan the QR code.
+
+Keep the PC awake and the Hub running. Use only your own account. Some settings, errors and notifications are still in Japanese. AI plan and network fees may apply.
 
 ## Git からのインストール
+
+[Node.js](https://nodejs.org/) 24 以上と npm、Git を用意します。macOS と Linux では、ログオン時の自動起動はセットアップで登録されません。
 
 ```sh
 git clone https://github.com/GS-Bacon/AgentPWA.git
 cd AgentPWA
 npm run setup
+npm start
 ```
 
-`npm run setup` が、次のことを順に行います。何度実行してもかまいません（済んでいる手順は飛ばします）。
+すでに Hub が起動している場合は `npm start` を省きます。再設定は `npm run setup`、更新は作業終了後に `git pull` → `npm run setup` です。使う AI は `npm run setup -- --ai=codex` のように指定できます。
 
-1. 使う AI を `codex`・`claude`・`both` から選び、その CLI とログインを確認する。PC だけなら Tailscale は不要
-2. 設定ファイル（`~/.agentpwa/config.json`）を作り、次の値を自動で入れる
-   - 許可するユーザー: このPCにログインしている Tailscale ユーザー
-   - プロジェクトを作れる場所: ホームフォルダ
-3. 画面（Web）をビルドする
-4. `tailscale serve` で tailnet の中に公開する（確認してから）
-5. ログオン時に Hub を自動で起動する（Windows。確認してから。スタートアップに登録する）
-
-再実行時も `npm run setup -- --ai=codex` のように指定できます。選択は診断対象です。既存のプロジェクトや他の AI は無効化しません。非対話で無指定なら現在の設定を維持します。
-
-確認にすべて「はい」と答えるときは `npm run setup -- --yes` です。
-
-終わると、開く URL が表示されます。
-
-- このPCから: http://127.0.0.1:8787/
-- iPhone / iPad: `https://<このPCの名前>.<tailnet名>.ts.net/`。Safari で開き、共有メニューの「ホーム画面に追加」でアプリとして使えます。
-
-あとは画面の「新しいプロジェクト」で作業フォルダを選べば、セッションを始められます。
-
-### Codex を使う
-
-Codex のセッションは、初期設定では表示確認用のフェイク（記録したやりとりを流すだけ）になっています。本物の Codex を使うときは次のようにします。
-
-1. Codex（`codex` CLI か Codex のデスクトップアプリ）を入れ、ChatGPT のアカウントでログインしておく（API キーや独自の接続先が設定されていると、課金を避けるためにセッションを起動しません）
-2. セットアップで `codex` か `both` を選択し、ログインの確認後、起動済みなら作業が終わってから Hub を再起動する
-3. 画面の「新しいプロジェクト」で、AI に Codex を選んでプロジェクトを作る。新しい会話で「こんにちは」と送って返信を確認し、スマホでは同じ会話を一覧から開く。Claude だけの場合も同じ手順です
-
-同じフォルダを、Claude と Codex それぞれのプロジェクトとして登録できます。Codex 側の対応状況と制約は [packages/driver-codex/README.md](packages/driver-codex/README.md) にあります。
-
-### 本人の端末から接続する
-
-新規の設定は本人限定です。既存の許可リストは維持されます。[従来の設定からの移行と診断](docs/diagnostics.md) を確認してください。
-
-### 起動と停止
-
-- 自動起動を登録した場合は、ログオン時に最小化したウィンドウ「AgentPWA Hub」で動きます。ウィンドウを閉じると止まります。ログは `~/.agentpwa/hub.log` です。
-- 手で起動するときは、このフォルダで `npm start` です。
-- 自動起動をやめるときは、スタートアップフォルダ（エクスプローラーで `shell:startup`）の `AgentPWA Hub.cmd` を消します。
-- tailnet への公開をやめるときは `tailscale serve --https=443 off` です。
-
-### 更新とアンインストール
-
-作業終了後に Hub を閉じ、設定・会話（既定は `~/.agentpwa`）と管理表を退避します。同梱の AIDB が動いている場合は、他で使用中でないことを確認してからインストール先（既定は `%LOCALAPPDATA%\Programs\AgentPWA`）の `bin\aidb.cmd stop` で停止します。EXE 版は新版のインストーラーで更新し、削除は Windows の「インストールされているアプリ」から行います。設定・会話・管理表と Tailscale の設定は残ります。
-
-ZIP 版は旧版を残して新版を別の場所に展開し、自動起動を登録済みなら上記の手順で解除してから新版で再設定します。旧版に戻すときは退避時のデータを使用してください。Git 版は次の手順です。
-
-```sh
-git pull
-npm run setup
-```
-
-## 設定ファイル（`~/.agentpwa/config.json`）
+<details>
+<summary>設定ファイル（~/.agentpwa/config.json）の項目と既定値</summary>
 
 ふだんは画面から設定できるので、編集しなくてかまいません。保存すると Hub が自動で読み直します（`port`・`claudePath`・`codex`・`codexPath`・`dataDir`・`localRunner` を除く）。書き方の例: [packages/hub/config.example.json](packages/hub/config.example.json)
 
@@ -138,39 +124,13 @@ npm run setup
 | `codexPath` | `codex` CLI のパス（`codex: "driver"` のとき） | PATH を探し、無ければ Codex デスクトップアプリのいまの版の `codex.exe` を使う。アプリが更新されて場所が変わっても、次のセッション開始で追いかける |
 
 - 別の場所の設定ファイルを使うときは、環境変数 `AGENTPWA_CONFIG` にパスを入れます。`AGENTPWA_PORT` でポートだけ上書きできます。
-- セッションの履歴は設定ファイルと同じフォルダの `hub.db`（SQLite）に保存されます。Hub を再起動しても履歴は残り、止まったセッションは「再開」か、次の送信で `claude --resume` により続きから再開します。
+- 会話の履歴は既定では設定ファイルと同じフォルダの `hub.db`（SQLite）に保存します。
 
-## セキュリティ
-
-- Hub は `127.0.0.1` でだけ待ち受けます。外からは `tailscale serve` が中継し、tailnet の中の端末からしか届きません（`tailscale funnel` は使いません）。
-- serve が付ける `Tailscale-User-Login` ヘッダーが `allowedUsers` に入っているかを確かめ、それ以外は拒否します。ヘッダーの無いリクエストは、Host が `127.0.0.1` / `localhost` のとき（このPCから直接）だけ通します。
-- さらに絞るなら、Tailscale の ACL で、このPCの 443 番に届く端末を自分の端末に限定してください。
-- 詳しくは [docs/architecture.md](docs/architecture.md) の「7. セキュリティ」を見てください。
+</details>
 
 ## 開発
 
-- 全体構成と担当: [docs/architecture.md](docs/architecture.md)
-- Hub と Driver の契約: [docs/protocol.md](docs/protocol.md) / [packages/shared/src/protocol.ts](packages/shared/src/protocol.ts)
-
-### 分担
-
-Claude（Claude Code）と Codex で分担して開発しています。
-
-| 担当 | 範囲 | ガイド |
-|---|---|---|
-| Claude（Claude Code） | Claude 用 Driver、Claude 固有の表示・認証・CLI 連携 | [CLAUDE.md](CLAUDE.md) |
-| Codex | Codex 用 Driver と表示部品、依頼された共通機能の実装・検証 | [AGENTS.md](AGENTS.md) |
-| 共同 | Hub、Web（PWA）、Runner、共有の型、スクリプト、文書 | [docs/architecture.md](docs/architecture.md) |
-
-### パッケージ
-
-| パス | 内容 |
-|---|---|
-| `packages/shared` | 共通の型（`@agentpwa/shared`） |
-| `packages/hub` | Hub。Fastify + WebSocket + SQLite（Node 組み込みの `node:sqlite`）。`127.0.0.1` でだけ待ち受ける。`src/setup.ts` が `npm run setup` |
-| `packages/driver-claude` | `claude` CLI をヘッドレス（`claude -p` + stream-json）で動かす Driver。返答待ちのまま 20 分使われないプロセスは終わらせ、次の送信で `--resume` する |
-| `packages/web` | PWA（React + Vite + vite-plugin-pwa） |
-| `packages/driver-codex` | `codex app-server` を動かす Codex 用 Driver（Codex 担当）。ChatGPT のプランの枠でだけ動かす |
+[開発への参加](CONTRIBUTING.md) · [構成と担当](docs/architecture.md) · [通信仕様](docs/protocol.md) · [共有の型](packages/shared/src/protocol.ts) · [Driver の追加](docs/add-driver.md) · [実機確認](docs/acceptance.md)
 
 ### 開発用の起動（Hub と Web を一緒に起動）
 
@@ -206,15 +166,3 @@ npm run try -w @agentpwa/driver-claude -- --cwd /path/to/folder --model haiku "�
 標準入力に `UserAction` を1行1件の JSON で入れます（例: `{"type":"approve","requestId":"toolu_...","decision":"allow"}`）。実セッションから記録したフィクスチャが [packages/driver-claude/fixtures](packages/driver-claude/fixtures) にあります（承認・質問・中断）。
 
 Codex の Driver も同じように `npm run try -w @agentpwa/driver-codex` で試せます（使い方は [packages/driver-codex/README.md](packages/driver-codex/README.md)）。
-
-## ライセンス
-
-[MIT](LICENSE)
-
-## 検索と画面の言語 / Search and language
-
-設定の「プロジェクト横断検索」で、発言・ツールが記録したファイルのパス・接続済みの表を検索できます。アーカイブは選択した場合だけ検索します。発言とファイルは会話ごとに最新30件、全体で100件、表は更新日で絞り100件まで表示します。表の件数や会話が多いときはプロジェクトを絞ってください。
-
-English browsers use English labels for first connection, New project, New session, permissions, sending, approval and recovery. To connect a phone, open Settings → Connect phone on the PC. For a database choose Basic or ask AI, review the draft and send it. Advanced preferences, table fields, some errors, CLI output and notifications can still appear in Japanese. Use Settings → Search across projects to find messages, tool file paths and connected records.
-
-[案件・成果物・通信復帰・定期実行の使い方](docs/daily-use.md) · [管理表の構造を共有する](docs/templates.md) · [個人版の実機確認手順](docs/acceptance.md)
