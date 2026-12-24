@@ -35,7 +35,7 @@ test('同時受付、競合の分離、検査失敗の切り分け、試行と�
     const fs = require('node:fs');
     const step = process.env.npm_lifecycle_event;
     fs.appendFileSync(process.env.CHECK_LOG, step + '\\n');
-    if (step === 'test' && (fs.existsSync('broken') || process.env.VITEST_MAX_FORKS !== '3')) process.exit(1);
+    if (step === 'test' && (fs.existsSync('broken') || !/^[123]$/.test(process.env.VITEST_MAX_FORKS))) process.exit(1);
   `);
   write('common', 'base\n');
   git(repo, 'add', '.');
@@ -56,6 +56,7 @@ test('同時受付、競合の分離、検査失敗の切り分け、試行と�
     const script = fileURLToPath(new URL('./ship.mjs', import.meta.url));
     const child = spawn(process.execPath, [script, ...flags], {
       cwd, windowsHide: true, env: { ...process.env, AGENTPWA_DATA_DIR: root, CHECK_LOG: log,
+        AGENTPWA_JOB_CACHE: path.join(root, 'jobs'), AGENTPWA_BUILD_SLOTS: path.join(root, 'slots'),
         AGENTPWA_NIGHT_HUB_TREE: path.join(root, 'missing'), VITEST_MAX_FORKS: '10', npm_config_offline: 'true' },
     });
     let output = '', err = '';

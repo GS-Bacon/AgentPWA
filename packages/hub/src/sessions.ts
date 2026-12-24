@@ -61,7 +61,7 @@ export interface AidbRefsHook {
 
 const AUTH_CACHE_MS = 60_000;
 /**
- * セッションの起動前は、ok の結果ならこれまで古くても待たずに使う（裏で取り直す）。超えたら取り直しを待つ。
+ * セッションの起動前は、ok の結果ならこれまで古くても待たずに使う（Claude は裏で取り直す）。超えたら取り直しを待つ。
  * codex は Driver の起動（driver-codex の CodexSession.start）が毎回 CLI の中で認証方式と ChatGPT ログインを確かめ、
  * 違えば起動しないので、長く使ってよい（セッションの作成は 10 分以上あくことが多く、そのたびに 1〜2 秒待っていた）。
  * claude は Driver の起動で API キーの環境変数しか確かめない（ログインの方式は auth status でしか分からない）ので短くする
@@ -565,7 +565,7 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
   /**
    * セッションを起動する前（作成・止まっているセッションの再開）の認証の確かめ。
    * AUTH_START_STALE_MS（AI ごと）以内に ok（API キー方式でない）と確かめていれば、AUTH_CACHE_MS を過ぎていても
-   * それを使って claude CLI の起動（1〜2 秒）を待たず、裏で取り直しておく（次の起動のため）。
+   * それを使って起動し、Claude の場合は裏で次回用に取り直す。
    * 結果が無い・それより古い・ok でないときは、今までどおり取り直しを待つ（設定の読み直しの後は期限切れにしてあるので待つ）。
    * API キーの環境変数は、Driver の start が CLI を起動せずに毎回確かめて断る（driver-claude の createClaudeDriver）。
    */
@@ -576,10 +576,12 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
     const cacheKey = remote ? `${agent}@${remote.machine}` : agent;
     const cached = this.authCache.get(cacheKey);
     if (driver && cached && Date.now() - cached.at < AUTH_START_STALE_MS[agent] && cached.value.ok && cached.value.auth !== 'api_key') {
-      this.loadAuth(cacheKey, driver, false).catch(() => {});
+      // Codex は起動した CLI で毎回設定とログインを検査する。認証専用の CLI を並べて起動しない。
+      if (agent !== 'codex') this.loadAuth(cacheKey, driver, false).catch(() => {});
       return Promise.resolve(cached.value);
     }
-    return this.checkAuth(agent, true, cwd);
+    // 同時作成時の初回検査は共有する。明示的な再確認は従来どおり独立して実行する。
+    return agent === 'codex' && driver ? this.loadAuth(cacheKey, driver, false) : this.checkAuth(agent, true, cwd);
   }
 
   /** Driver に認証を確かめさせて覚える。force でなければ取り直し中のものに相乗りする */

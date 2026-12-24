@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // 昼の共通手順。利用例と結果の読み方は docs/work.md。
 import fs from 'node:fs';
+import { withJobMemory } from './job-memory.mjs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -71,8 +72,11 @@ export function testPlan(tree, files) {
 function check(tree, files) {
   const done = [];
   for (const [dir, tests] of testPlan(tree, files)) {
-    const args = dir === '.' ? ['--test'] : [path.join(tree, 'node_modules/vitest/vitest.mjs'), 'run', '--maxWorkers=3', '--minWorkers=1'];
-    const r = run(process.execPath, [...args, ...tests], { cwd: path.join(tree, dir) });
+    const r = withJobMemory('check', workers => {
+      const args = dir === '.' ? ['--test', '--test-concurrency=' + workers]
+        : [path.join(tree, 'node_modules/vitest/vitest.mjs'), 'run', '--maxWorkers=' + workers, '--minWorkers=1'];
+      return run(process.execPath, [...args, ...tests], { cwd: path.join(tree, dir) });
+    });
     if (r.code !== 0) throw new Error(dir + '\n' + r.out.slice(-2500) + r.err.slice(-2500));
     done.push({ dir, tests });
   }

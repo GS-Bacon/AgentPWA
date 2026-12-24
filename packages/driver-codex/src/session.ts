@@ -5,7 +5,7 @@ import { contextEvent, emitUsage, fileChanges, isEffort, permissions, toolEvent 
 import { RpcClient, RpcRequestError, type RpcId, type Wire } from './rpc.ts';
 import { buildUserInput, type AttachmentStore } from './attachments.ts';
 import { loadSkills, slashCommand } from './commands.ts';
-import { findMessageTurn, loadTurns } from './history.ts';
+import { findMessageTurn, type ResumeHistory } from './history.ts';
 import { Subagents } from './subagents.ts';
 import type { StartupModels } from './models.ts';
 import { CompactionTracker } from './compaction.ts';
@@ -48,7 +48,7 @@ export class CodexSession implements DriverSession {
   private turnRevision = 0;
   private compactions: CompactionTracker;
 
-  constructor(private rpc: RpcClient, private opts: StartOptions, private emit: (event: DriverEvent) => void, private attachments: AttachmentStore | undefined, private startupModels: StartupModels) {
+  constructor(private rpc: RpcClient, private opts: StartOptions, private emit: (event: DriverEvent) => void, private attachments: AttachmentStore | undefined, private startupModels: StartupModels, private history: ResumeHistory) {
     this.compactions = new CompactionTracker(emit);
     this.mode = opts.permissionMode;
     this.model = opts.model;
@@ -363,6 +363,7 @@ export class CodexSession implements DriverSession {
         await this.guard(false);
         const turn = await findMessageTurn(this.rpc, this.threadId!, action.messageId);
         await this.rpc.request('thread/revert', { threadId: this.threadId, beforeTurnId: turn.id });
+        this.history.clear();
         this.messages.clear(); this.items.clear();
         this.emit({ type: 'rewound', messageId: action.messageId });
         return;
@@ -397,7 +398,7 @@ export class CodexSession implements DriverSession {
 
   private async restoreSubagents(threadId: string, thread: Wire) {
     const revision = this.turnRevision;
-    const turns = await loadTurns(this.rpc, threadId, thread);
+    const turns = await this.history.read(this.rpc, threadId, thread, threadId !== this.threadId);
     if (this.stopped || !this.threadId) return;
     const newest = [...turns].reverse();
     if (threadId === this.threadId && revision === this.turnRevision) {

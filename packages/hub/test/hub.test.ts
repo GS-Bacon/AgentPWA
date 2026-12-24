@@ -1155,34 +1155,18 @@ describe('認証の確かめのキャッシュ', () => {
     driver.pending.shift()!({ ok: true, auth: 'subscription' });
     await first;
 
-    // 3 時間あけても待たずに作り、裏で 1 本取り直す
+    // 本体側で必ず検査するため、認証専用の起動はしない。
     now += 3 * 60 * 60_000;
     await manager.create({ agent: 'codex', cwd, permissionMode: 'ask' });
+    expect(driver.calls).toBe(1);
+
+    // 期限を伸ばさない。期限切れの同時作成は 1 回の検査を共有し、拒否も共有する。
+    now += 9 * 60 * 60_000 + 1;
+    const requests = [1, 2].map(() => manager.create({ agent: 'codex', cwd, permissionMode: 'ask' }));
+    await waitTick();
     expect(driver.calls).toBe(2);
-    driver.pending.shift()!({ ok: true, auth: 'subscription' });
-    await waitTick();
-
-    // 12 時間より古いときは取り直しを待つ
-    now += 12 * 60 * 60_000 + 1;
-    let created = false;
-    const stale = manager.create({ agent: 'codex', cwd, permissionMode: 'ask' }).then((v) => ((created = true), v));
-    await waitTick();
-    expect(created).toBe(false);
-    expect(driver.calls).toBe(3);
-    driver.pending.shift()!({ ok: true, auth: 'subscription' });
-    await stale;
-
-    // 裏の取り直しでログイン切れが分かったら、次の作成は待って断る
-    now += 60 * 60_000;
-    await manager.create({ agent: 'codex', cwd, permissionMode: 'ask' });
     driver.pending.shift()!({ ok: false, auth: 'none', detail: 'codex login で ChatGPT にログインしてください' });
-    await waitTick();
-    now += 1_000;
-    const denied = manager.create({ agent: 'codex', cwd, permissionMode: 'ask' });
-    await waitTick();
-    expect(driver.calls).toBe(5);
-    driver.pending.shift()!({ ok: false, auth: 'none', detail: 'codex login で ChatGPT にログインしてください' });
-    await expect(denied).rejects.toThrow('codex login');
+    await Promise.all(requests.map(request => expect(request).rejects.toThrow('codex login')));
     store.close();
   });
 

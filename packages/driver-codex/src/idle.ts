@@ -10,6 +10,7 @@ export async function startWithIdleRelease(
   create: (options: StartOptions, publish: typeof emit) => CodexSession,
   timeoutMs?: number,
   beforeResume?: () => Promise<unknown>,
+  available?: () => number,
 ): Promise<DriverSession> {
   let current: CodexSession | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -25,7 +26,18 @@ export async function startWithIdleRelease(
     if (stopped || !idle || !current || actions) return;
     const timeout = timeoutMs ?? adaptiveIdleMs(freemem(), totalmem());
     if (timeout <= 0) return;
-    timer = setTimeout(() => {
+    // 待機の途中で別の計算が始まることがある。送信や状態変化のたびに待機の起点を更新する。
+    const poll = timeoutMs === undefined && !helperMissing ? available : undefined;
+    function arm(elapsed: number) {
+      const freeMiB = poll ? poll() / 2 ** 20 : Infinity;
+      const pressure = freeMiB < 512 ? 30_000 : freeMiB < 768 ? 60_000 : Infinity;
+      const remaining = Math.min(timeout, helperMissing ? 1000 : pressure) - elapsed;
+      if (remaining <= 0) return release();
+      const delay = poll ? Math.min(15_000, remaining) : remaining;
+      timer = setTimeout(() => arm(elapsed + delay), delay);
+      timer.unref?.();
+    }
+    function release() {
       const next = current?.resumeOptions();
       if (!next || !current) return schedule();
       opts = next;
@@ -36,8 +48,8 @@ export async function startWithIdleRelease(
       closing = old.stop().catch(() => {
         if (!stopped) emit({ type: 'error', fatal: false, message: '待機中の Codex を終了できませんでした' });
       });
-    }, helperMissing ? Math.min(timeout, 1000) : timeout);
-    timer.unref?.();
+    }
+    arm(0);
   }
 
   async function open(resuming: boolean) {

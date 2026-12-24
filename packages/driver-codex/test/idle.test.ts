@@ -16,6 +16,7 @@ beforeEach(() => {
 async function start(initialPrompt?: string, resumeToken?: string) {
   const driver = createDriver({
     beforeResume,
+    idleTimeoutMs: 20 * 60_000,
     launch: () => {
       const server = new FakeServer();
       servers.push(server);
@@ -132,4 +133,26 @@ describe('Codex の自動休止', () => {
     expect(servers).toHaveLength(1);
     expect(events.at(-1)).toMatchObject({ status: 'stopped' });
   });
+});
+
+it('待機中に空きが減ったら休止を早め、回復すれば元の期限を保つ', async () => {
+  let free = 1500;
+  const driver = createDriver({
+    launch: () => {
+      const server = new FakeServer();
+      servers.push(server);
+      return server.launch();
+    },
+    available: () => free * 2 ** 20,
+    version: async () => 'test',
+  });
+  session = await driver.start({ sessionId: 'pressure', cwd: '.', permissionMode: 'ask' }, () => {});
+  free = 600;
+  await vi.advanceTimersByTimeAsync(45_000);
+  free = 1200;
+  await vi.advanceTimersByTimeAsync(15_000);
+  expect(servers[0].child.exitCode).toBeNull();
+  free = 450;
+  await vi.advanceTimersByTimeAsync(15_000);
+  expect(servers[0].child.exitCode).toBe(0);
 });

@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import path from 'node:path';
+import { freemem } from 'node:os';
 import type { AgentDriver, AuthCheck } from '@agentpwa/shared';
 import { environmentAuth, inspectAuth } from './auth.ts';
 import { localLaunch, RpcClient, type Launch } from './rpc.ts';
@@ -8,7 +9,7 @@ import { startWithIdleRelease } from './idle.ts';
 import { createLocalAttachmentStore, type AttachmentStore } from './attachments.ts';
 import type { ProcessLauncher } from './launcher.ts';
 import { listCommands } from './commands.ts';
-import { findMessageTurn } from './history.ts';
+import { findMessageTurn, ResumeHistory } from './history.ts';
 import { listModels, StartupModels } from './models.ts';
 
 export type { ProcessLauncher, LaunchedProcess, LaunchSpec, RunResult, MachineOs } from './launcher.ts';
@@ -47,6 +48,7 @@ export function createCodexDriver(options: CodexDriverOptions = {}): AgentDriver
     attachments: options.attachments,
     beforeResume: local ? options.beforeResume : undefined,
     allowLocalAttachments: local,
+    available: local ? () => Math.min(freemem(), process.availableMemory?.() ?? Infinity) : undefined,
     // Runner 経由は同じPCであっても Runner がプロセス群を終了する。
     killProcessTree: !launcher,
     resolveCwd: (cwd) => {
@@ -64,6 +66,7 @@ export function createDriver(runtime: {
   allowLocalAttachments?: boolean;
   killProcessTree?: boolean;
   idleTimeoutMs?: number;
+  available?: () => number;
   beforeResume?: () => Promise<unknown>;
   resolveCwd?: (cwd: string) => string;
 }): AgentDriver {
@@ -122,12 +125,13 @@ export function createDriver(runtime: {
       const blocked = environmentAuth(process.env);
       if (blocked) throw new Error(blocked.detail);
       const resolved = { ...opts, cwd: (runtime.resolveCwd ?? path.resolve)(opts.cwd) };
+      const history = new ResumeHistory();
       return startWithIdleRelease(resolved, emit, (options, publish) => {
         const denied = environmentAuth(process.env);
         if (denied) throw new Error(denied.detail);
         const rpc = new RpcClient(runtime.launch(options.cwd), 20_000, runtime.killProcessTree);
-        return new CodexSession(rpc, options, publish, attachments, startupModels);
-      }, runtime.idleTimeoutMs, runtime.beforeResume);
+        return new CodexSession(rpc, options, publish, attachments, startupModels, history);
+      }, runtime.idleTimeoutMs, runtime.beforeResume, runtime.available);
     },
   };
 }

@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
+import { withJobMemory } from '../job-memory.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -120,7 +121,7 @@ export function checkFailure(out, err) {
 }
 
 /** 型検査とテストだけを並行する。古い版・小さいマシンでは直列のまま。 */
-export function verificationSteps(scripts, parallel = os.availableParallelism() >= 4 && os.freemem() >= 4 * 1024 ** 3) {
+export function verificationSteps(scripts, parallel = os.availableParallelism() >= 4 && Math.min(os.freemem(), process.availableMemory?.() ?? Infinity) >= 4 * 1024 ** 3) {
   const checks = parallel && scripts['verify:parallel'] ? [['run', 'verify:parallel']] : [['run', 'typecheck'], ['test']];
   return [...checks, ['run', scripts['build:checked'] ? 'build:checked' : 'build']];
 }
@@ -130,16 +131,20 @@ export function checkTree(tree, log) {
   for (const step of verificationSteps(scripts)) {
     const started = Date.now();
     log?.(`check: npm ${step.join(' ')}（${path.basename(tree)}）`);
-    const env = { ...process.env };
-    if (step[0] === 'test' || step[1] === 'verify:parallel') {
-      // Vitest の子プロセスがほかの作業を圧迫しないようにする。より小さい指定は残す。
-      for (const pool of ['FORKS', 'THREADS']) {
-        const key = 'VITEST_MAX_' + pool;
-        env[key] = String(Math.min(3, Number(env[key]) || 3));
-        env['VITEST_MIN_' + pool] = '1';
+    const kind = step[0] === 'test' ? 'test' : step[1] === 'verify:parallel' ? 'parallel'
+      : step[1] === 'typecheck' ? 'typecheck' : 'build';
+    const r = withJobMemory(kind, workers => {
+      const env = { ...process.env };
+      if (kind === 'test' || kind === 'parallel') {
+        for (const pool of ['FORKS', 'THREADS']) {
+          const key = 'VITEST_MAX_' + pool;
+          const limit = Number(env[key]);
+          env[key] = String(Number.isInteger(limit) && limit > 0 ? Math.min(workers, limit) : workers);
+          env['VITEST_MIN_' + pool] = '1';
+        }
       }
-    }
-    const r = npm(tree, step, { timeout: 20 * 60 * 1000, env });
+      return npm(tree, step, { timeout: 20 * 60 * 1000, env });
+    }, log);
     log?.('check: npm ' + step.join(' ') + ' ' + (Date.now() - started) + 'ms');
     if (r.code !== 0) {
       const failed = step[1] === 'verify:parallel' && /\[tests\].*exited with code [1-9]/.test(r.out) ? 'test' : step.join(' ');

@@ -15,6 +15,7 @@ import { findAllowedFolder, findMachine, type HubConfig } from './config.ts';
 import type { AccessRequests } from './access.ts';
 import type { Store } from './db.ts';
 import type { HubLog } from './hub-log.ts';
+import { watchMemory } from './process-memory.ts';
 import type { LocalRunner } from './local-runner.ts';
 import type { CodexDriverModule, MachineManager } from './machines.ts';
 import { createFakeDriver } from './fake-driver.ts';
@@ -120,7 +121,9 @@ export async function prepare(host: Host, commit: string | undefined, previous?:
     const app = await buildServer({ writes, manager, machines, ...(localRunnerStatus ? { localRunner: localRunnerStatus } : {}),
       aidb, refs, push, notifier, presence, desktop, config, configPath, accessRequests, webDist, log: hubLog,
       hubCommit: commit, liveUpdate: { version: 1, remaining: () => Math.max(0, 32 - host.imports) }, fakeAgents: codex.fake ? ['codex'] : [] });
+    let stopMemory: (() => void) | undefined;
     app.addHook('onClose', async () => {
+      stopMemory?.();
       notifier.close();
       aidb.close();
     });
@@ -130,6 +133,7 @@ export async function prepare(host: Host, commit: string | undefined, previous?:
       retire() { writes.retired = true; },
       canSwitch: (restart = false) => !writes.count && manager.canSwitch(restart),
       activate() {
+        stopMemory ??= watchMemory(hubLog.dir);
         aidb.sync();
         if (previous && remoteCodex) {
           machines.replaceDrivers(createClaudeDriver, remoteCodex);
