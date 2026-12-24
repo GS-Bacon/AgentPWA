@@ -53,7 +53,7 @@ interface Rows {
 }
 
 function SessionRows({ sessions, row, keep }: Rows & { sessions: SessionSummary[] }) {
-  const page = useShowMore(sessions, keep);
+  const page = useShowMore(sessions, keep, 3);
   return (
     <>
       <div className="project-rows">{page.shown.map(row)}</div>

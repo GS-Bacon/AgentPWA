@@ -19,12 +19,16 @@ vi.mock('../src/lib/store.ts', async original => {
 vi.mock('../src/lib/aidbRefs.ts', () => ({ useDescribe: () => undefined }));
 
 const key = projectKey('/sample', 'codex');
-function renderSidebar(collapsed: string[], session?: Partial<SessionSummary>, open = false) {
+function renderSidebar(collapsed: string[], session?: Partial<SessionSummary> | Partial<SessionSummary>[], open = false) {
   const at = '2026-01-01T00:00:00Z';
-  sample.sessions = session ? { s: {
-    id: 's', title: 'サンプルの会話', agent: 'codex', cwd: '/sample', job: 'A', updatedAt: at, statusSince: at,
-    ...session,
-  } as SessionSummary } : {};
+  const rows = Array.isArray(session) ? session : session ? [session] : [];
+  sample.sessions = Object.fromEntries(rows.map((row, i) => {
+    const id = i === 0 ? 's' : 's' + i;
+    return [id, {
+      id, title: 'サンプルの会話', agent: 'codex', cwd: '/sample', job: 'A', updatedAt: at, statusSince: at,
+      pinned: false, ...row,
+    } as SessionSummary];
+  }));
   const panes = open ? [{ id: 'one', sessionId: 's' }] : [];
   const noop = () => {};
   return renderToStaticMarkup(createElement(Sidebar, {
@@ -39,6 +43,21 @@ function project(key: string, ...jobs: (string | undefined)[]): Project {
 }
 
 describe('左一覧の状態とペイン番号', () => {
+  it('作業中・ピン止め・表示中の行とは別に、終了した履歴を新しい順に3件まで出す', () => {
+    const history = { status: 'idle', rank: 6 } as const;
+    const html = renderSidebar([], [
+      { ...history, title: '表示中の会話' },
+      { ...history, title: '固定の会話', pinned: true },
+      { title: '作業中の会話', status: 'running', rank: 4 },
+      ...[1, 2, 3, 4].map(day => ({ ...history, title: '履歴' + day, updatedAt: `2026-02-0${day}T00:00:00Z` })),
+    ], true);
+    const rows = html.slice(html.lastIndexOf('class="project-rows"'));
+    expect([...rows.matchAll(/class="srow-title ellipsis">([^<]+)/g)].map(m => m[1])).toEqual([
+      '固定の会話', '作業中の会話', '履歴4', '履歴3', '履歴2', '表示中の会話',
+    ]);
+    expect(html).toContain('さらに表示（残り 1 件）');
+  });
+
   it('プロジェクト見出しに編集や対応待ちの件数を重ねず、固定グループと個別設定を残す', () => {
     const html = renderSidebar([], { status: 'waiting_input', rank: 2 });
     expect(html).toContain('確認・未読・進行中');

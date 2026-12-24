@@ -308,16 +308,20 @@ export function useLongPress(onLongPress: (x: number, y: number) => void, ms = 4
 
 // ---- 一覧の件数の制限（「さらに表示」） ----
 
-/** 一覧に最初に出す件数と、「さらに表示」で増やす件数 */
+/** 一覧の初期件数の既定値と、「さらに表示」で増やす件数 */
 export const LIST_PAGE = 10;
 
 /**
  * 長い一覧を LIST_PAGE 件ずつ出す。keep が true の行（ピン止め・あなたの番・実行中など）は、件数に関係なく出す。
+ * initialHistoryLimit を指定した一覧では、keep の行を除いた履歴だけを数える。
  * 何件まで出すかは画面を開いている間だけ覚える。
  */
-export function useShowMore<T>(list: T[], keep: (x: T) => boolean = () => false) {
-  const [limit, setLimit] = useState(LIST_PAGE);
-  const shown = list.filter((x, i) => i < limit || keep(x));
+export function useShowMore<T>(list: T[], keep: (x: T) => boolean = () => false, initialHistoryLimit?: number) {
+  const [limit, setLimit] = useState(initialHistoryLimit ?? LIST_PAGE);
+  let historyCount = 0;
+  const shown = initialHistoryLimit === undefined
+    ? list.filter((x, i) => i < limit || keep(x))
+    : list.filter(x => keep(x) || historyCount++ < limit);
   return { shown, rest: list.length - shown.length, more: () => setLimit((n) => n + LIST_PAGE) };
 }
 
