@@ -18,6 +18,7 @@ New-Item -ItemType Directory -Path $build | Out-Null
 $flags = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-')
 function Invoke-Setup([string]$File, [string[]]$Options = $flags, [switch]$ExpectLocked) {
     $job = Start-Process -FilePath $File -ArgumentList $Options -Wait -PassThru
+    if ($ExpectLocked -and $File -eq $installer -and $job.ExitCode -eq 0) { throw '使用中の更新を検出できませんでした' }
     if (!$ExpectLocked -and $job.ExitCode -ne 0) { throw "$File failed ($($job.ExitCode))" }
 }
 # コンパイラを固定し、検証後に一時ディレクトリに導入する。

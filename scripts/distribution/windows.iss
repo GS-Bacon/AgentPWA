@@ -50,7 +50,7 @@ function OpenExisting(Name: String; Access, Share, Security, Disposition, Flags,
 function ReleaseFile(Handle: Integer): Boolean;
   external 'CloseHandle@kernel32.dll stdcall';
 
-; Hub と常駐中の AIDB は同じ node.exe を使う。排他確認に失敗したら何も停止しない。
+// Hub と常駐中の AIDB は同じ node.exe を使う。排他確認に失敗したら何も停止しない。
 function RuntimeAvailable: Boolean;
 var
   FileName: String;
@@ -78,7 +78,7 @@ begin
     SuppressibleMsgBox(CustomMessage('Busy'), mbError, MB_OK, IDOK);
 end;
 
-; 同じ場所にこの版の setup が書いた起動ファイルだけを解除する。編集済みや別の版の登録は残す。
+// 同じ場所にこの版の setup が書いた起動ファイルだけを解除する。編集済みや別の版の登録は残す。
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   Startup, Folder, Expected: String;
