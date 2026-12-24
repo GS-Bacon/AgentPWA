@@ -40,6 +40,7 @@ export const revealWithFileManager: RevealFn = (real, dir) => {
  */
 export async function resolveRevealPath(cwd: string, p: string): Promise<{ real: string; dir: boolean }> {
   if (typeof p !== 'string' || !p || p.includes('\0') || p.includes('"')) throw new HttpError(400, 'パスを指定してください');
+  if (/^[\\/]{2}/.test(p)) throw new HttpError(403, `ネットワークのパスは開けません: ${p}`);
   const target = path.resolve(cwd, p);
   if (/^[\\/]{2}/.test(target)) throw new HttpError(403, `ネットワークのパスは開けません: ${p}`);
   let real: string;

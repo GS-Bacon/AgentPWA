@@ -134,6 +134,7 @@ export async function resolveProjectFile(
   opts: { outside?: boolean } = {},
 ): Promise<ResolvedFile> {
   if (typeof p !== 'string' || !p || p.includes('\0')) throw new HttpError(400, 'ファイルのパスを指定してください');
+  if (/^[\\/]{2}/.test(p)) throw new HttpError(403, `ネットワークのパスは開けません: ${p}`);
   const api = mfs.path;
   const ci = mfs.caseInsensitive;
   const inside = (root: string, child: string) => isInside(root, child, api, ci);
