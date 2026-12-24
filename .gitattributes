@@ -1,2 +1,6 @@
 # SSH 先（Linux / macOS）で直接実行するので、Windows でチェックアウトしても LF のままにする
 packages/runner/bin/*.mjs text eol=lf
+
+# Web の配信内容とサービスワーカーのキャッシュ識別子を OS 間でそろえる
+packages/web/index.html text eol=lf
+packages/web/public/** text=auto eol=lf

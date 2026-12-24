@@ -11,8 +11,9 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { restartRelease } from './restart-release.mjs';
 import { checkSource, ensureBuildRecord, lockDeployment, verifyDeployment, setWebCommit, stageRelease, webCommit } from './deploy-guard.mjs';
-import { DATA_DIR, DEPLOY_OWNER_FILE, HUB_URL, busySessions, claimDeploy, deployOwner, ensureDeps, git, gitTry, makeLogger, npm, places, releaseDeploy, run, hubGet, runningHubCommit, sleep } from './lib.mjs';
+import { DATA_DIR, DEPLOY_OWNER_FILE, HUB_URL, busySessions, claimDeploy, deployOwner, git, gitTry, makeLogger, places, releaseDeploy, run, hubGet, runningHubCommit, sleep } from './lib.mjs';
 
 const argv = process.argv.slice(2);
 const opt = (name) => {
@@ -130,36 +131,26 @@ function startHub() {
   if (r.out.trim() !== '0') throw new Error(`Hub を起動できない: ${r.out}${r.err}`);
 }
 
-function buildAt(commit) {
-  const b = npm(hubTree, ['run', 'build']);
-  if (b.code !== 0) {
-    notes.push(`build に失敗: ${(b.out + b.err).slice(-500)}`);
-    return false;
+async function stopForRestart(info, running, to, superseded) {
+  if (superseded()) return false;
+  if (info.liveUpdate?.version === 1) {
+    if (!await requestSwitch('stop', running, to, '')) return false;
+  } else {
+    // 導入前の Hub に限る。
+    if ((await busySessions()).length || superseded()) return false;
+    stopHub();
   }
-  try {
-    verifyDeployment(hubTree, commit, log);
-    return true;
-  } catch (e) {
-    notes.push(e.message);
-    return false;
-  }
-}
-
-/** 止めてから、to に合わせて build して起動する。動かなければ false */
-async function restartAt(to, lockChanged) {
   for (let i = 0; i < 20 && hubPid(); i++) await sleep(1000);
   if (hubPid()) throw new Error('前の Hub の停止を確認できません');
-  git(hubTree, 'reset', '-q', '--hard', to);
-  setWebCommit(hubTree, to, to);
-  try {
-    if (lockChanged) ensureDeps(hubTree, log);
-    if (!buildAt(to)) return false;
-    startHub();
-    return healthy(to);
-  } catch (e) {
-    notes.push(e.message);
-    return false;
-  }
+  return true;
+}
+
+async function stopCandidate(to, from) {
+  if (!hubPid()) return true;
+  // 新版が既に作業を受け付けていたら、切り戻しのために止めない。
+  const current = await hubGet('/api/info');
+  return current?.hubCommit === to && current.liveUpdate?.version === 1 &&
+    requestSwitch('stop', to, from, '');
 }
 
 let unlock;
@@ -252,38 +243,22 @@ async function main() {
     if (busy?.length === 0) {
       unlock = lockDeployment(hubTree);
       if (superseded()) return { result: 'superseded', from, to, notes };
-      verifyDeployment(hubTree, from, log);
       const now = await hubGet('/api/info').catch(() => null);
       if (now && now.hubCommit !== running) return { result: 'failed', from, to, notes: [...notes, '待機中に稼働版が変わりました。再予約してください'] };
       if (now && !superseded()) {
-        if (now.liveUpdate?.version === 1) {
-          if (await requestSwitch('stop', running, to, '')) break;
-        } else if ((await busySessions()).length === 0 && !superseded()) {
-          // 導入前の Hub に限る。
-          stopHub();
-          break;
-        }
+        const result = await restartRelease(hubTree, {
+          from, to, lockChanged, log, notes,
+          stop: () => stopForRestart(now, running, to, superseded),
+          start: commit => { startHub(); return healthy(commit); },
+          stopCandidate: () => stopCandidate(to, from),
+        });
+        if (result) return { result, from, to, notes };
       }
       unlock();
       unlock = undefined;
     }
     await sleep(3000);
   }
-  if (await restartAt(to, lockChanged)) {
-    log('再起動した');
-    return { result: 'restarted', from, to, notes };
-  }
-  log('新しい版で起動できない。前の版に戻す');
-  if (hubPid()) {
-    // 検査中に新しい作業を受け付けていたら切り戻しのために止めない。
-    const current = await hubGet('/api/info');
-    if (current?.hubCommit !== to || current?.liveUpdate?.version !== 1 ||
-        !await requestSwitch('stop', to, from, '')) return { result: 'failed', from, to, notes: [...notes, '使用中のため切り戻しを保留'] };
-  }
-  checkSource(hubTree, to);
-  const back = await restartAt(from, lockChanged);
-  notes.push(back ? `新しい版（${to.slice(0, 7)}）で起動できなかったので、前の版（${from.slice(0, 7)}）に戻した。ログ: ~/.agentpwa/hub-codex.stderr.log・logs/hub-*.log` : '前の版に戻しても起動できない。朝に手で直す必要がある');
-  return { result: back ? 'rolled_back' : 'failed', from, to, notes };
 }
 
 /** WMI（Linux は systemd-run）で自分を起動し直す（呼んだセッションが終わるのを待てるように） */

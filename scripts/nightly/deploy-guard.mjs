@@ -75,6 +75,9 @@ function reproduce(tree, commit, log) {
     ensureDeps(copy, log);
     const b = npm(copy, ['run', 'build']);
     if (b.code !== 0) throw new Error('照合用のビルドに失敗: ' + (b.out + b.err).slice(-500));
+    // 保存期限を過ぎた配信物を再作成するときも、既存の検査記録は正解として保持する。
+    const file = record(tree, commit);
+    if (fs.existsSync(file)) verifyFiles(copy, JSON.parse(fs.readFileSync(file, 'utf8')));
     rememberBuild(copy, commit);
   } finally {
     git(tree, 'worktree', 'remove', copy);
