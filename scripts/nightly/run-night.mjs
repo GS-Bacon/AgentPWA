@@ -3,7 +3,7 @@
 // 流れと決まりは docs/night-work.md。
 //
 //  ① ログの集計（collect-metrics.mjs）。前の夜からユーザーの発言が 0 件なら、ここで終える（報告もしない）
-//  ② 別タスク の夜の作業（\Example\night-work）が動いていれば、終わるまで待つ（同じ Claude の利用枠を使うため）
+//  ② 同じ利用枠を使う夜間タスクがあれば、終了を待つ
 //  ③ Todo の用意（todo.mjs）: GitHub の Issue（外の人が作ったもの）を Todo に移し、人が答えた判断待ち・確認待ちを todo に戻す
 //  ④ 振り返り（Claude、reflect-prompt.md）: ログと昼のセッションから不具合・性能・使い勝手の Todo の案を出す → このスクリプトが Todo にする
 //  ⑤ 夜の作業（Claude: night-prompt.md / Codex: codex-night-prompt.md を同時に）: night の Todo をブランチ night/<ID> に作る
@@ -95,15 +95,24 @@ function collect(since, until) {
   return JSON.parse(r.out.trim().split('\n').pop());
 }
 
-// ---- ② 別タスク の夜の作業を待つ ----
+// ---- ② 利用枠を共有する夜間タスクを待つ ----
 async function waitOtherTask() {
-  const until = at(opt('wait-task-until', '05:30'));
+  if (process.platform !== 'win32') return;
+  const deadline = opt('wait-task-until', opt('wait-sw-until', '05:30'));
+  const until = at(deadline);
+  // パスの指定がなければ、自分以外の同名タスクが 1 件のときだけ待つ。
+  const check = String.raw`
+    $tasks = @(Get-ScheduledTask -TaskName 'night-work' -ErrorAction SilentlyContinue |
+      Where-Object { $_.TaskPath -ne '\AgentPWA\' -and
+        (!$env:AGENTPWA_WAIT_TASK_PATH -or $_.TaskPath -eq $env:AGENTPWA_WAIT_TASK_PATH) })
+    if ($tasks.Count -eq 1) { $tasks[0].State }
+  `;
   const running = () =>
-    run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', "(Get-ScheduledTask -TaskPath '\\Example\\' -TaskName 'night-work' -ErrorAction SilentlyContinue).State"]).out.trim() === 'Running';
+    run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', check]).out.trim() === 'Running';
   if (!running()) return;
-  log('別タスク の夜の作業が動いているので待つ');
+  log('他の夜間タスクが実行中のため待つ');
   while (running() && Date.now() < until.getTime()) await sleep(5 * 60 * 1000);
-  log(running() ? `別タスク の夜の作業がまだ動いているが、${opt('wait-task-until', '05:30')} を過ぎたので始める` : '別タスク の夜の作業が終わった');
+  log(running() ? `他の夜間タスクが実行中だが、${deadline} を過ぎたので始める` : '他の夜間タスクが終わった');
 }
 
 // ---- 作業の場所 ----

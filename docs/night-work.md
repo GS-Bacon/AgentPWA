@@ -1,13 +1,13 @@
 # 夜の自動作業と Todo
 
-ユーザーが使っていない夜のあいだに、AgentPWA のログを解析して、不具合・性能・使い勝手を直す仕組み（2026-11-30、ユーザーの指示）。別タスク の夜の作業と同じ形にしている。スクリプトと AI への指示書は `scripts/nightly/`。
+ユーザーが使っていない夜のあいだに、AgentPWA のログを解析して、不具合・性能・使い勝手を直す仕組み（2026-11-30、ユーザーの指示）。スクリプトと AI への指示書は `scripts/nightly/`。
 
 作業（後回しの直し・不具合・改善・夜の作業）は、GitHub の Issue ではなく、aidb の DB `agentpwa` の Todo に置く（2026-12-01 から）。
 
 ## 決まり（ユーザーが決めたこと）
 
 - 毎日 0:30 に動かす。ただし前の夜から PWA でのユーザーの発言が 0 件の日は、何もしない（報告も出さない）
-- 別タスク の夜の作業（`\Example\night-work`）が動いているあいだは待つ（同じ Claude の利用枠を使うため）
+- Windows では、自分以外の `night-work` が 1 件だけなら、その終了を待つ。対象を限定するには環境変数 `AGENTPWA_WAIT_TASK_PATH` にタスクのフォルダ（例 `\Example\`）を指定する。
 - 本番の Hub に自動で反映してよい。ただし**使い勝手が大きく変わるものは、取り込む前にユーザーに確認する**。内部の処理・小さい不具合の修正・UI の調整は自動で取り込む
 - [担当表](architecture.md#2-ディレクトリと担当) に従い、Claude と Codex のどちらにも共通の Web・Hub・Runner・テスト・文書・スクリプトを割り当てられる。同じ Todo は一方が担当し、専用の Driver・表示・作業ガイドは各 AI に任せる。共通プロトコルの変更は両者とも朝に確認する。
 - 朝の報告は PWA の上で行う（AgentPWA のプロジェクトに「夜の作業 MM/DD」のセッションができる）
@@ -58,7 +58,7 @@
 | 段 | すること | 誰が |
 |---|---|---|
 | ① 集計 | `hub.db` のイベント、Hub の常設ログ（`~/.agentpwa/logs`。docs/architecture.md の 7.1）、Runner と再起動のログを集計して `~/.agentpwa/nightly/<日付>/metrics.md` に書く。発言が 0 件ならここで終える | `collect-metrics.mjs` |
-| ② 待つ | 別タスク の夜の作業が終わるのを待つ（5:30 まで） | スクリプト |
+| ② 待つ | 他の夜間タスクが終わるのを待つ（5:30 まで） | スクリプト |
 | ③ Todo の用意 | 開いている GitHub の Issue を Todo に移す。判断待ち・確認待ちで、いちばん新しいコメントが人のもの（画面で答えた）を `todo` に戻す。aidb に届かなければ、振り返りと作業をせずに報告する | `todo.mjs` |
 | ④ 振り返り | ログと、AgentPWA の昼のセッションのまとめ（`digest.md`）から、直すべき点を Todo の案にする（1 晩 5 件まで）。スクリプトが `night` を付けて Todo にする | Claude（`reflect-prompt.md`） |
 | ⑤ 作業 | `night` で `todo`（`blocked_by` が済んだもの）と、前の夜に `doing` のまま残ったものを、Todo ごとのブランチ `night/AP-xxxx` に作る。手を付けるときに `doing`（担当 `claude:夜の作業` / `codex:夜の作業`）にする。Claude は `AgentPWA-night`（worktree）、Codex は `AgentPWA-night-codex`（clone、sandbox）で同時に動く。7:30 で打ち切る | Claude（`night-prompt.md`）・Codex（`codex-night-prompt.md`） |

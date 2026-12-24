@@ -513,7 +513,7 @@ export function TodoPane({
     if (c) setViews(v => ({ ...v, [key]: { ...(v[key] ?? EMPTY_VIEW), ...patch } }));
   };
   const { search: q, supplier: catalogFilter, query } = view;
-  // ---- タブ（select の項目の値ごとに分ける。例: 分類ごとにタブを表示） ----
+  // ---- タブ（select の項目の値ごとに分ける） ----
   // 項目は ui の x-agentpwa.tabs（このコレクション、無ければほかのコレクションの指定で、同じ名前の select の項目があるもの）、
   // 無ければ画面で選んだ項目。選んだ値は端末ごとに覚え、同じ項目を持つコレクション（部品ツリーなど）と、混ぜる Todo にも効かせる
   const hintTabs = useMemo(() => {
