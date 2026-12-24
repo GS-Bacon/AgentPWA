@@ -5,9 +5,9 @@ PC で始めた会話をスマホで開き、AI からの質問に答えたり�
 
 [Windows 版](#windows-で始める) · [スマホ接続](#スマホを接続する) · [困ったとき](#困ったとき) · [English](#quick-start)
 
-<a href="docs/images/desktop.png"><img src="docs/images/desktop.png" width="74%" alt="PC で複数の会話を一覧し、読書会の案内板を AI に依頼する画面"></a> <a href="docs/images/phone.png"><img src="docs/images/phone.png" width="24%" alt="スマホで同じ会話を開き、案内板の枚数と矢印の向きを回答する画面"></a>
+<a href="docs/images/desktop.png"><img src="docs/images/desktop.png" width="74%" alt="PC で新メニューの掲載、売上分析、予約画面の開発を並行して進める 3 つのセッション"></a> <a href="docs/images/phone.png"><img src="docs/images/phone.png" width="24%" alt="スマホで予約画面の会話を開き、満席時には次の空き時間を 2 つ表示するよう回答する画面"></a>
 
-PC で「読書会の案内板を作って」と依頼し、外出先で「2枚でお願いします。矢印は右向きに」と答える例です。画面は架空のデータを使って撮影しています。
+PC で Claude Code と Codex に 3 つの作業を並行して依頼し、予約画面についての質問にスマホから答える例です。画面には架空のデータを使っています。
 
 ## Windows で始める
 
