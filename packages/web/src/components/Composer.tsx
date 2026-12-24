@@ -20,6 +20,7 @@ import { isSendEnter, isTouchDevice } from '../lib/keyboard.ts';
 import { insertRefText, prefixesOf, openRef, refTargetFor, registerComposer, sessionDb, useComposerVersion, useDescribe, useModHeld, useRefInfo, useTodoHover } from '../lib/aidbRefs.ts';
 import { defaultCollection } from '../lib/aidb.ts';
 import { IconClose, IconFile, IconPaperclip, IconSend, IconStop } from './Icons.tsx';
+import { ChatThumbnail } from './ChatImage.tsx';
 import { usePermissionSwitch } from './PermissionMode.tsx';
 
 /**
@@ -79,13 +80,16 @@ function RefChip({ db, id, session, onRemove, disabled, flash }: { db: string; i
 
 function FileChips({ files, onRemove, disabled }: { files: PendingFile[]; onRemove: (id: string) => void; disabled?: boolean }) {
   if (files.length === 0) return null;
+  const images = files.flatMap(f => f.preview ? [{ src: f.preview, name: f.file.name, size: f.file.size, caption: f.viewer?.caption }] : []);
   return (
     <div className="attach-list">
       {files.map((f) => (
-        <div key={f.id} className="attach-chip" data-hover={f.viewer?.caption ? `${f.file.name}\n${f.viewer.caption}` : f.file.name}>
-          {f.preview ? <img src={f.preview} alt="" /> : <span className="attach-icon"><IconFile size={14} /></span>}
-          <span className="ellipsis">{f.file.name}</span>
-          <span className="muted">{formatBytes(f.file.size)}</span>
+        <div key={f.id} className="attach-chip" data-hover={f.preview ? undefined : f.viewer?.caption ? `${f.file.name}\n${f.viewer.caption}` : f.file.name}>
+          {f.preview ? <ChatThumbnail image={images.find(a => a.src === f.preview)!} images={images} /> : <>
+            <span className="attach-icon"><IconFile size={14} /></span>
+            <span className="ellipsis">{f.file.name}</span>
+            <span className="muted">{formatBytes(f.file.size)}</span>
+          </>}
           <button className="btn-x" aria-label={`${f.file.name} を外す`} disabled={disabled} onClick={() => onRemove(f.id)}>
             <IconClose size={12} />
           </button>

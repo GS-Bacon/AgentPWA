@@ -17,12 +17,18 @@ import { isSendEnter, isTouchDevice } from '../lib/keyboard.ts';
 import { openRef, refIdRanges, sessionDb, useRefInfo, useRefPrefixes } from '../lib/aidbRefs.ts';
 import { copyText } from './PathMarkdown.tsx';
 import { IconCheck, IconCopy, IconFile, IconFork, IconPencil, IconRewind } from './Icons.tsx';
+import { ChatThumbnail } from './ChatImage.tsx';
 import { PeerMessage } from './PeerMessage.tsx';
 
-function AttachmentList({ items }: { items: AttachmentInfo[] }) {
+export function AttachmentList({ sessionId, items }: { sessionId: string; items: AttachmentInfo[] }) {
+  const images = items.flatMap(a => a.imageId ? [{
+    ...a, src: `/api/sessions/${encodeURIComponent(sessionId)}/images/${encodeURIComponent(a.imageId)}`,
+  }] : []);
   return (
     <div className="msg-attach">
-      {items.map((a, i) => (
+      {items.map((a, i) => a.imageId ? (
+        <ChatThumbnail key={a.imageId} image={images.find(image => image.imageId === a.imageId)!} images={images} />
+      ) : (
         <span key={i} className="msg-attach-item" data-hover={`${a.name}（${a.mimeType}）`}>
           <IconFile size={12} />
           <span className="ellipsis">{a.name}</span>
@@ -284,7 +290,7 @@ export function UserMessage({ session, messageId, text: raw, at, attachments, re
       ) : (
         <div className="msg-user">
           <RefText text={text} db={refs?.db} session={session} />
-          {attachments && attachments.length > 0 && <AttachmentList items={attachments} />}
+          {attachments && attachments.length > 0 && <AttachmentList sessionId={session.id} items={attachments} />}
         </div>
       )}
       {mode !== 'edit' && (

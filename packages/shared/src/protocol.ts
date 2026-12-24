@@ -243,6 +243,8 @@ export interface AttachmentInfo {
   mimeType: string;
   /** バイト数 */
   size: number;
+  /** ユーザーが送った画像を保存したときだけ Hub が付ける。画像本体は履歴に含めない。 */
+  imageId?: string;
 }
 
 /** スラッシュコマンド（v7）。名前は先頭の / を含まない。 */

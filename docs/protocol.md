@@ -65,7 +65,7 @@ starting ──► running ──► idle ──(send)──► running
 
 - **添付ファイル**: `send` の `attachments`（名前・MIME タイプ・base64 の中身）で届く。添付があれば `text` は空でもよい。受け付ける Driver は `AgentDriver.supportsAttachments` を `true` にする。そうでない Driver のセッションへの添付つきの `send` は、Hub が 400 で断る（Driver には届かない）。
   - Hub が確かめる上限: 1回の送信で 10 件、合計 20MB（Web は大きな画像を長い辺 2000px までに縮めてから送る）。
-  - Driver は、ユーザーの発言の `message` イベントに `attachments`（名前・MIME タイプ・バイト数。中身は入れない）を付けて送る。Web は発言の下にファイル名を出す。
+  - Driver は、ユーザーの発言の `message` イベントに `attachments`（名前・MIME タイプ・バイト数。中身は入れない）を付けて送る。Hub は送信中のユーザー発言と対応する画像をセッション別に保存し、`imageId` を付ける。Web は `GET /api/sessions/:id/images/:imageId` で画像を読み、発言の下にサムネイルを出す。ID のない添付はファイル名を出す。
   - 変換できない添付（エージェントが受け付けない種類など）は、`send` を例外で失敗させる（Hub が呼び出し元にエラーを返す）。
 - **スラッシュコマンド**: 入力欄の補完のため、Driver は任意で `listCommands(cwd)` を実装する。Hub は `GET /api/sessions/:id/commands` で返し、AI と作業フォルダごとに 5 分覚えておく。実装しない Driver では補完を出さない。
   - コマンドの実行そのものは `send` の本文（`/compact` など）で届く。どう扱うかは Driver に任せる。
@@ -362,3 +362,4 @@ SSH 先のマシンは、そのマシンで常駐する Runner（`packages/runne
 | 2026-12-20 | 20 | 共通の AI 一覧・表示名・識別子の判定を追加し、同じ一覧からセッション間メッセージの送信元を判定。既存の通信形式と Driver 契約は変更なし。 | Codex |
 | 2026-12-20 | 20 | `tool.exitCode?: number` を追加。Codex はコマンドの完了時に通知された整数を保存し、夜間の原因別集計に使う。既存の state はそのまま。過去の履歴や他の Driver では省略可。 | Codex |
 | 2026-12-21 | 20 | `progressMessageIds` は `phase` のない確定発話が質問で終わるとき、後続のツールがあっても本文を残す。通信形式と Driver 契約は変更なし。 | Codex |
+| 2026-12-24 | 20 | `AttachmentInfo.imageId` を任意追加。Hub がユーザー添付画像に付与し、Driver の入出力は従来どおり。 | Codex |

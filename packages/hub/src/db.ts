@@ -22,6 +22,10 @@ CREATE TABLE IF NOT EXISTS events (
   PRIMARY KEY (session_id, seq)
 );
 CREATE INDEX IF NOT EXISTS events_delta ON events (session_id, message_id) WHERE type = 'message_delta';
+CREATE TABLE IF NOT EXISTS chat_images (
+  session_id TEXT NOT NULL, image_id TEXT NOT NULL, mime TEXT NOT NULL, data BLOB NOT NULL,
+  PRIMARY KEY (session_id, image_id)
+);
 CREATE TABLE IF NOT EXISTS send_receipts (
   session_id TEXT NOT NULL, token TEXT NOT NULL, accepted INTEGER NOT NULL,
   PRIMARY KEY (session_id, token)
@@ -119,6 +123,7 @@ export class Store {
     this.transaction(() => {
       this.db.prepare('DELETE FROM output_links WHERE session_id=?').run(sessionId);
       this.db.prepare('DELETE FROM send_receipts WHERE session_id=?').run(sessionId);
+      this.db.prepare('DELETE FROM chat_images WHERE session_id=?').run(sessionId);
       this.db.prepare('DELETE FROM handoffs WHERE recipient=? OR sender=?').run(sessionId, sessionId);
       this.stmts.deleteEvents.run(sessionId);
       this.stmts.deleteSession.run(sessionId);
@@ -174,15 +179,33 @@ export class Store {
    * イベントを1件保存し、rec があればセッション本体も同じトランザクションで保存する（書き込みを1回にまとめる）。
    * 断片（message_delta）だけのときは、1文なのでトランザクションを張らない。
    */
-  recordEvent(ev: SessionEvent, rec: SessionRecord | null): void {
+  recordEvent(ev: SessionEvent, rec: SessionRecord | null, images?: Map<string, Buffer>, forkFrom?: string): void {
     if (!rec && ev.type !== 'message') {
       this.insertEvent(ev);
       return;
     }
     this.transaction(() => {
+      if (ev.type === 'message' && ev.role === 'user') {
+        for (const { imageId, mimeType } of ev.attachments ?? []) {
+          if (!imageId) continue;
+          if (forkFrom) {
+            // フォーク元が削除されても、この発言の画像は残す。
+            this.db.prepare('INSERT INTO chat_images SELECT ?, image_id, mime, data FROM chat_images WHERE session_id=? AND image_id=?')
+              .run(ev.sessionId, forkFrom, imageId);
+          } else {
+            const data = images?.get(imageId);
+            if (data) this.db.prepare('INSERT INTO chat_images VALUES (?, ?, ?, ?)').run(ev.sessionId, imageId, mimeType, data);
+          }
+        }
+      }
       this.insertEvent(ev);
       if (rec) this.saveSession(rec);
     });
+  }
+
+  chatImage(sessionId: string, imageId: string) {
+    return this.db.prepare('SELECT mime, data FROM chat_images WHERE session_id=? AND image_id=?')
+      .get(sessionId, imageId) as { mime: string; data: Uint8Array } | undefined;
   }
 
   /** セッション本体をまとめて保存する（あとでまとめて書くことにしたもの） */

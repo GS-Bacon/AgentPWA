@@ -24,9 +24,15 @@ function driver(kind: 'claude' | 'codex', extra: Partial<AgentDriver>): AgentDri
   return {
     kind,
     checkAuth: async () => ({ ok: true, auth: 'subscription' }),
-    start: async (): Promise<DriverSession> => ({
+    start: async (_, emit): Promise<DriverSession> => ({
       send: async (a) => {
         sent.push(a);
+        if (a.type !== 'send' || !a.attachments) return;
+        await Promise.resolve();
+        emit({ type: 'resume_token', token: 'sample' });
+        emit({ type: 'message', role: 'user', messageId: 'm' + sent.indexOf(a), text: a.text, rewindable: true,
+          attachments: a.attachments.map(f => ({ name: f.name, mimeType: f.mimeType.toLowerCase(), size: Buffer.from(f.data, 'base64').length })) });
+        emit({ type: 'status', status: 'idle' });
       },
       stop: async () => {},
     }),
@@ -44,7 +50,7 @@ beforeEach(async () => {
     port: 0,
     machineName: 'testhost',
     allowedUsers: ['me@example.com'],
-    allowLocalhost: false,
+    allowLocalhost: true,
     folders: [
       { name: 'a', path: path.join(dir, 'a'), agent: 'claude' },
       { name: 'b', path: path.join(dir, 'b'), agent: 'codex' },
@@ -56,6 +62,7 @@ beforeEach(async () => {
   const commands: SlashCommand[] = [{ name: 'compact', description: '会話を要約' }];
   const claude = driver('claude', {
     supportsAttachments: true,
+    forkToken: async () => 'copy',
     listCommands: async () => {
       listCalls++;
       return commands;
@@ -79,6 +86,37 @@ afterEach(async () => {
 const action = (sid: string, payload: unknown) => app.inject({ method: 'POST', url: `/api/sessions/${sid}/action`, headers: H, payload: payload as object });
 
 describe('添付ファイルつきの送信', () => {
+  it('画像だけを別保存し、同名の添付を区別する。フォーク後に元を削除しても開ける', async () => {
+    const file = { name: 'a.png', mimeType: 'image/png', data: 'AQID' };
+    const r = await action(claudeSid, { type: 'send', text: '', attachments: [
+      file, { ...file, mimeType: 'text/html' }, { ...file, data: 'BAUG' },
+    ] });
+    expect(r.statusCode).toBe(200);
+    const message = store.eventsAfter(claudeSid, 0).find(e => e.type === 'message');
+    if (message?.type !== 'message' || !message.attachments) throw Error('発言がありません');
+    expect(JSON.stringify(message)).not.toContain(file.data);
+    const [one, other, two] = message.attachments;
+    expect(other.imageId).toBeUndefined();
+    const image = (sid: string, imageId = one.imageId) =>
+      app.inject({ method: 'GET', url: `/api/sessions/${sid}/images/${imageId}`, headers: H });
+    const first = await image(claudeSid);
+    expect(first.headers['content-type']).toBe('image/png');
+    expect(first.headers['content-security-policy']).toContain('sandbox');
+    expect(first.headers['cache-control']).toContain('no-store');
+    const url = `/api/sessions/${claudeSid}/images/${one.imageId}`;
+    expect((await app.inject({ url, headers: { host: H.host } })).statusCode).toBe(401);
+    expect((await app.inject({ url, headers: { host: 'localhost' } })).statusCode).toBe(403);
+    expect((await app.inject({ url, headers: { host: 'localhost', 'sec-fetch-site': 'same-origin' } })).statusCode).toBe(200);
+    expect(first.rawPayload).toEqual(Buffer.from([1, 2, 3]));
+    expect((await image(claudeSid, two.imageId)).rawPayload).toEqual(Buffer.from([4, 5, 6]));
+    expect((await image(codexSid)).statusCode).toBe(404);
+    const fork = await app.inject({ method: 'POST', url: `/api/sessions/${claudeSid}/fork`, headers: H, payload: { messageId: message.messageId } });
+    expect(fork.statusCode).toBe(200);
+    store.deleteSession(claudeSid);
+    expect((await image(claudeSid)).statusCode).toBe(404);
+    expect((await image(fork.json().id)).rawPayload).toEqual(first.rawPayload);
+  });
+
   it('本文が空でも添付があれば送れる', async () => {
     const r = await action(claudeSid, { type: 'send', text: '', attachments: [{ name: 'a.png', mimeType: 'image/png', data: 'iVBORw0K' }] });
     expect(r.statusCode).toBe(200);

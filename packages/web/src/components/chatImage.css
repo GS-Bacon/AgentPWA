@@ -1,0 +1,58 @@
+/* ユーザーの添付。送信前は取り外しボタンと拡大の操作を分ける。 */
+.session-drop { position: relative; }
+.chat-thumb {
+  display: flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%;
+  background: none; padding: 0; border: 0; text-align: left; color: var(--fg); font-size: 12px;
+  cursor: zoom-in; user-select: none; white-space: normal;
+}
+.chat-thumb img { flex: none; object-fit: cover; width: 80px; height: 48px; border-radius: var(--radius-sm); }
+.chat-thumb-info { display: grid; min-width: 0; max-width: 140px; }
+.chat-thumb-info .muted { font-size: 11px; }
+.attach-list:has(.chat-thumb) { max-height: min(160px, 28dvh); overflow-y: auto; }
+.attach-list .attach-chip:has(.chat-thumb) { height: auto; max-width: min(100%, 260px); padding: 4px; }
+.attach-list .chat-thumb img { width: 60px; height: 40px; }
+.attach-list .chat-thumb + .btn-x { padding: 10px; }
+.chat-peek {
+  position: fixed; pointer-events: none; z-index: 90; background: var(--bg-inset);
+  max-width: min(200px, 100vw - 16px); max-height: min(150px, 50dvh - 22px);
+}
+.chat-zoom {
+  position: absolute; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none;
+  margin: 0; padding: 16px; border: 0; color: var(--fg); background: rgb(1 4 9 / 52%);
+  z-index: 40; overscroll-behavior: contain; container-type: inline-size;
+}
+.chat-zoom[open] { display: flex; align-items: center; }
+.chat-zoom-box { display: flex; flex-direction: column; width: 100%; max-height: 100%; background: var(--bg-inset); }
+.chat-stage { min-height: 0; overflow: auto; overscroll-behavior: contain; display: flex; }
+.chat-stage button { margin: auto; padding: 0; border: 0; background: none; width: auto; max-width: 100%; flex: none; cursor: zoom-in; user-select: none; }
+.chat-stage img { display: block; width: 100%; -webkit-user-drag: none; }
+.chat-thumb:focus-visible, .chat-stage button:focus-visible { outline: 2px solid var(--link); outline-offset: -2px; }
+.chat-zoom-bar {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 2px; flex: none; background: var(--surface-head);
+  padding: 0 4px; font-size: 12px; white-space: nowrap;
+}
+.chat-zoom-bar .ellipsis { flex: 1 1 0; padding-inline: 4px; }
+.chat-zoom-bar .btn { font-size: 12px; padding: 0 6px; }
+.chat-caption { overflow: auto; max-height: 20%; padding: 4px 8px; font-size: 12px; }
+.chat-full {
+  position: fixed; inset: var(--vv-top, 0px) 0 auto; height: var(--vv-height, 100dvh);
+  padding: var(--safe-top) 0 var(--safe-bottom); background: var(--bg-inset);
+}
+.chat-full .chat-zoom-box { height: 100%; }
+.chat-full .chat-zoom-bar { order: -1; }
+.chat-full .chat-stage { flex: 1; }
+.chat-full .chat-stage button { max-width: none; cursor: zoom-out; }
+.chat-full .chat-stage img { width: auto; max-width: none; }
+.chat-fit .chat-stage button { width: 100%; height: 100%; }
+.chat-fit .chat-stage img { width: 100%; height: 100%; object-fit: contain; }
+@container (max-width: 400px) {
+  .chat-zoom-bar .btn-icon { width: 30px; }
+  .chat-zoom-bar .btn { padding-inline: 4px; }
+  .chat-full .chat-zoom-bar .ellipsis { order: -1; flex-basis: 100%; padding-top: 4px; }
+}
+@media (max-width: 680px) {
+  .chat-zoom:not(.chat-full) { padding: 8px; }
+  .msg-attach .chat-thumb { flex-direction: column; align-items: start; width: 80px; gap: 3px; }
+  .msg-attach .chat-thumb-info { width: 100%; }
+  .msg-attach .chat-thumb .muted { display: none; }
+}

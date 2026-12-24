@@ -1,9 +1,10 @@
 // セッション管理: Driver の起動・停止・再開、イベントの採番・保存・配信。
 import { EventEmitter } from 'node:events';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
 import { setImmediate } from 'node:timers/promises';
 import os from 'node:os';
-import { DEFAULT_PERMISSION_MODE, EFFORT_LEVELS, PERMISSION_MODES, formatHandoffs, formatPeerMessage, type AgentDriver, type AgentKind, type AuthCheck, type DriverEvent, type DriverSession, type EffortLevel, type ModelInfo, type PermissionMode, type SessionEvent, type SessionEventData, type SlashCommand, type UserAction } from '@agentpwa/shared';
+import { DEFAULT_PERMISSION_MODE, EFFORT_LEVELS, PERMISSION_MODES, formatHandoffs, formatPeerMessage, type AgentDriver, type AgentKind, type Attachment, type AuthCheck, type DriverEvent, type DriverSession, type EffortLevel, type ModelInfo, type PermissionMode, type SessionEvent, type SessionEventData, type SlashCommand, type UserAction } from '@agentpwa/shared';
 import type { AidbDescribe, CreateSessionRequest, DeleteSessionResult, ProjectTag, SessionSummary, UpdateSessionRequest, UsageInfo } from './api.ts';
 import { findAllowedFolder, isModeAllowed, isModelName, projectDefaultMode, MODEL_INVALID, type HubConfig } from './config.ts';
 import { buildHubGuide } from './hub-guide.ts';
@@ -17,6 +18,11 @@ import { applyEvent, clearLater, effectiveEvents, isEmptySession, markLater, mar
 
 /** フォークで新しいセッションに写すイベント（会話の表示に要るもの） */
 const FORK_COPY = new Set<SessionEventData['type']>(['message', 'peer_sent', 'tool', 'approval_request', 'approval_resolved', 'question', 'question_resolved']);
+
+// Driver が send 中に発行するユーザー発言と、その送信の添付だけを対応付ける。
+// 同じセッションへの同名・同サイズの並行送信も、完了順やファイル名では区別できない。
+const sending = new AsyncLocalStorage<{ id: string; files: Attachment[] }>();
+const CHAT_IMAGE = /^image\/(png|jpeg|gif|webp|avif|bmp|svg\+xml|x-icon|vnd\.microsoft\.icon)$/;
 
 /** ターンの途中（作業中・許可待ち・質問待ち・起動中） */
 function isTurnActive(rec: { status: string }): boolean {
@@ -851,7 +857,17 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
         this.delivering.add(id);
         action = { ...action, text: formatHandoffs(action.text, batch.notes) };
       }
-      await s.send(action);
+      if (action.type === 'send' && action.attachments?.length) {
+        const context = { id, files: action.attachments };
+        try {
+          await sending.run(context, () => s.send(action));
+        } finally {
+          // Driver が起動した非同期処理に大きな本文を残さない。
+          context.files = [];
+        }
+      } else {
+        await s.send(action);
+      }
     } catch (e) {
       throw new HttpError(409, (e as Error).message);
     } finally {
@@ -1004,7 +1020,7 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
       if (!FORK_COPY.has(e.type)) continue;
       // 時刻は元のまま（送った時刻の表示に使う）
       const { sessionId: _s, seq: _q, at, ...ev } = e;
-      this.record(rec.id, ev, at);
+      this.record(rec.id, ev, at, id);
     }
     this.record(rec.id, { type: 'resume_token', token });
     this.record(rec.id, { type: 'permission_mode', mode: src.permissionMode });
@@ -1384,12 +1400,27 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
   }
 
   /** イベントに seq と時刻（省略時は今）を付けて保存・適用・配信する。 */
-  private record(id: string, ev0: SessionEventData, at?: string): void {
+  private record(id: string, ev0: SessionEventData, at?: string, forkFrom?: string): void {
     markWork(`イベントの記録 ${ev0.type}`);
     const rec = this.records.get(id);
     if (!rec) return;
     const ev = capEvent(ev0);
     const full = { ...ev, sessionId: id, seq: rec.lastSeq + 1, at: at ?? this.now() } as SessionEvent;
+    let images: Map<string, Buffer> | undefined;
+    if (!forkFrom && full.type === 'message' && full.role === 'user' && full.attachments) {
+      const context = sending.getStore();
+      const files = context?.id === id ? context.files : undefined;
+      full.attachments = full.attachments.map(({ name, size, mimeType }, i) => {
+        const file = files?.[i];
+        const info = { name, size, mimeType };
+        if (!file || !CHAT_IMAGE.test(mimeType) || file.mimeType.toLowerCase() !== mimeType || file.name !== name) return info;
+        const bytes = Buffer.from(file.data, 'base64');
+        if (!size || bytes.length !== size) return info;
+        const imageId = randomUUID();
+        (images ??= new Map()).set(imageId, bytes);
+        return { ...info, imageId };
+      });
+    }
     const next = applyEvent(rec, full);
     next.overview = ev.type === 'rewound'
       ? restoreOverview(this.store.overviewEvents(id), ev.messageId)
@@ -1407,7 +1438,7 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
       }
     } else {
       this.dirty.delete(id);
-      this.store.recordEvent(full, next);
+      this.store.recordEvent(full, next, images, forkFrom);
     }
     this.emit('event', full);
     if (ev.type !== 'message_delta' || rec.status !== next.status) this.emit('session', this.summary(next));

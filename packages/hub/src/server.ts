@@ -569,6 +569,20 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
       req.query.before === undefined ? undefined : Number(req.query.before)),
   );
 
+  // 履歴の JSON に本体を載せず、画面内の画像だけを遅延読み込みする。
+  app.get<{ Params: { id: string; imageId: string } }>('/api/sessions/:id/images/:imageId', async (req, reply) => {
+    // この PC の img 要素からの GET には Origin が付かない。
+    if (req.caller?.kind !== 'user' && !(req.caller?.kind === 'local' && req.headers['sec-fetch-site'] === 'same-origin')) {
+      throw new HttpError(403, '画面から確認してください');
+    }
+    const image = manager.storage.chatImage(req.params.id, req.params.imageId);
+    if (!image) throw new HttpError(404, '添付画像がありません');
+    return reply.type(image.mime).header('cache-control', 'private, no-store')
+      .header('cross-origin-resource-policy', 'same-origin').header('x-content-type-options', 'nosniff')
+      .header('content-security-policy', "sandbox; default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'")
+      .send(Buffer.from(image.data.buffer, image.data.byteOffset, image.data.byteLength));
+  });
+
   // 成果物は一覧を開いたときだけ履歴から復元する。読み取りやプレビューの権限は通常のファイルと同じ。
   // メニューを開くたびに長い履歴を読み直さない。紐づけと DB の設定は常に最新を使う。
   const outputCache = new Map<string, {seq: number; db?: string; items: ReturnType<typeof collectOutputs>}>();
