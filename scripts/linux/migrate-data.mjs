@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Hub のデータ（設定ファイル・hub.db のセッション・claude CLI の会話の記録のフォルダ）を、別の PC・OS のパスに読み替える
+// Hub のデータ（設定ファイル・hub.db のセッション・claude CLI の会話の記録のフォルダ・codex のスレッドの記録）を、別の PC・OS のパスに読み替える
 // （docs/architecture.md の 6.5「Linux に置くとき」）。新しい PC にデータフォルダを写したあと、Hub を起動する前に一度流す。
 //
 //   node scripts/linux/migrate-data.mjs --map '<元のパス>=<新しいパス>' [--map …]
@@ -12,8 +12,9 @@
 // --dry-run       変える内容を表示するだけ
 //
 // 写した時点で動いていたセッションは止まったものにする（元の PC の Hub で続いているので、新しい Hub で自動で再開させない）。
-// 書き換える前に config.json と hub.db を <名前>.bak-migrate-<時刻> に写す。データフォルダは AGENTPWA_DATA_DIR（既定 ~/.agentpwa）、
-// claude の設定フォルダは CLAUDE_CONFIG_DIR（既定 ~/.claude）。Hub を止めた状態で流すこと。
+// 書き換える前に config.json・hub.db・codex の state_5.sqlite を <名前>.bak-migrate-<時刻> に写す。データフォルダは AGENTPWA_DATA_DIR
+// （既定 ~/.agentpwa）、claude の設定フォルダは CLAUDE_CONFIG_DIR（既定 ~/.claude）、codex は CODEX_HOME（既定 ~/.codex）。
+// Hub（と codex の app-server）を止めた状態で流すこと。
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -57,6 +58,8 @@ const kept = (p) => typeof p === 'string' && keeps.some((k) => under(k, p));
 /** 読み替えた先（どの --map にも当たらなければ undefined） */
 function mapPath(p) {
   if (typeof p !== 'string') return undefined;
+  // codex は作業フォルダを \\?\C:\… の形で持つことがある
+  p = p.replace(/^\\\\\?\\(?=[A-Za-z]:)/, '');
   for (const [from, to] of maps) {
     if (!under(from, p)) continue;
     const rest = p.slice(from.replace(/[\\/]+$/, '').length).replace(/^[\\/]+/, '');
@@ -174,6 +177,40 @@ for (const name of fs.existsSync(projectsDir) ? fs.readdirSync(projectsDir) : []
 const moves = [...claudeDirs].filter(([from, to]) => from !== to && fs.existsSync(path.join(projectsDir, from)));
 for (const [from, to] of moves) changes.push(`claude projects: ${from} → ${to}${fs.existsSync(path.join(projectsDir, to)) ? '（中身を足す）' : ''}`);
 
+// ---- codex のスレッドの記録 ----
+// state_5.sqlite の threads は記録のファイル（rollout_path）と作業フォルダ（cwd）を絶対パスで持つ。
+// 元の OS のパスのままだと、過去の会話の再開（thread/resume）が失敗する
+const codexDir = process.env.CODEX_HOME || path.join(os.homedir(), '.codex');
+const codexDbPath = path.join(codexDir, 'state_5.sqlite');
+const codexDb = fs.existsSync(codexDbPath) ? new DatabaseSync(codexDbPath) : null;
+const codexUpdates = [];
+if (codexDb) {
+  const cols = (t) => new Set(codexDb.prepare(`PRAGMA table_info("${t}")`).all().map((c) => c.name));
+  const tc = cols('threads');
+  if (['id', 'rollout_path', 'cwd'].every((c) => tc.has(c))) {
+    let n = 0;
+    for (const r of codexDb.prepare('SELECT id, rollout_path, cwd FROM threads').all()) {
+      if (kept(r.cwd)) continue;
+      const rp = mapPath(r.rollout_path) ?? r.rollout_path;
+      const cwd = mapPath(r.cwd) ?? r.cwd;
+      if (rp === r.rollout_path && cwd === r.cwd) continue;
+      codexUpdates.push(['UPDATE threads SET rollout_path = ?, cwd = ? WHERE id = ?', rp, cwd, r.id]);
+      n++;
+    }
+    changes.push(`codex threads: ${n} 件の記録のパスと作業フォルダを読み替える`);
+  }
+  if (cols('project_roots').has('path')) {
+    let n = 0;
+    for (const r of codexDb.prepare('SELECT path FROM project_roots').all()) {
+      const m = kept(r.path) ? undefined : mapPath(r.path);
+      if (!m || m === r.path) continue;
+      codexUpdates.push(['UPDATE project_roots SET path = ? WHERE path = ?', m, r.path]);
+      n++;
+    }
+    if (n) changes.push(`codex project_roots: ${n} 件を読み替える`);
+  }
+}
+
 for (const c of changes) console.log(c);
 if (dryRun) {
   console.log('（--dry-run なので書き換えていない）');
@@ -190,6 +227,16 @@ if (db) {
   for (const [id, data] of updates) st.run(data, id);
   db.exec('COMMIT');
   db.close();
+}
+if (codexDb) {
+  if (codexUpdates.length) {
+    codexDb.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+    fs.copyFileSync(codexDbPath, `${codexDbPath}.bak-migrate-${stamp}`);
+    codexDb.exec('BEGIN');
+    for (const [sql, ...params] of codexUpdates) codexDb.prepare(sql).run(...params);
+    codexDb.exec('COMMIT');
+  }
+  codexDb.close();
 }
 /** フォルダを移す。行き先があれば、無いものだけ移す（同じ名前のファイルは行き先を残す） */
 function merge(from, to) {
