@@ -57,8 +57,10 @@ const RESTORE_OPTIONS: { value: RewindRestore; label: string; note: string }[] =
 ];
 
 /** 巻き戻しのダイアログ。決めたら restore、やめたら null で閉じる */
-function RewindDialog({ text, onClose }: { text: string; onClose: (restore: RewindRestore | null) => void }) {
-  const [restore, setRestore] = useState<RewindRestore>('both');
+function RewindDialog({ session, text, onClose }: { session: SessionSummary; text: string; onClose: (restore: RewindRestore | null) => void }) {
+  const local = useStore((s) => s.info?.machine === session.machine);
+  const conversationOnly = session.agent === 'codex' && !local;
+  const [restore, setRestore] = useState<RewindRestore>(conversationOnly ? 'conversation' : 'both');
   const okRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     okRef.current?.focus();
@@ -77,7 +79,7 @@ function RewindDialog({ text, onClose }: { text: string; onClose: (restore: Rewi
         <div className="dialog-body" style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 12 }}>
           <div className="rewind-quote">{text}</div>
           <div className="rewind-options" role="radiogroup" aria-label="戻すもの">
-            {RESTORE_OPTIONS.map((o) => (
+            {RESTORE_OPTIONS.filter((o) => !conversationOnly || o.value === 'conversation').map((o) => (
               <label key={o.value} className={restore === o.value ? 'rewind-option sel' : 'rewind-option'}>
                 <input type="radio" name="rewind-restore" value={o.value} checked={restore === o.value} onChange={() => setRestore(o.value)} />
                 <span>
@@ -89,7 +91,10 @@ function RewindDialog({ text, onClose }: { text: string; onClose: (restore: Rewi
           </div>
           <p className="muted" style={{ fontSize: 12 }}>
             {restore !== 'code' && '戻した発言は入力欄に入ります。'}
-            {restore !== 'conversation' && 'コードは Claude がファイル編集のツールで変えた分だけ戻ります（コマンドで変えたファイルは戻りません）。'}
+            {conversationOnly && 'SSH 先の Codex では会話だけを戻せます。'}
+            {restore !== 'conversation' && (session.agent === 'codex'
+              ? 'この会話で Codex が編集ツールで変更した作業フォルダ内のファイルが対象です。コマンドや子エージェントによる変更は残ります。'
+              : 'コードは Claude がファイル編集のツールで変えた分だけ戻ります（コマンドで変えたファイルは戻りません）。')}
           </p>
         </div>
         <div className="dialog-foot">
@@ -259,7 +264,7 @@ export function UserMessage({ session, messageId, text: raw, at, attachments, re
     const ok = await run(() => api.action(session.id, { type: 'rewind', messageId, restore }));
     setBusy(false);
     if (!ok) return;
-    if (restore === 'code') showInfo('ファイルをこの発言を送る前の状態に戻しました');
+    if (restore === 'code') showInfo('対象のファイル編集を取り消しました');
     // 会話を戻したら、戻した発言を入力欄に入れる（CLI の /rewind と同じ）
     else setDraft(session.id, text);
   };
@@ -307,7 +312,7 @@ export function UserMessage({ session, messageId, text: raw, at, attachments, re
           )}
         </MessageActions>
       )}
-      {mode === 'rewind' && <RewindDialog text={text} onClose={(r) => (r ? void rewind(r) : setMode('view'))} />}
+      {mode === 'rewind' && <RewindDialog session={session} text={text} onClose={(r) => (r ? void rewind(r) : setMode('view'))} />}
     </div>
   );
   return <>

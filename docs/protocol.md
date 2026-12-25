@@ -193,7 +193,7 @@ Hub ができる前でも、各 Driver を単独で開発・確認できるよ�
 | 添付ファイル（v7） | 済み（`supportsAttachments: true`。Codex の対応表の「添付ファイル」） |
 | スラッシュコマンド（v7） | 済み（`listCommands` は `skills/list` のスキルと `/model`・`/effort`。Codex の対応表の「スラッシュコマンド」） |
 | 質問の選択肢（v8） | 済み |
-| 巻き戻しとフォーク（v11） | 済み（会話だけ。ファイルの復元は未対応。Codex の対応表の「巻き戻しとフォーク（v11）」） |
+| 巻き戻しとフォーク（v11） | 済み（ファイルの復元はローカルのみ。Codex の対応表の「巻き戻しとフォーク（v11）」） |
 | セッションの削除 | 実装しないと決定（対応表の「履歴削除」） |
 | 使用量の枠の長さ（v9） | 済み |
 | サブエージェント（v10） | 済み（モックの試験で確認。実 CLI での推論と Web の表示は未確認。Codex の対応表の「サブエージェント（v10）」） |
@@ -246,7 +246,7 @@ Codex 担当で、できるものから対応してください（3.3 を参照�
 
 ### Codex への依頼（巻き戻しとフォーク、v11）
 
-済み（会話だけ。Codex の対応表の「巻き戻しとフォーク（v11）」）。以下は依頼したときの文。
+済み（ファイルの復元はローカルのみ。Codex の対応表の「巻き戻しとフォーク（v11）」）。以下は依頼したときの文。
 
 - 任意です。app-server にスレッドを途中まで巻き戻す・分岐させる仕組み（例: ターン単位のロールバックやフォーク）があれば、`rewindable` / `rewind` / `rewound` / `supportsRewind` / `forkToken` を実装して対応表に書いてください（3.7 を参照）。無ければ対応は不要です（Web はコピーだけ出します）。
 
@@ -328,7 +328,7 @@ SSH 先のマシンは、そのマシンで常駐する Runner（`packages/runne
 | モデルの一覧（v17） | `listModels(cwd)` は app-server を短く起動し（起動役経由も同じ）、環境変数・有効な `config/read`（cwd の設定も含む）・`account/read` を通常の開始と同じく確かめてから、`model/list` を `nextCursor` が無くなるまで全ページ取る。推論・スレッド作成はせず、利用枠の確かめ（`account/rateLimits/read`）も呼ばない。成功・失敗のどちらでも接続を閉じる。`model` → `value`、`displayName` → `label`（無ければ `model`）、`description`、`supportedReasoningEfforts` のうち共有型の `low`〜`max` → `efforts`、共有型にある `defaultReasoningEffort` → `defaultEffort`、`isDefault`。`visibility` / `priority` が届く版では `visibility: list` だけを `priority` の昇順（同順位は返却順）にする。確認した版（codex-cli 0.177.0-alpha.2.1、2026-12-14、生成型）と公式仕様ではこの 2 項目が無く `hidden` があり、既定の応答は表示対象だけなので、`hidden: true` を除いて返却順のまま返す。ページの欠損・カーソルの重複は例外にして部分的な一覧を返さない（Hub / Web は固定の一覧に戻る）。共有型の変更は無し。試験はモックで、実 CLI での確認は未実施。詳細は Driver README |
 | 会話の圧縮（v16） | 対応版では圧縮のしきい値が未設定なら、開始・再開時に回答後の自動圧縮を 80% に設定する。本流の `contextCompaction` の `item/started` / `item/completed` → 項目 ID を `compactId` にした `compact`（running / done、`trigger: 'auto'`）。旧 `thread/compacted` は同じ圧縮にまとめ、単独なら ID を作って done を送る。圧縮中のターン終了・停止は failed と理由を送る。同じターンの直前の使用量を `preTokens`、完了までに減った最後の使用量を `postTokens` にする。不明な値と要約は省く。使用量は `context` でも送る。圧縮はツールに含めず、子の圧縮は扱わない。codex-cli 0.179.0-alpha.5.1 で確認（2026-12-20、詳細は Driver README） |
 | サブエージェント（v10） | `collabAgentToolCall` の `receiverThreadIds` / `agentsStates`、`subAgentActivity`、親を持つ `thread/started` から子のスレッドを見分け、`subagent:<threadId>` を `subagent.toolId` と対応する `tool.toolId` にする。動いている子を最初に見つけたら `thread/resume`（`excludeTurns: true`、設定は上書きしない）で通知を購読する。子の発言・ツールに `parentToolId` を付け、子のターンの終わりと使用量は本流の状態・`context` を上書きしない。孫も同じ形。子の承認・質問も `approval_request` / `question` にし、本流が終わっても未解決のまま残す。停止時に動いていた子を `stopped` にする。購読する前の子の発言は送り直さない。遅れて届いた開始・進捗の通知で終了の状態を戻さない。確認した版: codex-cli 0.177.0-alpha.2.1（2026-12-13、生成型）。試験はモックで、実 CLI での推論と Web の表示は未確認。詳細は Driver README |
-| 巻き戻しとフォーク（v11） | `supportsRewind: true`。新しいスレッドを `historyMode: paginated` で始め、応答でそれを確かめたときだけ新しいターンのユーザーの発言に `rewindable: true` を付ける（`clientUserMessageId` が履歴の `userMessage.clientId` に残るので、再開後も `thread/turns/list` で探せる。`turn/steer` の追加指示と legacy のスレッドには付けない）。`rewind` の `conversation` は `thread/revert` の `beforeTurnId` で、成功後に `rewound`。作業中・未解決の確認・動いている子があれば断る。**ファイルの復元は未対応**で、`code` / `both` は会話を変える前にエラー。`forkToken` は `thread/fork` の `lastTurnId`（`deferGoalContinuation: true`）で新しい ID を返し、元のスレッドは変えない。追加指示を含むターンからのフォークは断る。確認した版: codex-cli 0.177.0-alpha.2.1（2026-12-13、生成型） |
+| 巻き戻しとフォーク（v11） | `supportsRewind: true`。新しいスレッドを `historyMode: paginated` で始め、応答でそれを確かめたときだけ新しいターンのユーザーの発言に `rewindable: true` を付ける（`clientUserMessageId` が履歴の `userMessage.clientId` に残るので、再開後も `thread/turns/list` で探せる。`turn/steer` の追加指示と legacy のスレッドには付けない）。`rewind` の `conversation` は `thread/revert` の `beforeTurnId` で、成功後に `rewound`。作業中・未解決の確認・動いている子があれば断る。ローカルの `code` / `both` は本流の `fileChange` の完了分を逆順に適用する。`both` はファイルの復元後に会話を戻す。SSH 先は会話のみ。`forkToken` は `thread/fork` の `lastTurnId`（`deferGoalContinuation: true`）で新しい ID を返し、元のスレッドは変えない。追加指示を含むターンからのフォークは断る。確認した版: codex-cli 0.177.0-alpha.2.1（2026-12-13、生成型） |
 | SSH 先の添付保存 | `attachments` の同期・非同期 `save` の返したパスを `localImage` と本文に使い、保存完了後に CLI へ指示する。`dir` つきの同期保存先は Claude Driver と構造互換。`launcher.local !== true` で保存先が無い場合は `supportsAttachments: false` とし、手元には保存しない |
 | 履歴削除 | `deleteHistory` は未実装。確認した `thread/delete` / `thread/archive` は子スレッドにも及ぶため、共通契約の「そのセッションだけ」を保証できない。Hub 側の履歴だけ削除される |
 | Claude 担当への連携依頼 | ルートの `test` / `typecheck` と Hub の依存へ本パッケージを追加し、lockfile を更新する。Web の候補は `model/list` に合わせる（実機確認は `gpt-6.2-sol` / `low`、このモデルは `max` にも対応）。Hub は既存の動的 import で読める。設定は `codex: driver` と対象フォルダの `agent: codex` が必要 |
