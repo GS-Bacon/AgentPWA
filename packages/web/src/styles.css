@@ -562,7 +562,12 @@ textarea[data-grow] { field-sizing: content; overflow-y: auto; }
   position: relative; flex: none; padding: 5px 6px; background: var(--surface-head);
   display: flex; flex-direction: column; gap: 6px;
 }
-.composer-row { display: flex; gap: 6px; align-items: flex-end; }
+.composer-row { --row-height: var(--control); display: flex; gap: 6px; align-items: flex-end; }
+/* 複数行になっても入力欄の最下行にクリップを揃える。 */
+.composer-attach {
+  position: relative; flex: none; width: 24px; height: 24px;
+  margin-block: calc((var(--row-height) - 24px) / 2);
+}
 /* 添付ファイル（送信前） */
 .attach-list { display: flex; gap: 6px; flex-wrap: wrap; }
 .attach-chip {
@@ -596,7 +601,6 @@ textarea[data-grow] { field-sizing: content; overflow-y: auto; }
 .slash-desc { color: var(--fg-muted); font-size: 12px; flex: 1 1 auto; }
 .slash-empty { padding: 6px 12px; font-size: 12px; color: var(--fg-muted); }
 .composer-row .textarea {
-  --row-height: var(--control);
   flex: 1 1 0; min-height: var(--row-height); max-height: 160px;
   /* 1行のときは下線を除いた中央に、案内文と入力中の文字を同じ位置に置く。 */
   padding: calc((var(--row-height) - 1lh - 1px) / 2) 10px;
@@ -1337,8 +1341,10 @@ section[data-pane]:focus-visible { outline: none; }
   .msg-actions { flex-wrap: wrap; }
   .code-block pre { padding-right: 54px; min-height: 54px; }
   .settings-tabs button, .choice, .ask-actions button, .q-step { min-height: var(--control-lg); }
-  .composer-row .textarea { --row-height: var(--control-lg); }
-  .composer-row .btn, .viewer-exit, .viewer-toolbar .btn,
+  .composer-row { --row-height: var(--control-lg); }
+  /* 入力欄と重ならない範囲でタップできる領域を広げる。 */
+  .composer-attach::before { content: ''; position: absolute; inset: -10px -3px; }
+  .composer-row .btn:not(.composer-attach), .viewer-exit, .viewer-toolbar .btn,
   .msg-action, .msg-edit-foot .btn, .code-copy,
   .settings .btn, .settings .color-swatch, .dialog-head .btn, .dialog-foot .btn, .edit-actions .btn,
   .menu button, .todo-tools .btn, .todo-detail-head .btn, .toast button,
