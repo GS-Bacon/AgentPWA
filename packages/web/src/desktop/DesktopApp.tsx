@@ -238,13 +238,15 @@ function PaneView({
 
   const quick = sortedSessions(sessions).filter((x) => !layout.panes.some((p) => p.sessionId === x.id)).slice(0, 6);
 
+  const closeLabel = view ? '会話とプレビューを閉じる' : 'ペインを閉じる';
+  const closeCurrent = () => update((l) => closePane(l, pane.id));
   const canCloseOthers = layout.panes.some((p) => p.id !== pane.id && !p.locked);
   const closeOthers = () => update((l) => closeOtherPanes(l, pane.id));
   const toggleLock = () => update((l) => togglePaneLock(l, pane.id));
   const readLater = () => {
     if (!s || s.archived) return;
     void setLater(s.id, true);
-    update((l) => closePane(l, pane.id));
+    closeCurrent();
   };
   const paneButtons = (
     <>
@@ -270,10 +272,10 @@ function PaneView({
       </button>
       <button
         className="btn btn-ghost btn-icon-sm"
-        aria-label={view ? '会話とプレビューを閉じる' : 'ペインを閉じる'}
+        aria-label={closeLabel}
         data-close-pane
-        data-hover={view ? '会話とプレビューを閉じる' : 'ペインを閉じる'}
-        onClick={() => update((l) => closePane(l, pane.id))}
+        data-hover={closeLabel}
+        onClick={closeCurrent}
       >
         <IconClose size={14} />
       </button>
@@ -370,11 +372,14 @@ function PaneView({
                   head={job && <span>案件　{job.label}</span>}
                   size={24}
                   top={(close) => <>
+                    <button role="menuitem" data-close-pane onClick={() => { close(); closeCurrent(); }}>{closeLabel}</button>
+                    <button role="menuitem" disabled={!canCloseOthers} onClick={() => { close(); closeOthers(); }}>
+                      {layout.panes.some((p) => p.id !== pane.id && p.locked) ? 'ほかのペインを閉じる（ロック中は残す）' : 'このペインだけにする'}
+                    </button>
                     <MenuControls session={s} onPick={close} />
                     <div className="pane-overflow">
                       {!s.archived && <button role="menuitem" onClick={() => { close(); readLater(); }}>後で読むに追加して閉じる</button>}
                       <button role="menuitem" onClick={() => { close(); toggleLock(); }}>{pane.locked ? 'ペインのロックを解除' : 'ペインをロック'}</button>
-                      <button role="menuitem" disabled={!canCloseOthers} onClick={() => { close(); closeOthers(); }}>ほかのペインを閉じる</button>
                     </div>
                   </>}
                   extra={[
