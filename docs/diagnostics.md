@@ -1,37 +1,39 @@
-# 個人利用の導入と診断
+# Personal setup and diagnostics
 
-## 接続先と権限
+**[日本語版はこちら](diagnostics.ja.md)** · [Documentation](README.md)
 
-新しく作る設定では `personalOnly` を有効にし、Tailscale の本人ログインを `ownerLogin` に記録する。許可リストにも残っている本人だけが Serve 経由で操作できる。PC のループバックは本人専用の OS アカウントで使う。PC 上の別ユーザーやローカルプロセスとの隔離には OS の権限も必要。スマホは PC と同じアカウントを使う。[Serve の識別ヘッダー](https://tailscale.com/docs/features/tailscale-serve)を信頼するため、Hub を LAN に直接公開しない。
+## Connections and permissions
 
-従来の設定はそのまま残る。移行する場合は本人の PC から設定をバックアップし、`allowedUsers` を自分のログイン名だけにし、`ownerLogin` を同じログイン名、`personalOnly` を `true` にして保存する。他人の接続は切れるので、先に作業状況を確認する。失効は新たな操作を拒否する。既に開始済みの処理は自動停止しない。本人が別端末から自分の権限を取り消した場合は PC の設定画面から同じログインだけを再許可できる。
+New configurations enable `personalOnly` and store your Tailscale login in `ownerLogin`. Only that account can connect through Serve, and it must remain on the allowlist. Use a private OS account for loopback access on the PC. Isolation from other users and local processes also depends on OS permissions. Sign in to the same Tailscale account on your phone. The Hub trusts [identity headers from Serve](https://tailscale.com/docs/features/tailscale-serve), so keep it off the LAN.
+
+Existing configurations stay unchanged. To migrate, check for active work first because other users will be disconnected. Back up the configuration on your PC, keep only your own login in `allowedUsers`, set `ownerLogin` to that login, set `personalOnly` to `true` and save. Revocation blocks new actions. Work already started continues. If you revoke your own access from another device, you can restore that same login in settings on the PC.
 
 ## AIDB
 
-- **Windows インストーラー・配布 ZIP**　AIDB は同梱済み。以下の `aidb` コマンドはインストール先または展開先で `.\bin\aidb.cmd` に置き換える。例として、登録先の確認には `.\bin\aidb.cmd dbs` を使う。
-- **ソース ZIP・Git**　Node.js 24 以上を用意し、[README](../README.md) の設定表にある aidb のソースを展開する。そのフォルダで `npm install` → `npm link` → `aidb start` の順に実行する。Windows では標準の npm ユーザー領域を使う。
+- **Windows installer and Windows ZIP**. AIDB is bundled. Run the commands below from the installation or extraction folder, replacing `aidb` with `.\bin\aidb.cmd`. For example, run `.\bin\aidb.cmd dbs` to check registrations.
+- **Source ZIP and Git**. Install Node.js 24 or later and extract the [aidb source listed in the README](../README.md#aidb). From that folder, run `npm install`, `npm link` and `aidb start` in order. Use the standard npm user directory on Windows.
 
-新しいプロジェクトで用途を選ぶか、設定のプロジェクトで「AIDB を接続・相談」を開く。通常のプロジェクトだけを使うときは「後で設定」のまま進める。
+Choose a template when creating a project or open **Connect AIDB or ask AI** in project settings. Leave it set to **Later** if you don’t need tables.
 
-- 未導入なら `aidb --help` でインストールを確認する。サーバーが停止していれば `aidb start` 後に再試行する。
-- 登録済み DB が見つからなければ `aidb dbs` で登録先を確認する。既存の設定に直接指定した鍵は優先される。権限不足の場合はその DB を含む許可範囲を本人が確認する。SSH のフォルダにはこの機能を使えない。
-- 新規の表には公式 CLI のテンプレートを使う。「AI に頼んで作る」は基本の表を用意して相談文を下書きに入れる。具体的な用途を追加して本人が送信する。表の作成前に提案を確認し、作成後に `aidb check` と一覧を確認する。既存の表を作り直さない。Git 管理下での `aidb init` はマージドライバーも設定する。
-- AIDB の既存設定がない場合、Hub が対象 DB ごとに人の操作用の鍵を発行して設定ファイルに保存する。設定ファイル、AIDB の設定、バックアップを公開しない。
+- Check the installation with `aidb --help`. If the server is down, run `aidb start` and retry.
+- If a registered database is missing, run `aidb dbs` to check its location. Keys set explicitly in the existing configuration take priority. If access is denied, check that your authorization includes the database. This setup is unavailable for SSH folders.
+- Use the official CLI templates for new tables. **Ask AI** prepares basic tables and a draft request. Add your requirements and send it yourself. Review the proposal before creation. Afterwards, run `aidb check` and inspect the list. Avoid recreating existing tables. Inside a Git repository, `aidb init` also configures a merge driver.
+- When there is no existing AIDB configuration, the Hub issues a key for human actions for each selected database and saves it in the configuration file. Keep application settings, AIDB settings and backups private.
 
-## 診断の取り扱い
+## Handle diagnostics safely
 
-| 経路 | 確認点 |
+| Component | What to check |
 |---|---|
-| Claude・Codex | 公式 CLI が資格情報を管理する。子プロセスは OS 環境を継承するため、不要な鍵を含む環境から起動しない。ログイン不明・API キー検出時は実行を控える。 |
-| Runner | リモート起動で環境変数は差分を渡す。SSH 先の環境も確認する。セッション限定の認証は Hub 側で付ける。標準出力・標準エラーには非公開データが含まれ得る。 |
-| AIDB | Hub が DB ごとの Bearer 値を付ける。設定を丸ごとブラウザに返さない。初期化 CLI のエラーは定型文にする。 |
-| 通知・診断 | 通知に出る題名や本文には秘密を書かない。診断ログは既知の鍵名・認証ヘッダーなどを含む行を省く。自由文や未対応の形式は自動で除去できない。共有前に目視で確認する。 |
+| Claude and Codex | The official CLI manages credentials. Child processes inherit the OS environment. Remove unneeded keys before launch. Stop if login status is unclear or an API key is detected. |
+| Runner | Remote launches pass environment changes. Check the environment on the SSH host as well. The Hub adds session-scoped authentication. Both stdout and stderr may contain private data. |
+| AIDB | The Hub adds a per-database Bearer value. Keep the full configuration off the browser and use fixed error messages for CLI initialization failures. |
+| Notifications and diagnostics | Avoid secrets in titles and message bodies. Diagnostics omit lines with known key names or authentication headers. Inspect logs manually before sharing because free text and unfamiliar formats can escape filtering. |
 
-`packages/hub/test/redact.test.ts`、`aidb-setup.test.ts`、`aidb.test.ts`、`access.test.ts` と Driver のモック試験を実行する。実際の鍵や履歴を試験に使わない。
+Run the Hub tests `packages/hub/test/redact.test.ts`, `aidb-setup.test.ts`, `aidb.test.ts` and `access.test.ts`, plus the mock driver suites. Use synthetic credentials and histories.
 
-### 架空の値で確かめた範囲
+### Coverage with synthetic data
 
-- CLI 起動前の Codex の認証判定は元の環境で行い、起動役には別の AI の鍵や既存の Hub 中継用の鍵を渡さない。SSH では Runner の子プロセスを作る前に親の中継用の鍵を外し、必要なときだけその接続用のものを発行する。
-- aidb の準備・起動には AI の鍵や Hub の中継用の鍵を渡さない。起動エラーは終了コードで知らせ、標準エラーの中身を転記しない。
-- 通知の表示名、要求内容と表の題名を配信前に検査する。Hub コンソールとクライアントの診断でも同じ検査を使う。認証ヘッダー・Cookie・既知のキー名・コマンド引数などが付く行を置き換える。
-- 確認先は Driver の launcher、Runner の env、Hub の notify と redact の単体テスト。実 SSH 先の設定、CLI 固有の保存ファイル、名前が付いていない値や複数行に分かれた値を含むログは別途確認する。診断に会話の全文や設定ファイルを添付しない。
+- Codex checks authentication in the original environment before launch. The launcher excludes other agents’ keys and existing Hub relay credentials. SSH removes the parent relay credential before starting a Runner child and issues a connection-specific one only when needed.
+- AIDB setup and startup exclude AI and Hub relay keys. Startup errors report an exit code without copying stderr.
+- Notification display names, requests and table titles are checked before delivery. The Hub console and client diagnostics use the same checks to replace lines containing authentication headers, cookies, known key names and command arguments.
+- See driver launcher, Runner environment and Hub notification and redaction unit tests. Separately review real SSH configuration, CLI storage and logs with unlabeled or multiline values. Never attach complete conversations or configuration files to diagnostics.

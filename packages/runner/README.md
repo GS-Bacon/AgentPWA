@@ -1,69 +1,60 @@
 # @agentpwa/runner
 
-各マシンで常駐して、Hub の代わりに CLI（`claude` / `codex`）を起動し、標準入出力を中継するプロセスです。設計は [docs/architecture.md](../../docs/architecture.md) の 6.4 にあります。
+**[日本語版はこちら](README.ja.md)** · [Documentation](../../docs/README.md)
 
-- Hub から切れても、CLI は止めずに動かし続けます。出力は控えておき、つなぎ直したら続きから送ります（Eternal Terminal と同じ考え方）。
-- そのマシンの中からだけつなげる口で待ち受けます。Windows は名前付きパイプ（`\\.\pipe\agentpwa-runner-<ユーザー名>`）、それ以外は Unix ドメインソケット（`~/.agentpwa/runner/agentpwa-runner.sock`）です。TCP では待ち受けません（Hub の API の中継だけ、`127.0.0.1` の空いているポートで受ける。CLI ごとの合言葉が無いものは断る）。
-- つなぐには合言葉が要ります。合言葉は、最初の起動で `~/.agentpwa/runner/token` に作られます（そのユーザーだけが読める）。ログは同じフォルダの `runner.log` です。
+Runner is a persistent process on each execution machine. It starts CLI processes (`claude` or `codex`) on behalf of the Hub and relays standard input and output. See [architecture section 6.4](../../docs/architecture.md#64-runner).
 
-## いまできること
+- A temporary Hub disconnection leaves the CLI running. Runner buffers output and resumes delivery on reconnect.
+- Local clients connect through a Windows named pipe (`\\.\pipe\agentpwa-runner-<username>`) or a Unix domain socket (`~/.agentpwa/runner/agentpwa-runner.sock`). Only the Hub API relay uses TCP, on an available `127.0.0.1` port with a per-CLI credential.
+- First start creates a user-only credential at `~/.agentpwa/runner/token`. Find `runner.log` in the same directory.
 
-- SSH のマシン: Hub が `ssh -T <host> -- agentpwa-runner attach` でつなぎ、そのマシンで Claude の CLI を動かす。添付ファイル（そのマシンの一時フォルダに保存）、ファイルビュワー、プロジェクトの作成（フォルダを見る・作る・`git clone`）、Hub の API の中継（そのマシンの AI からのセッション作成・メッセージ）も Runner が受け持つ。
-- このPC（Hub と同じマシン）: 設定ファイルの `localRunner` で、Claude の CLI を Runner を通して起動する（任意）。
+## Capabilities
 
-## SSH のマシンで使う
+For SSH, the Hub connects using `ssh -T <host> -- agentpwa-runner attach`. Runner starts the remote Claude CLI, stores attachments in remote temporary storage, serves the file viewer, lists and creates project folders, runs `git clone` and relays Hub calls for session creation and messages. On the Hub PC, `localRunner` enables optional local CLI launch through Runner.
 
-1. そのマシンに Node.js（現行 LTS）と git を入れ、このリポジトリを置いて `npm install` し、`packages/runner` で `npm link` する。`agentpwa-runner` が PATH から呼べるようになります（`agentpwa-runner status` で確かめる）。
-2. `claude` を入れてログインしておく。
-3. Runner を常駐させる。
-   - Linux / macOS: Hub がつないだとき、Runner が動いていなければ `attach` が起動します。`systemd --user` で `agentpwa-runner serve` を常駐させてもかまいません（`loginctl enable-linger` も）。
-   - Windows: OpenSSH サーバーを有効にし、下の「気をつけること」の例のように、ログオン時のタスクで `agentpwa-runner serve` を起動しておく（SSH のログインのセッションで起動すると、デスクトップのアプリに届かないため、`attach` は Runner を起動しません）。
-4. Hub のPCから、鍵だけで `ssh <host>` できるようにし、ターミナルで一度 ssh してホスト鍵を登録する。
-5. Hub の画面の設定タブ「マシン」で、`id`・SSH の Host 名・OS・ルートフォルダを入れて足す。「● 接続中」になれば、新しいプロジェクトでそのマシンを選べます。
+## Set up an SSH machine
 
-Hub から切れたまま CLI を動かしておく時間は、`agentpwa-runner serve --disconnect-timeout <分>` で変えられます（既定 24 時間）。
+1. Install the current Node.js LTS and Git on the target. Clone the repository, run `npm install` at the root and `npm link` in `packages/runner`. Check PATH with `agentpwa-runner status`.
+2. Install `claude` and sign in.
+3. On Linux and macOS, `attach` starts Runner if needed. On Linux you can keep `agentpwa-runner serve` running under `systemd --user` with `loginctl enable-linger`. On Windows, enable OpenSSH Server and create the logon task below. Windows `attach` leaves startup to that task because an SSH login cannot reach desktop applications.
+4. Set up key-only `ssh <host>` from the Hub PC. Connect once interactively and verify the host key.
+5. In Hub settings under **Machine**, add the ID, SSH host alias, OS and root folder. Once connected, select that machine in a new project.
 
-## このPCで使う
+Use `agentpwa-runner serve --disconnect-timeout <minutes>` to change how long a disconnected CLI stays alive. The default is 24 hours.
 
-既定では使いません（Hub が直接 CLI を起動します。今までどおり）。試すときは次の順にします。
+## Use Runner locally
 
-1. Runner を起動する
+The Hub normally starts the CLI directly. To try Runner, start it and check its status.
 
-   ```sh
-   npm run serve -w @agentpwa/runner
-   ```
+```sh
+npm run serve -w @agentpwa/runner
+```
 
-   動いているかは `npm run status -w @agentpwa/runner` で確かめられます。
+In another terminal run `npm run status -w @agentpwa/runner`. Add `"localRunner": true` to `~/.agentpwa/config.json` and restart the Hub after work finishes. Look for **Runner とつながりました** (connected) in the Hub log and **CLI を起動しました** (CLI started) in the Runner log on the next launch. To revert, remove `localRunner` or set it to `false` and restart the Hub.
 
-2. Hub の設定ファイル（`~/.agentpwa/config.json`）に `"localRunner": true` を書き足して、Hub を再起動する。
+### Operational notes
 
-   Hub のログに「Runner とつながりました」と出れば、次に起動する CLI から Runner を通ります。Runner のログには「CLI を起動しました」と出ます。
+- If the local Runner connection fails, the Hub logs a warning and launches the CLI directly.
+- A Hub restart ends the previous Hub’s child CLIs. The next message resumes the conversation in a new process. A brief network interruption can reconnect to the existing process.
+- Stopping or reinstalling Runner also stops its children. Wait for active sessions to finish.
+- Connecting a second Hub to the same local Runner ends the first Hub’s CLIs. Set separate `AGENTPWA_RUNNER_SOCKET` and `AGENTPWA_RUNNER_DIR` values for test instances.
+- For Windows COM applications and mapped drives, start Runner in the interactive desktop session at logon. Replace `<repository>` with the checkout path in this PowerShell example.
 
-3. やめるときは `localRunner` を消すか `false` にして、Hub を再起動する。
+```powershell
+$repo = '<repository>'
+$node = (Get-Command node).Source
+$argLine = "--headless `"$node`" `"$repo\node_modules\tsx\dist\cli.mjs`" `"$repo\packages\runner\src\bin.ts`" serve"
+$action = New-ScheduledTaskAction -Execute 'conhost.exe' -Argument $argLine -WorkingDirectory $repo
+$trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
+Register-ScheduledTask -TaskName 'AgentPWA Runner' -Action $action -Trigger $trigger
+```
 
-### 気をつけること
+## Commands
 
-- **Runner につながらないときは、CLI を直接起動します**（Hub のログに「Runner につながらないため、CLI を直接起動します」と出る）。Runner の不具合でセッションが始められなくなることはありません。
-- **Hub を再起動すると、Runner は前の Hub の CLI を終わらせます**。次の送信で、会話の続きから起動し直します（今と同じ結果）。Hub の再起動をまたいで CLI につなぎ直すのは、後のフェーズです。
-- **Runner を止めたり入れ直したりすると、その下の CLI も止まります**。作業中のセッションが無いときにしてください。
-- `localRunner: true` の Hub を2つ（試験用の Hub など）同じ Runner につなぐと、後からつないだ Hub が、先の Hub の CLI を終わらせます。試験用の Hub は、環境変数 `AGENTPWA_RUNNER_SOCKET` と `AGENTPWA_RUNNER_DIR` で別の Runner を使ってください。
-- Windows では、デスクトップアプリ（COM）やマウントしたドライブに CLI から届くよう、Runner をログオン時のタスクで、画面のあるデスクトップのセッションの中で起動します（SSH のログインのセッションで起動しない）。例（PowerShell。`<リポジトリ>` は Hub を動かしているフォルダ）:
-
-  ```powershell
-  $repo = '<リポジトリ>'
-  $node = (Get-Command node).Source
-  $argLine = "--headless `"$node`" `"$repo\node_modules\tsx\dist\cli.mjs`" `"$repo\packages\runner\src\bin.ts`" serve"
-  $action = New-ScheduledTaskAction -Execute 'conhost.exe' -Argument $argLine -WorkingDirectory $repo
-  $trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
-  Register-ScheduledTask -TaskName 'AgentPWA Runner' -Action $action -Trigger $trigger
-  ```
-
-## コマンド
-
-| コマンド | 中身 |
+| Command | Effect |
 |---|---|
-| `serve [--disconnect-timeout <分>]` | Runner を起動する（このマシンで1つだけ）。Hub から切れたまま、この時間（既定 24 時間）を過ぎたら CLI を終わらせる |
-| `attach` | 標準入出力を Runner の口へつなぐ（SSH 先で Hub が使う）。Linux / macOS では、Runner が動いていなければ起動する |
-| `status` | Runner が動いているかを表示する |
+| `serve [--disconnect-timeout <minutes>]` | Start a single Runner instance. End CLIs after the specified disconnection interval (default 24 hours). |
+| `attach` | Connect standard input and output to Runner. Start it on Linux or macOS if necessary. |
+| `status` | Report whether Runner is running. |
 
-環境変数 `AGENTPWA_RUNNER_SOCKET`（口の場所）と `AGENTPWA_RUNNER_DIR`（合言葉とログのフォルダ）で、場所を変えられます。
+`AGENTPWA_RUNNER_SOCKET` overrides the endpoint. `AGENTPWA_RUNNER_DIR` overrides the credential and log directory.

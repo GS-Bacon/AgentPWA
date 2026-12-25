@@ -1,52 +1,54 @@
-# AgentPWA の画面と操作の共通ルール
+# AgentPWA interface guidelines
 
-## 情報の出し分け
+**[日本語版はこちら](ui-guidelines.ja.md)** · [Documentation](README.md)
 
-**その場で見落とすと、次の判断や操作が変わるか**で決める。一覧では対象の名前を優先し、状態の説明で名前を押し縮めない。
+## Decide what to show
 
-| その画面での役割 | 表示方法 | 例 |
+Ask **whether missing the information would change the user’s next decision or action**. In lists, keep names legible and avoid squeezing them to make room for status text.
+
+| What the user needs | How to show it | Examples |
 |---|---|---|
-| 起きたことに気づけば十分で、対応は不要 | アイコンや色の印。隣に同じ意味の文字を繰り返さない | 圧縮中・圧縮済、ピン留め |
-| 必要なときに確かめたい情報 | ホバーで補足。タッチやキーボードでも会話や詳細を開いて確認できるようにする | 圧縮の日時・きっかけ、作業フォルダのパス |
-| 見落とすと判断を誤る情報、回答や操作に必要な内容 | その場で読める文字で示す。判断に必要な部分は省略せず、色やホバーだけに頼らない | 一覧の「圧縮失敗」、許可画面の操作と対象、質問本文、取り消せない結果 |
+| Awareness without action | An icon or color marker with an accessible name. Avoid repeating it in text. | Compaction in progress or complete, pinned item |
+| Details on demand | A hover hint and a way to find the same information by touch or keyboard in the session or details | Compaction time and trigger, working directory |
+| Information needed to decide or respond | Visible text with the essential parts intact. Color and hover alone are insufficient. | Compaction failure, action and target in an approval, question text, irreversible consequences |
 
-左のセッション一覧では圧縮中と失敗だけを示し、成功したら印を消す。スマホの一覧と会話内には成功の印も残す。会話の区切り線には、分かる範囲で圧縮前後のトークン数と削減率を添える。線を開くと詳細や要約を読めるようにする。印には読み上げ用の名前を付ける。
+In the left session list, show compaction in progress and failure. Remove the marker on success. Keep the success marker in phone lists and in the conversation. Where known, show token counts before and after compaction and the percentage saved on the divider. Expand it for details and the summary. Give markers screen reader labels.
 
-表示を足すときは、常に文字を出す理由を上の基準で確認する。狭い幅で長い名前と複数の印が並んでも、重要な文言が隠れず、補足をホバーなしでも読めるかを確かめる。
+Before adding permanent text, check that it meets the decision criterion. Test long names with multiple markers at narrow widths. Essential text must remain visible and extra details accessible without hover.
 
-## コンパクトなフラットデザイン
+## Compact flat design
 
-Todo と部品一覧の実例は [todoViews.css](../packages/web/src/components/todo/todoViews.css) と [TodoControls.tsx](../packages/web/src/components/todo/TodoControls.tsx) にある。ほかの一覧やビュワーにも次の原則を使う。
+See [todoViews.css](../packages/web/src/components/todo/todoViews.css) and [TodoControls.tsx](../packages/web/src/components/todo/TodoControls.tsx) for Todo and parts list examples. Apply the same principles to other lists and viewers.
 
-- **検索と入力**　一覧の検索は [SearchField](../packages/web/src/components/ListControls.tsx) を使い、虫眼鏡と入力欄の背景を透過して下線で示す。フォームと会話の入力は共通の `--field-bg` と `--field-rule` を使う。
-- **操作の文字**　一覧の「＋」のように操作が明らかな場合は「新規」を重ねず、操作名は読み上げとホバーに残す。どのグループを開くか、何を確定するかなど判断に必要な文字は残す。
-- **情報の順序**　最上段に現在の対象と切り替え先を置く。次に表示形式と検索、絞り込み、表示設定をまとめる。表示形式は直接選べるタブ、同じデータの分類や列の選択は右側の表示設定にする。
-- **面と線**　通常のボタン、タブ、カードは枠と影を省き、背景・余白・文字の強弱で区切る。表は縦線を省き、行間に薄い横線を1本だけ置く。操作中の面は地より一段明るくする。確定操作、エラー、危険な操作の区別は残す。
-- **複数行の入力**　[Textarea](../packages/web/src/components/Textarea.tsx) で一覧と同じスクロールバーを使う。内容に合わせて伸縮させる場合は `autoGrow` を指定し、高さの上下限は CSS で決める。
-- **操作の目印**　選択中は青と下線、並べ替えは矢印の向き、フィルター適用中は塗りつぶしで表す。ホバー時は薄い面、ペインとボタンなどのキーボードフォーカスには2pxの輪郭を残す。検索を含む文字入力欄はキャレットで入力位置を示す。アイコンだけのボタンには読み上げ名と操作の補足を付ける。
-- **密度**　PCの目安は見出し34px、表見出し30px、行28px、本文12〜13px。狭いペインでは項目名と補足の2段を基本にし、行全体から詳細を開く。画面の幅より実際のペインの幅を優先する。文字の切り詰めやタッチ領域の縮小より、重複する説明・余白・囲みの整理を優先する。
-- **階層**　左のセッション一覧と同じく1段8px。プロジェクト色を背景に混ぜ、最初の幹は2px・68%、下位の幹は1px・57%。最後の子の中央で枝を止める。展開中・検索中・関連レコード混在時も、見えている兄弟を基準に描く。
-- **操作の統一**　列ごとに並べ替え1個（昇順、降順、解除）とフィルター1個。よく使う条件と詳細条件は同じ絞り込みの入口に集め、列からも同じ条件を編集できるようにする。表示設定は選択直後に反映する。データの編集・作成には従来の保存規則を使う。
+- **Search and input**. Use [SearchField](../packages/web/src/components/ListControls.tsx) with a transparent icon and input background and an underline for list searches. Forms and composers use `--field-bg` and `--field-rule`.
+- **Action labels**. Omit redundant text next to obvious controls such as **+**. Keep the action name accessible to screen readers and on hover. Retain text that identifies the target group or the action being confirmed.
+- **Order**. Put the current item and switcher first. Follow with view tabs, search, filters and display settings. Put grouping and column selection for the same data in the settings on the right.
+- **Surfaces**. Separate ordinary buttons, tabs and cards with background, spacing and font weight. Omit borders and shadows. Use one thin horizontal rule between table rows. Lighten active surfaces one step. Preserve distinctions among confirmation, errors and destructive actions.
+- **Multiline input**. Use [Textarea](../packages/web/src/components/Textarea.tsx) with the list scrollbar. Set `autoGrow` to size it to the content and define minimum and maximum heights in CSS.
+- **Feedback**. Use blue and an underline for selection, directional arrows for sort order and filled icons for active filters. Use a subtle hover background, a 2 px keyboard focus outline for panes and buttons, and a caret in text and search fields. Give icon buttons accessible names and hints.
+- **Density**. Desktop targets are 34 px headers, 30 px column headers, 28 px rows and 12–13 px body text. In narrow panes, use two lines for name and details. Open details from the entire row. Measure the pane itself. Remove redundant descriptions, spacing and boxes before truncating text or shrinking touch targets.
+- **Hierarchy**. Indent 8 px per level as in the session list. Blend the project color into the background. Use 2 px at 68% for the first trunk and 1 px at 57% below it. Stop at the center of the last visible child. Count visible siblings after expansion, search and inclusion of related records.
+- **Consistency**. Give each column one sort control cycling through ascending, descending and off, and one filter. Keep common and advanced conditions together and editable from the column. Apply display choices immediately. Preserve existing save behavior for data edits and creation.
 
-## 状態と通知
+## Status and notifications
 
-会話・一覧・Todo の関連セッションは `lib/format.ts` の `statusView` を使う。順位から状態名を作らない。許可待ちは黄、質問は紫、未読は青、作業中は緑。起動中・停止・アイドル・後で読むも区別する。アーカイブ済みはその旨を優先して表示する。
+Use `statusView` from `lib/format.ts` in sessions, lists and linked Todo sessions. Avoid deriving labels from rank. Yellow means pending approval, purple a question, blue unread and green working. Distinguish starting, stopped, idle and read later. Archived status takes precedence.
 
-- 「対応待ち」は許可待ち・質問・完了などの未読（順位 1〜3）。バッジと巡回に同じ範囲を使う。
-- 「許可・質問」は未解決のカードがある会話。後で読むにした質問にも移動できる。
-- AI の操作は「許可」「拒否」、端末・ユーザーのアクセス権は「許可」「取り消す」と表記する。
-- 項目の編集をやめる操作は「キャンセル」。通知の停止は「オフにする」。プロジェクトは「非表示にする」「再表示する」。
+- Use ranks 1–3 for **対応待ち** (needs attention), including approvals, questions and unread completions. Use the same set for badges and navigation.
+- **許可・質問** (approvals and questions) covers unresolved cards, including questions marked for later.
+- For AI operations use **許可** (allow) and **拒否** (deny). For device and user access use **許可** (allow) and **取り消す** (revoke).
+- Use **キャンセル** (cancel) to abandon edits, **オフにする** (turn off) to disable notifications and **非表示にする** / **再表示する** (hide / show again) for projects.
 
-## 入力と確定
+## Editing and confirmation
 
-- 選択・チェックをすぐ反映する設定と、入力後に「保存」「追加」で確定するフォームを区別して案内する。キャンセルを左、確定を右に置く。
-- 既存の Todo は項目ごとに保存する。表・詳細・質問欄の長文には共通の LongInput を使う。欄を離れるか Ctrl／⌘＋Enter で保存し、Esc で取り消す。新規作成時だけは「作成」でまとめて送る。
-- 会話の下書きはセッションごと、最初の指示はプロジェクトと AI の組ごとに端末に残す。送信に失敗しても消さない。
-- 作業停止など解除しても復元できない結果は先に知らせる。トーストの操作名は実際に取り消せる範囲を示す。
+- Distinguish settings that apply immediately from forms confirmed with Save or Add. Put Cancel on the left and confirmation on the right.
+- Save existing Todo items per field. Use LongInput for long text in tables, details and questions. Save on blur or Ctrl/⌘+Enter and cancel with Esc. Submit all fields together with Create only for new records.
+- Keep local drafts per session and first instructions per project and AI. Preserve them after failed sends.
+- Warn before irreversible effects such as stopping work. Toast action labels must describe exactly what can be undone.
 
-## 画面と入力機器
+## Screens and input devices
 
-- モーダルには useDialog を使う。開いたら内側にフォーカスし、Tab で背後に移さない。Esc は入力中の変換、編集中の項目、手前の画面の順に処理する。閉じたら元の操作位置へ戻す。
-- 基本の色、文字、余白、操作部品の高さは styles.css の変数を使う。小型 28px、標準 36px、大型 44px。タッチ端末では主要操作に 44px の領域を確保する。隣の操作に重ねない。
-- PC・タブレットのペインとスマホの全画面で同じ操作に到達できるようにする。ホバーだけに説明を置かない。設定の詳しい手順は必要なときに開けるようにする。
-- 変更時はスマホ幅、タブレット幅、PC 幅で長い文、検索結果なし、未読、重なった画面、キーボード操作を確かめる。
+- Use `useDialog` for modals. Move focus inside and trap Tab. Handle Esc in order of active text composition, current edit and frontmost screen. Restore focus on close.
+- Use `styles.css` variables for colors, type, spacing and control heights. Small, standard and large sizes are 28, 36 and 44 px. Give primary touch targets 44 px without overlap.
+- Make the same actions reachable from desktop and tablet panes and full-screen phone views. Provide alternatives to hover and reveal detailed settings instructions on demand.
+- Test long text, empty search results, unread items, stacked dialogs and keyboard navigation at phone, tablet and desktop widths.

@@ -1,9 +1,11 @@
-# AI Driver を追加する
+# Add an AI driver
 
-[動く最小例](../examples/driver.ts)は Hub の `fake-driver.ts` と公開フィクスチャを使う。`node --import tsx examples/driver.ts` で認証の判定から承認・中断まで確認できる。外部モジュールの探索や自動ロードはしない。
+**[日本語版はこちら](add-driver.ja.md)** · [Documentation](README.md)
 
-1. `packages/shared/src/protocol.ts` の `AGENT_LABEL` に識別子と表示名を登録する。`AgentKind` と `AGENT_KINDS` はここから決まる。`AgentDriver` と `DriverSession` に合わせて独立した npm workspace に実装する。共通契約の版と [変更履歴](protocol.md) を更新する。
-2. `checkAuth` は未認証・課金経路・不明を区別する。`start` は対象フォルダと再開 ID を受け取り、状態、再開 ID、進捗、回答を通知する。承認要求と質問は待機状態に入り、対応する ID の決定だけを一度受け取る。中断は進行中の処理を止め、停止は子を終了して stopped を通知する。未実装の添付・巻き戻し・フォーク等は機能フラグや任意メソッドを省き、許可を広げない。
-3. Hub の `config.ts` の候補・既定値・検証、`projects.ts` の作成、`main.ts` の Driver マップと認証準備、`sessions.ts` のキャッシュ、`server.ts` の入力検証・情報応答、`api.ts` の型を合わせる。SSH を扱う場合だけ `machines.ts` と Runner の起動条件も調べる。
-4. Web の `lib/format.ts` の色と共通表示名の参照、`lib/store.ts` の初期値、`components/Icons.tsx`、`NewProject.tsx`、`NewSession.tsx`、`Settings.tsx`、`desktop/Sidebar.tsx`、`phone/PhoneApp.tsx` の選択肢と URL 復元を点検する。`git grep -n -E "claude|codex" -- packages/hub/src packages/web/src` で二択や片方への暗黙の振り分けを確認する。
-5. 既存二種類に加え新しい種類でも、未認証、起動失敗、再開、承認の拒否・二重回答、中断、未対応操作をモックで試す。ルートの型検査・全テスト・Web ビルドを通す。
+The [working example](../examples/driver.ts) uses the Hub’s `fake-driver.ts` and public fixtures. Run `node --import tsx examples/driver.ts` to see authentication, approvals and interruption. Drivers are registered explicitly. There is no external module discovery or automatic loading.
+
+1. Register the ID and display name in `AGENT_LABEL` in `packages/shared/src/protocol.ts`. This defines `AgentKind` and `AGENT_KINDS`. Implement `AgentDriver` and `DriverSession` in a separate npm workspace. Update the shared protocol version and [change history](protocol.md#6-change-history).
+2. In `checkAuth`, distinguish a signed-out user, a billable route and an unknown state. Accept the folder and resume ID in `start`. Emit state, resume ID, progress and answers. Wait on approvals and questions, accepting only one decision for the matching ID. Interrupt cancels active work. Stop terminates the child and emits `stopped`. Omit flags or optional methods for unsupported features such as attachments, rewind and fork. Preserve permission boundaries.
+3. Update Hub options, defaults and validation in `config.ts`, project creation in `projects.ts`, the driver map and auth preparation in `main.ts`, caching in `sessions.ts`, input checks and information responses in `server.ts` and types in `api.ts`. For SSH support, review `machines.ts` and Runner launch conditions.
+4. In Web, review colors and shared display names in `lib/format.ts`, defaults in `lib/store.ts`, icons in `components/Icons.tsx`, and choices and URL restoration in `NewProject.tsx`, `NewSession.tsx`, `Settings.tsx`, `desktop/Sidebar.tsx` and `phone/PhoneApp.tsx`. Run `git grep -n -E "claude|codex" -- packages/hub/src packages/web/src` to find two-way branches and implicit defaults.
+5. Mock signed-out status, launch failure, resumption, approval denial, duplicate answers, interruption and unsupported operations for the existing two drivers and the new one. Run type checking, all tests and the web build from the repository root.

@@ -1,25 +1,27 @@
-# 個人版の実機確認
+# Personal installation checklist
 
-実機確認は本人の端末と架空の作業用フォルダを使う。履歴や資格情報を外部に送らない。チェックは動作を見たときだけ付ける。
+**[日本語版はこちら](acceptance.ja.md)** · [Documentation](README.md)
 
-## 初回接続の記録
+Use your own devices and a fictional project folder. Keep history and credentials private. Check each box only after observing the result.
 
-初めて使う人ごとに別々に計る。PC の前提ソフト準備を含む時間と、公式 CLI ログイン・Tailscale 準備完了からスマホの最初の返信までの時間を分ける。後者の目標は10分。英語ブラウザでも補助なしに試す。
+## Record the first connection
 
-| 回 | Windows 環境・選んだ AI | 端末・言語 | 準備時間 | 最初の返信まで | 迷った操作・不明な表示 |
+Time each new user separately. Record total setup time including PC prerequisites and the time from CLI sign-in and Tailscale readiness to the first phone reply. Aim for ten minutes for the latter. Also run an unaided trial in an English-language browser.
+
+| Trial | Windows environment and AI | Device and language | Setup time | Time to first reply | Confusing steps or labels |
 |---|---|---|---|---|---|
-| 1 | 未実施 | | | | |
-| 2 | 未実施 | | | | |
-| 3 | 未実施 | | | | |
+| 1 | Pending | | | | |
+| 2 | Pending | | | | |
+| 3 | Pending | | | | |
 
-- [ ] 新規 PC でインストーラー、配布 ZIP、ソース ZIP のどれを使ったか記録する。前提不足、ポート使用中、CLI 未認証の各表示から復旧。PC 単独でも会話を開始できる。
-- [ ] 既存 PC では再セットアップの前後でプロジェクト・接続設定・履歴・既存の表を比較する。
-- [ ] スマホで HTTPS の QR を開き、ホーム画面に追加。PC と同じ会話を確認する。本人以外のテスト用端末は拒否される。共有設定の移行と接続中の許可取消は隔離した検証用 Hub で行う。
+- [ ] On a new PC, record whether you used the installer, Windows ZIP or source ZIP. Recover from missing prerequisites, a busy port and a signed-out CLI. Start a session using just the PC.
+- [ ] On an existing PC, compare projects, connections, history and tables before and after running setup again.
+- [ ] Scan the HTTPS QR code, add the app to the phone’s home screen and find the PC session. Confirm that a different test user is denied access. Use an isolated test Hub for migrating shared settings and revoking active access.
 
-## 確認待ちと引き継ぎ
+## Pending actions and handoffs
 
-- [ ] 開発・設計を選択し、Todo と決定記録を開く。試しに一方の会話で「案内板の枚数」を質問として記録させる。別の会話は許可待ちにする。
-- [ ] ロック、Wi-Fi 切替、アプリの背面移動、検証用 Hub の再起動を一つずつ試す。復帰ごとに未送信文と添付を照合。日本語の変換確定だけでは送信されない。通知から該当の会話と表の行が開き、回答と許可が一度ずつ届く。古い通知では別の許可を処理しない。
-- [ ] iPhone 縦画面と iPad 分割表示で、回答、拒否、停止のボタンを確認。OS の音声入力で作った下書きを修正し、本人が送信できることを確認する。
-- [ ] スマホで「2枚」と回答し、「会話に渡す」で別の会話に ID を挿入。送信前に内容を確認。別の AI または同じ AI の別セッションから最新の回答を読ませ、結論を記録して両方の会話に戻る。
-- [ ] 「AI に頼んで作る」で管理表を相談し、項目・編集権限・一覧列の案を確認。一度取り消してから依頼し直し、承認後に公式 CLI の `aidb check` と再読み込みで確認。本人が入力できる行を1件作り、別の会話から ID で参照する。
+- [ ] Choose **Design** and open Todo and the decision log. Ask one session to record a question about the number of signs to make. Leave another session waiting for approval.
+- [ ] Lock the device, switch Wi-Fi, background the app and restart the test Hub one at a time. After each return, compare unsent text and attachments. Confirming Japanese text conversion alone must leave the message unsent. Open the correct session and row from a notification. Verify that the answer and approval each arrive once and that stale notifications cannot act on a different approval.
+- [ ] Test answer, deny and stop controls on a portrait iPhone and in iPad Split View. Edit a draft created by OS dictation and send it manually.
+- [ ] Answer “Two” on the phone. Use **会話に渡す** (pass to a session) to insert the ID in another conversation. Review before sending. Have another AI or a new session of the same AI read the latest answer and record the decision. Return to both sessions.
+- [ ] Use **Ask AI** to design tables. Review the proposed fields, permissions and list columns. Cancel once and retry. After approving, run the official CLI’s `aidb check` and reload. Create a row you can edit and reference it by ID from another session.

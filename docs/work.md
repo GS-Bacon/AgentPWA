@@ -1,24 +1,26 @@
-# 昼の開発手順
+# Daytime development
 
-Claude と Codex は同じスクリプトを使う。夜は [夜間の手順](night-work.md) に従う。実行場所は対象リポジトリのルート。権限の確認と公開差分のレビューは従来どおり行う。
+**[日本語版はこちら](work.ja.md)** · [Documentation](README.md)
 
-## 準備
+Claude and Codex use the same scripts. For unattended runs see [nightly work](night-work.md). Run commands from the target repository root. Keep the usual approval and public diff reviews.
 
-開発依頼では起点から一度だけ実行する。作業名は英数字とハイフンで、先頭は英数字。例は一覧の表示を変更する場合。
+## Prepare a worktree
+
+For an implementation request, run this once from the starting checkout. Choose a unique name using letters, numbers and hyphens, starting with a letter or number. A search term is optional.
 
 ```sh
 node scripts/work.mjs start list-view SessionView
 ```
 
-最新の origin/main を取得して専用の `.work-list-view` を作る。既存の作業は再利用しない。起点が古い版なら、Hub が案内するスクリプトのパスを使う。標準エラーに調査可能なパスが出たら、その場所で設計書やソースを読める。依存の準備と文脈の取得は並行して行う。成功時は標準出力に JSON が出る。以降は作成した worktree で作業する。依存の準備だけ失敗した場合は、作成先で原因を確認してから `npm ci --no-audit --no-fund`。
+This fetches the latest `origin/main` and creates a fresh `.work-list-view`. Once stderr prints the path, you can read the new checkout while dependency setup and context collection run in parallel. Use the script path supplied by the Hub if the starting checkout is old. On success, stdout contains JSON. Work in the new checkout from then on. If only dependency setup failed, diagnose it there and run `npm ci --no-audit --no-fund`.
 
-調査だけの依頼や既存の作業では `node scripts/work.mjs context SessionView`。現在の版、取得済みの main、変更、担当表、契約の索引、Todo の概要、検索語に一致するファイルをまとめる。検索語は省略可。契約の詳細は索引から原文を読む。Todo を取得できなければ aidb の接続を確認する。出力は非公開で扱う。
+For investigation or an existing worktree, use `node scripts/work.mjs context SessionView`. It reports the current version, fetched main, changes, ownership, protocol index, Todo summary and files matching the optional search term. Follow the index to the contract itself. If Todo is unavailable, check aidb connectivity. Keep the output private.
 
-## 個別の検証
+## Run focused checks
 
-長い検査ログや検索結果は、必要な行だけ取得します。範囲を絞れない場合は `node scripts/brief.mjs` に標準入力で渡すと、3000字を超える出力を冒頭・エラー候補・末尾に絞れます。終了コードは元のコマンドのものを確認してください。抜粋から漏れた診断は元のログで確認します。
+Limit long logs and searches to relevant lines. If necessary, pipe output through `node scripts/brief.mjs`. It extracts the beginning, likely errors and end of output longer than 3,000 characters. Preserve the original exit code and consult the original log for missing diagnostics.
 
-Windows PowerShell での例
+Windows PowerShell example
 
 ```powershell
 $OutputEncoding = [Text.UTF8Encoding]::new($false)
@@ -33,47 +35,47 @@ node scripts/work.mjs check scripts/nightly/command-metrics.test.mjs packages/we
 node scripts/work.mjs preview http://127.0.0.1:5173/
 ```
 
-- check は指定した Node のテストとパッケージごとの Vitest を実行する。失敗時は終了コード 1 と診断を返す。
-- preview は起動済みのローカルページを Chrome または Edge の新規プロファイルで開く。PC・タブレット・スマホの幅で撮影し、画像の一時パス、HTTP 状態、横方向のはみ出し、JavaScript とコンソールのエラーを返す。異常時は終了コード 1。画像は非公開で扱う。検出対象は読み込み直後のページ全体なので、部品内の崩れや操作後の状態は目的に合わせて別途確認する。
+- `check` runs selected Node tests and per-package Vitest suites. It returns exit code 1 and diagnostics on failure.
+- `preview` opens an already running local page in a fresh Chrome or Edge profile at desktop, tablet and phone widths. It reports private screenshot paths, HTTP status, horizontal overflow and JavaScript and console errors. Problems return exit code 1. Check individual components and post-interaction states separately because the scan covers the page immediately after load.
 
-### Linux での検査のメモリと並列数
+### Linux memory and parallelism
 
-`work.mjs check` と昼夜の `checkTree` は工程ごとに利用可能なメモリを確認する。768 MiB 未満では開始を待つ。検査中は約 0.5 秒ごとに子孫の PSS と SwapPss の合計を測り、成功した直近 4 回の最大値と工程の初期値の大きい方を次回の予測に使う。テストの並列上限は余裕に応じて 1〜3。予測はメモリ使用量を保証する上限ではない。
+Both `work.mjs check` and daytime and nightly `checkTree` check memory before each stage. Below 768 MiB available they wait. About every half second they sample total descendant PSS and SwapPss. The next estimate uses the larger of the stage baseline and the peak over four recent successful runs. Tests use one to three workers depending on headroom. Estimates are planning values only.
 
-6 GiB 以下の環境では `~/.cache/agentpwa/build-slots/build-0.lock` と `build-1.lock` を使う。空きが 1536 MiB 未満、または予測 2 件分と余裕 512 MiB を確保できなければ 2 枠とも取る。それ以外は 1 枠を取る。他の生成処理とも同じ 2 ファイルを Linux の flock でロックすれば連携できる。専用の置き場所には `AGENTPWA_BUILD_SLOTS` を指定できる。利用可能なメモリや枠が 10 分待っても不足すれば検査を中止し、反映しない。ロック機能が使えない場合は警告し、テストは 1 並列にする。直接起動した外部コマンドは自動制御の対象外。
+On systems with at most 6 GiB, the scripts use `~/.cache/agentpwa/build-slots/build-0.lock` and `build-1.lock`. They take both slots below 1536 MiB available or when two estimates plus 512 MiB of headroom would not fit. Otherwise they take one. Other generators can coordinate with Linux flock on the same files. Set `AGENTPWA_BUILD_SLOTS` to change the directory. After ten minutes without enough memory or slots the check stops and deployment is skipped. If locking is unavailable the scripts warn and use one test worker. Independently launched commands are outside this control.
 
-## 取り込みと反映
+## Integrate and deploy
 
-公開差分を確認し、依頼されたファイルだけをコミットする。次のコマンドを単独で一度実行する。
+Review the public diff and commit only requested files. Run the following command once, on its own.
 
 ```sh
 node scripts/nightly/ship.mjs
 ```
 
-受付前に最新の main との競合を調べ、検査枠を取った後も再確認する。同時に届いた他の作業との競合は取り込み時に判明することがある。4 論理 CPU 以上かつ空きメモリ 4 GiB 以上なら型検査とテストを並行し、成功後にビルドする。全体の型検査で済んだ Web の型検査はビルド時に重ねない。通常の単独ビルドは引き続き型検査する。
+The queue checks conflicts with current main before acceptance and again after obtaining a verification slot. Concurrent submissions can still conflict during integration. With at least four logical CPUs and 4 GiB free, type checking and tests run in parallel. A successful check leads to a build that skips the redundant Web type check. Standalone builds still check types.
 
-受付後は結果が出るまで作業先を変更せず、同じ依頼を再送しない。失敗したら競合内容や検査結果を確認する。成功時は結果の source（自分のコミット）または to（取り込み先）を使う。
+Leave the submitted worktree untouched until the result arrives. Avoid duplicate submissions. Inspect conflicts or failed checks before retrying. After success, use `source` for your commit or `to` for the integrated commit.
 
 ```sh
-node scripts/work.mjs status <コミットのハッシュ>
+node scripts/work.mjs status <commit-hash>
 ```
 
-- `deployed` は対象を含む配信先の Git と検査用ビルド記録が一致し、稼働版、配信中の HTML を確認できた状態。Web・文書・スクリプトだけの変更では Hub の起動時コミットが古いことがある。
-- `web-deployed` は Web だけを先行配信した状態。`web` は画面の版、`running` は稼働中の Hub の版。Hub の更新はまだ完了していない。
-- `scheduled` は対象を含む反映処理の予約を確認した状態。作業中のセッションは止めない。
-- `unconfirmed`、`restart-required`、`unhealthy`、`page-mismatch` や照合エラーでは成功と扱わない。予約直後は対象がまだログに出ていないことがある。少し待って再確認し、必要なら [照合と復旧手順](night-work.md) に従う。status 自体は取得済みの Git 情報を使い、反映・再起動やビルドは行わない。
+- `deployed` confirms the deployment contains the target, Git matches the verified build record, and the running version and served HTML were checked. For Web, documentation or script changes the Hub startup commit may be older.
+- `web-deployed` means only the Web update is live. Compare `web` with `running` for the Hub version.
+- `scheduled` confirms a pending deployment containing the target. Keep active sessions running.
+- Treat `unconfirmed`, `restart-required`, `unhealthy`, `page-mismatch` and verification errors as incomplete. Logs can lag just after scheduling. Recheck and follow [recovery instructions](night-work.md) if needed. Status uses fetched Git information and never builds, deploys or restarts services.
 
-## 公開前の検査
+## Publication checks
 
-クローンごとに、確認済みの `origin/main` を取得してから `node scripts/nightly/publication.mjs --install` を実行する。検査スクリプトを更新したときも同じコマンドで入れ直す。既存の別のフックは上書きしない。
+In each clone, fetch a reviewed `origin/main` and run `node scripts/nightly/publication.mjs --install`. Reinstall after changes to the checker. Preserve unrelated hooks.
 
-- `pre-push` は全 worktree で、送信先のブランチ名・タグ、各コミットのメッセージ・追加行・ファイル名を検査する。途中で消した情報も対象。画像の内容は公開前に目視で確認する。
-- Git 共通ディレクトリの `agentpwa-private.json` に、確認済みの基準コミット（`base`）、追加で保護する語句（`terms`）、再送信を防ぐ旧コミット ID（`blocked`）を保存する。別の PC へは非公開で引き継ぐ。
-- 検査で止まったら、最新の `origin/main` から作り直し、公開できる変更だけを移す。旧ブランチはマージしない。設定や履歴の読み取りエラーなら先に原因を直す。
+- The shared pre-push hook checks target branch and tag names, commit messages, added lines and file names in every worktree. It includes information removed in later commits. Review images visually.
+- Keep the reviewed `base`, additional protected `terms` and `blocked` old commit IDs in `agentpwa-private.json` in the common Git directory. Transfer privately to other PCs.
+- When blocked, start fresh from the latest `origin/main` and copy only publishable changes. Keep the old branch out of the merge. Fix configuration or history read errors first.
 
-## Windows 版の公開
+## Publish a Windows release
 
-1. 通常の修正は上の手順で main に反映する。配布する変更が揃った時点で、前の公開タグとの差分と対象のコミット ID を確認し、**配布ビルドの前に**未使用の版番号を決める。各パッケージの `version` は配布番号に合わせて変更しない。
-2. GitHub Actions の「Windows distribution」を main で手動実行する。`version` は先頭の v を除き、ベータは `0.1.0-beta.4` のように末尾を増やす。安定版は `0.1.0` のように指定する。検証だけなら `draft=false`、公開候補なら `draft=true`。通常の push による検証用の番号は配布に使わない。
-3. 実行したコミット、Windows の導入・更新・削除の結果、下書きの EXE・ZIP と `SHA256SUMS.txt`、ビルド証明を確認する。導入手順と署名の有無を記載し、公開の承認後に Releases で下書きを公開する。ベータはプレリリースのままにする。
-4. 公開タグの参照先を照合し、未ログインで取得したファイルのハッシュを再確認する。README の日英のリンクを更新する。公開後の修正は同じタグやファイルを差し替えず、新しい番号で配布する。
+1. Integrate normal changes into main as above. Review the diff since the last public tag and confirm the target commit. Pick an unused version **before building**. Keep package versions independent of distribution numbers.
+2. Manually run **Windows distribution** on main in GitHub Actions. Supply `version` without a leading v. Increment the beta suffix, for example `0.1.0-beta.4`, or use a stable version such as `0.1.0`. Use `draft=false` for verification and `draft=true` for a release candidate. Ordinary push verification numbers are reserved for testing.
+3. Check the commit, Windows install, upgrade and uninstall results, draft EXE and ZIP, `SHA256SUMS.txt` and build attestation. Describe installation and signing status. Publish the draft from Releases after approval. Keep betas marked as prereleases.
+4. Verify the tag target and hashes of files downloaded while signed out. Update download links in both README languages. Issue corrections under a new version, preserving existing tags and files.

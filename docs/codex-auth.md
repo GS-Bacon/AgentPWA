@@ -1,23 +1,25 @@
-# Codex の認証と利用範囲
+# Codex authentication and usage
 
-2026-12-20 時点の実装判断。個別の契約で認められる範囲は契約先に確認する。
+**[日本語版はこちら](codex-auth.ja.md)** · [Documentation](README.md)
 
-## 誰が何を受け取るか
+This page describes AgentPWA’s design decisions as of December 20, 2026. Confirm the terms of your own agreement with your provider.
 
-本人が実行する PC の [公式 CLI でログイン](https://learn.chatgpt.com/docs/auth)する。Hub は Driver から [app-server](https://learn.chatgpt.com/docs/app-server) を標準入出力で起動する。`packages/driver-codex/src/auth.ts` は環境変数、`config/read`、`account/read` の結果を調べる。アカウントの元データはこの境界を通る。ブラウザの認証表示に返すのは認証種別・可否・説明・版。CLI の認証ファイルをコピーしない。Hub のセッション用合言葉と CLI のログイン情報は別管理。会話やツール出力に利用者自身が秘密を書けば履歴に残る。
+## Who receives what
 
-API キー、独自接続、ログイン不明は拒否する。推論前には利用枠と追加クレジットも確認する。判定不能時は中止し、別の課金先へ変更しない。利用枠の照会だけで将来の請求額まで保証することはできない。
+[Sign in through the official CLI](https://learn.chatgpt.com/docs/auth) on the PC where you run Codex. The Hub uses the driver to start [app-server](https://learn.chatgpt.com/docs/app-server) over standard input and output. `packages/driver-codex/src/auth.ts` checks the environment, `config/read` and `account/read`. Raw account data crosses this boundary. The browser’s sign-in display receives only the authentication type, availability, explanation and version. Keep CLI authentication files in place. Hub session credentials and CLI login credentials are managed separately. Secrets you put in messages or tool output can persist in history.
 
-| 場面 | 運用と確認事項 |
+AgentPWA rejects API keys, custom connections and unknown login states. Before inference it also checks usage limits and additional credits. If a check is inconclusive, it stops and leaves billing unchanged. A quota check cannot guarantee future charges.
+
+| Scenario | Operating guidance |
 |---|---|
-| 自分の PC とスマホ | 本人だけが管理する PC 上の CLI を操作する。端末を増やしても利用者は同一。別の人には操作を許可しない。[アカウント共有方針](https://help.openai.com/en/articles/10471989-openai-account-sharing-policy)を参照。 |
-| SSH | 実行先の認証・保存領域・権限を分ける。Hub と Runner の中継を通る RPC の内容も保護対象。現行 Hub の SSH 先で Codex が選べない場合はローカルを使う。本人専用の遠隔実行がローカル向け連携に含まれるかは未確認。 |
-| 他人・共有ホスト | 個人の契約を中継しない。別人は本人の環境と認証を使用する。複数人サービスを提供する前にテナント分離、本人別の認可と契約を確認する。 |
-| バックグラウンド | 明示した作業の継続と汎用の自動処理を分ける。無人の定期実行やサービス提供の可否を自己ホストから推定しない。実行回数、停止、再認証、請求先を決め、提供元の確認までは新規の自動利用を有効にしない。 |
-| 別売りのツール | 成果物を開く機能と AI 契約を分離する。外部ツールに資格情報や代理実行権を渡さない。有料機能の一部としてプラン利用を提供するなら配布条件を事前照会する。 |
+| Your PC and phone | Run the CLI on a PC you control. Keep the same user on every device. Do not grant others access. See the [account sharing policy](https://help.openai.com/en/articles/10471989-openai-account-sharing-policy). |
+| SSH | Isolate credentials, storage and permissions at the destination. Protect RPC data relayed between the Hub and Runner. Use a local project if Codex is unavailable on the SSH host. Whether personal remote execution qualifies as a local integration remains unconfirmed. |
+| Other users or shared hosts | Each person needs their own environment and credentials. Never relay a personal subscription to others. Verify tenant isolation, per-user authorization and terms before offering a multi-user service. |
+| Background work | Distinguish continuation of a requested task from general automation. Self-hosting alone does not establish permission for unattended schedules or services. Define run counts, stopping conditions, reauthentication and billing. Wait for provider confirmation before enabling new automated uses. |
+| Separately sold tools | Keep file viewing independent of AI subscriptions. Never give external tools credentials or delegated execution rights. Ask about distribution terms before providing plan access as a paid feature. |
 
-## Sign in with ChatGPT に移す条件
+## Conditions for adopting Sign in with ChatGPT
 
-[公式の実装例](https://developers.openai.com/cookbook/articles/sign-in-with-chatgpt)はローカルで動く OSS や個人プロジェクトを対象に、本人確認とオプションのプラン利用許可を分けている。現在の CLI のスレッド再開・承認処理をそのまま SDK へ移せる根拠はない。本人の公式 CLI を起動する間は既存方式を維持する。アプリ自身がモデルを呼ぶ設計に変える場合は別の認可経路として検証する。
+The [official example](https://developers.openai.com/cookbook/articles/sign-in-with-chatgpt) separates identity verification from optional access to plan benefits for local open-source and personal projects. It does not establish compatibility with the current CLI’s thread resumption and approval handling. Keep the existing flow while launching the user’s official CLI. Evaluate separate authorization if the application begins making model calls itself.
 
-隔離したテスト用 PC で、インストール固有 ID、ブラウザ同意、端末側の安全な保存、拒否・失効・プラン枠不足での停止を順に確認する。本人確認だけの同意で推論させない。追加クレジットを禁止できるか、既存スレッドを扱えるか、スマホ操作・遠隔・有料連携が対象かを提供元に確認する。解決前に切り替えない。通常の回帰試験は `npm test -w @agentpwa/driver-codex` で行う。
+On an isolated test PC, check per-installation IDs, browser consent, secure device storage and stopping on denial, revocation or exhausted quota. Identity-only consent must never enable inference. Ask the provider about disabling additional credits, accessing existing threads, phone control, remote execution and paid integrations. Resolve these issues before switching. Run `npm test -w @agentpwa/driver-codex` for regression coverage.

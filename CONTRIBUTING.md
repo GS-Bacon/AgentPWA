@@ -1,6 +1,8 @@
-# 小さな変更から参加する
+# Make your first contribution
 
-Node.js 24 と Git を用意し、自分のフォークをクローンする。ルートで次を実行する。セットアップ、AI へのログイン、非公開の作業管理 DB は不要。
+**[日本語版はこちら](CONTRIBUTING.ja.md)** · [Documentation](docs/README.md)
+
+Install Node.js 24 and Git, clone your fork and run these commands at the repository root. You can skip application setup, AI sign-in and the private task database.
 
 ```sh
 npm ci
@@ -10,10 +12,20 @@ npm test
 npm run build
 ```
 
-サンプルは架空の操作を順に表示する。実ファイルや契約を使わない。画面の部品は `packages/web/src/components`、通信と保存は `packages/hub/src`、共通の契約は [protocol.md](docs/protocol.md) と `packages/shared/src/protocol.ts` にある。[ビュワーの例](examples/viewer.html) と [Driver の追加手順](docs/add-driver.md) も参照。
+The sample replays fictional actions without touching real files or using a subscription. UI components live in `packages/web/src/components` and networking and storage in `packages/hub/src`. The shared contract is in [protocol.md](docs/protocol.md) and `packages/shared/src/protocol.ts`. See the [viewer example](examples/viewer.html) and [driver guide](docs/add-driver.md).
 
-最初は、長い見出しや空の一覧で説明が読めるかを試す。例えば Web の表示関数に長い架空の題を渡す試験を `packages/web/test` に追加し、`npm test -w @agentpwa/web` で再現させてから直す。他のパッケージも同じ形式で絞れる。型検査は `npx tsc -p packages/web` でも実行できる。
+## Pick a small change
 
-不具合や提案は公開リポジトリの Issues で既出か確認し、再現手順、期待、実際、OS と Node の版を添える。例として「架空の題を80文字にし、幅320pxで一覧を開く。ボタンが画面内に収まる想定だが右端が欠ける」。脆弱性や秘密は公開投稿しない。ログ、会話、端末名、個人のパス、設定ファイルを添付しない。
+Check whether instructions remain readable with long titles and empty lists. For example, add a test in `packages/web/test` that passes a long fictional title to a display function. Reproduce the problem with `npm test -w @agentpwa/web` before fixing it. Use the same workspace syntax for other packages. For a focused type check, run `npx tsc -p packages/web`.
 
-最新の main から変更用ブランチを作り、変更とテストだけをコミットする。フォークへ push し、上流 main 宛ての Pull Request に目的、変更、再現方法、検証結果を書く。画面の変更には架空データの例を添える。外部 PR の検査は Windows で上のインストール、型検査、全テスト、Web ビルドを実行する。実 CLI・実端末・通知・Tailscale を使った試験は別途明記する。
+## Update documentation
+
+Use English in `name.md` and Japanese in `name.ja.md`. Update both in the same change, including release links, examples and screenshots. Link to the other language directly below the title and keep navigation in the reader’s language. List new guides in both [documentation indexes](docs/README.md). Run `node --test scripts/docs.test.mjs` and review both rendered versions.
+
+## Report an issue
+
+Search [public issues](https://github.com/GS-Bacon/AgentPWA/issues) before filing a bug or suggestion. Include steps, expected and actual results, OS and Node.js versions. For example, “Use a fictional 80-character title and open the list at 320 px. I expected the button to fit, but its right edge is clipped.” Keep vulnerabilities and secrets private. Leave out logs, conversations, machine names, personal paths and configuration files.
+
+## Submit a pull request
+
+Branch from the latest main and commit only your change and tests. Push to your fork and open a pull request against upstream main. Describe the goal, changes, reproduction steps and checks. Use fictional data to illustrate UI changes. External pull requests run installation, type checking, the full test suite and the web build on Windows. List any tests with live CLIs, physical devices, notifications or Tailscale separately.

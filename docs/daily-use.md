@@ -1,58 +1,58 @@
-# 会話を案件ごとに進める
+# Organize sessions by job
 
-## 新しい会話を始める
+**[日本語版はこちら](daily-use.ja.md)** · [Documentation](README.md)
 
-Web・タブレットでは、左のプロジェクトを開いて「案件別」を押すと、プロジェクトの色の枝線で案件と会話をたどれます。「一覧」で元に戻せます。候補には接続した AIDB の `job` の選択肢とプロジェクトの `#` 候補を使います。候補も案件付きの会話もなければ通常の一覧です。
+## Start a session
 
-案件名を押すとその案件を開閉できます。「すべて畳む」「すべて開く」はそのプロジェクト内の全案件に適用されます。表示方法と開閉状態は端末ごとに記憶します。検索中は閉じた案件の会話も検索結果に表示します。
+On a desktop or tablet, expand a project on the left and choose **案件別** (by job). Lines in the project color connect jobs and sessions. Choose **一覧** (list) to return. Job choices come from the connected AIDB `job` field and the project’s `#` suggestions. If there are no choices or assigned sessions, you’ll see the regular list.
 
-Todo はプロジェクト見出しの歯車の左から開けます。チェックリストの横に残り件数、質問があれば「?」と質問件数が表示されます。プロジェクトを畳んでいても使えます。
+Select a job to expand or collapse it. **すべて畳む** (collapse all) and **すべて開く** (expand all) apply to the current project. Each device remembers its view and expanded jobs. Search includes sessions in collapsed jobs.
 
-案件の右の「＋」から始めると見出しに案件コードが付き、起動・再開時に AI に伝わります。フォークも引き継ぎます。
+Open Todo using the checklist to the left of the project settings gear, even when the project is collapsed. The count shows remaining items. A question mark and count indicate outstanding questions.
 
-プロジェクト直下の「＋」で始めた会話は、最初は「共通」に入ります。案件候補がある場合、AI は依頼や資料から対象が分かった時点で案件を設定します。判断できなければ候補を示して質問し、回答で判明したら設定します。共通の作業や複数の案件にまたがる相談は「共通」に残ります。
+- Select **+** beside a job to include its code in the session heading. The AI receives the code on start and resume. Forks inherit it.
+- Select **+** beside the project to start in **共通** (general). When job choices exist, the AI assigns the job once it can identify it from your instructions or files. If it needs help, it asks you to choose. Shared work and discussions spanning several jobs stay in General.
+- For an existing session, send the first message, then choose **⋯ → 案件を設定** (assign job). The list and session heading update immediately. **Once assigned, a job cannot be changed.** An already running AI receives the updated instructions on its next start or resume.
 
-以前の会話も、最初の発言を送った後なら「⋯」の「案件を設定」で候補から選べます。設定すると左の一覧と会話の見出しに反映されます。一度決まった案件は変更できません。すでに動いている AI に新しい案内が届くのは次の起動・再開時です。
+Drag the right edge of the list to resize it or double-click to reset. Usage bars show the percentage consumed. As space shrinks, the reset date and time disappear first, followed by the time remaining. Hover or tap for details.
 
-- 一覧の右端をドラッグして幅を調節できます。ダブルクリックで戻ります。使用量バーの数字は使用済みの割合です。幅が狭いとリセット日時、次に残り時間が隠れます。詳細はマウスを重ねるか、タッチ画面ではタップします。
-- 会話の先頭の印で作業状態を確認できます。権限・モデル・エフォートは「⋯」またはペインの右クリックで選択できます。スマホでは従来の設定ボタンを使います。
-- プロジェクト設定の「AIへの指示・記録」から接続 DB と、フォルダ直下の AGENTS.md、CLAUDE.md を確認できます。各ファイルは先頭 64 KB までです。
+The marker beside a session shows its status. Use **⋯** or right-click a pane to change permissions, model or effort. On a phone, use the settings button. In project settings, expand **AIへの指示・記録** (AI instructions and records) to inspect the connected database and the first 64 KB of each root-level `AGENTS.md` and `CLAUDE.md` file.
 
-## 成果物を開く
+## Open outputs
 
-会話見出しの時計の左にあるファイルのボタン、または「⋯ → 成果物」から開きます。Web・タブレットでは会話の隣、スマホでは全画面です。ファイルを選ぶと同じ場所でプレビューに切り替わります。矢印で一覧に戻り、吹き出しで作成時の回答に移動できます。
+Choose the file button to the left of the clock in the session header or **⋯ → 成果物** (outputs). On desktops and tablets, the list opens next to the session. On phones it fills the screen. Select a file to preview it, the arrow to return to the list or the speech bubble to find the original reply.
 
-- 編集ツールが成功を報告したファイルと、回答に `成果物：[資料](docs/report.pdf)` の形式で書かれたファイルを拾います。コマンドなどで生成したファイルはこの形式で渡すよう AI に依頼してください。同じパスは最新の一行にまとめます。時刻は会話で記録した時刻です。開くときは現在のファイルを使うため、移動・削除後には開けないことがあります。
-- 指示で接続 DB の Todo を `@番号` で一件だけ参照すると、その作業の成果物に番号が付きます。「＋Todo」または番号の横の「⋯」で登録・変更します。`-` を入れて保存すると解除します。関連付けは Hub に保存され、PWA の Todo 詳細から会話別に確認できます。
-- `/todo` で直前の未解決の課題、`/todo 見積条件を確認する` で指定した内容の登録を AI に依頼します。返ってきた番号で登録結果を確認してください。
+- The list includes files reported by successful editing tools and files linked in a reply using the literal format `成果物：[Report](docs/report.pdf)`. Ask the AI to use this format for command-generated files. Only the latest entry per path appears. Its timestamp comes from the session. The viewer opens the current file, which may no longer exist if you moved or deleted it.
+- If your request references exactly one connected Todo using `@` followed by its ID, the outputs receive that ID. Use **＋Todo** or **⋯** beside the ID to set or change it. Save `-` to clear it. The Hub stores the association. Open Todo details to view outputs by session.
+- Send `/todo` to ask the AI to record the most recent unresolved issue, or give it a specific task such as `/todo Check the estimate assumptions`. Verify the returned ID.
 
-## 回線が不安定なとき
+## Work with an unreliable connection
 
-接続が切れても、PC 側で始まった処理は続きます。会話を開いたままなら圏外でも通常の指示を送信待ちにできます。再接続時に履歴を取り直し、同じ送信 ID が受け付け済みなら再送せず、未受付なら送ります。承認・質問への回答は自動で送りません。
+Work already running on the PC continues. With the session open, you can queue a normal message while offline. On reconnect, the app reloads history and checks the submission ID. It only sends the message if the Hub has not accepted it. Approvals and answers to questions are never sent automatically.
 
-- 送信待ちは会話ごとに一件です。受付結果が不明なときは自動再送を止めます。履歴と「再確認」で到着を確かめてください。24 時間を過ぎた未受付の指示も自動では送りません。
-- 本文・送信前の添付・送信待ちは使用中のブラウザ内に保存します。本文は最新 200 件、添付の復元は会話ごとに合計 32 MB まで、保存期間の目安は 30 日です。送信可能なサイズには別の上限があります。写真は送信時に初めて Hub に渡ります。
-- 端末の容量不足、サイトデータの消去、プライベートブラウズの終了などで復元できない場合があります。保存できない警告が出たら画面を閉じる前に原本を確保してください。
+- You can queue one message per session. If delivery is uncertain, automatic retries stop. Check history and choose **再確認** (check again). Unaccepted messages older than 24 hours require manual action.
+- Draft text, pending attachments and queued messages stay in this browser. It retains up to 200 recent text drafts and can restore up to 32 MB of attachments per session for roughly 30 days. Upload limits are separate. Photos reach the Hub only when sent.
+- Low storage, clearing site data or ending private browsing can prevent recovery. If you see a storage warning, save a copy before closing the page.
 
-## 通知の調整
+## Configure notifications
 
-設定の通知で、端末ごとに完了のまとめ間隔、未回答の許可・質問の再通知、おやすみ時間、プロジェクトごとの通知を設定できます。再通知は一度です。配信前に読み終わった完了や解決済みの質問を除きます。画面を閉じても受け取るには Web Push を有効にします。待ち時間は Hub や画面の再起動でリセットされます。会話メニューから行うミュートは全端末に効きます。
+Under **Settings → Notifications**, choose a completion batching interval, reminders for pending approvals and questions, quiet hours and project preferences per device. There is one reminder. Completions you have read and questions already resolved are filtered out before delivery. Enable Web Push for delivery while the app is closed. Restarting the Hub or reloading the page resets the timers. Muting a session applies across devices.
 
-## 並行作業と定期実行
+## Parallel and scheduled work
 
-同じリポジトリを並行して直す場合は、変更ごとに Git worktree を作り、担当する Todo を先に claim します。共有 DB や同じ CAD アプリの操作は worktree で分離されないため、同時に編集しないよう担当を決めます。
+For concurrent changes to one repository, make a separate Git worktree for each change and claim the relevant Todo first. Coordinate edits to shared databases or CAD applications because worktrees do not isolate them.
 
-定期実行には Hub PC のタスクスケジューラなどを使えます。例として次の PowerShell をローカルに保存します。実行するたびに新しい会話が始まり、通常の利用枠を消費します。
+For scheduled tasks, save the following PowerShell script on the Hub PC. **Each run starts a new session and uses your normal AI quota.**
 
 ```powershell
 param([Parameter(Mandatory)][string]$ProjectPath)
 $body = @{
   cwd = $ProjectPath
-  prompt = '未完了の課題を確認し、今日判断が必要な項目を報告してください。変更は加えないでください。'
+  prompt = 'Review open tasks and report which need a decision today. Make no changes.'
 } | ConvertTo-Json
 Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:8787/api/sessions' -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($body))
 ```
 
-1. Hub の起動と AI のログインを確認し、`-ProjectPath` に登録済みのフォルダの絶対パスを指定して一度実行します。同じフォルダで複数の AI を使う場合は本文の設定に `agent` も指定します。
-2. PWA で作成先・実行結果と権限を確認します。「すべて自動」のプロジェクトではこの方法は使えません。
-3. タスクスケジューラで実行時刻を設定し、操作に `pwsh.exe`、引数に `-NoProfile -File "スクリプトの絶対パス" -ProjectPath "登録済みのフォルダ"` を指定します。必要がなくなったらタスクを無効にします。送信後も AI の処理は続くので、間隔を十分に空けてください。
+1. Confirm that the Hub is running and the AI is signed in. Run the script once with the absolute path of a registered folder as `-ProjectPath`. Include `agent` in the request body if multiple AIs use the same folder.
+2. Verify the destination, result and permissions in the PWA. Projects set to **Allow everything** cannot use this method.
+3. Set a time in Task Scheduler. Use `pwsh.exe` with arguments `-NoProfile -File "absolute script path" -ProjectPath "registered folder"`. Leave enough time between runs for the AI to finish after submission. Disable the task when no longer needed.

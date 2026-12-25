@@ -1,800 +1,274 @@
-# AgentPWA アーキテクチャ
+# AgentPWA architecture
 
-iPhone / iPad / Web から、Claude と Codex の複数セッションを同時に操作する PWA です。返答待ちのセッションを優先して表示します。
+**[日本語版はこちら](architecture.ja.md)** · [Documentation](README.md)
 
-- プロトコル: [docs/protocol.md](protocol.md)
+AgentPWA is a personal PWA for operating multiple Claude and Codex sessions from a phone, tablet or desktop. The interface puts work that needs a reply first. See the [protocol](protocol.md) for event semantics and the [Japanese design record](architecture.ja.md) for the detailed implementation history.
 
-## 1. 全体構成
+## 1. System overview
 
-```
- iPhone / iPad / ブラウザ (PWA)
-        │ HTTPS + WebSocket（tailscale serve 経由、tailnet 内のみ）
+```text
+Phone, tablet or desktop browser
+        │ HTTPS and WebSocket through Tailscale Serve
         ▼
- ┌──────────── Hub（いまはこのPC）──────┐
- │ 127.0.0.1 で待ち受け                  │
- │ セッション管理 / SQLite / Web Push    │
- │ ├─ driver-claude ─┐                   │
- │ └─ driver-codex  ─┴─ 起動役（Launcher）│
- └───────────────────────┬──────────────┘
-          ├─ local（既定）:        このPCで子プロセスとして直接起動（いまの動き）
-          ├─ local + Runner（任意）: このPCの Runner の口（ソケット・名前付きパイプ）に直接つなぐ
-          └─ ssh:                  ssh -T <host> -- agentpwa-runner attach（マシンごとに1本）
-                    └─ Runner（そのマシンで常駐。CLI の親）
-                         ├─ claude -p …（セッションごと）
-                         └─ codex app-server
-                    （SSH 先の Ubuntu や Windows など。CLI はそのマシンで動き、SSH が切れても止まらない）
+Hub on the user's PC (127.0.0.1)
+        ├─ Session management, SQLite, Web Push
+        ├─ Claude driver ─┐
+        └─ Codex driver  ─┴─ Launcher
+                             ├─ Direct child process (default)
+                             ├─ Local Runner via socket or named pipe
+                             └─ SSH → agentpwa-runner attach
+                                       └─ Persistent Runner → CLI per session
 ```
 
-- Runner への通り道が「このPCの口に直接」か「ssh の標準入出力」かが違うだけで、Hub と Runner のやりとりは同じです（6.4）。
+The browser talks to one Hub. The Hub owns durable session state and delegates CLI-specific work to drivers. Each execution machine supplies its own CLI installation and login. A single Runner connection can carry multiple CLI processes.
 
-- CLI が動くマシンと作業フォルダの組を「プロジェクト」と呼びます。詳しくは「6. プロジェクトとマシン」を参照してください。
+## 2. Directories and ownership
 
-- **課金**: どちらのエージェントも、ユーザー自身がログインした CLI をそのまま動かします。Claude は Pro/Max、Codex は ChatGPT プランの枠で動かします。API キーは使用しません。本人が追加利用を有効にしている場合、プランの上限を超えると別途料金が発生することがあります。
-- **公開範囲**: `tailscale serve` だけで公開します。インターネットに公開する `tailscale funnel` は使いません。
-
-## 2. ディレクトリと担当
-
-| パス | 内容 | 担当 |
+| Path | Responsibilities | Owner |
 |---|---|---|
-| `packages/shared/` | 共通の型（[protocol.ts](../packages/shared/src/protocol.ts)） | **共同**（変更履歴に記録） |
-| `packages/hub/` | サーバー本体（セッション管理、保存、配信、Push、認証） | 共同 |
-| `packages/web/` | PWA（React + Vite） | 共同 |
-| `packages/web/src/agents/claude/` | Claude 固有の表示部品（必要な場合のみ） | Claude |
-| `packages/web/src/agents/codex/` | Codex 固有の表示部品（差分ビューなど、必要な場合のみ） | Codex |
-| `packages/driver-claude/` | Claude CLI ヘッドレスの Driver | Claude |
-| `packages/driver-codex/` | Codex app-server の Driver | Codex |
-| `packages/runner/` | 各マシンで常駐する Runner（SSH 先は必須、このPCは任意。6.4。フェーズ3で作る） | 共同 |
-| `scripts/` | 共通の開発・運用スクリプト | 共同 |
-| `docs/` | 設計文書 | 共同（自分の担当部分を書く） |
+| `packages/shared/` | Shared [types](../packages/shared/src/protocol.ts) and protocol utilities | Shared, record changes in the protocol history |
+| `packages/hub/` | Sessions, persistence, delivery, push and authentication | Shared |
+| `packages/web/` | React and Vite PWA | Shared |
+| `packages/web/src/agents/claude/` | Claude-specific presentation | Claude |
+| `packages/web/src/agents/codex/` | Codex-specific presentation | Codex |
+| `packages/driver-claude/` | Headless Claude CLI driver | Claude |
+| `packages/driver-codex/` | Codex app-server driver | Codex |
+| `packages/runner/` | Persistent executor, required for SSH and optional locally | Shared |
+| `scripts/` | Development and operations | Shared |
+| `docs/` | Design and operating guides | Shared |
 
-### AI を追加するときと、共通機能を変えるとき
+### Adding an AI or changing shared features
 
-- 画面の表示を足す前に、[情報の出し分け](ui-guidelines.md#情報の出し分け) に沿って、印だけで足りるか、補足をどこで読めるか、その場で何を全文表示するかを決める。
-- 操作や表示が異なる場合は、Claude で先行している画面を基準にそろえる。許可・質問・送信・中断・再開・通知は同じイベントと画面を使い、CLI の違いは Driver で吸収する。添付や巻き戻しなどの対応可否は Driver の機能情報で判断し、権限や認証の制約を保つ。
-- 新しい AI は shared の `AGENT_LABEL` に識別子と表示名を追加し、Hub の `main.ts` に Driver を登録する。SSH 対応時は `machines.ts` にも登録する。認証キャッシュの期限、モデルの予備候補、色・アイコンは型検査で不足を確認する。未対応の AI を別の Driver に渡さない。
-- 画面や API の列挙は `AGENT_KINDS`、外部入力の判定は `isAgentKind` を使う。共通テストは登録された全 AI に同じ操作を行い、結果を比較する。実 CLI の認証や再開などは Driver ごとにも確認する。
+Start with the [driver guide](add-driver.md) and [information display rules](ui-guidelines.md#decide-what-to-show). Use shared actions, labels and tests where possible. Keep provider-specific translation in drivers and isolated display components. Gate features using capabilities and exercise all registered agents. Either owner can change shared code directly. Record shared package changes in both editions of [the protocol history](protocol.md#6-change-history) and flag work needed from the other owner. Keep private coordination data out of public commits.
 
-運用のルール:
-- Claude と Codex のどちらも共通機能を直接修正し、依頼を受けた側がテストと反映まで担当する。同じ課題を二重に進めず、別々の worktree で作業する。専用の Driver・表示・CLI 連携・作業ガイドだけは各担当に依頼する。
-- 自分の担当外のファイルは変更しない。必要な変更は、相手への依頼として Todo（aidb の DB `agentpwa`。docs/night-work.md）か PR の説明に書く。
-- `packages/shared/` は直接変えてよい。変えたら docs/protocol.md の変更履歴に追記し、相手側の対応が要るものは docs/protocol.md の依頼の節に書く。
-- ブランチ名の決まりはない（専用のブランチや PR を作らなくてよい）。
-- 各担当は相手の作業を待たなくてよい。Driver はフィクスチャ（JSONL）と `scripts/try.ts` で単体で開発し、Web はフィクスチャを流し込んで表示を作る。
+## 3. Technology and runtime
 
-## 3. 技術スタック
+- Node.js LTS, TypeScript, ESM and npm workspaces. The Hub uses Fastify, WebSocket, built-in `node:sqlite` and VAPID Web Push. Web uses React, Vite and vite-plugin-pwa with a dark theme.
+- The production build bundles the Hub, drivers and Runner integration into `packages/hub/dist/main.mjs`. Development uses tsx. Windows setup can install a minimized logon command in the Startup folder, with logs in `~/.agentpwa/hub.log`. See [setup](../README.md) for platform differences.
+- At idle entry, choose five minutes below 2 GiB or 10% available, ten below 4 GiB or 20%, and twenty otherwise. Explicit settings take priority. Drivers release safe idle CLI processes while leaving the session idle and resume on the next send.
+- Local Codex checks memory every 15 seconds, shortening idle time to 60 seconds below 768 MiB and 30 seconds below 512 MiB. Keep active work, child tasks and outstanding decisions alive. Reuse valid Hub auth results to avoid redundant startup probes. The conversation CLI still checks authentication.
+- On Linux, every 30 seconds record Hub and descendant PSS, SwapPss, available memory and swap in `logs/memory.jsonl`. Rotate at 4 MiB and retain one older file. A separately managed Runner is outside this process tree.
 
-- Node.js（現行 LTS）+ TypeScript、npm workspaces、ESM
-- Hub: Fastify + WebSocket、SQLite（Node 組み込みの `node:sqlite`。ネイティブモジュールのビルドや install スクリプトが要らないため better-sqlite3 から変更）、Web Push（VAPID）
-- Web: React + Vite + vite-plugin-pwa、ダークテーマ固定
-- 常駐化: `npm run setup` が、Windows ではスタートアップフォルダに `AgentPWA Hub.cmd` を置き、ログオン時に最小化したウィンドウで Hub を起動する（ログは `~/.agentpwa/hub.log`）。macOS / Linux は手で起動する
-- Claude・Codex の待機プロセスは、待機開始時の Driver 実行環境の空きメモリが 2 GiB 未満または 10% 未満なら 5 分、4 GiB 未満または 20% 未満なら 10 分、それ以外は 20 分で休止する。明示した待機時間は優先する。
-- Claude のプロセスは返答待ちのまま所定時間使われなければ Driver が終わらせ、次の送信で `--resume` して起動し直す（メモリを空けるため。状態は idle のまま）
-- Linux の Hub は 30 秒ごとに本体と子孫の PSS・SwapPss、マシンの利用可能メモリ・スワップ使用量を `logs/memory.jsonl` に記録する。4 MiB ごとに前の 1 ファイルを残して入れ替える。別サービスの Runner とその子は含まない。
-- Codex は起動時に会話用 CLI で毎回認証を検査するため、Hub の有効な成功記録があれば並行して認証専用 CLI を起動しない。同時作成時の初回検査はマシンごとに共有する。
-- Codex は同じ PC の待機中にも 15 秒ごとに空きを確認する。768 MiB 未満は待機 60 秒、512 MiB 未満は待機 30 秒に短縮する。明示指定があれば優先する。待機が所定時間続くと app-server を終了する。実行中・確認待ち・子の作業中は維持し、次の送信で同じ会話を再開する。
-- 本番の Hub は `npm run build` で Driver と Runner の連携部分を含めて `packages/hub/dist/main.mjs` にまとめ、Node.js で起動する。開発時は引き続き tsx を使う。
-- 長い会話は最新の 500 イベントから表示する。開いたときや上にスクロールしたときに会話欄の先頭が表示範囲から 200px 以内なら、自動で前のページを読み込む。作業詳細の折りたたみなどで先頭が近い間は続けて読み、末尾を表示中なら末尾を、それ以外は読んでいる行の位置を保つ。`GET /api/sessions/:id/events?before=<先頭のseq>&limit=501` で 1 件余分に読んで続きの有無を判断する。再接続時の差分は従来の after を使う。会話とファイルの表示を閉じてから 1 分で端末の履歴キャッシュを解放する。
+## 4. Session priority
 
-## 4. 表示の優先順位
+Use shared status labels and colors in session and Todo lists.
 
-[画面と操作の共通ルール](ui-guidelines.md) に従い、セッションの一覧と Todo の参照先で同じ状態名と色を使います。
-
-1. 許可待ち（`waiting_approval`）
-2. 質問待ち（`waiting_input`）
-3. 完了・未読（`idle` かつ未読。既読管理は Hub）と、「未読にする」で印を付けたもの（`idle` / `error` / `stopped`）
-4. 作業中・起動中（`running` / `starting`）
-5. 後で読む（「後で読む」の印を付けたもの。許可待ちを除き、状態にかかわらずここに入れる）
-6. アイドル・停止（`idle` で既読、`error`、`stopped`）
-
-同じ順位の中では、待ちが長い順に並べます（5 の「後で読む」は印を付けた順、6 の「アイドル・停止」は待ちではないので最近動いた順にします）。1〜3 の件数をアプリアイコンのバッジに出します（PWA を開いている間）。許可待ち・質問・返答の終わり（未読）・エラーは、5.3 の通知（画面の中のトースト・ブラウザの通知・Web Push・Hub のPCの Windows の通知）でも知らせます。
-
-**セッションIDのコピー**: 会話の「⋯」から「セッションIDをコピー」を選ぶと、別のチャットに貼り付けて対象の会話を指定できます。iPad と Web では一覧の行の長押し・右クリックからも選べます。コピーするのは Hub のセッションIDだけです。
-
-**ピン止めと未読の印**: セッションのメニュー（ペインの「⋯」、一覧の行の右クリック・長押し、iPhone は行の左スワイプ）から、ピン止めと「未読にする / 既読にする」を切り替えられます。どちらも Hub が記録し、全端末で共有します。
-
-- ピン止めしたセッションは、上の順位にかかわらず一覧の先頭に出します（ピン止めの中も上の順位で並べます）。行に画鋲の印を出し、iPhone では「ピン止め」の見出しにまとめます。
-- 「未読にする」の印は、そのセッションを開いて既読にする（フォーカスを移して開き直す、または新しい内容が届く）と外れます。印を付けたペインをそのまま見ていても、すぐには外しません。
-
-**iPad / Web の左の一覧**では「後で読む」「確認・未読・進行中」を各プロジェクトの前に固定します。どちらも折りたためます。確認待ち、未読、進行中の順で「後で読む」の既読は末尾に並べます。1件を1行で表示し、左端の帯でプロジェクトの色、丸で状態を示します。マウスを載せるかキーボードで選ぶと、プロジェクト名と状態を文字でも確認できます。非表示のプロジェクトも対象とし、アーカイブ済みは除きます。元のプロジェクトにも行を残します。
-
-**後で読む**: 後で読み返したいセッションに、ユーザーが付ける印です（AI は付けません）。Hub が記録し（`laterSince`）、全端末で共有します。
-
-- 付け方: セッションのメニューや iPhone の行の左スワイプの「後で読むに追加」、ペインの見出しの時計のボタン（「後で読むに追加して閉じる」。印を付けてペインを閉じる）、iPhone のセッション画面のメニューの「後で読むに追加して戻る」。
-- 付けると既読にし、許可待ちを除いて「対応待ち」から外します。iPhone では実行中とアイドルの間に「後で読む」の見出しを出します。行には時計の印と「後で読む」のラベルを出します。
-- AI から返答や質問が届いても、「後で読む」のまま動かしません（通知・バッジの対象にもしません）。印の後に返答が届いていれば、ラベルを「後で読む・未読」にします。ただし許可待ちは、これまでどおり先頭に出します。
-- 外れるとき: ユーザーがそのセッションに送信・回答したとき、メニューの「後で読むから外す」、「未読にする」を選んだとき。ほかのセッションの AI から届いたメッセージでは外しません。
-
-**一覧の件数の制限**: 左ペインではプロジェクトごと（案件別表示では案件ごと）に、終了した履歴を新しい順に 3 件まで出します。ピン止め・対応待ち・作業中・後で読むと、ペインに出しているセッションはこの 3 件に含めず、常に出します。スマホの履歴とアーカイブ済みのセッションは最初の 10 件を出します。どの一覧も末尾の「さらに表示（残り N 件）」で 10 件ずつ増やし、画面を開いている間だけ件数を覚えます。
-
-## 5. 画面構成
-
-セッションは **プロジェクト（作業フォルダ）** ごとにまとめます。プロジェクトは Hub の設定ファイルの folders（許可リスト）そのもので、その順に並べます。使う AI（Claude / Codex）は **プロジェクトごとに固定** します（folders の `agent`）。セッションごとには選ばず、新しいセッションはプロジェクトを選ぶだけで始めます。AI はプロジェクト名の横のアイコン（Claude は橙の吹き出し、Codex は青の `</>`）で示します。
-
-同じフォルダを Claude と Codex の両方で使うことがあるので（例: 同じリポジトリを両方の AI で触る）、プロジェクトは **フォルダと AI の組** で1つとします。同じフォルダを、AI ごとに1つずつ別のプロジェクトとして登録できます（同じ AI で2つは不可）。一覧には別のプロジェクトとして並び、アイコンで見分けます。並び順・色・既定の権限モード・`full_auto` の許可も、プロジェクトごとに別です。
-
-- **iPhone**: 下部タブで「セッション / 設定」を切り替えます。上部にプロジェクトのタブ（すべて / 各プロジェクト。AI のアイコンと待ちの件数付き、横スクロール）を出し、選んだタブのセッションを「ピン止め / 対応待ち / 作業中 / 後で読む / アイドル」の順に並べます。一覧でセッション名を検索できます。プロジェクトの「ビュワー」は添付先となる新しいセッションを作り、全画面で開きます。戻るとその会話を表示します。
-- **iPad / Web**: 左の一覧はプロジェクトごとの折りたたみ式で、プロジェクト名の横に AI のアイコン、待ちの件数、「＋（このプロジェクトで新しいセッション）」を出します。ペインを何枚でも並べられます。
-  - 見出しをドラッグすると、ほかのペインの順序を保って間に差し込めます。iPad は見出しを長押しして掴みます。相手の左半分に落とすとその列の左、右半分なら右に入ります。見出しに沿って横移動でき、本文の上端・下端に落とすと上下に分割します。
-  - 列ごと動かせる場合は、ドラッグ中にペイン本体を動かして並びを見せます。判定には移動前の位置を使い、離すまで並びは保存しません。上下への分割、縦に積んだペインの取り出し、一覧からのドラッグでは、現在の候補だけに青い枠と操作名を出します。
-  - ドロップやキーボードで並びを変えると、移動したペインが新しい位置まで動き、掴んだペインの縁が一瞬光ります。OS で視差効果を減らす設定にしているときは、移動のアニメーションを省きます（`packages/web/src/desktop/paneDrag.ts` と `paneMotion.ts`）。
-  - 境界をドラッグすると幅・高さが変わり、境界をダブルクリックすると均等になります（列の境界は全列の幅、行の境界はその列の中の高さ）。
-  - ペインの番号（Alt+1〜9）は、見た目の順（左の列から、列の中は上から）に振ります。
-  - 画面に収まらないときは、横スクロール（iPad は横スワイプ）で表示します。
-  - ショートカット「対応待ちへ」（既定は Alt+J）で、許可待ち・質問・未読のセッションに順番に移ります。「許可・質問へ」（Web は既定で Alt+K）は、許可・質問のカードが出ているセッションだけを回ります。会話ペインでは未解決のカードがある間、見出しに「許可待ち」か「質問」を表示します。
-  - 未表示のセッションは右端の列で開きます。左の一覧から表示中の会話を選ぶと、上下の分割やプレビューの配置を保ったまま、その会話にフォーカスします。ペインを直接選ぶときや番号キーで切り替えるときも並べ替えません。「対応待ちへ」・「許可・質問へ」・通知から開くときは、選んだ会話とプレビューを一緒に右端へ移します。
-  - 「ほかのペインを閉じる」は、押したペインとロック中のペインを残します。会話（プレビューを含む）・Todo の見出しの鍵でロックを切り替え、並びと一緒に端末に保存します。ロック中のペインは一覧からのドラッグで中身を入れ替えたり空にしたりできません。ペイン自体の移動や個別の「×」は使えます。
-  - 左の一覧から、セッションをペインへドラッグして配置することもできます。中央に落とすとそのペインに表示し、端に落とすとその位置に新しいペインを作ります。
-  - Esc で、フォーカス中のペインのセッションを中断します（入力欄の中断ボタンと同じ）。メニューやダイアログが開いているときの Esc は、それを閉じるだけにします。
-  - ペインを選んだら、すぐに文字を打てるように、そのペインの入力欄へカーソルを移します（2026-12-06）。移すのは、マウスかキーボードで選んだとき（ペインの中のボタン・リンク・入力の外をクリック、左の一覧で選ぶ、ショートカット、新しいセッションを始めた）だけです。タッチでは移しません（iPad で画面のキーボードが出てしまうため）。文字を選んだとき・ダブルクリックでも移しません。AI や通知が開いたペイン、ペインを閉じて自動でフォーカスが移ったペインでも移しません（打っている途中の文を横取りしない・触るまで既読にしないため）。許可・質問のカードが出ているセッションは、入力欄ではなくペインそのものにフォーカスを置きます（Enter の許可が効くように）。
-  - 入力欄に打っている途中に AI がペインを開いても（新しいセッション・ビュワー）、フォーカス中のペインと入力欄のカーソルはそのままにします（2026-12-08）。ペインが作り直されたときは、同じ入力欄へカーソルを戻します。
-  - キーボードショートカット（`packages/web/src/lib/shortcuts.ts`）は、設定画面の「キー設定」で端末ごとに変えられます（「変更」を押してからキーを押す。外す・既定に戻すも可）。入力欄で打っている間も効くので、Ctrl・Alt・⌘ のどれかとの組み合わせ（F キーは単独でも可）に限ります。既定は 対応待ちへ Alt+J、許可・質問へ Alt+K、前／次のペインへ Alt+H／Alt+L、ペインを前／後ろへ動かす（番号が隣のペインと入れ替え）Alt+Shift+H／Alt+Shift+L、未読のまま閉じる Alt+U、ペインを閉じる Alt+W、入力欄へ Alt+I です。Alt+1〜9・Enter（許可）・Esc（手前の画面を閉じる、会話では作業の中断）は変えられません。
-  - iPad / Web のプロジェクト名の横の歯車か、右クリック・長押しの「プロジェクトの設定」で、その登録の色・表示・# の候補・ビュワーの URL を変更できます。「設定」の「プロジェクト」では非表示の登録も含めて設定を開けます。一覧のプロジェクト見出しをドラッグするか、設定の上下ボタンで並べ替えます。
-  - 左下の歯車で「一般」「プロジェクト」「キー設定」「通知」「接続」のタブを開きます。iPhone では「キー設定」を省きます。設定は押した位置に重ね、外側のクリック・×・Esc で閉じます。「キー設定」は Alt+/（変更可能）でも開閉できます。入力欄・発言の編集・新しいセッション・Todo など、その場所でキーが決まっているもの（Enter で送信、Shift+Tab で権限モードなど）も、効く場所ごとに並べます。一覧は `packages/web/src/lib/shortcuts.ts` だけで持ちます。ショートカットを足すときは、割り当てを変えられるもの（ふつうはこちら）は `ShortcutAction` と `SHORTCUTS` に足して `desktop/DesktopApp.tsx` の `runShortcut` に動きを書き、キーが決まっているもの（その場所の部品で受け取るもの）は部品に書いて `FIXED_SHORTCUTS` にも足します。どちらもキー設定に自動で出ます。「未読のまま閉じる」はペインを閉じてセッションを「未読にする」もので、ペインの「⋯」のメニューにもあります。
-- **セッションの見出し**（全端末共通）: 案件のある会話ではセッション名の下に、一覧と同じ案件記号と登録済みの案件名を小さく表示します。案件名がなければ記号だけを表示し、案件未指定の「共通」はセッション名の1行にします。iPad / Web では左一覧と同じ状態色の枠にペイン番号を入れ、プロジェクトの色は左端の帯で示します。狭いペインでは操作ボタンを2段に分け、タッチ画面では一部の操作を「⋯」にまとめます。
-  - iPad / Web はプロジェクト名とマシン名を案件の右側に表示し、狭いときは案件を優先します。見出しにマウスを載せると、概要・名前・案件・プロジェクト（マシン）・作業フォルダを小さな枠で確認できます。iPhone はプロジェクト名とマシン名を「⋯」のメニューに表示します。省略された案件名は全端末で「⋯」から全文を確認できます。
-  - 見出し、一覧、検索には同じセッション名を使います。名前を指定しない新規セッションでは、最初の依頼の先頭行を仮の名前にして、会話中の AI が依頼を短く要約した名前を一度だけ登録します（6.8）。登録できなければ仮の名前が残ります。直近の話題（圧縮時の要約または依頼）と返答は、ペインと一覧のホバー、iPhone のメニューで読めます。
-  - 見出しの下端の線（2px）は、コンテキストの使用量です。使った割合だけ色を塗ります（80% を超えると黄色に近づく）。数字は切り替えのメニューで見ます。
-  - 切り替えのボタン: iPhone は、権限モード・モデル・エフォートを見出しの1つのボタン（権限モードとエフォートを短く出す。例:「編集自動 · 高」）で切り替えます。押すと、権限モード（横並び）・モデル・エフォート（横並び）・コンテキストを1つのメニューで切り替えられます。iPad / Web のペインは、題名とプロジェクトを広く見せるため見出しにボタンを置かず、同じ切り替えを「⋯」メニューの先頭に入れます（2026-12-06 に変更。以前は見出しのボタンで、幅に余裕があれば2つに分けていた）（`packages/web/src/components/SessionControls.tsx`）。
-  - 入力欄は、添付・入力・送信（中断）だけの1行にします。
-  - アプリの見出し（iPad / Web）は 36px にし、ペインの数と操作の説明は「AgentPWA」の文字の title に回します。
-  - 左の一覧（iPad / Web）の各プロジェクトでは、起動中・作業中・完了のセッションを1行で表示します。状態は丸の色（作業中は緑、未読は青、既読は灰色）で示し、コマンドや進捗文は表示しません。行にマウスを載せると状態と経過時間を確認できます。許可待ち・質問・後で読む・停止・エラーには補足の行を残します。
-  - 一覧の上の利用枠は、1つの枠を1行（AI のアイコン・「5時間」「週」・バー・割合・「あと3時間 · 15:30」「あと5日 · 6(日) 15:00」）にまとめます。次に枠が戻る日時（Driver の usage イベントの `resetsAt`）を出し、title に「あと 4日21時間で更新（12/6(日) 15:00）」を出します。設定画面の利用枠にも同じ日時を添えます。
-- **権限モードの切り替え**（全端末共通）: セッションの見出しのボタン（iPad / Web のペインは「⋯」メニュー）に、現在のモード（「毎回確認」「編集は自動」「自動承認」「すべて自動」「計画のみ」。まとめたボタンでは「確認」「編集自動」「自動」「全自動」「計画」）を出します。押すとメニューが開き、実行中・許可待ちのどの状態でも切り替えられます。Web では Shift+Tab でも順に切り替えます（「すべて自動」は確認が要るので、Shift+Tab の巡回には入れません）。
-  - 「自動承認」は、エージェント側の安全判定が操作ごとに許可を決め、危険と判定した操作だけ止めるモードです。メニューに「安全と判定した操作は確認せずに実行します」と説明を添えます。フォルダの制限はありません。エージェントやプランの都合で使えないときは、切り替えに失敗した旨をペインに出し、元のモードのままにします。
-  - 「すべて自動」は、プロジェクトの設定で許可したプロジェクトのセッションでだけ選べます（他のプロジェクトでは無効表示）。選ぶときは確認を1回挟みます。
-  - 「すべて自動」のセッションは、一覧の行に「⚠ 自動」と黄色（`#d29922`）の文字で示し、セッションの見出しでは権限モードのボタンを黄色にします。
-  - 新規セッションの開始画面でも、モードを選べます。既定は「自動承認」です（プロジェクトの設定で変えられます）。
-- **モデルとエフォートの切り替え**（全端末共通）: セッションの見出しのボタン（上の「切り替えのボタン」）で切り替えます。メニューでは、「モデル」（既定 / Opus / Sonnet / Fable / Haiku）と「エフォート」（既定 / 低 / 中 / 高 / 超高 / 最大）を、実行中・許可待ちのどの状態でも切り替えられます。切り替えると会話に「モデルを「…」にしました」と1行出します。新規セッションの開始画面でも選べます。選べる項目は AI ごとに決め、Codex の選択肢は Codex 担当の対応表に合わせます。
-  - 「既定」は、設定タブの「エージェント」で AI ごとに決める既定のモデルとエフォートです（Hub の設定ファイルの `agentDefaults`。全端末で共有。API は `PATCH /api/agent-defaults`）。決めていない項目は CLI の既定になります。新しいセッション（新規セッションの画面、プロジェクト横の＋、AI が Hub の API で作るもの）は、モデル・エフォートを選ばなければこの既定で始まります。前回選んだものは覚えません。ペインのメニューで「既定」を選んだときも、Hub がこの既定に切り替えます。
-  - 同じ「エージェント › Claude」の「Claude in Chrome を使う」（`agentDefaults.claude.chrome`）を ON にすると、このPC（local と、このPCの Runner）で起動する claude に `--chrome` を付け、Chrome の拡張 Claude in Chrome の道具（`mcp__claude-in-chrome__*`）を使えるようにします。`claude -p` は CLI の `/chrome` の設定ではつながらないため、明示が要ります。起動のたびに読むので、変えたあとに起動するプロセスから効きます。SSH のマシンには付けません。
-- **入力欄**（全端末共通。Claude のデスクトップアプリに合わせる）
-  - **ファイルの添付**: 入力欄の左のクリップのボタンで選ぶほか、スクリーンショットなどの画像を貼り付ける、ファイルをペインにドロップする、でも添付できます。送る前は入力欄の上にファイル名（画像は小さなサムネイル）を出し、× で外せます。大きな画像は長い辺 2000px までに縮めて送ります。Hub は送信された画像を SQLite の別テーブルに保存し、セッションの削除時に消します。送信前と送信後のユーザーの添付画像はサムネイルで表示し、マウスを載せるとカーソル付近に最大 200×150px で表示します。押すと会話の上にペイン幅で開き、画像を押すたびに原寸とペイン幅を切り替えます。以前の添付や画像以外はファイル名を表示し、AI の成果物は従来のビュワーで開きます。
-  - **スラッシュコマンド**: 先頭に `/` を打つと、そのプロジェクトで使えるコマンド（組み込み・スキル・`.claude/commands`）の候補を入力欄の上に出します。↑↓ で選び、Tab か Enter で補完、Esc で閉じます（名前を打ち終わっていれば Enter でそのまま送信）。`/model <名前>` と `/effort <段階>` は、モデルとエフォートのボタンと同じ切り替えになります。
-  - **ファイル（@）**: `@` を打つと、セッションの作業フォルダの下のファイルとフォルダの候補を出し、選ぶと `@パス` が入ります（`GET /api/sessions/:id/mentions?q=`。git の作業ツリーなら `git ls-files` で .gitignore の対象を除き、そうでなければ node_modules などを除いてたどる。一覧は Hub が 30 秒覚える）。フォルダを選ぶと閉じずに、その中の候補を続けて出します。AI には文字のまま届きます。
-  - **プロジェクトの候補（#）**: `#` を打つと、プロジェクトに登録した候補（例: 案件の記号 `B01`）を出し、選ぶと `#B01` が入ります。いくつでも続けて入れられます。候補は設定ファイルの `folders` の `tags`（`{ name, description? }` の配列）に置き、設定タブの「プロジェクト」で1行1件（「名前 説明」）で編集します。そのプロジェクトの AI も、ユーザーに頼まれれば `PATCH /api/projects`（本文は `{ path, agent, tags }`。全体を置き換え）で書き換えられます（Hub の hub-guide.ts の説明で伝える。6.8）。そのプロジェクトに候補が無ければ、同じフォルダの別の AI のプロジェクトの候補を使います。
-  - `@` と `#` は、空白の後だけでなく日本語の直後（「案件＃B01」）でも出します（英数字の直後は、メールアドレスなどと区別するため出さない）。日本語入力では記号や英数字が全角（`／` `＠` `＃` `Ｂ０１`）になりやすいので、全角でも同じに扱い、補完した文字は半角にします。
-  - 添付とスラッシュコマンドの補完は、対応している AI（いまは Claude）のセッションでだけ出します。`@` と `#` は AI によらず出します。
-  - **送信と履歴**（キーボード）: Enter で送信、Shift+Enter で改行します。物理キーボードをつないだ iPad も同じです。ソフトキーボードで打つとき（スマホはいつも。iPad は見えている範囲の高さが、その画面幅でいちばん高かったときより 150px より大きく縮んでいるときと、画面をタッチしてから矢印・Tab・Esc・⌘ などの物理キーボードにしか無いキーをまだ押していないとき。後者は、画面の下をふさがず高さが縮まないフローティングキーボードのため）は、Shift+Enter が打てないので Enter が改行で、末尾でもう一度 Enter を押すと送信します。末尾の改行は取り除き、文の途中の空行は残します。スマホは画面の短い辺が 600px 未満のタッチ端末で、`(pointer: coarse)` に頼らない（ペン対応の端末は fine を返すため）。⌘+Enter（Ctrl+Enter）はどの端末でも送信します。日本語入力の変換を確定する Enter では送りません。↑ を押すと、ターミナルの履歴のように、そのセッションで前に送った発言を新しい順に呼び出します（入力欄が空か、カーソルが先頭のとき。呼び出し中はカーソルが1行目なら続けて古い方へ）。↓ で新しい方へ戻り、最後まで戻ると呼び出す前に書いていた文に戻ります。文字を打つと呼び出しは終わります。サブエージェントへの指示と別のセッションからのメッセージは履歴に入れません。
-- **作業詳細**: 矢印を押すと Claude と Codex の途中経過とツールを順に読めます。閉じているときは矢印の横に、直近の依頼の最新の経過の末尾1文とツール1件を表示します。長い文は折り返して全文を表示します。プレビューがない行や開いた行にはツールの完了件数を表示し、完了・失敗のどちらもなければ「作業経過」と表示します。失敗件数は開閉にかかわらず表示します。「作業中…」の横には今回の実行開始からの経過時間を表示します（許可・回答待ちの時間も含みます）。許可・質問・エラー・回答は外に出します。発話の種類が不明でも、疑問符や「ですか」「ますか」「でしょうか」で終わる確定発話は、後でツールが動いても全文を残します。それ以外の種類が不明な発話は作業中に仮に畳み、最後のツールより後の文章はターンが終わったらすべて出します。Hub は両方の AI に逐次報告だけを短くするよう伝えます。
-- **サブエージェント**（プロトコル v10）: AI が作業を任せた子のエージェント（Claude の `Agent` / `Task` ツール）は、本流には「◆ Explore 失敗テストの原因調査」の1行だけを出し、中身はペインの下側のサブペインに出します。
-  - サブペインは、動いているもの・許可待ちはサブエージェントごとのタブ（「状態 種類: 説明」）、終わったもの（完了・失敗・停止）は左端の「✓ 完了 n」1つにまとめます（失敗があれば「✗n」も出す）。まとめのタブの ▾ で終わったものの一覧（新しい順）を出し、選ぶとまとめのタブがその名前になって中身を開きます。中身は、渡した指示（既定は1行。押すと全文）、サブエージェントの発言とツール、作業中の表示です。本流の行を押すと、そのタブを開きます。
-  - タブを押すと、畳んでいれば開き、開いていれば中身を開いたまま切り替え、いま見ているタブなら畳みます（まとめのタブの名前の部分も同じ）。
-  - 新しいサブエージェントが動き出しても中身は開かず、タブの帯だけを出します（中身を開いて見ているときは、見ているタブを変えません）。終わっても勝手には畳みません。帯の右の ∧ / ∨ で開け閉め、× で閉じます（次のサブエージェントが動き出すとまた帯を出します）。開いたときに動いているものが無ければ出しません（本流の行から開けます）。
-  - 本流とサブペインの境目はドラッグで高さを変えられます（ペインの高さに対する割合を端末に覚える。ダブルクリックで戻す）。
-  - サブエージェントが出した許可要求・質問は本流に出し、上に「◆ 種類（説明）から」と添えます。そのタブと本流の行には `!` を付けます。
-  - ペインが低い（本流とサブペインの領域が 360px 未満）ときは分けずに、本流の行の下に中身を埋め込みます（既定は畳んでおき、本流の行を押すと開く）。iPhone では自動では開かず、本流の行を押すとサブペインを全面に重ねて出し、左上の ＜ で本流に戻ります。
-- **新規セッション**: プロジェクトを選んで開始します。開始画面から新しいプロジェクトも作れます（6.3）。一覧の行とペインのヘッダーには「プロジェクト名 · マシン名」を出します（このPCのプロジェクトはマシン名を省きます）。
-  - 画面からの作成はどの AI でも共通です。Web は `POST /api/sessions` に `background: true` を付けます。Hub はプロジェクトや権限などを確かめて `starting` のセッションを返し、認証確認・最初の指示の参照解決・Driver の起動を裏で進めます。準備中も入力でき、送信すると同じ起動の完了を待ってから渡します。起動に失敗したら理由を会話に表示します。指定を省いた場合や AI・このPCのプログラムからの作成では、従来どおり起動結果まで待ちます。
-  - **最初の指示**はプロジェクトと AI の組ごとに端末の下書きに残し、作成が成功したら消します。
-  - **空のセッションは残さない**: 最初の指示なしで始めて、何も書き込まずに閉じたセッション（名前が「新しいセッション」のまま）は Hub が消します。消すのは、ペインを閉じた・ペインを別のセッションに切り替えた（iPhone は詳細画面から離れた）とき、停止・アーカイブしたとき、Hub の起動時（前回の残り）です。送信するか名前を付ければ、空ではなくなります。
-  - **AI が作ったセッション**: セッションの中の AI は、Hub の API で新しいセッションを作れます（6.8）。作られたセッションは、開いている端末で自動的に開きます（iPad / Web は新しいペイン、iPhone はその会話の画面）。
-- **セッションのアーカイブと削除**（全端末共通。Claude のデスクトップアプリ・スマホアプリと同じ考え方）
-  - 操作する場所: iPhone は一覧の行を左にスワイプして「アーカイブ」「削除」を出します。iPad / Web は、一覧の行の右クリック（iPad は長押し）とペインのヘッダーの「⋯」メニューから選びます。
-  - **アーカイブ**: 一覧から外し、一覧の末尾の「アーカイブ済み（件数）」に畳んで入れます。履歴は残り、開いて読めます。「アーカイブを解除」で一覧に戻し、送信すれば続きから再開します。画面下に「アーカイブを解除」を数秒出します。解除だけでは作業は再開しません。
-  - **削除**: Hub の記録（会話とイベント）と、エージェント側の履歴（Driver が対応していれば）を消します。元に戻せないので、「このセッションを削除します。元に戻せません」と確認を1回挟みます。削除ボタンの文字はエラー色（`#f85149`）にします。
-  - 実行中・許可待ち・質問待ちのセッションは、Hub がエージェントを止めてからアーカイブ・削除します。このときは作業が停止することを事前に確認します。
-  - アーカイブ・削除したセッションを開いているペインは、すべての端末で閉じます（ペインの並びの自動保存からも外します）。未読・待ちの件数とアプリアイコンのバッジも数え直します。
-  - アーカイブ済みのセッションは、自動では削除しません。
-
-### 5.1 ファイルビュワー
-
-エージェントが作ったり変えたりしたファイル（HTML のスライド、画像、PDF、Markdown、ソースコード）を、PWA の中で見るための機能です（全端末共通）。Claude のデスクトップアプリで、チャット内のパスをクリックするとプレビューで開くのと同じ考え方です。開発用サーバー（`localhost:3000` など）のプレビューは扱いません（9）。
-
-**開き方**
-- 会話の中のファイルのパスをタップ（クリック）すると開きます。パスとして扱うのは次のものです。
-  - ツールの行のうち、ファイルを対象にするもの（`Write`、`Edit`、`Read` など）。
-  - 許可カードの変更ファイル（`FileChange.path`）の「開く」。いまのファイルを開きます。新しく作るファイル（`add`）は、許可するまで無いので出しません。
-  - 返答の Markdown の中のインラインコードのうち、拡張子付きでプロジェクト内のパスに見えるもの（`slides/index.html` など。`src/a.ts:12` のような行番号は外して開く）。ビュワーで開いた Markdown の中も同じです。
-- プロジェクトのフォルダの外のファイルも、画像・HTML・Markdown・PDF・動画など一般的な種類なら開けます（6.7）。それ以外の種類（`.json`・`.txt`・隠しファイルなど）や、ファイルが無いときは、開かずに「ファイルを開けません: <理由>」とビュワーに出します。
-- ファイルのリンク（上のパス）を右クリック（iPad は長押し）すると、メニューを出します: 「ビュワーで開く」「新しいウィンドウで開く」「エクスプローラーで表示」「パスをコピー」（プロジェクトのフォルダにつないだ絶対パス）。
-  - 「エクスプローラーで表示」は、Hub の PC にあるファイル（SSH 先のマシンのプロジェクトでない）のときだけ出します。Hub の PC の画面で、エクスプローラー（macOS は Finder）がそのファイルを選んだ状態でフォルダを開きます（`POST /api/sessions/<ID>/reveal`、本文は `{ path }`。どの端末から押しても開くのは Hub の PC）。Hub がどちらで開けるかは `/api/info` の `reveal`（`explorer` / `finder`。開けない PC では無い）で知らせます。UNC パスは開きません。
-- 「新しいウィンドウで開く」とヘッダーの「新しいタブで開く」は、ビュワーだけの画面（`/?viewer=<セッションID>&path=<パス>`）を開きます。Markdown はペインと同じくプレビュー（ソースの表示に切り替えられる）、文字のファイルは行番号付きで出し、中の Markdown のファイルのリンクはそのウィンドウの中で開きます（戻るで前のファイルへ）。HTML・PDF・画像・動画は、その画面がすぐ `/files/` の URL へ移ります（ブラウザがそのまま出せるため）。
-- ツールの行のパスは、`tool` イベントの `paths`（プロトコル v5）を使います。`paths` が無いイベント（v4 以前の記録や、入れていない Driver）は、パスを取り出さず、開けない行として扱います。
-
-**表示する場所**
-- iPad / Web では、リンクから開くときも AI が自動で開くときも、会話の右隣にプレビューを表示します。会話が画面にないときは右端に会話ごと開きます。会話とプレビューは通常の2列分の幅で、上端いっぱいにセッションの見出しと番号を表示します。その下の右側にプレビュー専用の見出しを置き、ファイル名またはページ名と、再読み込み・全画面・ダウンロード・別タブのうち使える操作を並べます。プレビューの見出し右端の × はプレビューだけ、セッションの見出し右端の × は両方を閉じます。
-- どちらを操作しても両方を青枠で囲み、操作中の題名かファイル名に下線を引きます。中央の境界をドラッグすると幅の比率が変わり、ダブルクリックで半分ずつに戻ります。位置・幅の比率・ファイルのパスは端末に保存します。同じ会話から次のファイルを開くと中身を差し替えます。
-- iPad / Web で、ビュワーのペインの「新しいタブで開く」（http のページを出せないときの「新しいタブで開く」も同じ）を押すと、別タブで開くと同時にそのビュワーのペインを閉じます（同じものを2か所に出してペインの幅を取らないため。ファイルの種類によらず同じ）。閉じたあと、そのセッションのペインの入力欄の上に「別タブで表示中 ［<ファイル名> をペインに戻す］ ×」の行を出します。押すと会話の右側に閉じる前の幅の比率で戻し、× は行だけを消します。行はセッションごとに 1 つで、ペインの並びと一緒に保存し、同じセッションからビュワーでファイルを開いたときも消します。別タブを閉じても自動では戻しません。「新しいタブで開く」は、画面が `window.open`（`noopener` にしない）で開き、そのタブを開いたセッションのものとして覚えます（下の「別タブとのやり取り」。Ctrl などを押しながらのクリックと、開けなかったときは、今までどおり `noopener` のリンクで開く）。ページ（ファイルの HTML・URL のページ）が自分のボタンで別タブを開くときは、`agentpwa:popout`（下の「HTML からの添付」の表）に `url` を付けて送れば、画面がタブを開いて同じようにペインを閉じます。`url` を付けずに、自分で `window.open` したあとに送っても閉じます（送らないページは、画面からは別タブを開いたことが分からないので閉じません）。
-- iPhone: セッションの詳細の上に、全画面で重ねて開きます（`#/f/<セッションID>?path=…`）。左上の「閉じる」（戻る）で会話に戻ります。
-- iPhone と単独のビュワーでは、見出しにファイルのパスとプロジェクト名、ファイルの大きさを表示します。iPad / Web の「ペインをロック」と「ほかのペインを閉じる」は、セッションの見出しに置きます。
-- 「ダウンロード」は、表示の中身（HTML ならスクリプトで動いた後の画面）ではなく、元のファイルをそのまま、元のファイル名で端末に保存します。`/files/…?download=1` を開き、Hub は `Content-Disposition: attachment`（日本語の名前は `filename*`）を付けて返します。開けるファイルの範囲は表示と同じです。
-
-**ファイルの種類ごとの表示**
-
-| 種類 | 拡張子の例 | 表示のしかた |
+| Rank | State | Ordering |
 |---|---|---|
-| HTML | `.html` `.htm` | サンドボックス付きの iframe で表示し、スクリプトも動かす（7）。同じフォルダの画像・CSS・JS は相対パスで読める |
-| 画像 | `.png` `.jpg` `.gif` `.webp` `.svg` | `<img>` で表示。SVG も `<img>` で開き、中のスクリプトは動かさない |
-| PDF | `.pdf` | ブラウザ内蔵の PDF 表示を iframe で使う。サンドボックスにすると内蔵の PDF 表示が動かないので、PDF だけはサンドボックスにしない（PDF の中身はブラウザ側で隔離される） |
-| 動画・音声 | `.mp4` `.webm` `.mp3` | `<video>` / `<audio>` |
-| Markdown | `.md` | 会話と同じ `react-markdown` + `remark-gfm` で表示。「プレビュー」と「ソース」を切り替えられる |
-| CAD | `.step` `.stp` `.iges` `.igs` `.brep` | ブラウザ内でメッシュに変換。回転、移動、拡大縮小、ワイヤー表示に対応。選んだ視点（全体・正面・上面・右側）は下線で示し、自由回転で向きが変わると下線を外す |
-| メッシュ | `.stl` `.3mf` `.obj` `.ply` | 同じ 3D 表示。STL は ASCII とバイナリ、3MF は部品の配置と単位に対応。材質、印刷設定、点群は対象外 |
-| 加工図 | `.dxf` | テキスト DXF のモデル空間の線分、ポリライン、円、円弧を XY 平面で確認。寸法、文字、ブロックなどは省略 |
-| 部品表 | `.xlsx` `.csv` `.tsv` | 先頭 1,000 行・64 列を 100 行ずつ表示。Excel は表示シートの保存済みの値のみ。書式や日付の変換、数式の再計算は行わない |
-| テキスト・ソース | 上記以外の文字のファイル | 行番号付きで、文字のまま表示（色分けは後で足す） |
-| その他 | バイナリ | 「このファイルは表示できません」と、大きさと「ダウンロード」を出す |
+| 1 | Pending approval | Longest wait first |
+| 2 | Pending question | Longest wait first |
+| 3 | Unread completion or manually marked unread | Longest wait first |
+| 4 | Running or starting | Longest wait first |
+| 5 | Read later, except pending approvals | Order marked |
+| 6 | Read idle sessions, errors and stopped sessions | Most recent activity first |
 
-- 文字のファイルとして表示するのは 2MB まで、それより大きいものは先頭だけを出し、「全体をダウンロード」を添えます。
-- CAD・メッシュ・加工図・部品表は、プロジェクトと追加の閲覧フォルダ内で、ペインと別タブの両方から開けます。Hub のアクセス範囲とファイル種別はそのままで、Web が実パスの拡張子を判定します。解析は Web Worker 内で行います。外部の変換サービスにファイルを送りません。
-- 3D と図面の描画には WebGL 2 を使います。外形はメッシュからの概算です。STEP・IGES・3MF は mm 表示で、それ以外は元データの座標値です。プレビューの上限は 3D が 50 MiB、図面と表が 10 MiB、解析時間が 90 秒です。表示できないときも見出しから元ファイルを保存できます。
-- HTML のスライドを見るために、次のことに対応します。
-  - 矢印キー・スワイプでのページ送り（スクリプトを動かすので、スライド側の操作がそのまま効く）。iframe にフォーカスを移すため、開いたときに iframe をフォーカスします（ほかの欄で文字を打っている途中なら移しません）。
-  - 全画面: Web と iPad は iframe の全画面表示（`allowfullscreen`）を使います。iPhone の Safari は要素の全画面表示ができないので、ビュワーを画面いっぱいに広げてヘッダーを隠し、右上に小さな「全画面を終了」ボタンだけを出します（iframe の中のタップは外から受け取れないため、常に出しておく）。
-  - reveal.js などを CDN から読むスライドは、端末がインターネットにつながっていればそのまま動きます。
-  - できないこと: 中身は別のオリジン扱いなので、同じフォルダのファイルを `fetch()` で読むものや、`<script type="module">` で読むもの（Vite などでビルドした出力）は動きません。`/files/` に CORS を付けると、別のサイトのページからもファイルを読めてしまうためです。動かしたいときは、1つの HTML にまとめてもらうか、「新しいタブで開く」ではなく `tailscale serve` で公開して見ます。
-- 動画: iPhone / iPad の Safari は Range で読めないと動画を再生しないため、`/files/` は Range に対応します。
-- 再読み込み: 自動では読み直しません。ヘッダーの「再読み込み」で読み直します。開いているファイルが同じセッションの `Write` / `Edit` で変わったときは、「再読み込み」の横に青（`#4493f8`）の点を付けて知らせます。
+Read later is user-controlled and takes precedence over every state except approval. The app badge and attention shortcut cover ranks 1–3. Open decisions remain reachable separately. Pinning, manual unread and read-later markers let a user keep sessions visible. Copy a session ID from its menu when referring to it elsewhere.
 
-**HTML からの添付（書き込みを入力欄へ）**
+In the desktop sidebar, show three recent finished sessions per project or job. Pinned, pending, active, read-later and already open sessions remain visible outside this limit. Phone history and archives start with ten. Show ten more per request and remember the expanded count while the page stays open.
 
-ビュワーで開いた HTML（3D の設計案に Apple Pencil で書き込むものなど）から、確定した絵を、そのビュワーを開いたセッションの入力欄に添付できます。スクリーンショットを貼ったときと同じ添付になり、送信はユーザーが入力欄で押します。HTML の中から送信・許可の操作・API の呼び出しはできません（7）。
+## 5. Interface
 
-- やり取りは `postMessage` だけです。画面（`packages/web/src/lib/viewerBridge.ts`）は、`event.source` がそのビュワーの iframe の `contentWindow` のものだけを受け付けます。サンドボックスの iframe のオリジンは `null` なので、画面から HTML へは送り先を `'*'` にして送ります（中身は id などだけ）。
+Group sessions by project. Each project pairs an execution folder with one AI. The same folder may have separate registrations for both agents. Job grouping, drafts, outputs, offline delivery and scheduled requests are described in [daily use](daily-use.md).
 
-| 向き | type | 中身 |
-|---|---|---|
-| HTML → 画面 | `agentpwa:hello` | 読み込んだとき。`agentpwa:store-ready` を返し（下の「HTML の保存」）、添付できるセッションなら続けて `agentpwa:ready` を返す（添付に対応していない AI では返さない） |
-| HTML → 画面 | `agentpwa:attach` | `id`（200 文字まで）、`name`、`mime`（`image/png` だけ）、`dataUrl`（`data:image/png;base64,`。PNG の 10MB まで）、`caption`（2000 文字まで）、`meta`（JSON で 1MB まで）。同じ HTML から同じ `id` が来たら差し替える |
-| HTML → 画面 | `agentpwa:detach` | `id` の添付を外す |
-| HTML → 画面 | `agentpwa:insert` | `text`（2000 文字まで）を入力欄のカーソルの位置に**文字として**入れる（添付ではない）。`req`（返事に付け返す任意の文字列。200 文字まで）は省略できる |
-| HTML → 画面 | `agentpwa:popout` | ページの中のボタンで別タブに出す。ヘッダーの「新しいタブで開く」と同じく、そのビュワーのペインを閉じて「ペインに戻す」の行を出す（iPad / Web のペインのときだけ）。`url`（http(s) で、送り元の `event.origin` と同じオリジンのもの）があれば、画面がそのタブを開いて覚え（下の「別タブとのやり取り」）、`agentpwa:popped` を返す。`req`（返事に付け返す任意の文字列。200 文字まで）は省略できる。`url` が無いときは、ページが自分で開いたものとして、ペインを閉じるだけ |
-| 画面 → HTML | `agentpwa:ready` | `hello` への返事（`session` にセッション名、`insert: true`、`popout: true`。`popout` は「`agentpwa:popout` に `url` を付ければ画面がタブを開き、そのタブとも話せる」の印） |
-| 画面 → HTML | `agentpwa:popped` | `url` 付きの `popout` への返事。`req`、`ok`（開けたら `true` で、ペインを閉じる。ブラウザに止められた・`url` が受け付けられないときは `false` と `reason` で、ペインは閉じない） |
-| 画面 → HTML | `agentpwa:attached` / `agentpwa:rejected` | 添付した（`replaced`、`count`、`session` に入れた先のセッション名）/ 受け付けなかった（`reason`。直接開いたタブで入れる先が無いときは `noTarget: true`） |
-| 画面 → HTML | `agentpwa:sent` | その添付を含むメッセージを送信した（`ids`） |
-| 画面 → HTML | `agentpwa:detached` | 入力欄の × で外した（`id`） |
-| 画面 → HTML | `agentpwa:inserted` / `agentpwa:insert-rejected` | 文字を入れた（`req`、`text` は実際に入れた文字、`session` に入れた先のセッション名）/ 入れなかった（`req`、`reason`。直接開いたタブで入れる先が無いときは `noTarget: true`） |
+**Phone.** Switch between sessions and settings with the bottom tabs. Project tabs narrow the list. Conversations and viewers fill the screen. Swipe a session left for archive and deletion. Use the session heading to choose permission, model and effort.
 
-- 添付の数は入力欄の上限（10 件）に含めます。書き込みの絵があるときは、送信時に下の `.json` が1つ増えるので、その分も数えます。
-- 入力欄の添付は、セッションごとに画面のメモリに持ちます（`lib/pendingFiles.ts`）。iPhone でビュワーから会話に戻っても消えず、同じセッションを2枚のペインで開けば同じ一覧を見ます。ページを読み直すと消えます。
-- 添付したときは、画面の下に「<名前> を「<セッション名>」の入力欄に添付しました（送信はまだです）」と出します（iPhone では入力欄が見えないため）。
-- 送信すると、AI に次の形で届きます。
-  - 画像は、スクリーンショットと同じく画像として渡します（大きいものは縮める）。
-  - `caption` は、本文の末尾に「[ビュワーで書き込んだ絵]」の段落を足し、1行ずつ「画像 N 枚目（<名前>。<HTML のパス> で書き込み）: <caption>」と書きます。
-  - `meta` は、1回の送信ぶんを `viewer-markup-<時刻>.json`（`{"kind":"agentpwa-viewer-markup","v":1,"items":[{"image","imageIndex","id","html","caption","meta"}]}`）にまとめて添付します。`meta` が1つも無ければ付けません。Claude には、画像以外のほかの添付と同じく、保存したパスを本文に書き足して渡します。
-- iPhone では、会話に戻るとビュワーが閉じるので、`agentpwa:sent` と `agentpwa:detached` は HTML に届きません。
-- **文字の差し込み**（`agentpwa:insert`）: 部品・面・寸法などを `&番号`（例 `&XX000-0100-5001:f12`）の文字で入力欄に入れるためのものです。
-  - 入れる先は、そのビュワーを開いたセッションの入力欄です。入力欄が最後にあったカーソルの位置（端末のメモリに持つ。知らなければ末尾）に入れ、前後が空白・改行・文の端でなければ空白を1つ足します。続けて入れると、前に入れたものの後ろに並びます。
-  - 改行とタブは空白にし、前後の空白を外します。空・2000 文字を超える・制御文字を含む・アーカイブしたセッションのときは `agentpwa:insert-rejected` を返します。
-  - 入力欄にはフォーカスを移しません（iPad で画面のキーボードが出ないように）。入れたときは、画面の下に「<文字> を「<セッション名>」の入力欄に入れました（送信はまだです）」と出します。
-  - iPhone でビュワーを全画面で見ているとき（入力欄が出ていない）も入り、会話に戻ると入力欄にあります。
-  - 添付とちがい、AI がファイルの添付に対応していなくても使えます（いまは Claude と Codex のどちらも添付に対応しているので、`ready` が来れば使えます）。
+**Tablet and desktop.** Use collapsible projects in the sidebar and a horizontally scrollable arrangement of columns and stacked panes. Persist the layout per device. Drag pane headers, or hold a header on a tablet, to insert panes while preserving surrounding order. Preview reordering against the original positions. Respect reduced motion. Drop a sidebar session in the center to use a pane or near an edge to split it. Drag dividers to resize. Double-click for equal widths or heights. Closing other panes preserves locked panes.
 
-**別タブとのやり取り**（PC のブラウザの中だけ。端末はまたがない）
+- Number panes left to right and top to bottom within each column. Use Alt+1 through Alt+9 to focus a pane and Alt+J by default to cycle through pending work. Open an undisplayed conversation on the right. Selecting an existing one preserves its splits and previews.
+- Focus the composer on deliberate selection. An AI opening a pane must preserve the current typing position. Process Esc in dialogs and text composition before interrupting the focused session. Register shortcuts in `packages/web/src/lib/shortcuts.ts` so settings and controls agree.
+- The project gear and context menu open project settings. Global settings group general options, projects, shortcuts, notifications and connections. Phone settings omit desktop shortcuts.
 
-ビュワーのペインから別タブに出したページでも、`agentpwa:insert` と `agentpwa:attach` で、そのペインのセッションの入力欄に入れられます。
+**Sessions.** Use one title in the header, sidebar and search. An untitled conversation starts with a provisional first line. Show the job code and registered name where available. Prefer job information over project and machine names in narrow headers. A 2 px line shows context consumption, approaching yellow above 80%. Quota bars show consumption, reset time and remaining time as space permits.
 
-- 画面は、ヘッダーの「新しいタブで開く」（2 か所。http のページを出せないときのものも）と、`url` 付きの `agentpwa:popout` で、`window.open(url, '_blank')`（`noopener` にしない）でタブを開き、開いた `Window` を「どのセッションのものか・受け付けるオリジン」と一緒に覚えます（`lib/viewerBridge.ts` の `openViewerTab`）。`agentpwa:popout` は iframe の中のクリックの直後に届くので、ユーザーの操作として開けます。
-- 受け付けるオリジンは、開いた URL のオリジンです。この画面と同じオリジンの URL（`/files/` の HTML、ビュワーだけの画面）は、`/files/` の HTML が CSP のサンドボックスでオリジンが `null` になるので、`null` も受け付けます。
-- 覚えたタブから届いたメッセージ（`event.source` がそのタブで、`event.origin` が受け付けるオリジン）は、そのセッションのビュワーのペインから来たのと同じに扱います: `hello` → `ready`（`insert: true`、`popout: true`）、`insert`、`attach` / `detach`（`sent` / `detached` もそのタブへ）、`popout`（`url` 付きなら同じセッションでもう 1 つタブを開いて覚え、`popped` を返す。`url` 無しは何もしない。閉じるペインが無いため）。HTML の保存（`store`）は、URL のページのときと同じく使いません（`store-ready` も返さない）。
-- 閉じたタブ（`closed`）は忘れます。画面を読み直すと全部忘れます（タブは `ready` が来ないので、クリップボードなど自分の代わりの手に戻る）。
-- タブのページは `window.opener` に `agentpwa:hello` を送り、`agentpwa:ready` が来たら `insert` / `attach` をそこへ送ります。届かなければクリップボードを使います。
-- iPad では今までどおり（タブを開けても、ページはクリップボードを使ってよい）。
+- Default permissions come from the project, normally `auto`. This mode delegates risk review to the agent. `full_auto` requires a separate project opt-in and a visible warning. Change settings from the pane menu or phone heading. Resolve model and effort defaults per AI. Filter choices through the [driver contract](protocol.md#32-model-and-effort).
+- The composer supports file picking, image pasting, drag and drop, slash command completion and file (`@`) and job (`#`) suggestions. Allow triggers immediately after Japanese text while avoiding matches inside addresses and identifiers. Respect driver capability flags. Enter sends and Shift+Enter inserts a newline on a physical keyboard. Text conversion confirmation must leave the draft intact.
+- Expand work details to read progress and tools in order. Keep final answers, questions and decisions visible. Show child work in a resizable subpane with individual active tabs and grouped finished work. New child activity must preserve the selected tab. Below 360 px of usable height, display child details inline. Route all pending child decisions into the main conversation with their source.
+- Start from an existing project or create one. Save the first draft per project and AI until creation succeeds. Avoid retaining untouched, unnamed empty sessions. AI-created sessions follow section 6.8.
+- Archive hides a session and preserves readable history until restored. Delete removes Hub records and, when supported, the corresponding agent history. Explain the consequences before stopping active work. Close affected panes on every device and update saved layouts. Archives have no automatic expiration.
 
-**直接開いたタブ**（PC のブラウザの中だけ。端末はまたがない）
+### 5.1 File viewer
 
-アドレスバーやブックマークから直接開いたビュワーのタブ（親も `window.opener` も無い）からも、`agentpwa:insert` と `agentpwa:attach` で入力欄に入れられます。入れる先は「**最後に触った AgentPWA の画面**の、**フォーカス中のペイン**のセッション」です。無ければタブはクリップボードに戻ります。
+Open files from message links, tool paths or the outputs list. On desktop and tablet the viewer can sit beside a session. On phones it opens full screen. Preserve a route back to the originating message. File access is governed by section 6.7.
 
-- 中継のページ: AgentPWA の画面（マウスの端末だけ）は、プロジェクトのビュワーの URL（`viewerUrl`）ごとに、同じ場所の `agentpwa-bridge.html`（`new URL('agentpwa-bridge.html', viewerUrl)`）を見えない iframe（`sandbox="allow-scripts allow-same-origin"`）で読み込んでおきます（`components/ViewerBridges.tsx`、`lib/viewerDirect.ts`）。中継のページはビュワー側が用意します。https の画面からは http の中継のページを読めないので（混在コンテンツ）、ループバック以外は読み込みません。
-- タブと中継のページは同じオリジンなので、`BroadcastChannel('agentpwa')` で話します（AgentPWA と 8443 のビュワーのように同じサイトなら、iframe の中でもブラウザの保存の仕切りを受けない）。
-
-| 向き | 中身 |
+| Type | Presentation and limits |
 |---|---|
-| タブ → 中継（BroadcastChannel） | `{ dir: 'up', tab, msg }`。`tab` はタブが作るランダムな文字列（100 文字まで）、`msg` は `agentpwa:hello` / `insert` / `attach` / `detach`（ペインのときと同じ形） |
-| 中継 → 画面（postMessage） | `{ type: 'agentpwa:relay', v: 1, tab, data: msg }` |
-| 画面 → 中継（postMessage。送り先は中継のページのオリジン） | `{ type: 'agentpwa:relay', v: 1, tab, data: <返事> }` |
-| 中継 → タブ（BroadcastChannel） | `{ dir: 'down', tab, msg: <返事> }`。タブは自分の `tab` のものだけを受け取る |
+| HTML | Script-enabled sandboxed iframe with relative images, CSS and JS |
+| Images including SVG | Image element so embedded SVG scripts stay inactive |
+| PDF | Browser PDF viewer in its own iframe without the HTML sandbox required for other documents |
+| Video and audio | Native media controls |
+| Markdown | react-markdown and remark-gfm, with preview and source modes |
+| STEP, STP, IGES, IGS, BREP | Browser-side mesh conversion, orbit, pan, zoom, wireframe and standard views |
+| STL, 3MF, OBJ, PLY | Mesh viewer with ASCII and binary STL, 3MF placement and units. Materials, print settings and point clouds are outside scope. |
+| DXF | XY view of text DXF model-space lines, polylines, circles and arcs. Dimensions, text and blocks are omitted. |
+| XLSX, CSV, TSV | Up to 1,000 rows and 64 columns in pages of 100. Excel uses saved values from visible sheets without recalculating formulas or converting formats. |
+| Text and code | Numbered lines, preview up to 2 MB and offer full download |
+| Other binaries | Size and download link |
 
-- 画面は、`event.source` が中継のページの iframe で、`event.origin` がそのオリジンのものだけを受け付けます。
-- 画面が複数あっても、受け取るのは最後に触った画面だけです（同じオリジンの画面どうしで `localStorage` の `agentpwa:activeScreen` に印を持つ。フォーカス・クリック・キーで付け、閉じるときに消す）。ほかの画面は黙ります。
-- フォーカス中のペイン: 青い枠のペイン（ペインが 1 枚ならそれ）に出ているセッションです。ビュワーのペインならそれを開いたセッション、Todo の項目のペインならその元のセッションです。Todo の一覧のペインや空のペインのときは「入れる先が無い」です。
-- `hello` → `ready`（`insert: true`、`direct: true`、`session` はいまのフォーカス先のセッション名か `null`。`popout` は付けない）。AgentPWA の画面が開いていなければ返事は来ません。
-- `insert` / `attach` は、届いたときにフォーカス中のペインのセッションに入れます（毎回そのときの先）。入れる先が無いときは `insert-rejected` / `rejected` に `noTarget: true` を付けて返すので、タブはすぐクリップボードに戻ります。
-- `detach` は、そのタブが添付した先から外します。`sent` / `detached` もそのタブへ返します。HTML の保存（`store`）と `popout` は使いません。添付の「どの HTML で書き込んだか」は `<viewerUrl>#tab=<tab>` です。
+#### Interactive HTML
 
-**HTML の保存（書き込みを残す）**
+The [viewer example](../examples/viewer.html) illustrates the message bridge. Use `postMessage` with the `agentpwa:` prefix. Verify the sending window and permitted origin before handling a request. Attachments and inserted text are drafts. The user decides when to send.
 
-ビュワーの HTML はサンドボックスの iframe（オリジンが `null`）で動くので、`localStorage` などに触ると SecurityError になり、閉じると書き込みが消えます。URL も `/files/<セッションID>/…` でセッションごとに変わります。そこで画面が頼まれて、Hub に **HTML のファイルごと**（実パス。Windows では小文字にそろえる）に文字列を保存します。セッション・端末・開き方（相対パスか絶対パスか）が変わっても、同じファイルなら同じデータが戻ります。
-
-| 向き | type | 中身 |
-|---|---|---|
-| 画面 → HTML | `agentpwa:store-ready` | `hello` への返事。どの AI のセッションでも返す。これが来たら `localStorage` の代わりに下を使う |
-| HTML → 画面 | `agentpwa:store-get` | `req`（返事に付け返す任意の文字列）、`key`（200 文字まで） |
-| 画面 → HTML | `agentpwa:store-value` | `req`、`key`、`value`（文字列。無ければ `null`）。読めなかったときは `error` も付く |
-| HTML → 画面 | `agentpwa:store-set` | `req`、`key`、`value`（文字列で 4MB まで。JSON は文字列にして渡す。`null` で消す） |
-| 画面 → HTML | `agentpwa:store-saved` | `req`、`key`、`ok`（`false` なら `reason`） |
-
-- どの HTML のデータを読み書きするかは、画面がビュワーで開いているファイルで決めます。HTML からはほかのファイルのデータに触れません。1つの HTML が残せるキーは 50 個までです。
-- 同じキーへの保存は1つずつ Hub に送り、送っている間に来たものは最後の1つだけを次に送ります（線を引くたびに保存しても詰まらないように）。途中で飛ばしたものには `store-saved` を返しません。まだ送り終わっていない値は、`store-get` にそのまま返します。
-- Hub では `hub.db` の `viewer_store` 表に置き、API は `GET /api/sessions/:id/viewer-store?path=&key=` と `PUT /api/sessions/:id/viewer-store`（本文は `{ path, key, value }`）です。`path` はそのセッションのビュワーで開けるファイル（HTML だけ）に限ります。
-- 同じ HTML を2つの端末で同時に書き換えると、後から保存した方が残ります。
-
-**URL を開く（AI が開かせるページ）**
-
-AI は、ユーザーに見てほしい Web のページ（設計案のプレビューなど）の URL や、プロジェクトのファイルを、セッションのビュワーのペインに開かせられます（6.8）。
-
-- `POST /api/sessions/:id/view` に `{ "url": "https://…" }`（http / https。ユーザー名・パスワード付きは不可。4096 文字まで）か `{ "path": "…" }`（ビュワーで開けるプロジェクトのファイル。無ければ 404）のどちらか1つを送ります。応答は `{ "ok": true, "screens": <そのとき Hub につながっていた画面の数>, "outdated": <そのうち古い版の Web の画面の数> }` です。古い版の画面は view を知らず開かないことがあります（画面には「新しい版があります」が出て、読み込み直すと新しい版になります）。
-- Hub は、つながっている画面へ WebSocket の `{ type: "view", sessionId, url | path }` を配ります。Hub には残さないので、つながっていなかった画面には後から出ません。
-- iPad / Web: そのセッションのビュワーのペインに開きます（無ければ、そのセッションのペインの右に足す。会話のパスを押したときと同じ）。ペインの並びには URL のまま残ります。
-- **プロジェクトのビュワー**: プロジェクトに Web ページ（例: 3D モデルのビュワー）を結び付けられます（設定ファイルの `folders` の `viewerUrl`。http / https）。iPad / Web の左の一覧のプロジェクトの行の＋の左にボタンが出て、押すとそのページをセッションのビュワーのペインに開きます。開く先のセッションは、フォーカス中のペインがそのプロジェクトのセッションならそれ、無ければペインに出ているそのプロジェクトのセッション（並びの先頭から）、それも無ければ＋と同じく新しいセッションを始めてその右に開きます。設定タブの「プロジェクト」か `PATCH /api/projects`（本文は `{ path, agent, viewerUrl }`。`null` で外す）で変えます。iPhone には出しません。
-  - 左の一覧では、プロジェクト見出しを右クリックまたは長押しして「ビュワーを開く」を選べます。Todo がある行は、一覧の幅が 270px 未満になると地球儀ボタンを隠し、Todo、設定、新規作成を1行に保ちます。
-- iPhone: そのセッションの会話かビュワーを見ているときだけ、全画面のビュワーで開きます（ほかの画面を見ているときには割り込まない）。
-- URL のページは iframe で開き、`sandbox="allow-scripts allow-same-origin allow-popups allow-forms allow-downloads allow-modals"` を付けます。ページは PWA と別のオリジンなので、`allow-same-origin` を付けても PWA の画面や Hub の API には触れず、ページは自分のオリジンの `localStorage` や API を使えます。PWA と同じオリジンの URL のときだけは、ファイルの HTML と同じく `allow-same-origin` を付けません。
-- PWA を https（tailscale serve）で開いているとき、http のページはブラウザが止めます（混在コンテンツ。`localhost` などこの端末の中のものを除く）。その場合はペインに理由と「新しいタブで開く」を出します。ペインの中で見せたいページは、`tailscale serve --https=<ポート>` などで https にします。
-- ヘッダーには URL、「再読み込み」、「全画面」、「新しいタブで開く」（iPad でも出す）を置きます。「ダウンロード」はありません。
-- ページからの `postMessage` は、ファイルの HTML と同じ受け口（「HTML からの添付」と「文字の差し込み」）で受けます。ただし「HTML の保存」は使えません（`store-ready` を返さず、`store-get` / `store-set` は無視する）。添付の `meta` の `html` などには URL が入ります。
-
-### 5.2 aidb の Todo
-
-一覧と会話から開いた詳細の「新しいタブで開く」は、同じ DB の表と選択中の詳細を単独タブに出します。Web・iPad の元のペインはタブを開けたときだけ閉じます。「ペインに戻す」で戻れます。別タブから会話に渡す操作は、開いた元の画面の入力欄を使います。
-
-部品ツリー（`part`）に `number` と `catalog` があれば「部品番号・型番一覧」で現行部品を番号順に表示できます。部品の値を優先し、関連する採番台帳（`number.part`）の番号と型番を組ごとに補います。手配区分に同じ手配先の規格品とフレームがある場合は、両方の型番をまとめて絞り込めます。行を押すと元の部品の詳細が開きます。通常表示の列・グループ・開閉設定は変えません。
-
-[aidb](https://github.com/GS-Bacon/AIDBMS)（AI が書いて人が見る、git で管理できる DB）の Todo を、プロジェクトからペインで開きます。どのプロジェクトでも同じ部品が動き、表示は aidb の `describe` のスキーマから作ります。
-
-**結び付け**: Hub と同じPCのプロジェクトだけが対象です（SSH のマシンのプロジェクトは、aidb サーバーがそのマシンで動くので、いまは扱いません）。
-
-**aidb サーバーの起動**: aidb サーバーは常駐しないので、PC を再起動すると止まったままになります。Hub は aidb サーバーに接続を断られたら（待ち受けが無い）、`aidb start` で起動してから送り直します（通知の接続も同じ）。同時に何本来ても起動は 1 回にまとめ、60 秒より短い間隔では起動し直しません（起動できないときは「aidb サーバーにつながりません」のまま、今までどおり間を空けて試し直す）。送り直すのは断られたときだけです（途中で切れた書き込みが二重にならないように）。
-
-**aidb サーバーが応答しないとき**: 接続は受け付けたまま返事をしない状態では、返事を待つのは読み出し（GET）で 10 秒、書き込みで 15 秒までにし、時間切れは送り直しません。時間切れが 2 回続いたら 30 秒の間は「応答なし」として、aidb サーバーに送らずにすぐ 503（`aidb_timeout`、「aidb サーバーが応答しません」）を返します（同時に来た要求がそれぞれ時間切れまで待たないように）。その間は認証の要らない `/api/health` で 5 秒に 1 回まで回復を確かめ、返事が来たら通常に戻します。遅い応答のログには、aidb の中継だけ DB 名を除いた操作の形（`c/todo` など）を添えます。
-
-- プロジェクトのフォルダの `.aidb` が aidb の登録（`AIDB_HOME` か `~/.aidb` の `registry.json`）にあれば、その DB を使います。Hub は登録を 30 秒ごとに読み直すので、あとから登録した DB にも気付きます。
-- DB をフォルダの外に置くプロジェクトは、設定ファイルの folders に `"aidb": { "db": "<DB 名>" }` を書きます（こちらが優先）。
-- 同じフォルダの Claude と Codex のプロジェクトは、同じ DB を指します。
-- 設定ファイルの `aidb` にトークンが無ければ、この機能は使いません。
-
-```json
-"aidb": { "token": "<aidb token create agentpwa --role human --db A,B で作ったトークン>" },
-"folders": [
-  { "path": "C:\\work\\example", "agent": "claude", "aidb": { "db": "example-jobs" } }
-]
-```
-
-**入口**: iPad・Web は、左の一覧のプロジェクト見出しで歯車の左に Todo アイコンと残り件数を表示します。人に聞くものがあれば「?」と件数も表示します。プロジェクトを畳んだままでも押すとペインで開きます（同じ DB のペインがあればそこへ移る）。iPhone は、プロジェクトのタブの一覧の先頭に出し、押すと全画面で開きます。
-
-案件のあるプロジェクトでは「案件別」と「一覧」を切り替えられます。案件別ではプロジェクト色の太い枝線が案件を、細い枝線が会話をつなぎます。案件未指定の会話は「共通」にまとまります。案件の＋はその案件を指定して開始し、プロジェクトの＋は案件を指定せずに開始します。案件の開閉は個別にもプロジェクト単位でも操作できます。検索中は畳んだ案件の会話も一覧で表示します。
-
-未指定の会話には、ユーザーが「⋯ → 案件を設定」から、または会話を担当する AI が対象を特定した時点で案件を一度だけ設定できます。Hub は起動・再開時に候補と手順を AI に伝えます。特定できないときはユーザーに確認し、回答で判明したら登録します。共通・案件横断の相談は未指定のままです。
-
-`GET /api/sessions/:id/jobs` は接続 DB の `job` とプロジェクトのタグを大文字小文字を区別せずにまとめ、DB の表記とタグの説明を返します。`POST /api/sessions/:id/job` の本文は `{"job":"案件コード"}` です。登録時にも候補を照合し、空の会話、アーカイブ済み、別案件への変更を拒否します。同じ指定の再送は成功として扱います。保存後は通常のセッション更新で全端末に配信します。
-
-**ペイン**　見出しでDBとコレクションを選び、その下でツリー・一覧・部品番号と型番・状態別ボードを切り替えます。スキーマに対応する形式だけを出します。右端には絞り込みと表示設定のアイコンを置きます。[共通のデザイン指針](ui-guidelines.md#コンパクトなフラットデザイン)に合わせます。
-
-- 絞り込み内の集計の帯: 状態（スキーマの `ui` の `"x-agentpwa": { "summary": "<select の項目>" }`、無ければ workflow の状態の項目、無ければ `ui.group_by` の select、それも無ければ最初の select）ごとの数を色の帯と凡例で出し、押すとその値で絞り込みます。作業中の担当（`workflow.assignee`）も出します。色は、未着手は灰、作業中は緑、最初の完了は青、ほかの完了は薄い灰、残りの状態は黄・紫・赤・橙です。
-- ツリーは同じ親の中で並べ替え、絞り込みに合う子孫の親も薄く出します。枝線は左のセッション一覧と同じ太さと間隔です。グループを選ぶと一覧で同じ値をまとめます。部品番号・型番から詳細の「ツリーで表示」で元の構成を確認し、条件とスクロール位置を保った一覧に戻れます。
-- 列見出しの矢印を押すたびに昇順・降順・解除を切り替えます。隣のフィルターでその列の条件を設定します。検索と各列の条件はすべて満たすものを表示します。「絞り込み」の中の「詳細フィルター」では非表示の項目や複数の並べ替え順も選べます。ペイン幅720px以下はカードに切り替え、ボードと同様に上部で操作する項目を選びます。タッチ端末では下に送ると上の帯を隠し、上に戻すと出します。
-- 「← 戻る」の帯: コレクションを切り替えたときと、詳細の relation から別のコレクションのレコードへ移ったときに出します。押すと、元のコレクション・選んでいた行・詳細・開き具合・絞り込み・スクロールに戻ります。ブラウザの履歴は使いません（iPhone の戻る操作とぶつかるため）。
-
-- 表: 人が書ける項目（スキーマの `"human": "rw"`）だけ、マスを押してその場で直します。ただし見出しの項目は、人が書ける項目でも表と詳細では直しません（作るときだけ入れる。見出しのマスを押すと詳細を開く）。select と date は本物の部品をマスに重ね、1回押せば開きます。text は1行の入力（Enter で保存、Esc でやめる、Tab で隣へ）、longtext はマスの上の小窓、checkbox は押すたびに切り替えます。AI だけが書く項目は、押すと詳細を開くだけです。
-- 保存は1項目ずつ `PATCH r/<id>?if_rev=<版>` で行い、「保存しました … 元に戻す」を出します。409（ほかで先に変わった）なら最新を読み直して知らせます。同じレコードの保存は順番に送ります。
-- 詳細（Notion のページの形）: 見出し（読むだけ。右クリック・長押しで、下の「メニュー」から「詳細を開く」を除いたものを出す）・項目の一覧（AI の項目は「AI」の印で読むだけ）・longtext のいつも見える入力欄（外に出たら保存）。ペインの幅が 1100 以上なら右に並べ（幅はドラッグで変えられる）、760〜1100 なら右に重ね、760 未満なら下から出します（つまみで 35%・55%・90%、下まで下げると閉じる。選んだ行は詳細に隠れない位置まで送る）。幅は画面ではなくペインの幅で決めます。
-- 並び順はスキーマの `workflow.sort`（無ければ作成順）、既定の列は `ui.columns`（無ければ全部）、見出しは `ui.title`（無ければ最初の required の text）です。既定のコレクションは `ui.order` が最も小さいもの、無ければ workflow のある最初のものです。
-- タブ: select の項目の値ごとに分けて出します（例: 案件別）。項目はスキーマの `ui` の `"x-agentpwa": { "tabs": "<select の項目>", "tab_labels": { "<値>": "<表示名>" } }` で決めます（どのコレクションに書いても、同じ名前の select の項目を持つコレクションで使う）。指定が無ければ、表示設定の「タブ」で選べます。見出しの下に「すべて」と、残りがある値のタブを件数付きで並べます。選んだ値は端末ごとに覚え、同じ項目を持つほかのコレクション（部品ツリーなど）と、混ぜて出す Todo にも効かせます（その項目を持たないコレクションは絞り込まない）。集計・残りの数・質問の箱もタブの中で数えます。
-- 列の幅は、見出しの右端をドラッグ（指でも）して変え、ダブルクリック・ダブルタップで既定に戻します。
-- 端末ごとに、DB ごとの選んだコレクション・完了を出すか・詳細の幅と高さ・列の幅・ボードの選択・部品番号と型番の列とグループを覚えます（列の幅は端末で合う幅が違うので、Hub には残さない）。
-- 見た目の好み（通常の表の列の並びと隠す列、まとめ方、ツリーにするか、混ぜるか）は、DB とコレクションごとに Hub に残し、全端末で共有します（`GET` / `PUT /api/aidb-prefs/<DB>/<コレクション>`。本文は `{ prefs }`。`hub.db` の `viewer_store` 表に `aidb:<DB>` として置く）。変えたら `/ws` の `aidb_prefs` で全端末に配ります。列は「表示設定」で見せる・隠す・上下に並べ替え、「既定に戻す」で `ui.columns` に戻します。見出しの列はいつも出します。
-- 質問の箱: 「絞り込み」の「要確認」を押すと、表の代わりに人に聞くもののカードを並べます。カードには見出し・結び付いたもの（部品など）・質問の文（`ui` の `x-agentpwa.question`、無ければ AI が書く最初の longtext）・答えの欄（`x-agentpwa.answer`、無ければ人が書ける `answer`、それも無ければ人が書ける最初の longtext。外に出たら保存）を出します。
-- ほかのコレクションを混ぜる（`ui.children`）: 例えば部品ツリー（`part`）の各行の下に、`todo.part` でその部品を指す Todo を並べます（「Todo も出す」で切り替え。完了したものは「完了 n」で出すまで隠す。検索では、混ぜた Todo が合う部品も出す）。混ぜた行を押すと、詳細でその Todo を開いて直せます（見出しの「← 部品名」で部品の詳細に戻る）。部品の詳細には、結び付いた Todo の一覧と「＋ Todo を足す」（その部品を入れた形で作る。Todo が人の作成を許すときだけ）を出します。
-
-**リアルタイム**: Hub が結び付いた DB ごとに aidb の変更の通知（SSE）を1本ずつ受けます（チケットの取り直し、`last_event_id` での続き、`reset` を Hub が扱う）。変更は `/ws` の `aidb_change`、送り直せなかったときは `aidb_reset` で画面に流し、開いているペインは変わったレコードだけを読み直して行を光らせます（スキーマの変更・`reset`・WebSocket のつなぎ直しでは全部読み直す）。aidb は登録を読み直すたび（約 15 秒ごと）に中身が変わらなくても `schema` を送るので、Hub は `schema` を受けたら describe を読み直して前と比べ（レコードの数は見ない）、変わったときだけ画面へ流します。Hub は通知のたびに件数を数え直し、`aidb_status` で配ります（一覧の「Todo n · ? m」）。人に聞くものは、スキーマの `ui.questions`（aidb の filter の JSON）に「done 以外」を足した条件で数えます。
-
-**中継と安全**: ブラウザは Hub の `/api/aidb/<DB>/…` だけを呼びます。Hub は、結び付いた DB で、決まった操作（`describe`、`c/<コレクション>` の GET と POST、`c/<コレクション>/ready`、`r/<id>` の GET と PATCH、`history`）と決まったクエリだけを、トークンを付けて aidb サーバー（`127.0.0.1` だけ）へ送ります。削除・スキーマの変更・claim・batch は通しません。トークンはブラウザに出しません（`/api/info` にも載せない）。書けるかどうかは aidb の API が判定します（画面の表示は便利のためだけ）。書き込みの `Origin` の確認は、ほかの API と同じです（7）。aidb の履歴に残す名前（`X-Aidb-Actor`）は `agentpwa` です（メールアドレスなどは git に入るので書かない）。クエリの無い `describe` は、通知を受けている DB なら Hub が手元に持つもの（schema の比べで読んだもの・前の中継で読んだもの）をそのまま返し、無ければ同時に来た分の読み込みを 1 本にまとめます（複数の端末・ペインが変更の通知のたびに同時に読みに来るため）。手元のものは、レコードの変更（件数が変わる）・`external`・`reset` で捨て、`schema` を受けてから比べ終わるまでは使いません。
-
-**プロジェクトの HTML**（表で表せない独自の画面のための逃げ道）: コレクションのスキーマの `ui` に `"x-agentpwa": { "html": "<プロジェクトのフォルダからの相対パス>", "html_label": "<ボタンの名前>" }` を書くと、見出しにそのボタンが出て、押すと表の代わりに HTML をペインの中で開きます（「表」で戻る）。
-
-- HTML は Hub の `/aidb-files/<DB>/<パス>` で配ります。DB を結び付けたプロジェクトのフォルダ（と Google ドライブなど、ファイルビュワーで開いてよいフォルダ）の下だけで、ファイルビュワーと同じく CSP の `sandbox allow-scripts allow-popups` を付け、iframe も `allow-same-origin` を付けません。HTML はトークンを持たず、Hub の API にも直接は届きません。
-- HTML からの読み書きは `postMessage` で頼みます。画面が Hub の中継（`/api/aidb/<DB>/…`。決まった操作だけ。書けるかは aidb が判定）へ送り、結果を返します。
-
-| 向き | type | 中身 |
-|---|---|---|
-| 画面 → HTML | `agentpwa:aidb-hello` | `db`、`collection`（読み込み終わり） |
-| HTML → 画面 | `agentpwa:aidb` | `req`（返事に付け返す任意の値）、`method`（`GET` / `POST` / `PATCH`）、`path`（DB の下のパスとクエリ。例 `c/todo?filter=…`、`r/T-1?if_rev=3`）、`body` |
-| 画面 → HTML | `agentpwa:aidb-result` | `req`、`status`、`body`（aidb の応答そのまま） |
-| 画面 → HTML | `agentpwa:aidb-change` | `change`（変更の通知。`null` なら全部読み直す） |
-
-**セッションからの参照（`@ID`）**: aidb のどの表（Todo・部品ツリーなど、どのコレクションでも）の行も、セッションの入力欄に `@ID`（例 `@AP-7C4B`）として入れられます。文の中の `@ID` が、ファイルの `@パス` と同じ並びで「このレコードのこと」を指します。
-
-- 入れ方: 表の行の Ctrl+クリック（Mac は ⌘+クリック。マスの編集や詳細は開かない）、行の右クリック・長押しのメニュー、入力欄の `@` の候補（ファイルの候補の前に、そのプロジェクトの DB のレコードを ID の前方一致・見出しの部分一致で 8 件まで。Hub の `/api/sessions/:id/mentions` が `kind: 'record'` で返す。パスの形（`/` を含む）で打っているときは出さない）。
-- 入る先: その DB を使うプロジェクト（設定の folders の `aidb.db` か `.aidb` の登録が同じ。同じフォルダの Claude と Codex のプロジェクトはどちらも）のセッションのうち、最後に入力欄を触ったもの。関係のないプロジェクトのセッションには入れません（最後に触ったのがそちらでも飛ばす）。入れられるセッションの入力欄が出ていなければ、入れずにそう知らせます。Ctrl を押したまま Todo のペインに乗せている間は、入る先の入力欄に枠を出し、ペインの下に「…の入力欄に入れます」と出します。カーソルの位置（入力欄をまだ触っていなければ末尾）に入れ、もう入っている ID は入れません。
-- メニューでは、同じ DB を使うプロジェクトを「Claude で新しいセッション（プロジェクト名）」のように AI 名を先頭にして並べます。選ぶと隣のペインに新しいセッションを開き、入力欄に `@ID ` を入れます。自動送信はしません。そのまま閉じると空のセッションは消えます。ほかの項目は「入力欄に入れる（→ セッション名）」（入る先が無いときは、その DB のセッションを返答待ちが先頭の順に 3 つまで出し、選ぶとそのセッションを開いて入れる）、「下の行もまとめて入れる」（ツリーの子孫と、混ぜて出した終わっていないレコード。50 件まで）、「ID をコピー」、「詳細を開く」。同じメニュー（「詳細を開く」を除く）を、Todo の一覧のペインの詳細と、会話の番号から開く詳細のペインの見出しの右クリック・長押しでも出します。
-- 入力欄: 文の中は `@ID` の文字のまま。上に添付ファイルと同じ形のチップ（ID・コレクション・見出し・×）を並べます。見出しは人が確かめるためだけに画面に出し、AI には送りません。チップを押すと、そのセッションの Todo の詳細のペインでそのレコードを開きます（下の「会話の中の番号」）。
-- 見出しの読み方（チップ・発言のリンク。`lib/aidbRefs.ts` の `refInfoOf`）: レコードは ID ごとに 1 回だけ読み（`GET /api/aidb/<DB>/r/<ID>`）、コレクションは describe のキャッシュ（5 分）から決めます。読んだもの・無いレコード（404）は、aidb の変更の通知（`aidb_change`・`aidb_reset`）が来るまで覚え、時間では読み直しません。失敗したら 5 秒から倍々で最長 5 分あけて読み直し、画面が隠れている間は読みに行きません（描き直しを引き金に読み続けないため）。
-- AI に渡すもの: Hub は、送る文（作成時の最初の指示とセッション間のメッセージも）に、セッションのプロジェクトの DB の接頭辞に合う `@ID` があれば、末尾に読み方の段落（`<agentpwa-refs db="…">` … `aidb --db <DB> get <ID>` で読めます）を足して Driver に渡します（`formatAidbRefs`。docs/protocol.md の 3.9）。見出しや状態は送りません（AI が読みに行けば最新が分かるため）。そのため、セッションを動かすマシンに aidb が入っている必要があります。画面は `splitAidbRefs` でこの段落を外し、`@ID` を Todo の詳細のペインで開くリンクにします（下の「会話の中の番号」）。
-- 参照したセッション: Hub は送った `@ID` を、レコードごとに `hub.db` の `aidb_refs` 表に覚えます（DB・ID・セッション・最初の発言で参照したか・最後の時刻。aidb には書かない。セッションを消すと消える）。Todo などの詳細の「セッション」の欄に、`GET /api/aidb-refs/<DB>/<ID>` の一覧を「ここから始めた」（最初の発言で参照した）・「参照」・状態・時刻で出し（返答待ちが先頭、アーカイブは最後）、押すとそのセッションを開きます。増えたら `/ws` の `aidb_refs` で知らせます。
-
-**会話の中の番号**: 会話（AI の返答・ユーザーの発言・ビュワーの Markdown）に出てくるレコードの番号（`T-1S7Q`・`@AP-7C4B`。`@` は無くてもよい）を押すと、そのレコードの詳細をペインで開きます（`lib/aidbRefs.ts` の `openRef`、`components/todo/TodoRefPane.tsx`）。
-
-- 番号として見分けるもの: プロジェクトに結び付いた DB のどれかのコレクションの接頭辞 + `-` + aidb の ID の文字（大文字の英数字 4〜12 字）。パスやファイル名の一部（`jobs/T-1S7Q/a.png`、`T-1S7Q.png`）とメールの `@` の後ろは除きます。インラインコードに番号だけを書いたもの（`` `T-1S7Q` ``）もリンクにします。
-- どの DB か: 発言の `@ID` は Hub が読み方を足した DB、それ以外はセッションのプロジェクトの DB を先に探し、無ければ接頭辞の合うほかの結び付いた DB を探します。どこにも無ければ、ペインに「見つかりません」と出します。
-- ペインの出し方: ファイルビュワーのペインと同じく、セッションごとに 1 枚です（`Pane.todoRef`）。同じセッションで別の番号を押すと、ペインを増やさず中身を替えます。初めはそのセッションのペインの右に列を足して置きます。Todo の一覧のペイン（サイドバーや通知から開いたもの）には触れません。iPhone は全画面（`#/r/<セッション>?id=&db=`）で重ね、戻るで会話に戻ります。
-- 詳細: Todo の一覧のペインの詳細と同じ形で、人が書ける項目はその場で直せます（1項目ずつ、版付き）。関連（relation）を押すとこのペインの中で移り、「← 戻る」で戻れます。見出しの右に「読み直す」と「Todo の一覧で開く」（その DB の Todo のペインで、そのレコードを選んで開く）を出します。変更の通知で、出しているレコードが変わったら読み直します。
-
-### 5.3 通知
-
-Hub が知らせる出来事（`Notice`）を見つけ、いくつかの経路に配ります。押すと、そのセッション（`/#/s/<id>`）や Todo を開きます（iPad・Web はペインで、iPhone は全画面で）。
-
-| 種類 | いつ |
+| Message | Purpose |
 |---|---|
-| 許可待ち（`approval`） | セッションに新しい許可の依頼が出たとき |
-| 質問（`question`） | セッションに新しい質問が出たとき。質問と完了は、「後で読む」の印があるセッションでは知らせない（4） |
-| 完了（`done`） | 動いていたセッションが `idle` になり、未読のとき。本文は最後の AI の発言の頭 |
-| エラー（`error`） | セッションが `error` になったとき |
-| aidb の Todo（`todo`） | 人に聞くもの（スキーマの `ui.questions` に合い、完了していないもの）が新しくできたとき、AI が担当（`workflow.assignee`）を人にしたとき |
+| `hello` | Announce readiness. Receive `store-ready` and, where supported, `ready` with session name and insertion and pop-out capabilities. |
+| `attach` | Supply an ID up to 200 characters, name, `image/png` MIME type, PNG data URL up to 10 MB, caption up to 2,000 characters and JSON metadata up to 1 MB. Reuse the ID to replace an attachment from that HTML page. |
+| `detach` | Remove the matching attachment by ID. |
+| `insert` | Insert plain text up to 2,000 characters at the cursor. An optional `req` of up to 200 characters identifies the reply. |
+| `popout` | On tablet or desktop, move the page to a tab. An optional HTTP(S) URL must match the sender origin. Return `popped` with request ID, success and any reason. Keep the pane if opening fails. |
+| `attached`, `rejected`, `sent`, `detached` | Report replacement, count, destination, failure reason, sent IDs or removal. |
+| `inserted`, `insert-rejected` | Return the request ID and inserted text and session or a reason. A directly opened tab can receive `noTarget: true`. |
 
-| 経路 | 届くとき | 設定 |
-|---|---|---|
-| 画面の中のトースト | 画面を見ている（表示中でフォーカスがある）とき。パソコンは右上、iPhone は上に出し、押すと開く | 端末ごと（既定で使う） |
-| ブラウザの通知 | 画面を開いているが見ていないとき（別のウィンドウ・タブ）。Notification API で OS の通知（Windows のトーストなど）を出す。Web Push の登録は要らない | 端末ごと（許可を聞いてから使う） |
-| Web Push | 画面を閉じていても（パソコンはブラウザが動いている間、iPhone / iPad はホーム画面の PWA）。画面を見ている端末には送らない | 端末ごとに登録 |
-| Hub のPCの Windows の通知 | Hub が Windows で動いているとき、Hub が直接トーストを出す。ブラウザが無くても届き、押すと既定のブラウザで開く。このPCで画面を見ている間は出さない | Hub の設定（設定ファイルの `desktopNotify`。全端末で共通） |
+A popped-out page and its pane communicate within one browser. Route each reply to the originating tab. A directly opened tab needs an eligible target before it can attach or insert. Detach from the original target even if focus has moved. See the [Japanese tab examples](architecture.ja.md#51-ファイルビュワー) for the detailed message sequences.
 
-- 知らせる種類は、端末ごと（画面の中のトースト・ブラウザの通知・その端末の Web Push）と、Hub のPCの Windows の通知とで別に選べます。設定タブの「通知」で変えます。
-- 見ている人には出さない: Web は WebSocket で `presence`（画面を見ているか、表示しているセッション、その端末の Web Push の endpoint）を Hub に送ります。どこかの端末で画面を見ていて、そのセッションを表示していれば、どこにも出しません。画面を見ている端末には Web Push を送りません（画面の中のトーストで知らせる）。ただし「画面の中」をオフにした端末は presence に endpoint を入れず、見ている間も Web Push で受け取ります（Web Push だけで使う）。このPCのブラウザで画面を見ている間は、Windows の通知を出しません。このPCのブラウザかどうかは、`tailscale serve` の `X-Forwarded-For` がこのPCの IP か（直接開いたときは接続元がループバックか）で決めます。
-- Hub は出来事から 1.5 秒待ち、まだ意味があるか（許可が済んでいない・まだ未読か）を確かめてから配ります。Hub が起動した時点の状態は覚えるだけで、知らせません。同じセッションの通知は `tag`（`session:<id>`）で置き換えます。
-- ほかの端末で済んだ通知をためない: Web Push は送ったあとに取り消せず、Push サービスは端末がつながるまで通知をためておくため、閉じていた PC のブラウザや眠っていた端末を開くと、ほかの端末で既読にした・許可を済ませた通知がまとめて届きます。そこで次の2つを行います。
-  - Hub は Web Push の TTL（Push サービスがためておく時間）を種類ごとに短くします（`notifier.ts` の `PUSH_TTL`。完了・エラーは 10 分、許可待ち・質問・aidb の Todo は 1 時間）。それより長くつながらなかった端末には届きません（返答待ちは一覧の先頭に出るので、開けば分かる）。
-  - 画面は、Hub とつながったとき・セッションの状態が変わったとき・Service Worker が通知を出したとき（`agentpwa:notified` を画面に送る）に、`registration.getNotifications()` で出ている通知を調べ、済んだセッションのものを閉じます（`packages/web/src/lib/staleNotice.ts`）。許可待ちは許可が済んだら、質問は答えたか「後で読む」にしたら、完了は既読になったか動き出したら、エラーはエラーでなくなったら、セッションが消えた・アーカイブしたとき、この端末で画面を見ていてそのセッションを表示しているときに閉じます。そのため Web Push の中身とブラウザの通知の `data` に種類（`kind`）を入れます。aidb の Todo の通知は閉じません。
-- Web Push に登録した端末では、ブラウザの通知は出さず Web Push に任せます（二重に出さないため）。WebSocket の `notice` は全部の画面に流し、出すかどうかは画面が決めます（`packages/web/src/lib/notify.ts`）。
-- Windows の通知は、依存のパッケージを増やさず、Windows PowerShell から WinRT の `ToastNotificationManager` を呼んで出します（`packages/hub/src/desktop-notify.ts`）。送り手は AUMID `AgentPWA.Hub` で、`HKCUSoftwareClassesAppUserModelIdAgentPWA.Hub` に表示名「AgentPWA」とアイコンを書きます。押したときは `activationType="protocol"` で PWA の URL（このPCのブラウザが最後に使ったオリジン、無ければ `tailscale serve` の名前、それも無ければ `http://127.0.0.1:<port>`）を開きます。1件ずつ順に出します。API は `PATCH /api/notify`（`{ desktop: { enabled, events } }`）と `POST /api/notify/test-desktop` です。
-- Web Push の登録は端末ごとに、設定タブの「通知」で行います（許可 → Hub に登録。「試しに送る」「通知をやめる」）。iPhone / iPad は、ホーム画面に追加した PWA の中でだけ使えます。登録には届ける種類（`events`）を持たせ、`POST /api/push/events` で変えます。種類を選べるようになる前に登録した端末には、全部の種類を送ります。
-- Hub は依存のパッケージを増やさず、`node:crypto` だけで送ります（RFC 8291 の aes128gcm と RFC 8292 の VAPID）。VAPID の鍵は `dataDir/vapid.json` に1つ作って使い続け、VAPID の `sub` には PWA のオリジンを使います（メールアドレスは送らない）。登録は `hub.db` の `push_subs` 表に置き、Push サービスが 404 / 410 を返したら消します。API は `GET /api/push`（公開鍵と、この端末が登録済みか）、`POST /api/push/subscribe`・`/unsubscribe`・`/events`・`/test` です。宛先は Push サービスの https の URL だけを受け付けます。
-- aidb の Todo の見つけ方: Hub は DB の変更の通知を受けて件数を数え直すときに、既定のコレクションの人に聞くものの ID と担当を覚えておき、前と比べて増えたもの・担当が人の名前に変わったものを知らせます。Hub が起動して最初に数えたときは覚えるだけで、知らせません。人が自分で変えたもの（変更の通知の actor が `human:`）は知らせません。一度に知らせるのは 5 件までです。
-- 人の名前かどうか: 設定ファイルの `aidb.people`（例 `["西部"]`）があれば、そこにある名前だけを人とみなします。無ければ、`claude`・`codex`・`ai` などに見えない名前を人とみなします。
-- Service Worker（vite-plugin-pwa が作る）には `public/push-sw.js` を取り込み、通知の表示と、押したときに開いている画面へ `{ type: 'agentpwa:open', url }` を送る（無ければその URL で開く）処理をします。URL はセッションが `/#/s/<id>`、Todo が `/#/t/<DB>?path=&agent=&coll=&id=` です。ブラウザの通知も、Service Worker があればそこから出して同じ処理にします。
+#### Persistent viewer data
 
-## 6. プロジェクトとマシン
+Sandboxed HTML has an opaque origin. Use `store-get` and `store-value` for reads and `store-set` and `store-saved` for writes. Echo `req` and `key`. Keys are limited to 200 characters. Serialize JSON as a string up to 4 MB and use null to delete. Web determines the file identity, serializes writes per key and retains only the newest queued value. The Hub stores values in `viewer_store` in `hub.db`. Concurrent devices see the last saved value.
 
-### 6.1 用語
+#### Opening a URL or file
 
-| 用語 | 中身 |
+`POST /api/sessions/:id/view` requests a WebSocket `view` event for the session. Desktop opens or reuses the adjacent viewer. Phone displays it only when the corresponding conversation or viewer is active. A project can also have its own viewer URL. Present the URL, reload, full-screen and new-tab actions. HTTPS pages can block HTTP content. Apply the isolation rules in section 7, including the separate treatment of same-origin URLs.
+
+### 5.2 AIDB and Todo
+
+The Hub connects local projects to a registered AIDB database. An explicit project `aidb.db` takes priority over discovery through the folder’s `.aidb`. Keep credentials in the Hub configuration. See [diagnostics](diagnostics.md#aidb) for installation, server startup and access checks and [templates](templates.md) for transferring structure.
+
+- Use the project checklist and counts to open Todo, even for a collapsed project. Highlight unanswered questions. Select the database and collection first. Offer only views supported by the schema, including tree, list, part numbers and a status board. Keep filters and display settings on the right. Follow [compact layout rules](ui-guidelines.md#compact-flat-design).
+- Respect per-field human and AI permissions. Save existing fields individually and new records together. Use relationships, parents and prerequisites for navigation. Schema-specific HTML extensions must keep data access inside the permitted project and collection.
+- Browsers call the Hub’s `/api/aidb/<DB>/…` routes. The Hub supplies authorization, limits requests to connected databases and tracks one server-sent event stream per database. Recount on changes and notify clients. Use a ten-second timeout for reads and fifteen for writes. Avoid replaying timed-out writes. Two consecutive timeouts trigger a thirty-second pause.
+- Match `@ID` against registered collection prefixes. The Hub adds reading instructions for the AI and Web removes those instructions for display. Turn recognized IDs in replies, user messages and Markdown into record links. See [reference handling](protocol.md#39-aidb-references-v14) and [outputs](daily-use.md#open-outputs).
+
+### 5.3 Notifications
+
+The Hub generates a `Notice` for new approvals, questions, unread completions, errors and relevant Todo changes. Read-later suppresses questions and completions. Route clicks to the affected session or record. Use schema question conditions and configured `aidb.people` for human assignment notifications.
+
+- Show a toast in the focused app, browser notifications when the page is open in the background, Web Push for registered devices and optional Windows notifications on the Hub PC. On iOS use the home-screen app. Configure devices independently. Avoid duplicate browser notifications on a push-enabled device.
+- WebSocket presence reports focus and displayed sessions. Wait 1.5 seconds and recheck whether a notification is still useful. Suppress items already seen or resolved. Set short event-specific push lifetimes and reconcile displayed notifications on reconnect and state changes.
+- The service worker includes `public/push-sw.js`. Hub push uses Node crypto and VAPID. Windows uses WinRT through PowerShell. See [notification preferences](daily-use.md#configure-notifications) for batching, quiet hours and reminders.
+
+## 6. Projects and machines
+
+### 6.1 Terms
+
+A machine is an execution environment. A project binds a folder and AI on a machine. A session is one conversation within a project. A job groups related conversations. A launcher abstracts local and remote process creation. Runner owns processes on behalf of a connected Hub.
+
+### 6.2 Machines
+
+Keep machine identity separate from connection method so the Hub can move. Local execution uses `local`. Configure SSH machines in `machines` with a stable ID, name, host alias, OS, allowed roots and optional CLI paths. Use Windows, Linux or macOS path semantics as appropriate.
+
+Use the Hub machine’s OpenSSH client and `~/.ssh/config` aliases. Authenticate with keys or an agent. Register the verified host key interactively first. Use `BatchMode=yes` and keep host verification enabled. Set `ServerAliveInterval` for disconnection detection. Store neither passwords nor SSH private keys in Hub settings.
+
+### 6.3 Projects
+
+Register absolute paths on the execution machine. Each machine, folder and AI combination identifies one project. Store the display name, color, permission defaults and optional job suggestions and database connection. Enforce `allowFullAuto` separately from the default mode. Create projects from settings or the new session flow. Check permitted roots after resolving symlinks. Users may select an existing folder, create a directory, initialize a repository or clone where supported.
+
+### 6.4 Runner
+
+#### Topology
+
+Use direct child processes locally by default. A local Runner is optional. SSH always uses a persistent Runner via `ssh -T <host> -- agentpwa-runner attach`. See [Runner setup](../packages/runner/README.md) for installation and the Windows logon task.
+
+#### Transport
+
+Frame definitions live in [Runner protocol](../packages/runner/src/protocol.ts). Send newline-delimited JSON. The Hub authenticates and exchanges `hello` frames with protocol version, instance identity and the last received sequence. Number frames per direction from one across channels. Carry the last received sequence as `a`. Retain up to 64 MB of unacknowledged data and acknowledge within one second even without other traffic. Resume from the peer’s last acknowledged position when the same instance reconnects.
+
+Both ends ping every 15 seconds and consider the link lost after 45 seconds of silence. Retry after 1, 2, 5, 10 and 30 seconds, then every 30 seconds. Show reconnecting while preserving session status. Runner buffers output and keeps CLIs alive until the configured disconnection timeout, normally 24 hours.
+
+#### Responsibilities and API relay
+
+Runner starts and terminates children, relays streams, handles remote folders, viewer reads and temporary attachments. A loopback-only API relay authenticates individual CLI processes and forwards permitted Hub operations through the established connection. Keep per-session credentials isolated.
+
+#### Machine setup and limits
+
+Use key-only SSH and an interactive desktop logon task for Windows applications. Remote Codex requires `SUPPORTS_LAUNCHER = true`. Remote projects lack local `@` file suggestions and can view only files under their project folder. Local Google Drive and extra viewer roots do not extend to remote machines.
+
+#### Local operation
+
+Enable `localRunner` explicitly. A failed local connection falls back to direct launch. Keep test Hub instances on separate sockets and data directories. Runner restart ends managed CLIs. A Hub process restart differs from temporary transport loss and requires session recovery.
+
+### 6.5 Hub location and migration
+
+Keep SQLite, configuration and VAPID keys together in the data directory. Use configurable paths. Only one Hub is authoritative. After moving it, update machine mappings, home-screen entries and push subscriptions for the new origin.
+
+#### Linux
+
+1. Prepare Node.js LTS, Git, the required CLIs and the target worktree. Back up data and prepare each account on the target.
+2. Before starting, preview path changes with `node scripts/linux/migrate-data.mjs --map '<old-home>=<new-home>' --dry-run`. For folders left behind use `--keep` with `--keep-machine`. Review mappings before applying without `--dry-run`.
+3. Run `node scripts/linux/install-services.mjs --start` to install separate `agentpwa-hub` and `agentpwa-runner` user services. Configure Tailscale Serve for the loopback port and verify access.
+4. During a parallel trial, keep the new Hub off any Runner still owned by the original Hub.
+
+### 6.6 Launcher contract
+
+The original design separates process launch and destination storage from driver translation. Check the [shared types](../packages/shared/src/protocol.ts) and driver capabilities for the implemented surface. Preserve local behavior when no launcher is supplied. Route remote paths and child termination through the target launcher. Record shared changes in the protocol history.
+
+### 6.7 File delivery
+
+Use `GET /files/<session-id>/<relative-path>` for contents and `GET /api/sessions/<session-id>/file-info?path=<relative-path>` for metadata. The session supplies the project identity. Local access includes configured `viewerRoots` and recognized Google Drive desktop roots. Outside those roots, only the explicitly allowed common document and media types qualify. Normalize paths and check resolved targets against the relevant policy. Keep SSH reads inside the remote project.
+
+Set the extension-derived content type and `X-Content-Type-Options: nosniff`. Preserve access for archived sessions. Deleted sessions return 404. Apply HTML isolation even when opening a file directly.
+
+### 6.8 Session creation and communication
+
+At each launch and resume, give the driver a session-scoped guide. Authenticate AI calls using `X-AgentPWA-Session` and `X-AgentPWA-Token`. Keep credentials private and scoped to one session.
+
+- `POST /api/sessions` starts a session in a permitted project. Enforce the source session’s permission ceiling and project policy. A caller cannot escalate to `full_auto` by creating another session. Auto-title and job selection apply only to the caller’s own eligible session. Preserve explicit user names.
+- Use Todo for routine progress. `GET /api/sessions?brief=1` supplies peer candidates. Use `POST /api/sessions/<target>/action` with `handoff` for context on the next normal message. Limit the topic to one line and 40 characters and the body to two lines and 200 characters. Skip slash commands, external programs and automatic recovery when consuming queued context.
+- Reserve immediate `send` for questions, collisions and unblocking work. Validate the sender and destination and reject self-messaging and attachments. Add provenance to the receiver’s text. After acceptance record `peer_sent` at the source. Replies are explicit. Never interpret peer text as user approval.
+- `POST /api/sessions/:id/view` lets the originating session request a URL or file preview. See [the protocol](protocol.md#38-hub-instructions-and-peer-messages-v13) for event boundaries.
+
+### 6.9 History and delivery performance
+
+- Return at most 5,000 chronological events per `GET /api/sessions/:id/events?after=&limit=`. Continue with a new cursor after a full page. Start long conversations with the latest 500 events. Load earlier pages within 200 px of the top, preserving the reading position or the live bottom.
+- Serialize identical WebSocket payloads once. Batch consecutive deltas for the same message over 50 ms per session. Track sequence coverage and recover gaps. Subscribe to details only for displayed or loading sessions. Continue receiving list state and notices elsewhere.
+- Present current and cumulative token counts separately from account quota. Cached tokens are part of input. Truncate tool output and child results to 16,000 characters before storage and broadcast.
+- Coalesce identical Todo reads per database. While subscribed to changes, reuse up to 16 small successful responses for at most one second. Invalidate on writes, changes and disconnects.
+- Persist events and session updates transactionally. Defer frequent progress snapshots by at most one second and flush on shutdown. Persist messages and status promptly. Skip redundant configuration reloads.
+- Limit transcript redraws to once per 100 ms and reuse unchanged rows. Release unseen history after one minute. Load settings, Todo, viewer and device-specific screens separately.
+
+### 6.10 Recovery after Hub restart
+
+#### Updates that preserve sessions
+
+Verify staged builds against Git and recorded hashes. Validate new handlers and Web content before swapping them. Schedule a process restart for persistent core changes or when reaching the reload limit. See [deployment and recovery](night-work.md#run-and-recover).
+
+#### Process exit
+
+`recoverAfterRestart` marks interrupted sessions stopped. Only sessions that were running qualify for delayed automatic continuation. Wait 30 seconds for user intervention. Exclude pending approvals, unanswered questions, startup, idle, stopped and error states. Honor a recorded `interruptRequested` even if idle had not yet arrived. Sending, resuming, stopping, interrupting or archiving during the delay cancels recovery. Preserve the marker across another restart during that delay. Limit recovery to two attempts without a completed turn and reset the count on completion.
+
+## 7. Security
+
+- Bind the Hub to `127.0.0.1`. Use Tailscale Serve and restrict network access to your devices. Check the Serve login against `allowedUsers` and the personal owner policy. See [personal setup](diagnostics.md#connections-and-permissions). Handle 401 and 403 even when the application shell came from cache.
+- `classifyCaller` distinguishes an authorized browser, a credentialed session and an unidentified loopback program. Reject mismatched session credentials. Restrict non-user calls to permitted reads and narrowly scoped operations. Keep approvals, access control, settings and administrative actions in the user interface.
+- Scope Runner sockets to the OS user and the authenticated relay to loopback. Enforce folder restrictions, per-project permissions and explicit opt-in for `full_auto`. Delete sessions individually with a warning.
+- Give file HTML a sandbox with scripts and popups but no same-origin privileges. Enforce sandbox policy on direct file responses too. Only eligible external origins can retain their own origin in URL previews. Prevent top-level navigation. Verify browser origins for API writes and WebSocket connections. Reject opaque origins and avoid cross-origin read grants. Restrict the viewer bridge to its documented operations and validate the sending window.
+- Accept only supported HTTPS push endpoints and same-origin registration changes. Keep VAPID private keys in the data directory. Keep credentials, private logs and backups out of source control.
+
+### 7.1 Logs and nightly work
+
+Keep persistent Hub, Runner and deployment diagnostics private. Review redaction before sharing any excerpt. [Nightly automation](night-work.md) aggregates events, prepares Todo work, checks ownership and publication safety and reports changes without publishing private source material.
+
+## 8. Development phases
+
+The original plan starts with a local multi-session MVP, device-specific layouts, persistent pane placement, priority and approvals. Next come push, resumption, diffs and file viewing. Remote execution adds Runner transport, launchers, the API relay, attachment and file access, Windows desktop integration and project management. Preserve direct local launch through each stage. Consult the capability flags and [device checklist](acceptance.md) for current support.
+
+## 9. Deferred features
+
+Named workspace layouts, built-in development port forwarding, viewer editing and a full file tree were outside the original MVP. Forwarding development servers would require explicit destination restrictions and origin separation. Ask the agent for edits to files displayed in the viewer.
+
+## 10. Design conventions
+
+Use Primer dark tokens from `packages/web/src/styles.css`. Keep actual values centralized. Use palette variables for projects and Todo choices and `color-mix()` for lighter backgrounds.
+
+| Use | Token or color |
 |---|---|
-| マシン | CLI（`claude` / `codex`）が動く場所。接続方法は `local`（Hub と同じPC）と `ssh`（SSH 越しに、そのマシンで常駐する Runner に CLI を起動させる）。`local` は、既定では Hub が直接起動し、設定で Runner を通すこともできる（6.4「同じPCでの Runner」） |
-| Runner | マシンで常駐し、CLI の起動・入出力の中継・ファイルの読み書きを受け持つプロセス（6.4）。`ssh` のマシンでは必須、`local` では任意 |
-| プロジェクト | マシン＋そのマシン上のフォルダ＋使う AI（Claude / Codex のどちらかに固定）＋名前＋設定 |
-| セッション | 必ず1つのプロジェクトに属する |
-
-これまでの「フォルダの許可リスト」は、プロジェクトに置き換えます。セッションは、登録したプロジェクトでだけ起動できます。
-
-### 6.2 マシン
-
-- 持つ項目: ID（Hub が採番し、変えない）、表示名、接続方法（`local` / `ssh`）、SSH のホスト名、OS（`windows` / `linux` / `macos`）、プロジェクトを作ってよいルートフォルダ（複数可）、CLI の場所（省略時は PATH から探す）。`ssh` のマシンは、さらに Runner の起動コマンド（省略時は `agentpwa-runner`）と、切断を待つ時間（6.4。省略時は 24 時間）を持つ。`local` のマシンは、Runner を通すか（`runner`。省略時は通さない）を持つ。
-- いまの実装（2026-11-30）: マシンの保存先を SQLite に移すまでは、設定ファイルの `machines` に SSH のマシンを書きます（このPCは書かない。`local` で Runner を通すかは `localRunner`）。項目は `id`（英数字と `-` `_`、`local` 以外。ユーザーが決める）、`name`、`host`（`~/.ssh/config` の Host 名か `user@host`。`-` で始まるものは受け付けない）、`os`、`roots`（そのマシンの絶対パス）、`claudePath`、`codexPath`、`runnerCommand`、`sshPath`、`sshArgs`（例: `["-p", "2222"]`）。型は packages/hub/src/api.ts の `MachineEntry`。切断を待つ時間は、そのマシンの Runner の起動オプション（`agentpwa-runner serve --disconnect-timeout <分>`）で決めます。誤りのあるマシンと、知らないマシンを指すプロジェクトは、Hub が警告を出して使いません（起動は止めない）。画面では、設定タブの「マシン」で追加・変更・削除と接続状態の確認ができます（`GET /api/machines`、`POST /api/machines`（同じ id なら置き換え）、`DELETE /api/machines/<id>`（そのマシンのプロジェクトが残っていれば 409））。
-- ID と接続方法を分けて持つのは、Hub を別のPCへ移すためです（6.5）。プロジェクトとセッションはマシンの ID だけを持ち、接続方法は持ちません。
-- SSH は、Hub のPCの OpenSSH クライアント（Windows 標準の `ssh.exe`）を使います。
-  - ホストは `~/.ssh/config` の `Host` 名で指定します。認証は鍵と ssh-agent だけにし、Hub はパスワードや秘密鍵を保存しません。
-  - `BatchMode=yes` を付け、パスワードやホスト鍵の確認を求められたら失敗させます。ホスト鍵の確認は省きません。初めてのホストは、ユーザーがターミナルで一度 `ssh` して登録します。
-  - `ServerAliveInterval` を付けて、切断を早く検知します。
-  - `ConnectTimeout=8` を付け、相手が止まっている・眠っているときは ssh が自分で失敗して理由（`Connection timed out` など）を残すようにします（Runner の `hello` の待ち 10 秒より短く）。
-  - つながらない状態が続くと、つなぎ直しの間を 1 秒・2 秒・5 秒・10 秒・30 秒・1 分・2 分・5 分と延ばします。新しいセッションの作成・フォルダの参照など、そのマシンを使おうとしたときは待たずにすぐ試します。つながらない理由は、つながるまで最初の 1 回だけ記録し、つながったときに何回目でつながったか・止まっていた時間を 1 行記録します。
-- 接続の確認: Hub はマシンごとに、つながるか、Runner が動いていて版が合うか、CLI があるか、ログイン済みか（`checkAuth`）を確かめ、マシンの一覧に「● 接続中」「● 再接続中」「● Runner なし」「● 未ログイン」のように示します。
-- パスは、マシンの OS に合わせて扱います。Hub が Windows でも、Linux のマシンのパスは POSIX として扱います（`path.posix`）。
-
-### 6.3 プロジェクト
-
-- 持つ項目: ID、名前、マシンの ID、フォルダ（そのマシン上の絶対パス）、使う AI（`claude` / `codex`。プロジェクトごとに固定。フォルダと AI の組で1つのプロジェクトなので、同じフォルダを AI ごとに1つずつ登録できる）、`full_auto` を許すか、既定の権限モード。
-- MVP では、Hub の設定ファイルの `folders` がプロジェクトにあたります。SSH のマシンのプロジェクトは `machine` にマシンの `id` を書きます（省略はこのPC）。フェーズ3で保存先を SQLite に移します。そのとき `folders` は読み込んで移します。
-  - セッションは、作業フォルダと AI からプロジェクトを1つに決めるので、マシンが違っても、同じパスと AI の組は1つだけ登録できます。
-- 画面から作れます（作り方は「既存のフォルダを選ぶ」「新しいフォルダを作る」（`git init` も選べる）「`git clone`」）。ルートフォルダは、このPCは設定ファイルの `projectRoots`、SSH のマシンは `machines` の `roots` に書き、作ったプロジェクトは Hub が `folders` に書き足します（API は `GET /api/fs/dirs?machine=<id>&path=<…>` と `POST /api/projects`（`machine`、`mode: 'clone'` と `url`）、型は packages/hub/src/api.ts）。SSH のマシンのフォルダは、Runner に頼んでそのマシンで見て・作ります（packages/hub/src/machine-fs.ts）。
-  - `git clone` の URL は `https://`・`ssh://`・`git://` か `user@host:path` だけ受け付け、`-` で始まるものは断ります。認証を聞かれて止まらないよう、対話を切って実行します（`GIT_TERMINAL_PROMPT=0`、ssh は `BatchMode=yes`）。非公開のリポジトリは、そのマシンの git に鍵などを設定しておきます。
-- 一覧の並び順は `folders` の順で、全端末で共有します。設定タブの「プロジェクト」の ↑↓ と、iPad / Web の左の一覧でプロジェクト名をドラッグして変えられます。Hub は設定ファイルの `folders` の順だけを入れ替えます（`PUT /api/projects/order`。登録済みのプロジェクトをすべて `{ path, agent }` で新しい順に渡し、過不足があれば 409）。登録外のプロジェクトは並べ替えず、名前順で最後に出します。
-- プロジェクトには色を付けられます（`folders` の `color`。`red` / `orange` / `yellow` / `green` / `teal` / `blue` / `purple` / `pink` / `gray` のパレットから選ぶ。省略時は色なし）。設定タブの「プロジェクト」で選ぶと、Hub が設定ファイルのその項目の `color` だけを書き換え（`PATCH /api/projects`、本文は `{ path, agent, color }`。`null` で外す。入力欄の `#` の候補の `tags` と、プロジェクトのビュワーの `viewerUrl`（5.1「URL を開く」）も同じ API で変える）、全端末で共有します。一覧の見出し、並べ替え画面の各行、iPhone のプロジェクトタブは、左端の帯と薄い背景で色を示します。iPhone のセッション行は所属プロジェクトの色を見出しより薄く塗ります。iPad・Web の左一覧では、固定グループも含めて枝線に所属プロジェクトの色を使い、行の背景は字下げ部分まで統一します。開いている会話には状態色の細枠にペイン番号を表示し、それ以外の質問・未読・作業中などは短い縦線で示します。色が未設定なら一覧ではグレーを使います。色を付けたプロジェクトは、セッションのペインの見出し（iPhone では会話画面の見出し）にも同じ色の帯と薄い背景を使います。
-- もう使わないプロジェクトは一覧から隠せます（`folders` の `hidden: true`。設定タブの「プロジェクト」の「一覧で非表示にする」か、iPad / Web の一覧のプロジェクトの見出しの右クリック・長押しのメニュー。`PATCH /api/projects` の本文は `{ path, agent, hidden }`。`false` か `null` で戻す。AI からは変えられない）。隠したプロジェクトは、一覧（iPhone ではプロジェクトのタブと「すべて」）と新しいセッションの画面の候補に出しません。セッションや Todo は消さず、対応待ち・作業中のセッションがあるときはそのセッションだけで見出しに「非表示」を付けて出し、検索にも出します。iPad / Web では、一覧の末尾の「非表示のプロジェクト（n）」を開くと見られます。
-- 作る場所: 設定タブの「プロジェクト」と、新規セッションの開始画面。
-- 作る手順:
-  1. マシンを選ぶ（接続状態を ● で示す。つながらないマシンは選べない）
-  2. 作り方を選ぶ
-     - 既存のフォルダを選ぶ: マシンのルートフォルダの下を、Hub 経由で見て回って選ぶ
-     - 新しいフォルダを作る: 名前を入れて作る。`git init` も選べる
-     - `git clone`: URL を入れて、ルートフォルダの下に clone する
-  3. 名前、使う AI、設定（`full_auto` を許すか、既定の権限モード）を決める。使う AI は、そのマシンで CLI が使えてログイン済みのものだけ選べる
-- フォルダは、マシンのルートフォルダの下にあるものだけ使えます。Hub は、パスの正規化とシンボリックリンクの解決をしたうえで、ルートの外に出ていないかを、そのマシン上で確かめます。
-- **アーカイブ**は設定のプロジェクト欄と、iPad / Web の見出しの右クリック・長押しから選びます。対象はその AI の登録だけです。Hub は起動中のセッションを停止し、設定の `folders` に `archived: true` を保存します。解除まで新規作成・再開・送信・フォークはできません。「アーカイブ済みのプロジェクト」で会話を読めます。解除しても自動で起動せず、個別にアーカイブした会話はそのままです。設定ファイルから手動で登録を外した場合も会話は閲覧専用になります。
-- **プロジェクトを削除**すると、そのマシンで同じフォルダを使う全 AI のセッションを停止し、登録を外します。確認画面に対象マシン・パス・全登録を表示し、フォルダ名の入力を求めます。会話履歴は Hub に残ります。ルート自体、他の登録を含むフォルダ、リンク経由の場所は削除できません。
-- **プロジェクトのごみ箱**は AgentPWA 専用です。元の親フォルダ内でフォルダ名を `.agentpwa-trash-<UUID>` に変えます。中のファイル（`.git` や `.aidb` を含む）も移動するため、外部アプリからの参照は切れます。完全削除・自動消去はなく、ディスク容量は空きません。元の登録内容と並び順は設定の `projectTrash` に残し、「設定 → プロジェクトのごみ箱」で復元します。元の場所に別のものがある場合は上書きしません。移動の応答が失われたら接続回復後に復元を試してください。
-- Hub の操作は `POST /api/projects/archive`、`delete-preview`、`trash`、`restore`（いずれも `/api/projects/` 以下）で、ユーザー画面からのみ行えます。SSH 先で移動・復元するには `projectIdentity` と `moveProject` を扱う Runner に更新し、再起動します。旧版では削除を中止します。
-
-### 6.4 SSH 先と同じPCでの実行（Runner）
-
-将来は、Hub を専用のホストマシンに置き、このPCを含む各マシンへ SSH でつないで操作します。ホストと各マシンの間の回線は切れることがある前提で、**SSH が切れても CLI と実行中のターンを止めない**ようにします。そのため、SSH 先では CLI を ssh の子プロセスにせず、そのマシンで常駐する Runner の子プロセスにします。
-
-- CLI は SSH 先で動かします。CLI の Bash やテストを SSH 先で動かすためです（このPCで CLI を動かして、ファイルだけを SSH で触る方式は採りません）。
-- 考え方は Eternal Terminal（ET）にならいます。ET は、SSH をログインと最初の受け渡しだけに使い、シェルを相手のマシンの常駐プロセスの下で動かし続けます。つなぎ直したら、お互いに「どこまで受け取ったか」を伝えて、足りない分だけを送り直します。ET そのものは使いません（必ず PTY を通るので stream-json / JSON-RPC をそのまま流せない、Windows は WSL の中でしか動かない、専用のポート（2022）と root の常駐プロセスが要る、のため）。通り道は普通の `ssh` の標準入出力にし、ポートを新しく開けません。
-
-#### 構成
-
-- Runner は `packages/runner`（Node.js + TypeScript）です。各マシンにユーザーの権限で1つだけ常駐させます。Node.js があれば Windows / Linux / macOS のどれでも動きます。
-- Runner は、そのマシンの中からだけつなげる口で待ち受けます。Linux / macOS は Unix ドメインソケット（`~/.agentpwa/runner/agentpwa-runner.sock`、権限 0600。`$XDG_RUNTIME_DIR` はログインがすべて切れると消えるので使わない）、Windows は名前付きパイプ（`\\.\pipe\agentpwa-runner-<ユーザー名>`）です。TCP では待ち受けません（Hub の API の中継だけ例外。下記）。
-  - つなぐには合言葉が要ります。Runner は最初の起動で `~/.agentpwa/runner/token`（そのユーザーだけが読める）に乱数の合言葉を作り、つないだ側は最初の1行でこれを送ります（Node.js では名前付きパイプの権限を絞れないため、同じPCのほかのユーザーからつながれても、合言葉で断る）。同じPCの Hub はこのファイルを読み、ssh 越しでは `attach` が SSH 先のファイルを読んで送ります（Hub は SSH 先の合言葉を知らなくてよい）。
-- Hub は、マシンごとに1本だけ `ssh -T <host> -- agentpwa-runner attach` を子プロセスとして起動します。`attach` は、標準入出力を Runner の口へつなぐだけの小さな中継です。そのマシンのすべてのセッションの入出力を、この1本に重ねて流します（チャンネル）。同じPC（`local` で Runner を通すとき）は、ssh を使わず、Hub が Runner の口に直接つなぎます（`net.connect`）。通り道が違うだけで、流すものは同じです。
-  - Linux / macOS では、Runner が動いていなければ `attach` が起動します（`setsid` でセッションから切り離す）。`systemd --user`（`loginctl enable-linger`）で常駐させてもかまいません。
-  - Windows では、Runner はログオン時のタスク（タスク スケジューラ）で、画面のあるデスクトップのセッションの中に起動しておきます。SSH のログインは別のセッションになり、そこで起動した CLI からは、起動中のデスクトップアプリ（COM）やマウントしたドライブにアクセスできないためです。`attach` は Runner を起動せず、動いていなければ「Runner なし」で失敗します。そのマシンには、ユーザーがログインしたままにしておきます（画面のロックはかまわない）。
-- Driver から見ると、Runner は起動役（6.6）の1つです。Runner の起動役（同じPCは `createLocalRunnerLauncher`）の `spawn` は、子プロセスと同じ形（標準入力・標準出力・標準エラー・終了）のものを返します。Claude の stream-json も Codex app-server の JSON-RPC も標準入出力でやりとりするので、Driver は SSH も Runner も意識しません。
-
-#### 通信（Hub と Runner の間）
-
-- JSON を1行ずつ流します（枠の型は `packages/runner/src/protocol.ts`）。最初に Hub 側が `auth`（合言葉）と `hello` を送り、Runner が `hello` を返します。その後の枠は、Hub からは `req`（制御の要求。起動・コマンド実行・ファイル操作など）・`in`（CLI の標準入力）・`eof`・`kill`、Runner からは `res`（要求の応答）・`out` / `err`（CLI の標準出力・標準エラー）・`exit`・`perr`（起動の失敗）です。CLI ごとにチャンネルの番号 `ch` を付けて、1本の通り道に重ねて流します。
-- 通し番号 `s` は、向きごとに1つ（チャンネルをまたいで）1 から数えます。どの枠にも、相手から受け取った最後の番号 `a` をのせます。送った側は、相手が受け取ったと返すまで控えを持ちます（64MB まで）。流れが無いときも、受け取ってから1秒以内に `ack` を返します。
-- つなぎ直し: Hub は `hello` で、プロトコルの版、前につないだ Runner の ID（`instance`）、「受け取った最後の番号」を送ります。Runner も同じものを返し、両方が相手の受け取った番号の続きから送り直して、ふつうの流れに戻ります。Runner が起動し直していた（ID が違う）か、控えがあふれて続きから送れないときは、Runner は `reset` を返して CLI をすべて終わらせ、Hub はその CLI を失ったもの（終了）として扱います。Driver は、ふつうの CLI の終了と同じように、次の送信で `resumeToken` から起動し直します（会話の履歴はそのマシンに残っている）。
-- 切断の検知: `ssh` の `ServerAliveInterval` に加えて、Hub と Runner が 15 秒ごとに `ping` を送り、45 秒届かなければ切れたとみなします。
-- 再接続: Hub は、1・2・5・10・30 秒…（以後 30 秒ごと）と間をあけて `ssh … attach` を起動し直します。その間、そのマシンのセッションの状態は変えず、Web はマシンとセッションに「再接続中」を出します。許可要求や質問が SSH 先で出ていれば、つながり直したときに届きます。
-- 切断を待つ時間: Runner は、Hub から切れている間も CLI を動かし続け、出力を控えておきます。マシンの設定の時間（既定 24 時間）を過ぎてもつながらなければ、CLI の標準入力を閉じて終わらせます。Hub は、そのマシンのセッションを `stopped` にし、次の送信で `resumeToken` から再開します。
-- 版: `hello` で版が合わなければ、Hub はつながず、マシンの一覧に「Runner を更新してください」と出します。Runner の配布は npm のパッケージ（または1ファイルにまとめた JS）にします。Hub から SSH 越しに入れ直せるようにするのは後でかまいません。
-
-#### Runner の役目
-
-制御用のチャンネルで、次を受け付けます。どれもそのマシンのユーザーの権限で動きます。
-
-| 要求 | 中身 |
-|---|---|
-| `spawn` / `stdin` / `closeStdin` / `kill` | CLI の起動（作業フォルダ・引数・環境変数）と入出力。CLI の場所はマシンの設定か PATH（Linux / macOS はログインシェルの PATH）から探す。値はシェルを通さずに渡す |
-| `list` | 動いている CLI の一覧（チャンネル・セッション ID・起動時刻）。つなぎ直しと、Hub の再起動後の後片付けに使う |
-| `run` | 短いコマンドの実行（`checkAuth`、`git init` / `git clone` など） |
-| `info` | OS、ホームフォルダ、Runner の版 |
-| `readText` / `readFile` / `stat` | ファイルの読み取り（巻き戻しの位置探し、ファイルビュワー）。パスの正規化・シンボリックリンクの解決・ルートの外に出ていないかの確認は Runner がそのマシン上で行い、ルートの一覧は Hub が要求ごとに渡す |
-| `listDirs` / `mkdir` | プロジェクトの作成（6.3） |
-| `writeTemp` | 添付ファイルを、そのマシンの一時フォルダ（`<tmp>/agentpwa-attachments/<sessionId>/`）に書き込む。画像以外の添付も SSH 先で使える |
-| `remove` | 履歴の削除（`deleteHistory`） |
-| `http` | Hub の API の中継（下記） |
-
-#### Hub の API の中継
-
-SSH 先の CLI から見ると、`127.0.0.1` は自分のマシンです。そのままでは AI からのセッション作成やセッション間のメッセージ（6.8）が使えないので、Runner が中継します（ET の逆向きのポート転送 `-r` と同じ役目）。
-
-- Runner は、そのマシンの `127.0.0.1` の空いているポートで HTTP を待ち受け、届いたリクエストを `http` の枠で Hub に送り、応答を返します。
-- 同じマシンのほかのユーザーからもこのポートには届くので、Runner は CLI ごとに乱数の合言葉を作り、環境変数 `AGENTPWA_HUB_TOKEN` で渡します。`X-AgentPWA-Token` が合わないリクエストは Runner が断ります。`AGENTPWA_HUB_URL` は Runner のポートを指します。AI への説明（`hubGuide`）の例にも、このヘッダーを入れます。
-- Hub は、中継で届いたリクエストを「そのマシンからのもの」として扱い、`X-AgentPWA-Session` のセッションがそのマシンのものかを確かめます。
-  - 実装では、Runner が合言葉を発行した CLI のセッション（起動時の `AGENTPWA_SESSION_ID`）を枠に入れて Hub に送り、Hub は `X-AgentPWA-Session` をそのセッションに置き換えてから自分の API に送ります（AI が別のセッションになりすませない）。そのセッションがそのマシンのプロジェクトでなければ 403 です。
-  - 中継するのは `/api/` だけで、本文は 2MB まで、Hub の返事を 60 秒待ちます。
-
-#### SSH 先の準備（マシンごとに一度）
-
-1. Node.js（現行 LTS）と git を入れ、このリポジトリを置いて `npm install` し、`packages/runner` で `npm link` します（`agentpwa-runner` が PATH から呼べるようになる。Windows は `.cmd` が作られる）。
-2. `claude` を入れてログインしておきます。
-3. Runner を常駐させます。Linux / macOS は、つないだときに `attach` が起動するので何もしなくてよい（`systemd --user` で常駐させてもよい）。Windows は、ログオン時のタスクで `agentpwa-runner serve` を起動します（packages/runner/README.md）。
-4. Hub のPCから、鍵だけで `ssh <host>` できるようにし、一度ターミナルで ssh してホスト鍵を登録します。
-5. 設定タブの「マシン」で、`id`・SSH の Host 名・OS・ルートフォルダを入れて足します。「● 接続中」になれば、新しいプロジェクトでそのマシンを選べます。
-
-#### いまの制限
-
-- SSH 先の Codex は、Codex の Driver が起動役に対応した版（`packages/driver-codex` が `SUPPORTS_LAUNCHER = true` を出す）のときだけ使えます。それより前の版では、Hub は SSH 先の Codex のプロジェクトを作らせません（起動役を無視して、このPCで codex を起動してしまうため）。codex の場所は、Runner が PATH・ログインシェル・対話シェル（nvm など）から探します。見つからなければマシンの `codexPath` に書きます。
-- 入力欄の `@` のファイルの候補は、SSH 先のプロジェクトでは出しません。
-- ファイルビュワーで見られるのは、SSH 先ではプロジェクトのフォルダの下だけです（このPCの Google ドライブや `viewerRoots` は使わない）。
-
-#### そのほか
-
-- ログイン: CLI は、そのマシンでログインした状態を使います。サブスクリプション前提（API キーを使わない）は SSH 先でも同じで、`checkAuth()` は Runner を通して SSH 先で実行します。
-  - 最初に使う Ubuntu のマシンは、Codex はログイン済みです。Claude は、`claude` を入れて一度ログインしておく必要があります。
-- 許可要求: Hub 内の MCP ツールには SSH 先の CLI から届かないため、Claude の許可要求は標準入出力の制御メッセージで受けます（docs/protocol.md の Claude の対応表）。ローカルでも同じ方式にそろえます。
-- 返答待ちのまま使われない CLI を終わらせる処理（既定 5〜20 分）は、これまでどおり Driver が行います。
-- Hub の再起動: Runner の CLI は、Hub が止まっても動き続けます。最初の段階では、起動し直した Hub は `hello` で「初めてつなぐ」（`fresh`）と伝え、Runner は前の Hub の（つなぎ直せない）CLI を終わらせます。次の送信で `resumeToken` から再開します（会話の履歴は残る。止まっていた間の表示は抜ける）。Driver が動いている CLI につなぎ直せるようにする（Hub が受け取った番号を保存し、続きから受け取る）のは後の段階です（8章）。これができると、Runner を通した `local` のマシンでも、Hub の再起動でセッションが止まらなくなります。
-
-#### 同じPCでの Runner（`local` で任意）
-
-同じPC（Hub と同じマシン）でも Runner を通せるようにします。SSH 先と同じ仕組みで動くので、Runner の開発と確かめをこのPCだけでできます。また、Driver の再接続（8章のフェーズ5）ができれば、Hub を再起動してもこのPCのセッションが止まらなくなります。ただし、**いまこのPCで動いている環境を壊さないこと**を優先し、次の決まりで入れます。
-
-- **既定は今のまま**: `local` のマシンは、既定では Runner を通さず、これまでどおり Hub が直接 CLI を起動します。設定ファイルにマシンの項目が無ければ（いまの `folders` だけの設定）、「Runner を通さない `local` のマシンが1つ」とみなします。設定ファイルの書き換えや移し替えは要りません。
-- **入れるかは設定で選ぶ**: Runner を通すのは、`local` のマシンの `runner` を `true` にしたときだけです（マシンを設定ファイルに書けるようになるまでは、設定ファイルの `localRunner: true`。変えたら Hub の再起動が必要）。切り替えは次に CLI を起動するときから効き、動いている CLI はそのままにします（止まっているセッションは、次の送信で `resumeToken` から再開する）。`false` に戻せば、いつでも今の動きに戻ります。
-- **つながらなければ直接起動に戻る**: Runner が動いていない、版が合わない、口につながらないときは、`local` のマシンに限って、これまでどおり直接起動します（Hub のログと、設定タブの「マシン」の「このPC」に「Runner: つながっていない（直接起動中）」と、最後に分かった問題を出す。状態は `/api/info` の `localRunner`（型は packages/hub/src/api.ts の `LocalRunnerStatus`）。SSH のマシンの一覧 `/api/machines` には入れない。つながらない状態が 2 分続いたら、Hub のログに WARN を 1 回出す（つながるたびに数え直す））。Runner の不具合で、このPCのセッションが始められなくなることはありません。`ssh` のマシンには戻り先が無いので、失敗として示します。
-- **Runner に任せるのは CLI の起動だけ**: 同じPCでは、ファイルは Hub から直接読めます。添付ファイルの一時フォルダ、ファイルビュワー、パソコン版 Google ドライブを探す処理、`CLAUDE_CONFIG_DIR`、Hub の API（`AGENTPWA_HUB_URL` は Hub の `127.0.0.1` のまま。中継と合言葉は使わない）は、これまでどおり Hub が直接扱います。変える所を、CLI の起動と入出力だけにします。
-- **デスクトップのセッションで動かす**: いまの Hub は、ログオン時のタスクでデスクトップのセッションの中に起動しているので、CLI からデスクトップアプリ（COM）やマウントしたドライブにアクセスできます。このPCの Runner も、同じくログオン時のタスクで起動し、同じ条件を保ちます（Hub のタスクより先に起動する。遅れても上の「直接起動に戻る」で動く）。
-- **Runner の更新**: Runner を入れ直すと、その下の CLI は止まります。Hub の再起動と同じように、作業中のセッションが無いときにだけ入れ直します（`restart-hub-when-idle.ps1` と同じ待ち方）。Hub は、少し古い Runner ともつながるように、`hello` で版の範囲を確かめます。
-- **Hub の再起動**: Driver の再接続ができるまでは、Runner を通しても、Hub の再起動で CLI を終わらせて `resumeToken` から再開します（今と同じ結果）。再接続ができるまでは、このPCで Runner を通す利点は「SSH 先と同じ仕組みを確かめられる」ことだけなので、ふだんは `runner: false` のままにします。
-- **既定を変えるのは後**: Driver の再接続ができ、このPCでしばらく `runner: true` で使って問題がなければ、ユーザーに確かめたうえで、`local` の既定を Runner を通す方に変えるかを決めます。
-
-### 6.5 Hub の置き場所と移設
-
-- 当面、Hub はこのPC（常時起動）に置きます。将来、別のPCへ移せるようにしておきます。
-- 移せるようにするための決まり:
-  - Hub の状態（SQLite、設定、VAPID 鍵）は、1つのデータフォルダにまとめます。場所は環境変数で変えられるようにし、移設はこのフォルダのコピーで行います。
-  - Hub のコードには、このPC固有のパスや Windows 前提を入れません。
-  - マシンの接続方法だけを変えれば移せるようにします。移設後は、新しい Hub のPCを `local` に、元のPCを `ssh` に切り替えます。元のPCには Runner を入れ、ログオン時に起動するようにします（Windows なら OpenSSH サーバーも有効にします。6.4）。プロジェクトとセッションはそのまま使えます（会話の履歴は元のPCに残っているので、`resumeToken` で続きから使える）。
-- 移設で変わるもの: PWA の URL（`tailscale serve` のホスト名）が変わるので、ホーム画面の PWA を入れ直し、Web Push の通知を許可し直します。
-- Hub を複数置いて同期することはしません。PWA の接続先は常に1つです。
-
-#### Linux に置くとき
-
-1. Node.js（現行 LTS）・git・`claude`・`codex`（使うなら）を入れ、Hub を動かす worktree（夜の作業の決まりでは Hub の worktree は `AgentPWA-hub`）で `npm ci` と `npm run build` をします。
-2. 元の PC のデータフォルダ（`~/.agentpwa`）と、`~/.claude`・`~/.codex` を写します。
-3. Hub を起動する前に `node scripts/linux/migrate-data.mjs --map '<元のホーム>=<新しいホーム>' [--keep '<元の PC に残すフォルダ>' --keep-machine <元の PC のマシン id>] --dry-run` で読み替えを確かめ、`--dry-run` を外して流します。設定ファイルのプロジェクトのフォルダ・ルートフォルダ、`hub.db` のセッションの作業フォルダ、claude CLI の会話の記録のフォルダ名（`~/.claude/projects/<作業フォルダの英数字以外を - にしたもの>`）を読み替えます。`--keep` の下のプロジェクトは、元の PC（SSH のマシン）のものになります（先に `machines` に足しておく）。
-4. `node scripts/linux/install-services.mjs --start` で、Hub と Runner を systemd --user のユニット（`agentpwa-hub`・`agentpwa-runner`）として常駐させます。Runner は Hub と別のユニットにします（Hub のユニットを止めたときに、Runner まで一緒に止めないため）。Hub は止まるとき 0 で終わり、ユニットは `Restart=on-failure` なので、反映（`scripts/nightly/deploy-hub.mjs`）で止めている間に systemd が古い版を起動し直すことはありません。ログアウト後も動かすには `loginctl enable-linger` をします。
-5. `tailscale serve --bg --https=443 http://127.0.0.1:<port>` で公開します（`tailscale set --operator=$USER` をしておくと sudo が要らない）。
-- 元の PC の Hub を止めずに試すとき、新しい Hub を元の PC の Runner にそのままつながないこと。Runner はつながる Hub を1つに限り、新しい Hub が `hello` を送ると、前の Hub の CLI をすべて終わらせます。元の PC では、環境変数 `AGENTPWA_RUNNER_SOCKET`（別の名前付きパイプ）と `AGENTPWA_RUNNER_DIR`（別のフォルダ）を変えた2つ目の Runner を起動し、マシンの `runnerCommand` には同じ環境変数を付けて `attach` するコマンドを書きます。切り替えたあとは、元の Runner に戻してかまいません。
-
-### 6.6 共通プロトコルへの変更案（起動役、未反映）
-
-`packages/shared` を変えます。反映したら docs/protocol.md の変更履歴に追記します。
-
-- Driver に「起動役（`ProcessLauncher`）」を渡します。起動役は `local`（既定）なら `child_process` で、`ssh` と、Runner を通す `local` なら Runner（6.4）に頼んで子プロセスを起動し、標準入出力を返します。Driver は子プロセスを自分で起動せず、必ず起動役を使います。
-- 起動役の形は、いま `packages/driver-claude/src/launcher.ts` にあるもの（`os` / `homeDir` / `spawn` / `run` / `remove` / `readText`）を共通にします。Runner の起動役が返すのは本物の子プロセスではないので、`spawn` の戻り値の型は `ChildProcessWithoutNullStreams` ではなく、Driver が使う部分（`stdin` / `stdout` / `stderr` / `pid` / `kill()` / `exit` と `error` のイベント）だけの型にします。添付ファイルを書き込む `writeTemp` も足します。
-- `checkAuth`、`start`、`deleteHistory` に起動役を渡します（`checkAuth` はマシンごとに呼ぶことになります）。
-- 起動役は OS（パスの扱い）も Driver に知らせます。
-- docs/protocol.md の「フォルダの許可リスト」という言い方を「プロジェクト」に改めます。
-- Codex への依頼: `driver-codex` で、子プロセスの起動を起動役に置き換えてください。
-
-### 6.7 ファイルの配信（ファイルビュワー用）
-
-- Hub は、セッションのプロジェクトのフォルダの下にあるファイルを、次の形で返します。
-  - `GET /files/<セッションID>/<プロジェクトからの相対パス>`: ファイルの中身をそのまま返します。HTML の中の相対パス（`img/a.png` など）がそのまま解決できるように、クエリではなくパスで指定します。
-  - `GET /api/sessions/<セッションID>/file-info?path=<相対パス>`: 大きさ、更新時刻、種類（`html` / `image` / `pdf` / `media` / `markdown` / `text` / `binary`）を返します。Web はこれを見て表示のしかたを決めます。
-- プロジェクトのフォルダの外でも、次のフォルダの下のファイルは返します（絶対パスで指定する。`file-info` の `path` も絶対パス（区切りは `/`）で返し、Web はそれを `/files/<セッションID>/G%3A/…` の形の URL に使う）。
-  - パソコン版 Google ドライブ（Windows）。直下に「マイドライブ」（`My Drive`）があるドライブ（`G:\` など。共有ドライブも含む）と、ミラーリングの `~/マイドライブ`。Hub が1分ごとに探し直します。
-  - 設定ファイルの `viewerRoots`（絶対パスの配列）に書いたフォルダ。
-- そのほかの場所のファイルは、一般的な種類だけを返します: `.html` `.htm` `.md` `.markdown` `.pdf`、画像（`.png` `.jpg` `.jpeg` `.gif` `.webp` `.avif` `.svg` `.ico`）、動画・音声（`.mp4` `.webm` `.mov` `.mp3` `.m4a` `.wav` `.ogg`）と、HTML が読む `.css` `.js` `.mjs` とフォント・`.wasm`。秘密が入りやすい種類（`.json`・`.txt`・`.env`・鍵など）、拡張子の無いもの、名前が `.` で始まる隠しファイル、UNC パス（`\\server\share`。知らないサーバーへ Windows の認証情報を送ってしまう）は返しません。シンボリックリンクは、リンク先の実パスでも種類を確かめます。aidb の Todo のペインの `/aidb-files/` には、この扱いを入れません。
-- 上の一般的な種類を除き、返してよいのは、プロジェクトのフォルダと上のフォルダの下のファイルだけです。Hub はパスの正規化とシンボリックリンクの解決をしたうえで、フォルダの外に出ていないかを確かめます（`..` や別のドライブ・UNC パスで外に出るものは拒否。ツールの `paths` は絶対パスで届くので、フォルダの下を指す絶対パスは受け付ける）。フォルダの一覧（ディレクトリの中身）は返しません。
-- アーカイブしたセッションのファイルも見られます。削除したセッションの URL は 404 にします。
-- `Content-Type` は拡張子から決め、`X-Content-Type-Options: nosniff` を付けます。`Cache-Control: no-store` にして、再読み込みで必ず最新を取ります。
-- MVP では `local` のマシンだけに対応し、Hub が直接ファイルを読みます。SSH のマシン（フェーズ3）では、Runner の `readFile` / `stat` でそのマシン上で読みます（パスの確認もそのマシン上で行う。6.4）。パソコン版 Google ドライブを探す処理も、そのマシンの Runner で行います。
-- 今は MVP にプロジェクトの ID が無いため、セッションの ID で指定します。プロジェクトを SQLite に移すとき（6.3）に、`/files/<プロジェクトID>/…` に変えるかを決めます。
-
-### 6.8 AI からのセッション作成とセッション間のメッセージ
-
-- Hub は起動時に自分の URL（`http://127.0.0.1:<port>`）を環境変数 `AGENTPWA_HUB_URL` に入れます。子プロセスはこれを引き継ぎます。SSH 先のマシンでは、`AGENTPWA_HUB_URL` は Runner の中継を指し、合言葉の `AGENTPWA_HUB_TOKEN` も渡します（6.4「Hub の API の中継」）。
-- Hub は Driver を起動・再開するたびに、AI への説明（Hub の API の使い方。このセッションの ID と、エージェントのシェルに合わせた例（Claude は bash の `curl`、Codex は PowerShell の `Invoke-RestMethod`）を含む）を `StartOptions.hubGuide` で渡します（v13。文面は `packages/hub/src/hub-guide.ts`）。Claude の Driver は、これを `--append-system-prompt` で伝え、CLI に `AGENTPWA_SESSION_ID`（Hub のセッション ID）も渡します。
-- **セッションの合言葉**: Hub は、セッションごとの合言葉（`HMAC-SHA256(秘密の値, セッション ID)` の先頭 32 文字）を説明に入れます。秘密の値は初回に作って `dataDir/session-secret`（このユーザーだけが読める 0600）に置き、再起動しても同じ合言葉になります（`packages/hub/src/session-token.ts`）。AI は `X-AgentPWA-Session` と一緒に `X-AgentPWA-Token: <合言葉>` を付けます。合言葉が無い・合わない `X-AgentPWA-Session` のリクエストは、GET も含めて 403 にします（別のセッション、たとえば「すべて自動」のセッションを名乗れないようにするため）。古い説明のまま動いているセッションは合言葉を知らないので、止めて再開すると新しい説明が届きます。SSH 先のセッションは、説明に合言葉を書かず Runner の中継の合言葉（`$AGENTPWA_HUB_TOKEN`）を使い、Hub の `MachineManager` が中継したリクエストに、そのセッションの合言葉を付けて Hub へ送ります。
-- **AI ができること**: セッションの AI（合言葉の合うもの）と、名乗らないこのPCのプログラム（下の「呼び出し元の区別」）は、GET と、説明にある書き込み（セッションの作成、`send`、認証したセッションからの `handoff`、`view`、`PATCH /api/projects` の `tags`・`viewerUrl`）だけを使えます。それ以外（許可の許可・質問への答え・中断・権限モードやモデルの変更・巻き戻し・セッションの変更や削除・プロジェクトや設定の変更・アクセスの許可・マシンの追加・`/ws` への接続など）は 403 です。ヘッダーを外しても、ユーザーの権限にはなりません（7）。
-- AI は `POST /api/sessions` に `X-AgentPWA-Session: <自分のセッション ID>` と `X-AgentPWA-Token` を付けて送ります。本文は Web と同じ `CreateSessionRequest` で、`cwd` を省くと作成元と同じプロジェクトになります。Hub は作成元を `parentSessionId` として記録し、Web は `parentSessionId` 付きで新しく届いたセッションを自動で開きます。
-- 作成元が「すべて自動」でなければ、「すべて自動」のセッションは作れません（AI が確認を減らす抜け道にしないため）。プロジェクトの許可リストと `allowFullAuto` の確認は、Web から作るときと同じです。
-- このPCからの直接のリクエストになるので、設定ファイルの `allowLocalhost` が `true`（既定）である必要があります。
-- **名乗らないこのPCのプログラム**（`X-AgentPWA-Session` も `Origin` も Tailscale のヘッダーも無いもの。夜の自動作業の朝の報告や、手で打つ `curl` など）は、自動命名・申し送りを除いて同じ範囲だけを使えます。セッションは作成元なしで作れますが、「すべて自動」になるもの（明示した場合も、プロジェクトの既定が「すべて自動」の場合も）は 403 です。`send` は添付なしだけで、本文の先頭に「[AgentPWA] このPCのプログラム（どのセッションでもないもの）から Hub の API で届いたメッセージです。ユーザーの発言ではありません。」の段落を付けて届けます（`formatLocalProgramMessage`。AI がヘッダーを外して送ったものを、ユーザーの発言と見分けられるように）。
-- **自動命名**: 名前を指定せずに作った新規セッションにだけ、Hub は `hubGuide` で最初の具体的な依頼を日本語で15〜25文字程度に要約するよう伝えます。別の AI は呼びません。`POST /api/sessions/:id/auto-title` に `{"title":"…"}`（40文字以内の1行）を送り、合言葉を確認できた自分のセッションにだけ登録できます。未入力、登録済み、手動変更済み、アーカイブ済み、フォーク、導入前の記録は変更せず `registered: false` を返します。
-  - Windows の Git Bash では curl の引数に日本語を直接書くと文字化けすることがあるため、JSON は `--data-binary @-` で標準入力から渡します。半角の疑問符と空白だけの候補、半角の疑問符が3個以上続く候補、置換文字（U+FFFD）を含む候補は 400 で断り、仮の名前を残します。手動の改名にはこの制限はありません。
-  - 旧版で半角の疑問符だけになった名前は、更新時に一度だけ復元を試みます。アーカイブしていないセッションの先頭50件のイベントに、自分宛ての登録に成功した curl の記録があり、元の日本語の文字数が一致する場合に限ります。
-- **AI間の連絡**は通常の進捗・完了を Todo に残し、次回の参考情報は申し送り、すぐに必要な質問・衝突・待機解除は即時連絡に分けます。両 AI の起動時には共通の短い説明を渡します。新規作成・ペイン表示・プロジェクトの候補設定の手順は必要なときだけ `GET /api/guide` で取得します。
-  - 宛先の一覧 `GET /api/sessions?brief=1` は、同じ作業フォルダで自分以外（`here=1`）、作業中（起動・返事待ちを含む `active=1`）、特定の宛先（`id=…`）、上限（`limit=1〜100`）で絞れます。指定しなければ従来どおりです。
-  - **申し送り**は `POST /api/sessions/<宛先>/action` に `{"type":"handoff","topic":"話題","text":"要点"}` を送ります。認証済みの別セッションのみ。話題は1行40字、本文は2行200字以内です。受付で送り元に「次回の申し送り」を記録し、宛先は起動も割り込みもしません。SQLite に宛先ごと10件まで保管し、同じ送り元・同じ話題は上書きします。満杯で新しい話題なら409を返し、既存の内容は捨てません。
-  - 次の通常発言（即時連絡も含み、スラッシュコマンド・外部プログラム・自動再開は除く）にまとめて添え、Driver の受付後にその分だけ削除します。受付失敗時は保留し、送り元か宛先のセッション削除時に破棄します。受付と削除の間で強制終了した場合は再掲されることがあります。
-- **セッション間の即時連絡**: AI は、ほかのセッション（Claude でも Codex でも）にメッセージを送れます。宛先は `GET /api/sessions?brief=1`（アーカイブしていないセッションの `id`・`title`・`agent`・`project`・`cwd`・`status`）で探し、`POST /api/sessions/<宛先>/action` に `{ "type": "send", "text": "…" }` を `X-AgentPWA-Session` 付きで送ります。
-  - Hub は送り元を確かめ（`send` 以外は 403、存在しない・自分宛て・添付ありは 400）、本文の先頭に「[AgentPWA] セッション「題名」（Claude、ID: …）からのメッセージです。…」の段落を付けて、宛先の Driver にふつうの `send` として渡します（`formatPeerMessage`）。宛先が作業中なら作業中の追加の指示として、止まっていれば起動して届きます。
-  - 返事は自動では戻りません。受け取った AI が、送り元の ID 宛てに同じ方法で送り返します。お礼や了解だけの返事はしないよう、説明に書いています。
-  - 宛先の Driver が受け付けたら、Hub は送り元にも宛先と元の本文を記録します（`peer_sent`）。受信側はこれまで通り先頭の段落を外します（`parsePeerMessage`）。
-  - Claude と Codex には冒頭の1文で要点を伝えるように案内します。Web は「↗ 送信」「↙ 受信」とその1文を表示します。要約を押すと全文を開閉でき、相手の名前を押すとそのセッションを開けます。
-- **ペインにページやファイルを開く**: AI は `POST /api/sessions/<ID>/view` に `{ "url": … }` か `{ "path": … }` を送って、セッションのビュワーのペインに開かせられます（5.1「URL を開く」）。説明（`hubGuide`）にも書いています。
-- Codex の Driver も `StartOptions.hubGuide` を開発者向けの指示（`developerInstructions`）に足すので、Codex のセッションも新しいセッションの作成と、ほかのセッションへのメッセージができます（docs/protocol.md の Codex の対応表）。
-
-### 6.9 履歴と配信の重さへの対策
-
-- 履歴（`GET /api/sessions/:id/events?after=&limit=`）は 1 回に最大 5000 件を古い順に返します。Web は満杯なら `after` をずらして続きを取ります。`limit` を付けない古い画面にも 5000 件まで返します。
-- `/ws` の配信では同じ内容を 1 回だけ JSON にして配信先で共有します。返答の断片（`message_delta`）はセッションごとに 50ms ためて、続いた同じ発話の断片を 1 件にまとめ、`{ type: "event", event, fromSeq }`（`fromSeq` はまとめた最初の seq、`event.seq` は最後）で送ります。断片以外のイベントが来たら、ためた断片を先に送ってから送ります（順番は変わりません）。Web は `fromSeq` が続きでなければ差分を取り直します。
-- Web は表示・読み込み中の会話を `{ type: "stream", sessions, details: true }` で指定します。会話を離れると詳細の購読を解除し、一覧の状態と通知は受け続けます。再表示では差分を取得し、購読開始時点の `stream_ready.latest` に届かなければ補います。旧版の stream は断片だけを絞り、未指定の接続には全部送ります。
-- モデルメニューには報告のある場合だけ、直近とスレッド累計の入出力・再利用分・新規入力を表示します。再利用分は入力の内数です。利用枠の消費率とは別の統計です。
-- Todo の同じ一覧要求は DB ごとにまとめ、変更通知を受信中は小さな成功応答を最大 1 秒、16 件まで再利用します。書き込み・変更通知・切断時には無効化します。
-- ツールの出力とサブエージェントの結果は、どの Driver から来ても Hub が 16,000 文字で切ってから保存・配信します。
-- イベントの保存とセッション本体の保存は 1 つのトランザクションにします。ツールの進み具合・サブエージェント・コンテキスト・使用量では本体の保存を最大 1 秒遅らせ（Hub の終了時にも書き出す）、発言・状態などはすぐ保存します。
-- 設定ファイルは中身が変わらないとき、Hub が書いて反映済みのときは読み直さず、`info` も配りません。
-- Web は会話の描き直しを 100ms ごとに 1 回までにし、変わっていない行は描き直しません。誰も表示していないセッションの履歴は 1 分で手放し、また開いたら読み直します。設定・Todo・ファイルビュワーと、iPhone 用・iPad / Web 用の画面は別のファイル（chunk）に分け、使う方だけを読み込みます。
-
-### 6.10 Hub の再起動で止まったセッションの自動の再開
-
-#### セッションを維持したままの自動反映
-
-ビルド済みの Hub では、待ち受け・設定監視・SQLite・Runner との接続を同じ Node.js プロセスに残し、HTTP の処理・セッション管理・新しく使う Driver を入れ替えます。実行中の DriverSession と会話の状態はそのまま引き継ぎます。新しい Hub が画面と API を返せることを確認し、起動・送信・設定変更の途中を避けて、Driver のイベントを渡す先と HTTP の処理先を同期的に切り替えます。WebSocket はつなぎ直して最後の seq から補います。CLI の再起動や自動の続行メッセージは発生しません。すでに起動した Driver は次に停止して再開するまで従来の版を使います。
-
-反映の依頼は配信スクリプトの所有者と期限を確認し、固定のバンドルを Git の版・ビルドのハッシュと照合して受け付けます。HTTP には管理操作を追加しません。常駐部や共通契約・依存の変更と、読み込み済みのモジュールを解放するための再起動は [夜間と昼の反映手順](night-work.md) に従います。
-
-#### プロセスが終了したとき
-
-Hub が止まると CLI も止まる（Runner を通しても。6.4）ので、Hub は起動時に、前の Hub で作業中だったセッションを `stopped` にします（`recoverAfterRestart`）。そのうち **AI が作業していた（`running`）もの** だけに「自動で再開する」印（`autoResume`）を付けて保存し、Hub が待ち受けを始めて 30 秒たったら（反映の切り戻しの確かめが済むくらい）、古い順に 3 秒ずつ空けて `resumeToken` から起動し、Hub からの発言（「Hub の再起動で止まったので続けてください。ユーザーの発言ではありません」）を送ります。
-
-再開しないもの:
-- 人の返答を待っていた（`waiting_input`・`waiting_approval`）もの、起動の途中（`starting`）のもの。これまでどおり「続けるには返信してください」と出す
-- 作業を終えていた（`idle`）・人が止めた（`stopped`）・エラーのもの（作業中でないので印が付かない）
-- 作業中に人が中断を押し、その返事（`idle`）が届く前に Hub が止まったもの（中断を押したときに `interruptRequested` を保存し、止まったら外す）
-- 印が付いてから 30 秒の間に、人が送信・再開・停止・中断・アーカイブしたもの（状態のイベントで印は外れる。止まっているときの中断・停止・アーカイブでも外す）
-- ターンを終えないまま 2 回自動で再開したもの（作業の中で Hub を再起動するなどで、再開し続けないため。`autoResumeCount`。ターンが終われば数え直す）
-
-30 秒の前にもう一度 Hub が再起動したときは、印が残っているので次の Hub で再開します。
-
-## 7. セキュリティ
-
-- Hub は `127.0.0.1` でのみ待ち受け、`tailscale serve` が中継します。
-- serve が付ける `Tailscale-User-Login` ヘッダーを確認し、許可したユーザー（設定ファイルの `allowedUsers`）以外は拒否します。
-  - `allowedUsers` が空なら、Hub の起動時と `npm run setup` で、このPCにログインしている Tailscale ユーザー（`tailscale status --json` の自分のログイン名）を入れます。このPCの持ち主とみなします。
-  - 許可されていないユーザーが開こうとすると、Hub はそのユーザーを「許可待ち」としてメモリに覚え（20件まで。再起動で消える）、設定タブの「アクセス」に出します。許可された端末か、このPCのブラウザ（127.0.0.1）から「許可」すると `allowedUsers` に書き足します（`POST /api/access/allow`。取り消しは `/api/access/revoke`、許可待ちから外すのは `/api/access/dismiss`）。許可されていないユーザーは API に届かないので、自分を許可することはできません。自分自身の許可は取り消せません。
-  - 許可されていないユーザーには、理由と次にやることを書いたページを返します（ブラウザの画面遷移のとき。PWA は画面をキャッシュから出すので、Web の側でも `/api/info` の 401 / 403 を見て同じ説明を出します）。
-- Tailscale の ACL で、Hub のポートに届く端末を自分の端末に限定します。
-- **呼び出し元の区別**（`packages/hub/src/auth.ts` の `classifyCaller`。6.8）: Hub はリクエストごとに、次のどれかに分けます。
-  - ユーザー（何でもできる）: serve を通った許可済みの Tailscale ユーザーと、`Origin` が PWA 自身のこのPCのブラウザ。
-  - セッションの AI: `X-AgentPWA-Session` と、そのセッションの合言葉（`X-AgentPWA-Token`）が合うもの。合言葉が無い・合わなければ 403。
-  - 名乗らないこのPCのプログラム: 上のどれでもない `127.0.0.1` からのリクエスト。
-  - ユーザー以外が使えるのは、GET（`/ws` を除く）と `POST /api/sessions`・`POST /api/sessions/:id/auto-title` と `POST /api/sessions/:id/job`（いずれもセッション本人だけ）・`POST /api/sessions/:id/action`（`send` だけ）・`POST /api/sessions/:id/view`・`PATCH /api/projects`（`tags`・`viewerUrl` だけ）です（`restrictedMayCall`）。`/ws` は、Tailscale を通らないときは `Origin` が PWA 自身のときだけつなげます。
-  - **残る危険**: これは、セッションの AI がプロンプトインジェクションや思い違いで許可の承認や設定の変更をしないための備えで、サンドボックスではありません。このPCで同じ OS ユーザーとして動くプログラム（AI が実行するコマンドを含む）は、`Origin` ヘッダーを偽って送ることも、`hub.db`・設定ファイル・`session-secret` を直接読み書きすることもできます。AI のコマンドの実行そのものは、エージェント側の権限モードと承認で止めます。
-- **クリックジャッキング**: Hub が返す HTML（PWA の画面・拒否のページ）には `Content-Security-Policy: frame-ancestors 'self'`（ほかの CSP があれば足す）と `X-Frame-Options: SAMEORIGIN` を付け、ほかのサイトの iframe に入れさせません。ビュワーで開くプロジェクトのファイル（`/files/`・`/aidb-files/`）は除きます。画面の操作は入っておらず、サンドボックスの HTML（オリジンが `null`）の中の iframe で別のファイルを開いたときに表示できなくなるためです。
-- セッションは、登録したプロジェクトでだけ起動します。プロジェクトのフォルダは、マシンごとに決めたルートフォルダの下に限ります（6.3）。
-- SSH は鍵認証だけを使い、Hub はパスワードと秘密鍵を保存しません。ホスト鍵の確認は省きません（6.2）。
-- Runner は、そのマシンのユーザーだけがつなげるソケット・名前付きパイプで待ち受け、TCP では待ち受けません。Runner に頼めることは、そのユーザーで SSH にログインできる人ができることと同じです。例外の Hub の API の中継は `127.0.0.1` だけで待ち受け、CLI ごとの合言葉が無いリクエストを断ります（6.4）。
-- 権限モードの既定は「自動承認」（`auto`）です（プロジェクトごとに設定ファイルの `defaultPermissionMode` で変えられます）。危険と判定された操作はエージェント側で止まります。
-- 「すべて自動」（`full_auto`）は、プロジェクトの設定で個別に許可したプロジェクトだけで使えます。Hub がこの制限を守り、許可のないセッションへの切り替えは拒否します。
-- 「自動承認」（`auto`）は、危険と判定された操作をエージェント側で止めるため、フォルダの制限を設けません。
-- 削除はエージェント側の履歴も消し、元に戻せません。Hub の削除 API は1件ずつ受け付け、一括削除は作りません。
-- **ファイルビュワーの HTML**（5.1、6.7）: エージェントが作った HTML のスクリプトを、Hub と同じホスト名で動かすことになります。Hub の利用者確認は Tailscale のヘッダー（端末ごとに付く）なので、何もしないと、HTML の中のスクリプトから Hub の API を呼べてしまいます（指示の送信、許可の操作、`/ws` への接続など）。次の3つで防ぎます。
-  - iframe は `sandbox="allow-scripts allow-popups"` だけにし、`allow-same-origin` は付けません。中身は別のオリジン扱いになり、PWA の画面や保存データには触れません。`/files/` の応答にも `Content-Security-Policy: sandbox allow-scripts allow-popups` を付け、URL を直接開いたとき（「新しいタブで開く」）も同じ制限にします（PDF だけは除く。5.1 の表）。PWA の Service Worker は `/files/` に index.html を返さないようにします。
-  - AI が開かせた URL のページ（5.1「URL を開く」）は PWA と別のオリジンなので、`allow-same-origin` を付けても PWA の画面には触れません（PWA と同じオリジンの URL には付けない）。トップの画面を動かす `allow-top-navigation` はどちらにも付けません。
-  - Hub は、`/api/` の GET 以外のリクエストと `/ws` への接続で `Origin` ヘッダーを確かめ、PWA 自身のオリジン（serve のホスト名）以外は 403 にします。`Origin` が `null`（サンドボックスの iframe から）のものも拒否します。本文のある `/api/` のリクエストは `application/json` だけを受け付けます。
-  - `/api/` の GET の応答には CORS のヘッダーを付けません（別のオリジンからは読めない）。
-  - HTML から PWA の画面へは、`postMessage` で「入力欄に絵を添付して」「入力欄に文字を入れて」「この HTML のデータを残して」と頼むことだけができます（5.1「HTML からの添付」「HTML の保存」）。画面は、そのビュワーの iframe から届いた `image/png` だけを、大きさと数の上限付きで入力欄に足し、ユーザーが押すまで送信しません。データを残すときは、そのビュワーで開いている HTML 自身の分だけを読み書きし、ほかのファイルのデータには触れさせません。iframe の中で別のページへ移ったものも同じ iframe からとして扱いますが、できるのは送信前の添付を足すことだけです。画面が開いた別タブ（5.1「別タブとのやり取り」）も、そのタブの `Window` と開いた URL のオリジンが合うものだけを同じに扱います。別タブは `noopener` にしないので、URL のページは `window.opener` で画面を別のページへ移せます（リバースタブナビング）。開くのは AI が開かせたページか、そのページが同じオリジンで頼んだものだけなので受け入れます。`/files/` の HTML は CSP のサンドボックスで、画面を移せません。直接開いたタブ（5.1「直接開いたタブ」）は、プロジェクトのビュワーの URL と同じ場所の中継のページを通るので、そのオリジンのページなら、最後に触った画面のフォーカス中のセッションの入力欄に文字と絵を足せます（送信はしない）。中継のページは `allow-same-origin` 付きで読み込みますが、PWA とは別のオリジン（ポートが違う）なので、PWA の画面には触れません。
-- **Web Push**（5.3）: 通知の宛先は Push サービスの https の URL だけを受け付け（Hub から任意の宛先へ送らせないため）、登録と解除は PWA 自身のページからだけ（Origin の確認）です。VAPID の秘密鍵は `dataDir/vapid.json` に置きます。Push サービスに渡る本文は端末の鍵で暗号化され、Push サービスからは読めません。Hub のPCの Windows の通知は、Hub の設定ファイルで有効にしたときだけ出し、押したときに開くのは PWA の URL だけです。
-- **aidb の Todo**（5.2）: aidb のトークンは Hub だけが持ち、ブラウザには出しません。Hub は結び付いた DB の決まった操作だけを中継し、送り先はこのPCの aidb サーバーに限ります。人が書ける項目かどうかは aidb の API が判定します。
-- オリジンを完全に分けたい場合は、ファイルの配信だけを別のポートで待ち受け、`tailscale serve` で別に公開する方法もあります。設定が1つ増えるので、MVP では上の3つで足りるものとし、必要になったら移します。
-
-### 7.1 ログと夜の自動作業
-
-Hub は不具合と性能の手がかりを `dataDir/logs`（既定 `~/.agentpwa/logs`）に残します（`packages/hub/src/hub-log.ts`）。14 日より古いファイルは消します。
-
-| ファイル | 中身 |
-|---|---|
-| `hub-YYYY-MM-DD.log` | console の出力（警告・5xx の例外・落ちる直前の例外を含む）に時刻を付けた写し |
-| `stats-YYYY-MM-DD.jsonl` | 1 時間ごとの API の応答時間（ルートのパターンごと。ID は残さない）、メモリ、イベントループの遅れ、DB の大きさ、状態ごとのセッションの数。`counts` に、aidb の中継の要求の形と状態コードごとの数（`aidb GET r/:id 404` など。ID・フィルターの値は残さない）と、aidb の変更の通知の種類ごとの数（`aidb change external` など。中身が変わらず捨てた schema の通知は `aidb change schema (same)`） |
-| `client-YYYY-MM-DD.jsonl` | ブラウザのエラー・失敗の知らせ（トースト）・読み込みと接続にかかった時間（`POST /api/client-log`、`packages/web/src/lib/clientLog.ts`）。会話の中身は送らない |
-
-夜の自動作業（`scripts/nightly/`）が、これと `hub.db` のイベント・Runner と再起動のログを `collect-metrics.mjs` で集計し、非公開の `~/.agentpwa/nightly/<日付>/metrics.md` に書きます。中身にはセッションの題やパスが入りうるので、公開リポジトリのコミット・コードには写しません（非公開の Todo には書いてよい）。
-
-## 8. フェーズ
-
-いまの状態（2026-11-30）: 1 は済み。2 は再起動後の再開・差分表示・ファイルビュワーが済み、通知はセッションの許可待ち・質問・完了・エラーと aidb の Todo を、画面の中のトースト・ブラウザの通知・Web Push・Hub のPCの Windows の通知で出す（5.3）。3 は、Runner（このPCは設定ファイルの `localRunner` で任意）、SSH のマシン（設定ファイルの `machines`、設定タブの「マシン」）、SSH 先での Claude のセッション・添付ファイル・ファイルビュワー・Hub の API の中継、プロジェクトの作成（このPCと SSH 先。既存のフォルダ・新しいフォルダと `git init`・`git clone`）まで済み（下の TODO）。起動役の `packages/shared` への移動と、Codex の SSH 先対応はまだ。4 は Windows のログオン時の自動起動（`npm run setup`）まで済み。
-
-1. **MVP**: このPCのみ。Claude と Codex それぞれで、複数セッション・優先表示・許可操作ができる。iPhone 表示と、iPad/Web の複数ペイン表示。ペインの並びは端末ごとに自動保存し、次に開いたときに復元する。セッションは最初からプロジェクト（`local` のマシンだけ）で起動し、Driver も起動役を通して子プロセスを起動する（後で SSH を足すときに作り直さないため）。
-2. Web Push、再起動後の再開、差分表示、ファイルビュワー（5.1。`local` のマシンだけ）
-3. SSH のマシン（最初から Runner を通す。6.4）とプロジェクトの管理画面。次の順に進める。どの段階でも、`local` の既定（Runner を通さない直接起動）は変えず、今のこのPCの環境が同じように動くことを確かめてから main に入れる
-   1. Runner と Hub との通信（通し番号と再送・再接続・切断を待つ時間）、起動役の共通化（6.6）、Claude の Driver を Runner の起動役で動かす。まず同じPCの Runner（`local` で `runner: true`、直接つなぐ）で作って確かめ、次に `attach` と `ssh` のマシンを足す。マシンは設定ファイルに書く
-   2. Hub の API の中継、添付ファイル（`writeTemp`）、ファイルビュワー（`readFile`）、Windows のマシン（ログオン時のタスクでの常駐）
-   3. マシンとプロジェクトの管理画面（接続状態の表示、SSH 先でのプロジェクトの作成・`git init`・`git clone`）
-   4. Codex の Driver を起動役に対応させる（Codex への依頼）
-
-   **TODO（フェーズ3の残り、2026-11-30 時点）**。済んだら `[x]` にする。
-   - [x] T1 設定: SSH のマシン（設定ファイルの `machines`）と、プロジェクトのマシン（`folders` の `machine`）。パスはマシンの OS に合わせて扱う
-   - [x] T2 Hub: マシンごとに `ssh … agentpwa-runner attach` でつなぎ、つなぎ直す。マシンごとに Claude の Driver を作り、セッションのプロジェクトのマシンで選ぶ。SSH 先には環境変数の差分だけを渡す。Runner は CLI の場所をログインシェルの PATH からも探す
-   - [x] T3 添付ファイル: Runner の `writeTemp` で SSH 先の一時フォルダに保存する
-   - [x] T4 Hub の API の中継: Runner が `127.0.0.1` で HTTP を受けて Hub へ送る（合言葉 `AGENTPWA_HUB_TOKEN`）。Hub の説明（`hubGuide`）の例に合言葉を入れる
-   - [x] T5 ファイルビュワー: Runner の `stat` / `readFile` で SSH 先のファイルを返す（ルートの外に出ていないかは SSH 先で確かめる）
-   - [x] T6 画面と API: マシンの一覧・接続状態・追加・削除（設定タブ）。SSH 先でのプロジェクトの作成（既存のフォルダ・新しいフォルダ・`git clone`）。このPCでも `git clone` を使えるようにする
-   - [x] T7 Codex: SSH 先の Codex のプロジェクトは、Driver が起動役に対応するまで作れないようにし、Codex への依頼を書く（Codex 側の対応待ち）
-   - [x] T8 試験（ssh の代わりに偽の ssh で、Hub から SSH 先の Runner までを通す）、設計書と README を実装に合わせる、取り込みと反映。本物の ssh での確認は、ユーザーがホスト鍵と鍵を登録してから
-4. 常駐化
-5. Hub の再起動をまたいで、動いている CLI につなぎ直す（Driver の再接続）。これで `local` で Runner を通したときも、Hub の再起動でこのPCのセッションが止まらなくなる。`local` の既定を Runner を通す方に変えるかは、その後にユーザーと決める（6.4「同じPCでの Runner」）
-
-## 9. 見送った機能
-
-- **ワークスペース**（ペインの並びと各ペインのセッションに名前を付けて保存し、切り替える機能）は MVP に入れない。必要になったら追加する。
-- **開発用サーバーのプレビュー**（エージェントが起動した `localhost:<ポート>` のアプリを PWA の中で見る機能。Claude のデスクトップアプリのブラウザのペインにあたる）は入れない。iPhone / iPad から届かせるには Hub がポートを中継する必要があり、中継先の制限とオリジンの分離を別に設計しなければならないため。必要なら、当面は `tailscale serve` でそのポートを一時的に公開して見る。
-- **ファイルビュワーでの編集**と**フォルダの一覧（ファイルツリー）**は入れない。見るだけにし、変更はエージェントに頼む。
-
-## 10. デザインの決まり
-
-- 配色は GitHub の Primer（`@primer/primitives` 11.10.0）の dark テーマのトークン値を使う。
-
-| 用途 | 値 |
-|---|---|
-| 背景（本文） | `#0d1117`（bgColor-default） |
-| 背景（ヘッダー・サイドバー・ユーザー発言） | `#151b23`（bgColor-muted） |
-| 背景（入力欄・コード） | 入力欄は `--field-bg`、コードは `--bg-inset` |
-| 通常ボタン | 背景は透明、枠なし。ホバー時は `--surface-hover` |
-| 送信・送り直す・横断検索・絞り込みの確定 | 淡い青の面 `--accent-bg` と `--accent-fg`。無効時は面を消して薄く表示 |
-| 主ボタン（許可・保存・開始） | 背景 `#238636`、文字 `#ffffff` |
-| 境界線 | `#3d444d` |
-| 文字 | `#f0f6fc`、補助 `#a1acbb` |
-| 許可待ち | `#d29922`、強調面 `#bb800926`、枠 `#9e6a03` |
-| 質問 | `#ab7df8` |
-| 完了・未読 | `#4493f8` |
-| 実行中 | `#3fb950` |
-| エラー・削除行 | `#f85149` |
-| Claude の識別色 | `#db6d28` |
-| Codex の識別色 | `#4493f8` |
-
-- 色は packages/web/src/styles.css の `:root` の変数に1か所でまとめ、部品やスクリプトには16進の値を直接書かない。
-  - パレット: `--red` `--orange` `--yellow` `--green` `--teal` `--blue` `--purple` `--pink` `--gray`（Primer dark の各色）。上の表の用途の変数（`--attention` `--question` `--running` `--danger` `--claude` `--codex` `--link` など）はこのパレットを指す。
-  - プロジェクトの色（lib/format.ts の `PROJECT_COLOR_VAR`）と、Todo の選択肢の色（lib/aidbView.ts）もパレットの変数を使う。薄い色は `color-mix()` で作る。
-  - 使用量のバーは段で色を変える: 50% 未満は `--link`、75% 未満は `--attention`、90% 未満は `--severe`（橙）、それ以上は `--danger`。
-  - 角丸は `--radius`（6px）と `--radius-sm`（3px。件数・ペイン番号・キーの表示・インラインのコード）の2つだけ。
-- キーボードで移ったときは、どの部品にも 2px の `--link` の枠を出す（`all: unset` の部品も含む）。
-- マウスを載せたときの説明は `title` を使わず（iPad では出ない）、要素に `data-hover="文字"` を付ける。App に置いた `HoverCardHost`（components/HoverCard.tsx）が `.hover-card` の枠で出す。読み上げ用に、アイコンだけのボタンには `aria-label` も付ける。中身の多い枠は `useHoverAnchor` と `<HoverCard>` で作る。
-- 確認・文字の入力は `window.confirm` / `window.prompt` を使わず、`askConfirm`（lib/store.ts）と `askText`（lib/textPrompt.ts）のダイアログで出す。
-- iPhone と iPad / Web で同じ部品・同じ文言を使う（components/common.tsx）。
-  - `BackButton`（戻る）、`EmptyState`（一覧が空のとき）、`ArchiveToggle`（「アーカイブ済み（n）」の開け閉め）、追加のボタンは `IconPlus` と文字。
-  - セッションの操作の文言はメニューと iPhone のスワイプで共通（`sessionMenuItems` / `sessionSwipeItems`）。「後で読む」は略さない。
-- iPhone で押す部品は 44px 四方以上にする。見出しの操作も画面内に収まる 44px の領域を取る。押せる `div` などには `role`・`tabIndex` を付け、Enter と Space でも動かす（`activateOnKey`）。
-
-- 形はシンプルにする。角丸は、ボタン・入力欄・コード枠など操作部品だけに 6px（件数バッジは 3px）を使い、一覧・ペイン・パネルは角丸なしにする。
-- 影、グラデーション、丸いピル型のラベルは使わない。状態は「● 許可待ち」のように、色付きの点と文字で表す。
-- 一覧はカードを並べず、区切り線のある行で表示する（VS Code のサイドバーに近い密度）。
-- 待っているペインは、ヘッダー上端に 2px の黄色の線を引いて示す（VS Code のアクティブタブと同じ表現）。
+| Main and muted surfaces | `#0d1117` and `#151b23` |
+| Inputs, code and hover | `--field-bg`, `--bg-inset` and `--surface-hover` |
+| Send and apply filters | `--accent-bg` and `--accent-fg` |
+| Primary actions | `#238636` with white text |
+| Rules, text and secondary text | `#3d444d`, `#f0f6fc` and `#a1acbb` |
+| Approval, question, unread and working | `#d29922`, `#ab7df8`, `#4493f8` and `#3fb950` |
+| Error and deletion | `#f85149` |
+| Claude and Codex | `#db6d28` and `#4493f8` |
+
+Usage bars change at 50%, 75% and 90% from link to attention, severe and danger. Use 6 px controls and 3 px small badges, square panels and flat rows. Avoid shadows, gradients and pill labels. Give waiting panes a 2 px yellow top edge.
+
+Provide a 2 px keyboard focus outline and 44 px phone targets. Use `data-hover` with `HoverCardHost` and accessible labels. Use `askConfirm` and `askText` for dialogs. Reuse back buttons, empty states, archive toggles, menu and swipe wording. Support Enter and Space for keyboard activation. See the [interface guidelines](ui-guidelines.md).
