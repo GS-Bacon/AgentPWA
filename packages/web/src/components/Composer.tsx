@@ -19,7 +19,7 @@ import { historyOf, wantsHistory } from '../lib/inputHistory.ts';
 import { isSendEnter, isTouchDevice } from '../lib/keyboard.ts';
 import { insertRefText, prefixesOf, openRef, refTargetFor, registerComposer, sessionDb, useComposerVersion, useDescribe, useModHeld, useRefInfo, useTodoHover } from '../lib/aidbRefs.ts';
 import { defaultCollection } from '../lib/aidb.ts';
-import { IconClose, IconFile, IconPaperclip, IconSend, IconStop } from './Icons.tsx';
+import { IconClose, IconFile, IconPaperclip, IconStop } from './Icons.tsx';
 import { ChatThumbnail } from './ChatImage.tsx';
 import { usePermissionSwitch } from './PermissionMode.tsx';
 
@@ -469,20 +469,16 @@ export function Composer({ session, files }: { session: SessionSummary; files: F
               return;
             }
             // Enter で送信（Shift+Enter で改行）。スマホと、iPad のソフトキーボードが出ているときは Enter で改行し、
-            // 末尾でもう一度 Enter（改行2回）か送信ボタンで送る（末尾の改行は send で取り除く。lib/keyboard.ts）
+            // 末尾でもう一度 Enter（改行2回）で送る（末尾の改行は send で取り除く。lib/keyboard.ts）
             if (isSendEnter(e)) {
               e.preventDefault();
               void send();
             }
           }}
         />
-        {running && !text.trim() && files.files.length === 0 && !archived ? (
+        {running && !text.trim() && files.files.length === 0 && !archived && (
           <button className="btn btn-icon" aria-label={t("中断", "Interrupt")} data-hover={t("中断", "Interrupt")} onClick={interrupt}>
             <IconStop size={14} />
-          </button>
-        ) : (
-          <button className="btn btn-accent btn-icon" aria-label={t("送信", "Send")} data-hover={t("送信", "Send")} disabled={!canSend} onClick={send}>
-            <IconSend size={20} />
           </button>
         )}
       </div>

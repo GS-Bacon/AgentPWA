@@ -1,6 +1,6 @@
-// iPad のフローティングキーボードの見分け方（lib/keyboard.ts のタッチの後のキー）
-import { describe, expect, it } from 'vitest';
-import { createTouchTracker, isHardwareOnlyKey } from '../src/lib/keyboard.ts';
+// 会話の送信キーと iPad のフローティングキーボードの判定
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createTouchTracker, isHardwareOnlyKey, isSendEnter } from '../src/lib/keyboard.ts';
 
 describe('物理キーボードにしか無いキー', () => {
   it('矢印・Tab・Esc・修飾キー・F キーは物理キーボード', () => {
@@ -46,5 +46,35 @@ describe('タッチの後のキー', () => {
     const t = createTouchTracker();
     t.pointerDown({ pointerType: 'mouse' });
     expect(t.touchedLast()).toBe(false);
+  });
+});
+
+describe('会話と発言の編集での Enter 送信', () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  function enter(value: string, start = value.length, end = start) {
+    return {
+      key: 'Enter', shiftKey: false,
+      nativeEvent: { isComposing: false, keyCode: 13 },
+      currentTarget: { value, selectionStart: start, selectionEnd: end },
+    } as Parameters<typeof isSendEnter>[0];
+  }
+
+  it('物理キーボードでは Enter で送り、Shift+Enter や日本語の変換確定では送らない', () => {
+    const e = enter('指示');
+    expect(isSendEnter(e)).toBe(true);
+    expect(isSendEnter({ ...e, shiftKey: true })).toBe(false);
+    expect(isSendEnter({ ...e, nativeEvent: { ...e.nativeEvent, isComposing: true } })).toBe(false);
+    expect(isSendEnter({ ...e, nativeEvent: { ...e.nativeEvent, keyCode: 229 } })).toBe(false);
+  });
+
+  it('画面キーボードでは末尾の空行でだけ送り、文中や範囲選択中は改行する', () => {
+    vi.stubGlobal('navigator', { maxTouchPoints: 5 });
+    vi.stubGlobal('screen', { width: 390, height: 844 });
+    vi.stubGlobal('window', {});
+    expect(isSendEnter(enter('指示'))).toBe(false);
+    expect(isSendEnter(enter('指示\n'))).toBe(true);
+    expect(isSendEnter(enter('指示\n続き', 3))).toBe(false);
+    expect(isSendEnter(enter('指示\n', 2, 3))).toBe(false);
   });
 });

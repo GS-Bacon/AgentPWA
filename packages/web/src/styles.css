@@ -385,7 +385,6 @@ textarea[data-grow] { field-sizing: content; overflow-y: auto; }
 .msg-edit .textarea { min-height: 40px; max-height: 320px; }
 .msg-edit-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space); }
 .msg-edit-foot .muted { flex: 1 1 auto; font-size: var(--note-size); }
-.msg-edit-actions { display: flex; gap: var(--space); }
 .rewind-quote { border-left: 3px solid var(--border); padding: 2px 10px; color: var(--fg-muted); font-size: 13px; white-space: pre-wrap; word-break: break-word; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .rewind-options { display: flex; flex-direction: column; overflow: hidden; }
 .rewind-option { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; cursor: pointer; }
@@ -870,12 +869,6 @@ textarea[data-grow] { field-sizing: content; overflow-y: auto; }
 .project-rows .srow:last-child::before { bottom: calc(50% + 1px - var(--weight)); }
 .project-rows .srow::after { top: calc(50% - 1px); height: var(--weight); width: calc(var(--indent) - 2px); }
 @media (pointer: coarse), (max-width: 699px) {
-  .project-tree { --job-height: 45px; }
-  .project-tree-head .project-toggle { gap: 2px; }
-  .project-modes { gap: 0; }
-  .project-modes .btn { padding-inline: 2px; }
-  .project-modes .btn, .sidebar-todo { min-height: var(--control-lg); min-width: var(--control-lg); }
-  .project-tools .btn-icon-sm svg, .project-job-head .btn-icon-sm svg { width: 16px; height: 16px; }
   /* ビュワーとTodoが両方ある行は、タップ領域を保ったまま件数と余白を詰める。 */
   @container (max-width: 320px) {
     .project-tree-head:has(.project-tools > :nth-child(4)) {
@@ -934,16 +927,6 @@ section[data-pane]:focus { outline: none; }
   .preview-head .preview-file { max-width: calc(100% - var(--control)); }
   .preview-head .btn-icon { margin-left: auto; }
   .preview-controls { order: 1; flex-basis: 100%; justify-content: flex-end; }
-}
-@media (pointer: coarse), (max-width: 699px) {
-  .pane-preview { min-width: 184px; }
-  .viewer-head.preview-head, .preview-controls { gap: 0; }
-  @container (max-width: 300px) {
-    .viewer-head.preview-head { flex-wrap: wrap; }
-    .preview-head .preview-file { max-width: calc(100% - var(--control-lg)); }
-    .preview-head .btn-icon { margin-left: auto; }
-    .preview-controls { order: 1; flex-basis: 100%; justify-content: flex-end; }
-  }
 }
 
 /* ---- ファイルビュワー（docs/architecture.md の 5.1） ---- */
@@ -1107,18 +1090,6 @@ body.dragging iframe, body.dragging embed, body.dragging object { pointer-events
   .pane-commands > button:not(:last-child) { display: none; }
   .pane-commands .pane-overflow { display: flex; }
 }
-/* タッチ画面では44pxを確保。隠す操作は「⋯」からも選べるようにする。 */
-@media (pointer: coarse), (max-width: 699px) {
-  .pane-commands .menu-wrap > button { min-width: var(--control-lg); min-height: var(--control-lg); }
-  @container (max-width: 640px) {
-    .pane-commands { display: flex; gap: 0; }
-    .pane-commands > button:not(.pane-outputs, :last-child) { display: none; }
-    .pane-commands .pane-overflow { display: flex; }
-  }
-  @container (max-width: 440px) {
-    .pane-commands > .pane-outputs { display: none; }
-  }
-}
 .pane-actions { display: flex; gap: 6px; margin-left: auto; }
 .pane-head-info { flex: 1 1 44px; min-width: 0; display: flex; align-items: center; align-self: stretch; }
 .with-job .pane-head-info { flex-basis: 70px; min-height: 40px; }
@@ -1189,8 +1160,6 @@ body.dragging iframe, body.dragging embed, body.dragging object { pointer-events
 .sidebar-usage { flex-direction: column; gap: 2px; padding: 3px 7px; }
 .sidebar-search { align-items: center; padding: 4px 6px; gap: 5px; }
 @media (pointer: coarse), (max-width: 699px) {
-  .sidebar-search { padding-block: 2px; }
-  .search-field { min-height: var(--control-lg); }
   .search-field input { font-size: 16px; }
 }
 .sidebar-resize { position:absolute; right:-4px; top:0; bottom:0; width:9px; cursor:col-resize; touch-action:none; z-index:4; }
@@ -1357,32 +1326,37 @@ select.todo-prop-input option { background: var(--bg-muted); color: var(--fg); }
 /* ペインそのものへフォーカスを移したとき（入力欄の無いペイン・確認待ちのペイン）は枠を出さない。フォーカス中のペインは番号の枠で示す */
 section[data-pane]:focus-visible { outline: none; }
 
-/* タッチ端末はボタン同士を重ねず、操作する行ごと広げる。 */
+/* ペインと左の一覧は iPad でも PC と同じ寸法にする。スマホの画面だけ見出しと一覧を広げる。 */
+@media (max-width: 699px) {
+  .search-field, .search-archive, .viewer-head, .todo-head, .pane-head { min-height: var(--control-lg); }
+  .subpane-tabs { height: var(--control-lg); }
+  .subpane-tool, .subpane-group-menu { min-width: var(--control-lg); justify-content: center; }
+  .viewer-head .btn, .pane-head .head-btn, .todo-entry, .btn-icon-sm {
+    min-height: var(--control-lg); min-width: var(--control-lg); box-sizing: border-box;
+  }
+}
+
+/* タッチ端末の入力欄・メニューなどはペイン表示でも操作する行ごと広げる。 */
 @media (pointer: coarse), (max-width: 699px) {
   .msg-actions { flex-wrap: wrap; }
   .code-block pre { padding-right: 54px; min-height: 54px; }
-  .subpane-tabs { height: var(--control-lg); }
-  .subpane-tool, .subpane-group-menu { min-width: var(--control-lg); justify-content: center; }
   .settings-tabs button, .choice, .ask-actions button, .q-step { min-height: var(--control-lg); }
   .composer-row .textarea { --row-height: var(--control-lg); }
-  .composer-row .btn, .viewer-exit, .viewer-toolbar .btn, .session-sidebar .btn,
+  .composer-row .btn, .viewer-exit, .viewer-toolbar .btn,
   .msg-action, .msg-edit-foot .btn, .code-copy,
   .settings .btn, .settings .color-swatch, .dialog-head .btn, .dialog-foot .btn, .edit-actions .btn,
-  .menu button, .todo-tools .btn, .todo-detail-head .btn, .viewer-head .btn, .toast button,
-  .pane-head .btn-icon-sm, .pane-head .head-btn, .project-toggle, .todo-entry,
-  .btn-icon-sm, .btn-link, .todo-childitem {
+  .menu button, .todo-tools .btn, .todo-detail-head .btn, .toast button,
+  .btn-link, .todo-childitem {
     min-height: var(--control-lg); min-width: var(--control-lg); box-sizing: border-box;
   }
   .settings input:not([type=checkbox],[type=radio]), .settings textarea, .settings select,
   .todo-pop textarea, .todo-long textarea, .todo-qcard textarea, .form-section :is(.textarea, .input, .select) {
     font-size: 16px !important;
   }
-  .settings .select, .settings .input, .settings-help summary, .search-archive, .pane-head, .pane-head .session-head-row,
-  .viewer-head, .todo-head, .todo-detail-head, .srow { min-height: var(--control-lg); }
+  .settings .select, .settings .input, .settings-help summary, .todo-detail-head { min-height: var(--control-lg); }
   .settings-help summary { line-height: 1.6; padding-block: 12px; }
   .menu { max-height: min(75dvh, 560px); overflow-y: auto; }
   .menu button { display: flex; align-items: center; flex-shrink: 0; }
-  .desktop-actions .btn { min-height: var(--control-lg); min-width: var(--control-lg); }
 }
 
 .project-palette { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
