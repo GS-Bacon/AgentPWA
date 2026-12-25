@@ -6,6 +6,7 @@ import { RpcClient, RpcRequestError, type RpcId, type Wire } from './rpc.ts';
 import { buildUserInput, type AttachmentStore } from './attachments.ts';
 import { loadSkills, slashCommand } from './commands.ts';
 import { findMessageTurn, type ResumeHistory } from './history.ts';
+import { FileRewind } from './rewind.ts';
 import { Subagents } from './subagents.ts';
 import type { StartupModels } from './models.ts';
 import { CompactionTracker } from './compaction.ts';
@@ -48,7 +49,7 @@ export class CodexSession implements DriverSession {
   private turnRevision = 0;
   private compactions: CompactionTracker;
 
-  constructor(private rpc: RpcClient, private opts: StartOptions, private emit: (event: DriverEvent) => void, private attachments: AttachmentStore | undefined, private startupModels: StartupModels, private history: ResumeHistory) {
+  constructor(private rpc: RpcClient, private opts: StartOptions, private emit: (event: DriverEvent) => void, private attachments: AttachmentStore | undefined, private startupModels: StartupModels, private history: ResumeHistory, private local: boolean) {
     this.compactions = new CompactionTracker(emit);
     this.mode = opts.permissionMode;
     this.model = opts.model;
@@ -358,11 +359,18 @@ export class CodexSession implements DriverSession {
         return;
       }
       case 'rewind': {
-        if (action.restore !== 'conversation') throw new Error('Codex の巻き戻しは会話だけに対応しています。ファイルの復元には対応していません');
+        const files = action.restore === 'conversation' ? undefined : new FileRewind();
+        if (files && !this.local) throw new Error('SSH 先の Codex では「会話だけ戻す」を選んでください');
         if (this.activeTurn || this.pending.size || this.subagents.running) throw new Error('作業中・確認待ちの会話は巻き戻せません');
         await this.guard(false);
-        const turn = await findMessageTurn(this.rpc, this.threadId!, action.messageId);
-        await this.rpc.request('thread/revert', { threadId: this.threadId, beforeTurnId: turn.id });
+        const turn = await findMessageTurn(this.rpc, this.threadId!, action.messageId, files && ((t) => files.collect(t)));
+        const revert = async () => {
+          await this.rpc.request('thread/revert', { threadId: this.threadId, beforeTurnId: turn.id });
+        };
+        if (files) {
+          await files.restore(this.opts.cwd, action.restore === 'both' ? revert : undefined);
+          if (action.restore === 'code') return;
+        } else await revert();
         this.history.clear();
         this.messages.clear(); this.items.clear();
         this.emit({ type: 'rewound', messageId: action.messageId });

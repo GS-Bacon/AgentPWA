@@ -66,6 +66,13 @@ function setup(options: { local?: boolean; os?: ProcessLauncher['os']; attachmen
 }
 
 describe('Runner 経由の起動', () => {
+  it('SSH 先の巻き戻しでこの PC のファイルを操作しない', async () => {
+    const { start, servers } = setup();
+    const session = await start();
+    await expect(session.send({ type: 'rewind', messageId: 'm', restore: 'both' })).rejects.toThrow('SSH');
+    expect(servers[0].messages.some((m) => m.method === 'thread/revert')).toBe(false);
+  });
+
   it('モデルの一覧も起動役で取得し、推論せず exit だけで接続を閉じる', async () => {
     const { driver, spawn, command, servers, processes } = setup();
     const result = await driver.listModels!('/workspace/project/../work');

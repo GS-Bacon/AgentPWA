@@ -130,7 +130,11 @@ Driver は手動の [`thread/compact/start`](https://developers.openai.com/codex
 新しいスレッドは `historyMode: paginated` で開始します。応答でこの方式を確認できた場合、新しいターンのユーザー発言に `rewindable: true` を付けます。`clientUserMessageId` は履歴の `userMessage.clientId` に保存されるため、再開後も `thread/turns/list`（全ページ、`itemsView: full`）で対象のターンを探せます。実行中の追加指示（`turn/steer`）はターンの途中なので対象にしません。既存の legacy 方式のスレッドには `rewindable` を付けません。
 
 - `rewind` の `conversation` は `thread/revert` の `beforeTurnId` で、対象のターンと以降を会話から外し、成功後に `rewound` を送ります。作業中・未解決の確認・動いている子があれば拒否します。
-- **ファイルの復元は未対応です。** `code` / `both` は会話を変更する前に例外を返します。Web の巻き戻しダイアログでは「会話だけ」を選んでください。
+- この PC では `code` でファイル編集だけ、`both` でファイル編集と会話を戻せます。SSH 先では会話だけを戻せます。
+- 対象は指定したターン以降の本流で完了した `fileChange`（追加・更新・削除・移動）です。コマンドや子エージェントの変更、空のディレクトリは残ります。作業フォルダ内の UTF-8 の通常ファイルに限り、リンクや管理用パスは拒否します。差分と対象ファイルは合計 32 MiB までです。削除前の権限は履歴にないため再作成時は所有者だけに読み書きを許可します。
+- 更新は編集後の行と位置、追加は全文、削除は同名ファイルがないことを確認します。対象をすべて照合してから書き戻し、どこかで失敗したら適用済みの変更を操作前に戻します。`both` で会話の復元に失敗した場合も同じです。途中で別の編集が入って操作前に戻せない場合はエラーで知らせます。
+
+2026-12-25 に [App Server の仕様](https://developers.openai.com/codex/app-server/) と Linux の codex-cli 0.180.0 の生成型を確認しました。隔離した作業フォルダと模擬応答を使って実 CLI で編集し、プロセス再起動後の履歴からファイルと会話を戻せることを確認しました。
 - `forkToken` は `thread/fork` の `lastTurnId` で、対象ターンの終わりまでを新しいスレッドへ写します。`deferGoalContinuation: true` で自動継続を始めず、新しい ID を返します。元のスレッドは変更しません。Hub が写す表示と範囲を合わせるため、追加指示を含む同一ターンからのフォークは拒否します。
 
 ### 補完・サブエージェント・履歴操作の確認版
@@ -199,11 +203,11 @@ npx tsx packages/driver-codex/scripts/try-attachments.ts
 
 `set_model` は次のターンから反映します。省略は維持、`null` は既定への復帰です。無効な組み合わせは理由を通知して元の組を維持します。`model` イベントには指定値と、分かる場合に実際のモデル・エフォートを含めます。
 
-## 未対応と担当外への依頼
+## 未対応と注意点
 
 - `deleteHistory` は未実装です。この版の `thread/delete` / `thread/archive` は子スレッドにも及び、共通契約の「そのセッションだけ」を保証できないためです。Hub の削除では Codex 側の履歴が残ります。
 - MCP の elicitation 等、共有型に安全に変換できない未知のサーバー要求は JSON-RPC エラーで拒否し、UI に理由を出します。
-- Hub / Web / 共有型 / ルートの設定は担当範囲外として変更していません。Claude 担当へ、Codex の巻き戻しダイアログで `conversation` だけを選べるようにし、Claude 固有のファイル復元の説明を分けることを依頼します。現行の共通 UI では既定の `both` はエラーになります。Web のモデル・エフォート候補は `model/list` と整合させてください。
+- Web のモデル・エフォート候補は `model/list` と整合させてください。
 
 ## 起動と検証
 

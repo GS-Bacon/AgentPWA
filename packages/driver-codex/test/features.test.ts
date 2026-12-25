@@ -98,9 +98,9 @@ describe('会話の巻き戻しとフォーク', () => {
     expect(server.messages.find((m) => m.method === 'thread/revert')?.params).toEqual({ threadId: 'saved-thread', beforeTurnId: 'saved-turn' });
     expect(events.at(-1)).toEqual({ type: 'rewound', messageId: 'saved-message' });
   });
-  it.each(['code', 'both'] as const)('%s は何も戻さずに失敗する', async (restore) => {
+  it.each(['code', 'both'] as const)('対象が見つからないときは %s でも何も戻さない', async (restore) => {
     const { start, server, events } = setup(); const session = await start();
-    await expect(session.send({ type: 'rewind', messageId: 'saved-message', restore })).rejects.toThrow('会話だけ');
+    await expect(session.send({ type: 'rewind', messageId: 'saved-message', restore })).rejects.toThrow('ターンが見つかりません');
     expect(server.messages.some((m) => m.method === 'thread/revert')).toBe(false);
     expect(events.some((e) => e.type === 'rewound')).toBe(false);
   });

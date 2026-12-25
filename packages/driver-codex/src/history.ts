@@ -60,13 +60,14 @@ export class ResumeHistory {
 }
 
 /** clientUserMessageId は履歴の userMessage.clientId として保存され、再起動後も照合できる。 */
-export async function findMessageTurn(rpc: RpcClient, threadId: string, messageId: string): Promise<Wire> {
+export async function findMessageTurn(rpc: RpcClient, threadId: string, messageId: string, visit?: (turn: Wire) => void): Promise<Wire> {
   let cursor: string | undefined;
   const cursors = new Set<string>();
   do {
-    const page = await rpc.request('thread/turns/list', { threadId, itemsView: 'full', sortDirection: 'desc', ...(cursor ? { cursor } : {}) });
+    const page = await rpc.request('thread/turns/list', { threadId, itemsView: 'full', sortDirection: 'desc', deferImages: true, limit: 16, ...(cursor ? { cursor } : {}) });
     if (!Array.isArray(page.data)) throw new Error('会話の履歴を取得できません');
     for (const turn of page.data) {
+      visit?.(turn);
       const users = (turn.items ?? []).filter((item: Wire) => item.type === 'userMessage');
       if (users[0]?.clientId === messageId) {
         if (turn.status === 'inProgress') throw new Error('実行中のターンは巻き戻し・フォークできません');
