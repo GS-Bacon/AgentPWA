@@ -97,23 +97,23 @@ export function paneStatus(s: SessionSummary): StatusView {
 }
 
 /** 経過時間（例: 4分 / 3時間 / 2日） */
-export function elapsed(fromIso: string, now = Date.now()): string {
+export function elapsed(fromIso: string, now = Date.now(), style: 'long' | 'short' = 'long'): string {
+  const short = style === 'short';
   const sec = Math.max(0, Math.floor((now - Date.parse(fromIso)) / 1000));
-  if (sec < 60) return `${sec}秒`;
+  if (sec < 60) return sec + (short ? 's' : '秒');
   const min = Math.floor(sec / 60);
-  if (min < 60) return `${min}分`;
+  if (min < 60) return min + (short ? 'm' : '分');
   const h = Math.floor(min / 60);
-  if (h < 24) return `${h}時間`;
-  return `${Math.floor(h / 24)}日`;
+  if (h < 24) return h + (short ? 'h' : '時間');
+  return Math.floor(h / 24) + (short ? 'd' : '日');
 }
 
 /** 一覧の右側に出す時間表示 */
-export function timeLabel(s: SessionSummary, now = Date.now()): string {
-  if (s.rank <= 2) return elapsed(s.statusSince, now);
-  if (s.rank === 3) return `${elapsed(s.statusSince, now)}前`;
-  if (s.rank === 4) return elapsed(s.statusSince, now);
-  if (s.rank === 5 && s.laterSince) return `${elapsed(s.laterSince, now)}前`;
-  return elapsed(s.updatedAt, now);
+export function timeLabel(s: SessionSummary, now = Date.now(), style: 'long' | 'short' = 'long'): string {
+  const laterSince = s.rank === 5 ? s.laterSince : undefined;
+  const from = s.rank <= 4 ? s.statusSince : laterSince ?? s.updatedAt;
+  const label = elapsed(from, now, style);
+  return style === 'long' && (s.rank === 3 || laterSince) ? `${label}前` : label;
 }
 
 /** 使用量の枠が次に戻る日時の表示（例: 「あと2時間 · 15:30」「あと5日 · 6(土) 15:00」） */

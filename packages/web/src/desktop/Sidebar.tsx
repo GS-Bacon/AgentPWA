@@ -65,9 +65,9 @@ function SideRow({ s, project, color = project?.color, paneNo, selected, now, up
   const pane = paneNo ? `ペイン${paneNo}で表示中` : undefined;
   // 質問・後で読むは印で示し、判断に必要な許可待ちとエラーは文字も残す。
   const sub = project ? null : s.archived ? (
-    <span className="srow-sub ellipsis muted">{s.folderName}{showTime && ` · ${elapsed(s.updatedAt, now)}`}</span>
+    <span className="srow-sub ellipsis muted">{s.folderName}{showTime && ` · ${elapsed(s.updatedAt, now, 'short')}`}</span>
   ) : s.status === 'waiting_approval' || s.status === 'error' ? (
-    <span className={`srow-sub st ${status.cls}`}>{status.label}{showTime && ` · ${timeLabel(s, now)}`}</span>
+    <span className={`srow-sub st ${status.cls}`}>{status.label}{showTime && ` · ${timeLabel(s, now, 'short')}`}</span>
   ) : null;
   return (
     <div
@@ -117,7 +117,7 @@ function SideRow({ s, project, color = project?.color, paneNo, selected, now, up
       <AutoWarn s={s} />
       <CompactMark s={s} hideDone />
       {stopped && <span className="srow-sub muted">{project && <span className="sr-only">{project.name} · </span>}{status.label}</span>}
-      {project && showTime && <time className="muted">{timeLabel(s, now)}</time>}
+      {project && showTime && <time className="muted">{timeLabel(s, now, 'short')}</time>}
     </div>
   );
 }

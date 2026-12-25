@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { SessionSummary } from '@agentpwa/hub/api';
 import { projectKey, type Project } from '../src/lib/projects.ts';
 import { Sidebar } from '../src/desktop/Sidebar.tsx';
+import { UsageCompact } from '../src/components/common.tsx';
 import { jobGroups, setJobFolds } from '../src/desktop/ProjectSessions.tsx';
 
 const sample = vi.hoisted(() => ({ sessions: {} as Record<string, SessionSummary> }));
@@ -43,6 +44,36 @@ function project(key: string, ...jobs: (string | undefined)[]): Project {
 }
 
 describe('左一覧の状態とペイン番号', () => {
+  it.each([
+    [59, '59s', '59秒前'], [60, '1m', '1分前'], [3599, '59m', '59分前'],
+    [3600, '1h', '1時間前'], [71999, '19h', '19時間前'], [86399, '23h', '23時間前'],
+    [86400, '1d', '1日前'], [172799, '1d', '1日前'], [172800, '2d', '2日前'],
+  ] as const)('未読の経過時間を短く表示する（%i秒）', (seconds, expected, hint) => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-01-01T00:00:00Z') + seconds * 1000);
+    try {
+      const html = renderSidebar([], { status: 'idle', rank: 3, unread: true, updatedAt: '2025-12-01T00:00:00Z' });
+      expect(html).toContain(`<time class="muted">${expected}</time>`);
+      expect(html).toContain(`未読 · ${hint}`);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it('週と5時間の枠は棒の中に期間を添え、その他の枠は左に名前を残す', () => {
+    const html = renderToStaticMarkup(createElement(UsageCompact, { agent: 'codex', now: 1000, usage: [
+      { type: 'usage', label: '週間', windowMinutes: 10080, percent: 60.8 },
+      { type: 'usage', label: '5時間', percent: 0 },
+      { type: 'usage', label: 'weekly', percent: 95, resetsAt: new Date(1000).toISOString() },
+      { type: 'usage', label: 'その他', percent: 80 },
+    ] }));
+    expect(html).toContain('<b>61/w</b>');
+    expect(html).toContain('<b>0/5h</b>');
+    expect(html).toContain('<b>—/w</b>');
+    expect(html).not.toMatch(/>1w<|>5h</);
+    expect(html).toContain('>その他</span>');
+    expect(html).toContain('<b>80</b>');
+  });
+
   it('作業中・ピン止め・表示中の行とは別に、終了した履歴を新しい順に3件まで出す', () => {
     const history = { status: 'idle', rank: 6 } as const;
     const html = renderSidebar([], [

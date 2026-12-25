@@ -876,6 +876,14 @@ textarea[data-grow] { field-sizing: content; overflow-y: auto; }
   .project-modes .btn { padding-inline: 2px; }
   .project-modes .btn, .sidebar-todo { min-height: var(--control-lg); min-width: var(--control-lg); }
   .project-tools .btn-icon-sm svg, .project-job-head .btn-icon-sm svg { width: 16px; height: 16px; }
+  /* ビュワーとTodoが両方ある行は、タップ領域を保ったまま件数と余白を詰める。 */
+  @container (max-width: 320px) {
+    .project-tree-head:has(.project-tools > :nth-child(4)) {
+      padding-right: 0;
+      & .count { margin-right: 0; }
+      & .sidebar-todo { padding-inline: 0; gap: 1px; font-size: 10px; }
+    }
+  }
 }
 
 /* ---- iPhone: 左スワイプで出す操作 ---- */
@@ -1173,7 +1181,7 @@ body.dragging iframe, body.dragging embed, body.dragging object { pointer-events
 .usage-line > .ellipsis { width:18px; }
 .usage-fill { position:relative; height:14px; flex:1; background:var(--btn-bg-hover); border-radius:0; }
 .usage-fill > span { display:block; height:100%; }
-.usage-fill b { position:absolute; inset:0; text-align:center; color:white; text-shadow:0 1px 2px #000,0 0 3px #000; }
+.usage-fill b { position:absolute; inset:0; text-align:center; white-space:nowrap; color:white; text-shadow:0 1px 2px #000,0 0 3px #000; }
 .usage-left,.usage-date { font-size:11px; line-height:16px; white-space:nowrap; }
 .session-sidebar { position:relative; container-type:inline-size; max-width:max(200px,100vw - 260px); }
 .sidebar-head, .sidebar-search, .sidebar-usage { display: flex; flex: none; background: var(--surface-tools); }

@@ -376,12 +376,12 @@ export function usageColor(percent: number): string {
   return 'var(--danger)';
 }
 
-/** 枠の短い名前（5時間 / 週） */
-function usageShortLabel(u: UsageInfo): string {
+/** 棒の中で使用率に添える期間。判別できない枠は元の名前を左に残す。 */
+function usageSuffix(u: UsageInfo): string {
   const m = u.windowMinutes;
-  if (m === 300 || (m === undefined && /5\s*時間|5h|five/i.test(u.label))) return '5h';
-  if (m === 10080 || (m === undefined && /週|week/i.test(u.label))) return '1w';
-  return u.label;
+  if (m === 300 || (m === undefined && /5\s*時間|5h|five/i.test(u.label))) return '/5h';
+  if (m === 10080 || (m === undefined && /週|week|^1w$/i.test(u.label))) return '/w';
+  return '';
 }
 
 /** 使用率は棒の内側、リセットの詳細はホバーまたはタップで確認できる。 */
@@ -410,10 +410,11 @@ export function UsageCompact({ agent, usage, now }: { agent: AgentKind; usage: U
         <span><span className="st-running">●</span> {running}</span></span>
       <span className="usage-lines">{rows.map((u,i) => {
         const [left, date] = (resetLabel(u.resetsAt, now)?.short ?? '').replace(/^あと/, '').split(' · ');
+        const suffix = usageSuffix(u);
         return <span className="usage-line" key={i}>
-          <span className="ellipsis">{usageShortLabel(u)}</span>
+          {!suffix && <span className="ellipsis">{u.label}</span>}
           <span className="usage-fill"><span style={{width: Math.min(100, u.percent ?? 0) + '%', background: usageColor(u.percent ?? 0)}}/>
-            <b>{u.percent === undefined ? '—' : Math.round(u.percent)}</b></span>
+            <b>{u.percent === undefined ? '—' : Math.round(u.percent)}{suffix}</b></span>
           <span className="usage-left">{u.expired ? '更新待ち' : left}</span>
           <span className="usage-date">{date}</span>
         </span>;
