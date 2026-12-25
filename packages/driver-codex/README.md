@@ -33,6 +33,10 @@ Append a nonempty `StartOptions.hubGuide` to the effective `config/read` value o
 
 The common guide asks for fewer routine updates. It leaves answers, tool use, questions and approvals unrestricted. Mode-specific developer instructions and thread instructions have separate scopes. The original guide integration was checked against Windows CLI 0.171.0-alpha.13.2.
 
+## Initial title
+
+When the Hub requests an initial title, `thread/start` receives the `agentpwa_title` dynamic tool. Only the main thread can send a title via `item/tool/call`. The callback is bound to the Hub session. Resume relies on the saved tool definition. We checked the [App Server reference](https://developers.openai.com/codex/app-server/), generated types and an isolated `thread/start` with Linux CLI 0.180.0 on December 25, 2026.
+
 ## Authentication and billing safeguards
 
 - Before spawning, reject OpenAI, Codex and Azure API key variables and custom endpoint overrides without printing values.

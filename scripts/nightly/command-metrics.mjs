@@ -1,6 +1,13 @@
 // 実行内容・出力・作業パスは集計に残さない。複合コマンドでは出力上の手掛かりを一つだけ採用する。
 export function failureHint({ summary = '', output = '', exitCode }) {
   const text = (output ?? '').replace(/\x1b\[[0-9;]*m/g, '');
+  if (/^PreToolUse:(Bash|PowerShell) hook error:/m.test(text)) return '実行前フックで停止';
+  if (/^Command denied by sandbox\b/m.test(text)) return 'サンドボックスで拒否';
+  if (/^aidb: .*server not reachable|^Error: EROFS: .*[/\\]\.aidb[/\\]server\.log/m.test(text)) return 'aidb 接続・起動失敗';
+  if (/^.*browserType\.launch:/m.test(text) && /Operation not permitted|Permission denied/.test(text)) return 'ブラウザ起動時の権限エラー';
+  if (/^.*spawnSync .+ EPERM\s*$/m.test(text)) return '子プロセス起動時の権限エラー';
+  if (/^curl: \(7\) failed to open socket: Operation not permitted|^\s*(?:E\s+)?PermissionError: \[Errno 1\] Operation not permitted/m.test(text) &&
+      /failed to open socket|_socket\.socket\.__init__/.test(text)) return 'ソケット作成拒否';
   if (/^Failed to create unified exec process: .*setup refresh failed to launch helper: .*program not found/im.test(text)) return '起動補助が見つからない';
   if (/ship\.mjs/i.test(summary) && /"result"\s*:\s*"failed"/.test(text)) {
     if (/git push に失敗/.test(text)) return '反映・プッシュ失敗';

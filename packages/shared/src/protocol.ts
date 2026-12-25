@@ -107,6 +107,8 @@ export interface StartOptions {
    * （開発者向けの指示）に足す。省略は「伝えることがない」（Hub の URL が分からないときなど）。
    */
   hubGuide?: string;
+  /** 初回の自動命名専用。Hub が対象をこのセッションに固定する。CLI には渡さない。 */
+  registerTitle?: (title: string) => Promise<boolean>;
 }
 
 /** セッション間のメッセージの相手。受信時は送り元、送信時は宛先。 */

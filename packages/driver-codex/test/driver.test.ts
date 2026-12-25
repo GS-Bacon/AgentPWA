@@ -178,6 +178,31 @@ describe('コンテキストの使用量（v12）', () => {
 });
 
 describe('Hub の説明（v13）', () => {
+  it.each([undefined, 'saved-thread'])('初回の命名を本流だけから受け付ける（%s）', async resumeToken => {
+    const { start, server } = setup();
+    const registerTitle = vi.fn().mockResolvedValue(true);
+    await start({ resumeToken, registerTitle });
+    const thread = server.messages.find(m => m.method === (resumeToken ? 'thread/resume' : 'thread/start'))!;
+    if (resumeToken) expect(thread.params.dynamicTools).toBeUndefined();
+    else expect(thread.params.dynamicTools).toMatchObject([{ name: 'agentpwa_title', type: 'function' }]);
+    const params = { threadId: resumeToken ?? 'thread-test', tool: 'agentpwa_title', arguments: { title: '動作確認' } };
+    server.request(81, 'item/tool/call', { ...params, arguments: { ...params.arguments, sessionId: 'other' } });
+    server.request(82, 'item/tool/call', { ...params, namespace: 'other' });
+    server.notify('item/completed', { threadId: params.threadId, item: {
+      id: 'spawn', type: 'collabAgentToolCall', tool: 'spawnAgent', status: 'completed',
+      receiverThreadIds: ['child'], agentsStates: { child: { status: 'running' } },
+    } });
+    server.request(85, 'item/tool/call', { ...params, threadId: 'child' });
+    server.request(83, 'item/tool/call', params);
+    await vi.waitFor(() => expect(server.messages.find(m => m.id === 83)?.result.success).toBe(true));
+    expect(registerTitle.mock.calls).toEqual([['動作確認']]);
+    for (const id of [81, 82, 85]) expect(server.messages.find(m => m.id === id)?.result.success).toBe(false);
+    registerTitle.mockRejectedValueOnce(new Error('内部情報'));
+    server.request(84, 'item/tool/call', params);
+    await vi.waitFor(() => expect(server.messages.find(m => m.id === 84)?.result.success).toBe(false));
+    expect(JSON.stringify(server.messages)).not.toContain('内部情報');
+  });
+
   const hubGuide = '# Hub の API\nこのセッションの ID: hub-test\n```powershell\nInvoke-RestMethod -Uri http://127.0.0.1:8787/api/info\n```';
 
   it.each([undefined, 'saved-thread'])('開始・再開（%s）で既存の指示に説明をそのまま足す', async (resumeToken) => {

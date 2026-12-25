@@ -240,7 +240,9 @@ describe('セッションの AI からの呼び出し（HTTP）', () => {
     const { id } = await manager.create({ agent, cwd: proj, permissionMode: 'ask' });
     const url = `/api/sessions/${id}/auto-title`;
     const starts = (agent === 'codex' ? codex : claude).starts;
-    expect(starts.at(-1)?.hubGuide).toContain(url);
+    expect(starts.at(-1)?.hubGuide).toContain(agent === 'codex' ? 'agentpwa_title' : url);
+    expect(starts.at(-1)?.hubGuide?.includes(url)).toBe(agent === 'claude');
+    expect(starts[0].registerTitle).toBeUndefined();
     expect(starts[0].hubGuide).not.toContain('/auto-title');
     const submit = (title: string) => call('POST', url, asSession(id), { title });
     expect((await submit('入力前')).json()).toEqual({ registered: false });
@@ -259,6 +261,20 @@ describe('セッションの AI からの呼び出し（HTTP）', () => {
     await manager.action(id, { type: 'send', text: '続けて' });
     expect(manager.get(id).title).toBe('表の列幅調整');
     expect(store!.loadSessions().find(s => s.id === id)).toMatchObject({ title: '表の列幅調整', titlePending: false });
+  });
+
+  it('Codex の自動命名は現在の会話だけに同じ入力検証を適用し、一度だけ登録する', async () => {
+    const { manager, proj, codex, b } = await setup();
+    const { id } = await manager.create({ agent: 'codex', cwd: proj, permissionMode: 'auto' });
+    const submit = codex.starts.at(-1)!.registerTitle!;
+    expect(await submit('入力前')).toBe(false);
+    await manager.action(id, { type: 'send', text: '調査' });
+    await expect(submit('不正\n改行')).rejects.toThrow();
+    await expect(submit(manager.sessionToken(id))).rejects.toThrow();
+    expect(await submit('開発環境の調査')).toBe(true);
+    expect(await submit('再試行')).toBe(false);
+    expect(manager.get(id).title).toBe('開発環境の調査');
+    expect(manager.get(b.id).title).toBe('実装');
   });
 
   it('旧版の疑問符だけの名前は、本人の登録成功と文字数が一致する場合だけ一度復元する', async () => {

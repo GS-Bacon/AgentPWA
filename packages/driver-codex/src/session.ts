@@ -13,6 +13,15 @@ import { CompactionTracker } from './compaction.ts';
 
 type Pending = { id: RpcId; params: Wire; kind: 'approval' | 'question'; method: string; choices?: ApprovalDecision[] };
 
+const titleTool = {
+  type: 'function', name: 'agentpwa_title',
+  description: '初回の具体的な依頼に基づき、この会話の題名だけを一度登録する。再登録不要。',
+  inputSchema: {
+    type: 'object', properties: { title: { type: 'string', minLength: 1, maxLength: 40 } },
+    required: ['title'], additionalProperties: false,
+  },
+};
+
 /** 非同期の連絡や質問は、途中で届いても本文に残す。 */
 function messagePhase(item?: Wire, started?: Wire): { phase?: MessagePhase } {
   if (item?.delivery === 'async' || item?.questions?.length || started?.delivery === 'async' || started?.questions?.length) return { phase: 'answer' };
@@ -109,11 +118,13 @@ export class CodexSession implements DriverSession {
       const developerInstructions = this.opts.hubGuide
         ? [config.developer_instructions, this.opts.hubGuide].filter(Boolean).join('\n\n')
         : undefined;
-      const threadParams = () => {
+      const threadParams = (starting = !this.opts.resumeToken) => {
         const perm = permissions(this.mode, this.opts.cwd);
         return {
           ...(this.opts.resumeToken ? { threadId: this.opts.resumeToken } : {}),
-          ...(!this.opts.resumeToken ? { historyMode: 'paginated' } : {}),
+          ...(starting ? { historyMode: 'paginated' } : {}),
+          // 再開時は app-server が保存済みの定義を復元する。
+          ...(starting && this.opts.registerTitle ? { dynamicTools: [titleTool] } : {}),
           cwd: this.opts.cwd, model: this.model ?? this.defaultModel, modelProvider: 'openai', serviceTier: 'default',
           approvalPolicy: perm.approvalPolicy, approvalsReviewer: perm.approvalsReviewer, sandbox: perm.sandbox,
           config: {
@@ -147,7 +158,7 @@ export class CodexSession implements DriverSession {
       if (this.mode === 'auto' && result.approvalsReviewer !== 'auto_review') {
         this.mode = 'ask';
         this.emit({ type: 'error', message: '自動承認が反映されないため、毎回確認へ変更します', fatal: false });
-        result = await this.rpc.request('thread/resume', { ...threadParams(), threadId: this.threadId });
+        result = await this.rpc.request('thread/resume', { ...threadParams(false), threadId: this.threadId });
       }
       this.emit({ type: 'permission_mode', mode: this.mode });
       this.rewindable = result.thread.historyMode === 'paginated';
@@ -590,9 +601,31 @@ export class CodexSession implements DriverSession {
     if (pending && (!p.threadId || (pending.params.threadId ?? this.threadId) === p.threadId)) this.resolvePending(key);
   }
 
+  private async titleRequest(id: RpcId, p: Wire) {
+    const args = p.arguments;
+    let success = false;
+    let text = '登録できません。再試行不要です。';
+    if (this.threadId && p.threadId === this.threadId && p.namespace == null &&
+        typeof args?.title === 'string' && Object.keys(args).length === 1) {
+      try {
+        const registered = await this.opts.registerTitle?.(args.title);
+        text = registered ? '登録しました。' : '登録対象外です。';
+        success = true;
+      } catch {
+        // 検証で拒否された題名や内部のエラーを返さない。
+      }
+    }
+    if (!this.stopped) this.rpc.respond(id, { success, contentItems: [{ type: 'inputText', text }] });
+  }
+
   private request(id: RpcId, method: string, p: Wire) {
     const key = this.requestKey(id);
     if (this.resolvedRequests.has(JSON.stringify([p.threadId ?? this.threadId, key])) || this.pending.has(key)) return;
+    if (method === 'item/tool/call' && p.tool === titleTool.name) {
+      // 登録中に接続が閉じた場合の終了通知は RpcClient が扱う。
+      void this.titleRequest(id, p).catch(() => {});
+      return;
+    }
     if (['item/tool/requestUserInput', 'tool/requestUserInput'].includes(method)) {
       const questions: Wire[] = p.questions ?? [];
       if (!questions.length || questions.some((q) => q.isSecret)) {

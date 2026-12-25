@@ -365,3 +365,4 @@ SSH 先のマシンは、そのマシンで常駐する Runner（`packages/runne
 | 2026-12-20 | 20 | `tool.exitCode?: number` を追加。Codex はコマンドの完了時に通知された整数を保存し、夜間の原因別集計に使う。既存の state はそのまま。過去の履歴や他の Driver では省略可。 | Codex |
 | 2026-12-21 | 20 | `progressMessageIds` は `phase` のない確定発話が質問で終わるとき、後続のツールがあっても本文を残す。通信形式と Driver 契約は変更なし。 | Codex |
 | 2026-12-24 | 20 | `AttachmentInfo.imageId` を任意追加。Hub がユーザー添付画像に付与し、Driver の入出力は従来どおり。 | Codex |
+| 2026-12-25 | 20 | `StartOptions.registerTitle` を任意追加。Driver が対象セッションの初回命名を同一プロセス内で依頼できる。通信形式は変更なし。 | Codex |

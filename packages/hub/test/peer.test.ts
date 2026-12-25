@@ -260,11 +260,15 @@ describe('Hub の説明（hubGuide）', () => {
     expect(guide).toContain("--data-binary @- <<'JSON'");
   });
 
-  it('SSH 先の自動命名には中継の URL と合言葉を使う', () => {
+  it('SSH 先では Claude の自動命名と両 AI の案件登録に中継を使う', () => {
     for (const agent of ['codex', 'claude'] as const) {
       const guide = buildHubGuide('$AGENTPWA_HUB_URL', 'self', agent, { relayed: true, titlePending: true, jobs: null })!;
       const prefix = agent === 'codex' ? '$env:' : '$';
-      expect(guide).toContain(prefix + 'AGENTPWA_HUB_URL/api/sessions/self/auto-title');
+      if (agent === 'claude') expect(guide).toContain(prefix + 'AGENTPWA_HUB_URL/api/sessions/self/auto-title');
+      else {
+        expect(guide).toContain('agentpwa_title');
+        expect(guide).not.toContain('/auto-title');
+      }
       expect(guide).toContain(prefix + 'AGENTPWA_HUB_URL/api/sessions/self/jobs');
       expect(guide).toContain(prefix + 'AGENTPWA_HUB_URL/api/sessions/self/job"');
       expect(guide).toContain(prefix + 'AGENTPWA_HUB_TOKEN');
@@ -274,10 +278,14 @@ describe('Hub の説明（hubGuide）', () => {
   it.each(['claude', 'codex'] as const)('%s にこのPCでだけ共通の検証環境と対象 OS の手順を伝える', (agent) => {
     const local = buildHubGuide('http://localhost', 'test', agent)!;
     expect(local).toContain('playwright-core');
+    expect(local).toContain('optional-rg.mjs');
+    expect(local.includes('初回から所定の承認')).toBe(agent === 'codex');
+    expect(local.includes('head_limit')).toBe(agent === 'claude');
     expect(local.includes('Select-Object -First')).toBe(process.platform === 'win32');
     expect(local.includes('command -v')).toBe(process.platform === 'win32');
     const remote = buildHubGuide('$AGENTPWA_HUB_URL', 'test', agent, { relayed: true })!;
-    expect(remote).not.toMatch(/playwright-core|Select-Object -First|command -v/);
+    expect(remote).not.toMatch(/playwright-core|Select-Object -First|command -v|optional-rg/);
+    expect(remote).toContain('該当なし');
   });
 
   it.each(['claude', 'codex'] as const)('%s に一覧の形式を示し、Claude にだけ編集前の読み取りを案内する', (agent) => {
@@ -311,15 +319,17 @@ describe('Hub の説明（hubGuide）', () => {
     const { claude, codex, a, b } = await setup();
     expect(claude.starts[0].hubGuide).toContain(`X-AgentPWA-Session: ${a.id}`);
     expect(claude.starts[0].hubGuide).toContain('curl -sS');
-    expect(codex.starts[0].hubGuide).toContain(`'X-AgentPWA-Session' = '${b.id}'`);
-    expect(codex.starts[0].hubGuide).toContain('Invoke-RestMethod');
+    expect(codex.starts[0].hubGuide).toContain(process.platform === 'win32'
+      ? `'X-AgentPWA-Session' = '${b.id}'` : `X-AgentPWA-Session: ${b.id}`);
+    expect(codex.starts[0].hubGuide).toContain(process.platform === 'win32' ? 'Invoke-RestMethod' : 'curl -sS');
     for (const start of [claude.starts[0], codex.starts[0]]) expect(start.hubGuide).toContain('冒頭の1文');
   });
 
   it('このPCのセッションには、そのセッションの合言葉を X-AgentPWA-Token として伝える', async () => {
     const { manager, claude, codex, a, b } = await setup();
     expect(claude.starts[0].hubGuide).toContain(`-H "X-AgentPWA-Token: ${manager.sessionToken(a.id)}"`);
-    expect(codex.starts[0].hubGuide).toContain(`'X-AgentPWA-Token' = '${manager.sessionToken(b.id)}'`);
+    expect(codex.starts[0].hubGuide).toContain(process.platform === 'win32'
+      ? `'X-AgentPWA-Token' = '${manager.sessionToken(b.id)}'` : `X-AgentPWA-Token: ${manager.sessionToken(b.id)}`);
     expect(manager.sessionToken(a.id)).not.toBe(manager.sessionToken(b.id));
     // SSH 先は Runner の中継の合言葉（環境変数）を使い、セッションの合言葉は書かない
     const relayed = buildHubGuide('$AGENTPWA_HUB_URL', 's', 'claude', { relayed: true, token: 'secret-token' })!;

@@ -159,3 +159,4 @@ The original [request log and dated mapping tables](protocol.ja.md#5-エージ�
 | 2026-12-20 | 20 | Added optional integer `tool.exitCode` for failure metrics. Preserve the reported tool state. | Codex |
 | 2026-12-21 | 20 | Keep unclassified final messages ending in a question visible even when tools follow. | Codex |
 | 2026-12-24 | 20 | Added optional `AttachmentInfo.imageId` assigned by the Hub to user images. | Codex |
+| 2026-12-25 | 20 | Added optional `StartOptions.registerTitle` to submit the current session’s initial title in process. No wire format changes. | Codex |

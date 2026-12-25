@@ -20,6 +20,7 @@ const cmd = (name, lines) => fs.writeFileSync(dest(name + '.cmd'), [
 
 copy('LICENSE');
 copy('scripts/brief.mjs');
+copy('scripts/optional-rg.mjs');
 for (const entry of ['index.html', 'licenses.txt', 'preview-licenses.txt', 'sw.js']) {
   fs.accessSync('packages/web/dist/' + entry);
 }

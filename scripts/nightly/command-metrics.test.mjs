@@ -5,6 +5,15 @@ import { checkFailure } from './lib.mjs';
 
 test('失敗の原因を推定する。検索結果に含まれる説明文は障害扱いしない', () => {
   const cases = [
+    ['PreToolUse:Bash hook error: example', '実行前フックで停止'],
+    ['Command denied by sandbox', 'サンドボックスで拒否'],
+    ["Error: EROFS: read-only file system, open '/example/.aidb/server.log'", 'aidb 接続・起動失敗'],
+    ['aidb: aidb server not reachable', 'aidb 接続・起動失敗'],
+    ['browserType.launch: closed\nOperation not permitted', 'ブラウザ起動時の権限エラー'],
+    ['Error: spawnSync git EPERM', '子プロセス起動時の権限エラー'],
+    ['curl: (7) failed to open socket: Operation not permitted', 'ソケット作成拒否'],
+    ['_socket.socket.__init__(self)\nE   PermissionError: [Errno 1] Operation not permitted', 'ソケット作成拒否'],
+    ['PermissionError: [Errno 1] Operation not permitted', 'その他・不明'],
     ['Failed to create unified exec process: sandbox: setup refresh failed to launch helper: helper=example.exe, error=program not found', '起動補助が見つからない'],
     ['X [ERROR] Cannot read directory "../..": Access is denied.', 'ビルド時の読み取り拒否'],
     ['A system error occurred: uv_os_get_passwd returned ENOMEM', 'Node の利用者情報取得失敗'],
