@@ -374,8 +374,8 @@ export function Composer({ session, files }: { session: SessionSummary; files: F
       <div className="composer-row">
         {canAttach && (
           <>
-            <button className="btn btn-ghost btn-icon" style={{ height: 36, width: 28 }} aria-label="ファイルを添付" data-hover="ファイルを添付（貼り付け・ドロップでも添付できます）" disabled={archived || busy} onClick={() => fileInput.current?.click()}>
-              <IconPaperclip size={16} />
+            <button className="btn btn-ghost btn-icon composer-attach" aria-label="ファイルを添付" data-hover="ファイルを添付（貼り付け・ドロップでも添付できます）" disabled={archived || busy} onClick={() => fileInput.current?.click()}>
+              <IconPaperclip size={14} />
             </button>
             <input
               ref={fileInput}
