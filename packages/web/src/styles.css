@@ -804,24 +804,20 @@ textarea[data-grow] { field-sizing: content; overflow-y: auto; }
 .project-tabs a[aria-current] { color: var(--accent-fg); border-bottom-color: var(--link); }
 .project-tabs .count { font-size: 10px; padding: 0 3px; min-width: 14px; height: 14px; }
 .project-tree-head {
-  position: sticky; top: 0; z-index: 2; display: flex; align-items: center; flex-wrap: wrap;
+  position: sticky; top: 0; z-index: 2; display: flex; align-items: center;
   padding: 0 2px; min-height: 25px; border-left-width: 3px;
 }
 .project-tree-head .project-toggle {
-  flex: 1 1 min-content; gap: 3px; padding-block: 1px; font-size: 13px; font-weight: 400;
+  flex: 1; gap: 3px; padding-block: 1px; font-size: 13px; font-weight: 400; white-space: nowrap;
 }
-/* 折り返しの判定には名前の全長ではなく、数文字分と実際のアイコン・件数の幅を使う。 */
-.project-tree-head .ellipsis {
-  min-width: 2.4em; white-space: normal; overflow-wrap: anywhere;
-  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1;
-}
+.project-total { font-size: 11px; flex: none; }
 .project-tree-head .count {
   margin-left: auto; margin-right: 3px; flex: none; height: 15px; min-width: 15px; padding: 0 3px; font-size: 10px;
 }
 .project-tree .disclosure, .project-job-head b { color: var(--project-color); }
 .project-tree-head .disclosure, .project-job-head .disclosure { width: 9px; }
 .project-tree :is(.project-toggle, .srow):focus-visible { outline: 2px solid var(--link); outline-offset: -2px; }
-.project-tools { margin-left: auto; display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; }
+.project-tools { display: flex; flex: none; align-items: center; }
 .project-tools .btn, .project-job-head .btn { flex: none; height: 24px; }
 .project-tools .btn-icon-sm, .project-job-head .btn-icon-sm { width: 24px; }
 .project-tools svg, .project-tree-head .project-toggle svg { width: 14px; height: 14px; }
@@ -832,6 +828,16 @@ textarea[data-grow] { field-sizing: content; overflow-y: auto; }
 .sidebar-todo.on { border-bottom: 2px solid var(--link); }
 .sidebar-todo .q { color: color-mix(in srgb, var(--question) 75%, var(--fg)); font-weight: 600; }
 .sidebar-todo .err { color: var(--danger); font-weight: 700; }
+/* 幅が足りないときは右クリック・長押しのメニューからビュワーを開く。 */
+@container (max-width: 269px) {
+  .project-tools:has(.sidebar-todo) .project-viewer { display: none; }
+  .project-tree-head:has(.count, .pane-tag) .project-total { display: none; }
+}
+@container (max-width: 229px) {
+  .project-tree-head .project-toggle { gap: 2px; }
+  .project-tree-head .count { margin-right: 0; }
+  .sidebar-todo { padding-inline: 0; gap: 1px; font-size: 10px; }
+}
 .project-modes, .project-job-head {
   position: relative; display: flex; align-items: center; background: var(--bg); border-bottom: 1px solid var(--border-muted);
 }
@@ -868,16 +874,6 @@ textarea[data-grow] { field-sizing: content; overflow-y: auto; }
 .project-rows .srow::before { top: 0; bottom: -1px; width: var(--weight); }
 .project-rows .srow:last-child::before { bottom: calc(50% + 1px - var(--weight)); }
 .project-rows .srow::after { top: calc(50% - 1px); height: var(--weight); width: calc(var(--indent) - 2px); }
-@media (pointer: coarse), (max-width: 699px) {
-  /* ビュワーとTodoが両方ある行は、タップ領域を保ったまま件数と余白を詰める。 */
-  @container (max-width: 320px) {
-    .project-tree-head:has(.project-tools > :nth-child(4)) {
-      padding-right: 0;
-      & .count { margin-right: 0; }
-      & .sidebar-todo { padding-inline: 0; gap: 1px; font-size: 10px; }
-    }
-  }
-}
 
 /* ---- iPhone: 左スワイプで出す操作 ---- */
 .swipe-content { position: relative; --row-base: var(--bg); touch-action: pan-y; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }

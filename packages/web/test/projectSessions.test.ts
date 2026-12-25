@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import type { SessionSummary } from '@agentpwa/hub/api';
 import { projectKey, type Project } from '../src/lib/projects.ts';
-import { Sidebar } from '../src/desktop/Sidebar.tsx';
+import { projectViewerAction, Sidebar } from '../src/desktop/Sidebar.tsx';
 import { UsageCompact } from '../src/components/common.tsx';
 import { jobGroups, setJobFolds } from '../src/desktop/ProjectSessions.tsx';
 
@@ -44,6 +44,18 @@ function project(key: string, ...jobs: (string | undefined)[]): Project {
 }
 
 describe('左一覧の状態とペイン番号', () => {
+  it('見出しとメニューから、URLを設定した有効なプロジェクトのビュワーだけを開ける', () => {
+    const open = vi.fn();
+    const p = { ...project(key), viewerUrl: 'https://example.com/viewer' };
+    const action = projectViewerAction(p, open);
+    expect(action?.label).toBe('ビュワーを開く');
+    action?.onClick();
+    expect(open).toHaveBeenCalledWith(p, p.viewerUrl);
+    expect(projectViewerAction(project(key), open)).toBeNull();
+    expect(projectViewerAction({ ...p, archived: true }, open)).toBeNull();
+    expect(projectViewerAction({ ...p, registered: false }, open)).toBeNull();
+  });
+
   it.each([
     [59, '59s', '59秒前'], [60, '1m', '1分前'], [3599, '59m', '59分前'],
     [3600, '1h', '1時間前'], [71999, '19h', '19時間前'], [86399, '23h', '23時間前'],

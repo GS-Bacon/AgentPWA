@@ -44,6 +44,14 @@ type Update = (fn: (s: LayoutState) => LayoutState) => void;
 type OnMenu = (id: string, x: number, y: number) => void;
 /** プロジェクトの見出しの右クリック・長押しでメニューを開く */
 type OnProjectMenu = (p: Project, x: number, y: number) => void;
+type OnViewer = (project: ProjectRef, url: string) => void;
+
+/** 見出しのボタンと右クリック・長押しメニューで同じビュワーを開く。 */
+export function projectViewerAction(p: Project, onViewer: OnViewer) {
+  const url = p.viewerUrl;
+  if (!p.registered || p.archived || !url) return null;
+  return { label: 'ビュワーを開く', onClick: () => onViewer(p, url) };
+}
 
 /** 「後で読む」は時計で示し、番号欄は元の状態色を保つ。 */
 function sidebarStatus(s: SessionSummary, summary: boolean) {
@@ -194,7 +202,7 @@ function ProjectGroup({
   collapsed: boolean;
   toggle: () => void;
   onNew: (project: ProjectRef, job?: string) => void;
-  onViewer: (project: ProjectRef, url: string) => void;
+  onViewer: OnViewer;
   layout: LayoutState;
   update: Update;
   now: number;
@@ -203,6 +211,7 @@ function ProjectGroup({
   onProjectSettings: (key: string, point: SettingsPoint) => void;
 }) {
   const headLongPress = useLongPress((x, y) => p.registered && onProjectMenu(p, x, y));
+  const viewer = projectViewerAction(p, onViewer);
   const paneNo = new Map(layout.panes.map((x, i) => [x.sessionId, i + 1]));
   const focusedSession = layout.panes.find((x) => x.id === layout.focused)?.sessionId;
   // 並べ替えでドラッグ中のプロジェクトが、この見出しの上半分（before）か下半分（after）にあるか
@@ -265,16 +274,16 @@ function ProjectGroup({
           {!p.registered && <span className="muted" style={{ fontSize: 11, flex: 'none' }}>登録外</span>}
           {p.archived && <span className="muted" style={{ fontSize: 11 }}>保管中</span>}
           {!p.archived && p.hidden && <span className="muted" style={{ fontSize: 11, flex: 'none' }}>非表示</span>}
-          <span className="muted" style={{ fontSize: 11, flex: 'none' }}>{p.sessions.length}</span>
+          <span className="muted project-total">{p.sessions.length}</span>
           {p.waiting > 0 && <span className="count">{p.waiting}</span>}
         </button>
         <div className="project-tools">
-          {p.registered && !p.archived && p.viewerUrl && (
+          {viewer && (
             <button
-              className="btn btn-ghost btn-icon-sm"
-              aria-label={`${p.name} のビュワーを開く`}
-              data-hover={`ビュワーを開く（${p.viewerUrl}）`}
-              onClick={() => onViewer(p, p.viewerUrl!)}
+              className="btn btn-ghost btn-icon-sm project-viewer"
+              aria-label={`${p.name} の${viewer.label}`}
+              data-hover={`${viewer.label}（${p.viewerUrl}）`}
+              onClick={viewer.onClick}
             >
               <IconGlobe size={14} />
             </button>
@@ -327,7 +336,7 @@ export function Sidebar({
   /** プロジェクト横の＋: 画面を挟まずにそのプロジェクトでセッションを始める */
   onStartIn: (project: ProjectRef, job?: string) => void;
   /** プロジェクト横のビュワーのボタン: プロジェクトのビュワー（Web ページ）をペインに開く */
-  onViewer: (project: ProjectRef, url: string) => void;
+  onViewer: OnViewer;
   archivedOpen: boolean;
   setArchivedOpen: (v: boolean) => void;
   onSettings: (point: SettingsPoint) => void;
@@ -348,6 +357,7 @@ export function Sidebar({
   const menuSession = menu ? sessions[menu.id] : undefined;
   const collapsed = new Set(layout.collapsed);
   const [projectMenu, setProjectMenu] = useState<{ p: Project; x: number; y: number } | null>(null);
+  const menuViewer = projectMenu && projectViewerAction(projectMenu.p, onViewer);
   const onProjectMenu = useCallback<OnProjectMenu>((p, x, y) => setProjectMenu({ p, x, y }), []);
   const closeProjectMenu = useCallback(() => setProjectMenu(null), []);
   // 非表示のプロジェクト（一覧の末尾に畳んでまとめる。開いたかどうかは画面を開いている間だけ覚える）
@@ -481,6 +491,7 @@ export function Sidebar({
           y={projectMenu.y}
           items={[
             { label: 'プロジェクトの設定', onClick: () => setPopup({ key: projectMenu.p.key, point: { x: projectMenu.x, y: projectMenu.y } }) },
+            ...(menuViewer ? [menuViewer] : []),
             ...(projectMenu.p.archived ? [] : [projectMenu.p.hidden
               ? { label: '再表示する', onClick: () => void setProjectHidden(projectMenu.p, false) }
               : { label: '非表示にする', onClick: () => void setProjectHidden(projectMenu.p, true) }]),
