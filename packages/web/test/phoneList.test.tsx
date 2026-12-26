@@ -1,14 +1,23 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { FolderEntry, SessionSummary } from '@agentpwa/hub/api';
+import { AGENT_KINDS, AGENT_LABEL, type AgentKind } from '@agentpwa/shared';
+import type { FolderEntry, SessionSummary, UsageInfo } from '@agentpwa/hub/api';
 import { projectKey } from '../src/lib/projects.ts';
 import { ProjectSheet } from '../src/phone/ProjectSheet.tsx';
 import { PhoneApp } from '../src/phone/PhoneApp.tsx';
 
-const sample = vi.hoisted(() => ({ sessions: {} as Record<string, SessionSummary>, folders: [] as FolderEntry[] }));
+const sample = vi.hoisted(() => ({
+  sessions: {} as Record<string, SessionSummary>,
+  folders: [] as FolderEntry[],
+  usage: {} as Partial<Record<AgentKind, UsageInfo[]>>,
+}));
 vi.mock('../src/lib/store.ts', async original => {
   const store = await original<typeof import('../src/lib/store.ts')>();
-  const state = { ...store.getState(), ready: true, info: { folders: sample.folders }, get sessions() { return sample.sessions; } };
+  const state = {
+    ...store.getState(), ready: true, info: { folders: sample.folders },
+    get usage() { return { ...store.getState().usage, ...sample.usage }; },
+    get sessions() { return sample.sessions; },
+  };
   return { ...store, useStore: (select: (s: typeof state) => unknown) => select(state) };
 });
 
@@ -25,6 +34,7 @@ function renderList(rows: Partial<SessionSummary>[], all = false) {
 
 afterEach(() => {
   sample.folders.length = 0;
+  sample.usage = {};
   vi.unstubAllGlobals();
 });
 
@@ -85,5 +95,39 @@ describe('スマホのセッション一覧', () => {
     expect(html).toContain('st-error">エラー');
     expect(html.match(/class="row-title/g)).toHaveLength(12);
     expect(html).toContain('さらに表示（残り 1 件）');
+  });
+});
+
+describe('スマホの見出しの利用枠', () => {
+  const short = { type: 'usage', label: '5時間枠', windowMinutes: 300, percent: 0 } as const;
+  const week = { type: 'usage', label: '週間', windowMinutes: 10080, percent: 80 } as const;
+
+  it('一覧では受信した全AIを見出しと件数の間に表示し、プロジェクトでは担当だけを表示する', () => {
+    for (const agent of AGENT_KINDS) sample.usage[agent] = [week, short];
+    const all = renderList([{}], true);
+    expect(all).toMatch(/セッション<\/span><\/h1>.*phone-usage.*1 セッション/);
+    const project = renderList([{}]);
+    for (const agent of AGENT_KINDS) {
+      const label = AGENT_LABEL[agent] + ' 使用率 5時間枠 0%, 週間 80%';
+      expect(all).toContain(label);
+      expect(project.includes(label)).toBe(agent === 'codex');
+    }
+    expect(project).toMatch(/サンプル<\/span><\/h1>.*phone-usage.*\/sample/);
+  });
+
+  it('未受信の枠は非表示にし、期限切れは古い数値を出さない', () => {
+    expect(renderList([{}], true)).not.toContain('phone-usage');
+    sample.usage.codex = [{ ...week, resetsAt: new Date(0).toISOString() }];
+    const html = renderList([{}]);
+    expect(html).toContain('週間 更新待ち');
+    expect(html).toContain('<b>—</b>');
+    expect(html).not.toContain('80%');
+  });
+
+  it('同じ期間の追加枠があっても見出しに通常枠を優先し、期間が未指定ならラベルから判断する', () => {
+    sample.usage.codex = [{ ...week, label: '別枠（週間）', percent: 90 }, week, { ...short, windowMinutes: undefined }];
+    const html = renderList([{}]);
+    expect(html.match(/class="phone-meter"/g)).toHaveLength(2);
+    expect(html).toContain('5時間枠 0%, 週間 80%');
   });
 });

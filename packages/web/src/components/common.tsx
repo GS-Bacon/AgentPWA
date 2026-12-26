@@ -377,7 +377,7 @@ export function usageColor(percent: number): string {
 }
 
 /** 棒の中で使用率に添える期間。判別できない枠は元の名前を左に残す。 */
-function usageSuffix(u: UsageInfo): string {
+export function usageSuffix(u: UsageInfo): string {
   const m = u.windowMinutes;
   if (m === 300 || (m === undefined && /5\s*時間|5h|five/i.test(u.label))) return '/5h';
   if (m === 10080 || (m === undefined && /週|week|^1w$/i.test(u.label))) return '/w';
@@ -424,6 +424,19 @@ export function UsageCompact({ agent, usage, now }: { agent: AgentKind; usage: U
   </>;
 }
 
+export function UsageBar({ usage }: { usage: UsageInfo }) {
+  const ticks = usageTicks(usage);
+  const percent = usage.percent ?? 0;
+  return (
+    <div className="usage-bar">
+      <div style={{ width: `${Math.min(100, percent)}%`, background: usageColor(percent) }} />
+      {Array.from({ length: Math.max(0, ticks - 1) }, (_, i) => (
+        <span key={i} className="usage-tick" style={{ left: `${((i + 1) * 100) / ticks}%` }} />
+      ))}
+    </div>
+  );
+}
+
 export function UsageBars({ usage, now }: { usage: UsageInfo[]; now?: number }) {
   if (usage.length === 0) return null;
   return (
@@ -431,7 +444,6 @@ export function UsageBars({ usage, now }: { usage: UsageInfo[]; now?: number }) 
       {usage.map((raw) => {
         const u = usageSnapshot(raw, now ?? Date.now());
         const p = u.percent ?? 0;
-        const ticks = usageTicks(u);
         const color = usageColor(p);
         return (
           <div key={u.label} style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
@@ -443,12 +455,7 @@ export function UsageBars({ usage, now }: { usage: UsageInfo[]; now?: number }) 
               </span>
               <span style={{ color: u.percent !== undefined ? color : 'var(--fg)' }}>{u.percent !== undefined ? `${u.percent}%` : '—'}</span>
             </div>
-            <div className="usage-bar">
-              <div style={{ width: `${Math.min(100, p)}%`, background: color }} />
-              {Array.from({ length: Math.max(0, ticks - 1) }, (_, i) => (
-                <span key={i} className="usage-tick" style={{ left: `${((i + 1) * 100) / ticks}%` }} />
-              ))}
-            </div>
+            <UsageBar usage={u} />
           </div>
         );
       })}

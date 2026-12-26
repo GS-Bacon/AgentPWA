@@ -724,31 +724,76 @@ button.phone-new-session:focus-visible { outline: 3px solid var(--fg); outline-o
 .dialog-head h2 { font-size: 15px; font-weight: 600; }
 .dialog-body { overflow-y: auto; overflow-x: hidden; flex: 1 1 auto; }
 
-/* スマホのプロジェクト選択。検索と「すべて」は一覧のスクロール外に固定する。 */
-.phone-project-overlay { align-items: flex-end; padding: var(--safe-top) 0 0; overflow: hidden; }
-.phone-project-sheet {
+/* スマホ一覧の見出し。使用率はタイトルの横に置き、パス・件数の行を維持する。 */
+.phone-list-head {
+  display: grid; grid-template-columns: minmax(0, 1fr); flex: none; gap: 2px;
+  padding: calc(8px + var(--safe-top)) 12px 8px; background: var(--surface-head);
+}
+.phone-list-title, .phone-list-title h1 { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.phone-list-title h1 { font-size: 18px; font-weight: 600; }
+.phone-usage { display: flex; gap: 12px; flex: none; }
+.phone-usage button {
+  position: relative; display: flex; align-items: center; gap: 10px; min-width: 44px;
+  border: 0; background: transparent; padding: 0; cursor: pointer; line-height: 16px;
+}
+.phone-usage button::before { content: ''; position: absolute; inset: -10px 0; }
+.phone-usage button + button::after { content: ''; position: absolute; left: -7px; height: 18px; border-left: 1px solid var(--field-rule); }
+.phone-usage button:active { background: var(--surface-hover); }
+.phone-meter { display: grid; grid-template-columns: auto auto; gap: 2px; font-size: 12px; white-space: nowrap; }
+.phone-meter small { color: var(--fg-muted); font-size: 11px; }
+.phone-meter b { font: 600 12px/16px var(--mono); }
+.phone-meter .usage-bar { grid-column: 1 / -1; height: 2px; background: var(--btn-border); }
+.phone-meter .usage-bar span { display: block; height: 100%; }
+.phone-usage.all-agents button { gap: clamp(4px, calc(12vw - 38px), 9px); }
+.all-agents .phone-meter small { font-size: 10px; }
+.all-agents .phone-meter b { font-size: 11.5px; letter-spacing: -.25px; }
+@media (max-width: 383px) {
+  .all-agents .phone-meter { grid-template-columns: auto; justify-items: center; gap: 0; }
+  .all-agents .phone-meter > :is(small,b) { line-height: 12px; }
+  .all-agents .phone-meter .usage-bar { width: 100%; margin-top: 1px; }
+}
+@media (max-width: 339px) {
+  .phone-usage.all-agents { gap: 8px; }
+  .all-agents button + button::after { left: -5px; }
+  .all-agents .phone-meter b { font-size: 11px; letter-spacing: -.5px; }
+}
+.phone-usage-details { padding: 12px 16px 16px; font-size: 13px; font-variant-numeric: tabular-nums; }
+.phone-usage-details section { padding: 16px 0; display: grid; gap: 8px; }
+.phone-usage-details section + section { border-top: 1px solid var(--border-muted); }
+.phone-usage-details section > div:not(.usage-bar) {
+  display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 3px 10px;
+}
+.phone-usage-details strong { margin-right: auto; overflow-wrap: anywhere; }
+.phone-usage-details :is(strong,b) { font-size: 15px; font-weight: 600; }
+.phone-usage-details section .muted { font-size: 12px; }
+.phone-usage-details .usage-bar { background: var(--btn-border); }
+
+/* スマホのプロジェクト選択と利用枠の詳細。 */
+.phone-sheet-overlay { align-items: flex-end; padding: var(--safe-top) 0 0; overflow: hidden; }
+.phone-sheet {
   max-height: 88%; border: 0; border-top: 1px solid var(--border);
   border-radius: 14px 14px 0 0; padding-bottom: var(--safe-bottom);
 }
-.phone-project-sheet .dialog-head { position: relative; padding: 12px 8px 0 16px; touch-action: none; }
-.phone-project-sheet .dialog-head::before {
+.phone-sheet .dialog-head { position: relative; padding: 12px 8px 0 16px; touch-action: none; }
+.phone-sheet .dialog-head h2 { display: flex; align-items: center; gap: 7px; }
+.phone-sheet .dialog-head::before {
   content: ''; position: absolute; top: 8px; left: calc(50% - 18px);
   width: 36px; height: 4px; border-radius: 4px; background: var(--fg-faint);
 }
-.phone-project-sheet .dialog-body { position: relative; max-height: 405px; overscroll-behavior: contain; }
+.phone-sheet .dialog-body { position: relative; max-height: 405px; overscroll-behavior: contain; }
 .phone-project {
   display: flex; align-items: center; gap: 10px; width: 100%; min-height: 50px; padding: 6px 16px 6px 12px;
   background: transparent; border: 0; border-left: 4px solid var(--project-color, transparent);
   border-bottom: 1px solid var(--border-muted); text-align: left; cursor: pointer;
 }
-.phone-project-sheet > .phone-project { flex: none; background: var(--surface-head); border-top: 1px solid var(--border-muted); }
+.phone-sheet > .phone-project { flex: none; background: var(--surface-head); border-top: 1px solid var(--border-muted); }
 .phone-project-name { flex: 1; min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
 .phone-project .muted { font-size: 12px; }
 .phone-project-check { display: flex; width: 18px; }
 .phone-project[aria-current] { background: var(--accent-bg); color: var(--accent-fg); }
 .phone-project:active { background: var(--accent-muted); }
 @media (prefers-reduced-motion: no-preference) {
-  .phone-project-sheet { animation: project-rise .16s ease-out; }
+  .phone-sheet { animation: project-rise .16s ease-out; }
   @keyframes project-rise { from { transform: translateY(35%); opacity: .55; } }
 }
 

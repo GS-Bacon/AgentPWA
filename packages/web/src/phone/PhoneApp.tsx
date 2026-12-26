@@ -2,6 +2,7 @@ import { t } from '../lib/lang.ts';
 import { NewSessionButton, SearchField } from '../components/ListControls.tsx';
 import { autoScrollbar } from '../lib/autoScrollbar.ts';
 import { toggleArchive } from '../lib/projectActions.ts';
+import { PhoneUsage } from './PhoneUsage.tsx';
 import { ProjectSheet, SessionListIcon } from './ProjectSheet.tsx';
 import { useEffect, useRef, useState } from 'react';
 import { SessionHeading } from '../components/SessionHeading.tsx';
@@ -306,32 +307,28 @@ function ListScreen({ projectKey, archivedOpen, setArchivedOpen, go }: ArchiveSe
   );
   return (
     <>
-      <header style={{ flex: 'none', padding: 'calc(8px + var(--safe-top)) 12px 8px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, background: 'var(--surface-head)' }}>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
-          {project ? (
-            <>
-              <h1 className="ellipsis" style={{ fontSize: 18, fontWeight: 600, display: 'flex', alignItems: 'center', gap: 8 }}>
-                <AgentIcon agent={project.agent} size={18} />
-                {project.name}
-              </h1>
-              <p className="mono muted ellipsis" style={{ fontSize: 11 }}>{project.path}</p>
-            </>
-          ) : (
-            <>
-              <h1 style={{ fontSize: 18, fontWeight: 600 }}>{t("セッション", "Sessions")}</h1>
-              <p style={{ fontSize: 13 }} className="muted">
-                {list.length} セッション
-                {total > 0 && (
-                  <>
-                    {' · '}
-                    <span style={{ color: 'var(--attention)', fontWeight: 600 }}>対応待ち {total} 件</span>
-                  </>
-                )}{' '}
-                <ConnState />
-              </p>
-            </>
-          )}
+      <header className="phone-list-head">
+        <div className="phone-list-title">
+          <h1>
+            {project && <AgentIcon agent={project.agent} size={18} />}
+            <span className="ellipsis">{project?.name ?? t('セッション', 'Sessions')}</span>
+          </h1>
+          <PhoneUsage agent={project?.agent} now={now} />
         </div>
+        {project ? (
+          <p className="mono muted ellipsis" style={{ fontSize: 11 }}>{project.path}</p>
+        ) : (
+          <p style={{ fontSize: 13 }} className="muted">
+            {list.length} セッション
+            {total > 0 && (
+              <>
+                {' · '}
+                <span style={{ color: 'var(--attention)', fontWeight: 600 }}>対応待ち {total} 件</span>
+              </>
+            )}{' '}
+            <ConnState />
+          </p>
+        )}
       </header>
       <main className={canCreate ? 'phone-session-list' : undefined} {...autoScrollbar} style={{ flex: '1 1 auto', overflowY: 'auto', minHeight: 0 }}>
         <div className="phone-tools">
