@@ -2,6 +2,23 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { workMetrics, workReport } from './work-metrics.mjs';
 
+test('編集ごとに直近値の内訳を合計し、累計の再通知・子・待ち・欠測を除く', () => {
+  const start = { type: 'status', status: 'running' };
+  const edit = { type: 'tool', name: 'apply_patch', state: 'running' };
+  const idle = { type: 'status', status: 'idle' };
+  const first = { type: 'context', tokens: { input: 50, cached: 30, output: 4 },
+    totals: { input: 150, cached: 80, output: 10 } };
+  const second = { type: 'context', tokens: { input: 60, cached: 45, output: 8 },
+    totals: { input: 210, cached: 125, output: 18 } };
+  const events = [start, first, first, edit, { ...second, parentToolId: 'child' }, second, idle,
+    start, second, edit, idle, start, edit, first, { type: 'status', status: 'waiting_input' }, idle,
+    start, edit, { type: 'context', usedTokens: 10 }, idle];
+  const m = workMetrics(events.map((e, i) => ({ agent: 'codex', sessionId: 's', at: new Date(i).toISOString(), ...e })), 'codex');
+  assert.equal(m.edits.count, 3);
+  assert.deepEqual(m.tokens, { count: 1, uncached: 35, cached: 75, output: 12 });
+  assert.match(workReport('codex', m, m).join('\n'), /前回 1 件、未キャッシュ入力 35/);
+});
+
 for (const [agent, name, edit] of [['claude', 'Bash', 'Edit'], ['codex', 'commandExecution', 'apply_patch']]) {
   test(agent + ' の並行コマンド、再通知、子、待ちとセッション境界を区別する', () => {
     const event = (ms, data) => ({ agent, sessionId: 'private', at: new Date(ms).toISOString(), ...data });

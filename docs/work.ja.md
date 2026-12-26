@@ -14,7 +14,9 @@ node scripts/work.mjs start list-view SessionView
 
 最新の origin/main を取得して専用の `.work-list-view` を作る。既存の作業は再利用しない。起点が古い版なら、Hub が案内するスクリプトのパスを使う。標準エラーに調査可能なパスが出たら、その場所で設計書やソースを読める。依存の準備と文脈の取得は並行して行う。成功時は標準出力に JSON が出る。以降は作成した worktree で作業する。依存の準備だけ失敗した場合は、作成先で原因を確認してから `npm ci --no-audit --no-fund`。
 
-調査だけの依頼や既存の作業では `node scripts/work.mjs context SessionView`。現在の版、取得済みの main、変更、担当表、契約の索引、Todo の概要、検索語に一致するファイルをまとめる。検索語は省略可。契約の詳細は索引から原文を読む。Todo を取得できなければ aidb の接続を確認する。出力は非公開で扱う。
+`start` は Git の取得と並行して `aidb prime` を実行する。Todo の概要、担当表の要点、契約の索引はその結果を使い、重ねて取得しない。調査だけの依頼や既存の作業では `node scripts/work.mjs context SessionView` で担当表の全文も取得できる。契約の詳細は索引から原文を読む。Todo を取得できなければ aidb の接続を確認する。出力は非公開で扱う。
+
+どちらも検索語を付けると、文字列が一致した行数とファイル数、最大40パス、最大10ファイルの代表行を返す。追加検索は `node scripts/work.mjs find SessionView packages/web` で準備と Todo 取得を省ける。パスはリポジトリのルートから指定し、省略時は `packages`、`scripts`、`docs` 配下の Git 管理対象を検索する。まず定義やテストの候補を確認し、全参照や未追跡ファイルも調べる場合は別途検索する。
 
 ## 個別の検証
 

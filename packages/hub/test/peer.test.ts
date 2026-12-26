@@ -300,6 +300,8 @@ describe('Hub の説明（hubGuide）', () => {
       const cwd = path.resolve(import.meta.dirname, '../../..');
       const guide = (dir: string, relayed = false) => buildHubGuide('http://localhost', 'test', agent, { cwd: dir, relayed });
       expect(guide(cwd)).toContain('scripts/work.mjs');
+      expect(guide(cwd)).toContain('aidb prime 込み');
+      expect(guide(cwd)).toContain('scripts/work.mjs find');
       expect(guide(cwd, true)).not.toContain('scripts/work.mjs');
       expect(guide(os.tmpdir())).not.toContain('scripts/work.mjs');
     });
