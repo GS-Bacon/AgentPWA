@@ -12,7 +12,7 @@ import { AGENT_COLOR, AGENT_LABEL, MODE_LABEL, MODE_NOTE } from '../lib/format.t
 import { confirmFullAuto } from '../lib/sessionActions.ts';
 import { EFFORT_LABEL, defaultEffortLabel, defaultModelOptionLabel, effortChoices, knownDefault, modelChoices } from '../lib/models.ts';
 import { useModelList } from '../lib/modelList.ts';
-import { projectKey, type ProjectRef } from '../lib/projects.ts';
+import { isFolder, projectKey, type ProjectRef } from '../lib/projects.ts';
 import { AgentIcon, IconClose, IconPlus } from './Icons.tsx';
 import { NewProjectForm } from './NewProject.tsx';
 
@@ -27,13 +27,31 @@ function loadLast(): { cwd?: string; agent?: AgentKind } {
   }
 }
 
-/**
- * 画面を挟まずに、そのプロジェクトでセッションを始める（プロジェクト横の＋）。
- * モデルとエフォートは設定の既定（Hub が補う）、権限モードはプロジェクトの既定。失敗したらお知らせを出して null
- */
-export async function startSessionIn(folder: FolderEntry, job?: string): Promise<SessionSummary | null> {
+/** スマホのプロジェクト別一覧では、検索やピン止めに関係なく最後に動いた会話の設定を使う。 */
+export async function startWithRecentSettings(folder: FolderEntry, sessions: Record<string, SessionSummary>) {
+  let last: SessionSummary | undefined;
+  for (const s of Object.values(sessions)) {
+    if (!s.empty && isFolder(folder, s.cwd, s.agent) && (!last || s.updatedAt > last.updatedAt)) last = s;
+  }
+  let permissionMode = last?.permissionMode;
+  if (permissionMode === 'full_auto') {
+    if (!folder.allowFullAuto) permissionMode = undefined;
+    else if (!(await confirmFullAuto())) return null;
+  }
+  return startSessionIn(folder, undefined, { model: last?.model, effort: last?.effort, permissionMode });
+}
+
+/** 作成画面を挟まずに始める。指定のない項目はプロジェクトと AI の既定を使う。 */
+export async function startSessionIn(
+  folder: FolderEntry,
+  job?: string,
+  settings?: Partial<Pick<SessionSummary, 'model' | 'effort' | 'permissionMode'>>,
+): Promise<SessionSummary | null> {
   try {
-    const s = await createSession({ job, cwd: folder.path, agent: folder.agent, permissionMode: folder.defaultPermissionMode ?? DEFAULT_PERMISSION_MODE });
+    const s = await createSession({
+      job, cwd: folder.path, agent: folder.agent, model: settings?.model, effort: settings?.effort,
+      permissionMode: settings?.permissionMode ?? folder.defaultPermissionMode ?? DEFAULT_PERMISSION_MODE,
+    });
     try {
       localStorage.setItem(LAST_KEY, JSON.stringify({ cwd: folder.path, agent: folder.agent }));
     } catch {

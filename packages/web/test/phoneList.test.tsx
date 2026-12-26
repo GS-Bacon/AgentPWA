@@ -1,14 +1,14 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { SessionSummary } from '@agentpwa/hub/api';
+import type { FolderEntry, SessionSummary } from '@agentpwa/hub/api';
 import { projectKey } from '../src/lib/projects.ts';
 import { ProjectSheet } from '../src/phone/ProjectSheet.tsx';
 import { PhoneApp } from '../src/phone/PhoneApp.tsx';
 
-const sample = vi.hoisted(() => ({ sessions: {} as Record<string, SessionSummary> }));
+const sample = vi.hoisted(() => ({ sessions: {} as Record<string, SessionSummary>, folders: [] as FolderEntry[] }));
 vi.mock('../src/lib/store.ts', async original => {
   const store = await original<typeof import('../src/lib/store.ts')>();
-  const state = { ...store.getState(), ready: true, get sessions() { return sample.sessions; } };
+  const state = { ...store.getState(), ready: true, info: { folders: sample.folders }, get sessions() { return sample.sessions; } };
   return { ...store, useStore: (select: (s: typeof state) => unknown) => select(state) };
 });
 
@@ -23,10 +23,26 @@ function renderList(rows: Partial<SessionSummary>[], all = false) {
   return renderToStaticMarkup(<PhoneApp archivedOpen={false} setArchivedOpen={() => {}} />);
 }
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  sample.folders.length = 0;
+  vi.unstubAllGlobals();
+});
 
 describe('スマホのセッション一覧', () => {
   const running = { status: 'running', rank: 4, activity: 'sample-command' } as const;
+
+  it('全件と登録済みの一覧にだけ、見出しから独立した新規ボタンを置く', () => {
+    expect(renderList([{}])).not.toContain('phone-new-session');
+    const folder = { name: 'サンプル', path: '/sample', agent: 'codex' } as const;
+    sample.folders.push(folder);
+    for (const all of [true, false]) {
+      const html = renderList([], all);
+      expect(html).toMatch(/<\/main>.*phone-new-session.*aria-label="新しいセッション".*phone-tabs/);
+      expect(html.match(/aria-label="新しいセッション"/g)).toHaveLength(1);
+    }
+    sample.folders[0].archived = true;
+    expect(renderList([{}])).not.toContain('phone-new-session');
+  });
 
   it('下部の中央からプロジェクトを開き、表示中の範囲を示す', () => {
     const all = renderList([{}], true);

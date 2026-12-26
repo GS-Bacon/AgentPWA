@@ -244,6 +244,29 @@ textarea[data-grow] { field-sizing: content; overflow-y: auto; }
 }
 .phone-tabs :is(a, button)[aria-current] { color: var(--accent-fg); border-bottom-color: var(--link); font-weight: 600; }
 
+/* 下部タブの直前を基準にすると、ホームバーや文字サイズでタブの高さが変わっても間隔を保てる。 */
+.phone-new-anchor { position: relative; flex: none; height: 0; z-index: 2; }
+.phone-new-session {
+  position: absolute; right: max(16px, env(safe-area-inset-right)); bottom: 16px;
+  display: grid; place-items: center; width: 56px; height: 56px; padding: 0;
+  background: var(--blue); color: var(--bg-inset); border: 0; border-radius: 50%;
+  outline: 3px solid var(--bg); cursor: pointer; touch-action: manipulation;
+}
+.phone-new-session svg { stroke-width: 2.2; }
+button.phone-new-session:focus-visible { outline: 3px solid var(--fg); outline-offset: 2px; }
+.phone-new-session:active { background: var(--accent-fg); transform: scale(.94); }
+.phone-new-session:disabled { opacity: .5; cursor: default; }
+.phone-session-list { padding-bottom: 88px; scroll-padding-bottom: 88px; }
+/* 行の上端が下から112px以内（ボタンの上端72px＋時刻までの余白）の間だけ右端を空ける。 */
+@supports (animation-timeline: view()) and (animation-range: entry-crossing 72px) {
+  @keyframes avoid-new-session { from { padding-right: 80px; } }
+  .phone-session-list .row-compact {
+    animation: avoid-new-session auto steps(1, end) both;
+    animation-timeline: view(block 0px);
+    animation-range: entry-crossing 0px entry-crossing 112px;
+  }
+}
+
 /* ---- 一覧 ---- */
 .list-heading {
   padding: 6px 16px; font-size: 12px; font-weight: 600; color: var(--fg-muted);

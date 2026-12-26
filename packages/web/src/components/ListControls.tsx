@@ -19,11 +19,11 @@ export function SearchField({ label, value, onChange, placeholder = t('検索', 
   );
 }
 
-export function NewSessionButton({ onClick }: { onClick: () => void }) {
+export function NewSessionButton({ onClick, floating, disabled }: { onClick: () => void; floating?: boolean; disabled?: boolean }) {
   const label = t('新しいセッション', 'New session');
   return (
-    <button type="button" className="btn btn-ghost btn-icon-sm" aria-label={label} data-hover={label} onClick={onClick}>
-      <IconPlus size={18} />
+    <button type="button" className={floating ? 'phone-new-session' : 'btn btn-ghost btn-icon-sm'} disabled={disabled} aria-label={label} data-hover={label} onClick={onClick}>
+      <IconPlus size={floating ? 32 : 18} />
     </button>
   );
 }

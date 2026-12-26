@@ -8,7 +8,7 @@ import { SessionHeading } from '../components/SessionHeading.tsx';
 import { sessionDetail, sessionJob } from '../lib/sessionOverview.ts';
 import type { SessionSummary } from '@agentpwa/hub/api';
 import { DEFAULT_AGENT, isAgentKind, type AgentKind } from '@agentpwa/shared';
-import { discardIfEmpty, onSessionCreatedByAgent, onSessionsClosed, onViewRequest, sortedSessions, useStore, waitingCount } from '../lib/store.ts';
+import { discardIfEmpty, onSessionCreatedByAgent, onSessionsClosed, onViewRequest, setDraft, sortedSessions, useStore, waitingCount } from '../lib/store.ts';
 import type { ArchiveSectionProps } from '../App.tsx';
 import { elapsed, projectHeadStyle, projectListStyle, shortPath, statusView, timeLabel } from '../lib/format.ts';
 import { archivedSessions, buildProjects, findProject, folderOf, hiddenSession, listedProjects, useFolderColor, useSessionFolder, type Project, type ProjectRef } from '../lib/projects.ts';
@@ -19,7 +19,7 @@ import { CompactMark } from '../components/Compact.tsx';
 import { SessionControls } from '../components/SessionControls.tsx';
 import { ContextLine } from '../components/ContextMeter.tsx';
 import { SessionView } from '../components/SessionView.tsx';
-import { NewSessionForm, startSessionIn } from '../components/NewSession.tsx';
+import { NewSessionForm, startSessionIn, startWithRecentSettings } from '../components/NewSession.tsx';
 import { FileViewer, Settings, TodoPane, TodoRefPane } from '../components/lazy.tsx';
 import { uniqueTodos } from '../lib/overview.ts';
 import { TodoCounts } from '../components/todo/TodoCounts.tsx';
@@ -149,6 +149,11 @@ interface SwipeAction {
 function SwipeRow({ id, color, openId, setOpenId, actions, children }: { id: string; color?: Project['color']; openId: string | null; setOpenId: (id: string | null) => void; actions: SwipeAction[]; children: React.ReactNode }) {
   const width = actions.length * SWIPE_BTN_W;
   const open = openId === id;
+  const actionsRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    // 一覧下部でスワイプしたときも、操作欄を＋の上に出す。
+    if (open) actionsRef.current?.scrollIntoView({ block: 'nearest' });
+  }, [open]);
   const [drag, setDrag] = useState<number | null>(null);
   // 指を離したときの判定は、描画を待たずに最新の位置で行う（速いスワイプでも取りこぼさない）
   const st = useRef<{ x: number; y: number; base: number; decided: boolean; horiz: boolean; pos: number } | null>(null);
@@ -161,8 +166,8 @@ function SwipeRow({ id, color, openId, setOpenId, actions, children }: { id: str
     setDrag(null);
   };
   return (
-    <div style={{ position: 'relative', overflow: 'hidden' }}>
-      <div className="swipe-actions" style={{ width }} aria-hidden={!open}>
+    <div style={{ position: 'relative', overflow: 'clip' }}>
+      <div ref={actionsRef} className="swipe-actions" style={{ width }} aria-hidden={!open}>
         {actions.map((a) => (
           <button
             key={a.label}
@@ -242,14 +247,19 @@ function ListScreen({ projectKey, archivedOpen, setArchivedOpen, go }: ArchiveSe
   const list = (project ? project.sessions : sortedSessions(sessions).filter((s) => query || !hiddenSession(info, s))).filter(match);
   const archived = archivedSessions(sessions, project?.key).filter(match);
 
-  // 一覧からは添付先が未選択なので、PC でペインが空のときと同じく新規の会話に結び付ける。
-  const openViewer = async () => {
-    if (!project?.viewerUrl || project.archived || opening) return;
+  const canCreate = !projectKey || (project?.registered && !project.archived);
+  const openNew = async (viewerUrl?: string) => {
+    if (!canCreate || opening) return;
+    if (!project) {
+      go('#/new');
+      return;
+    }
     const folder = folderOf(info, project.path, project.agent);
     if (!folder) return;
     const origin = location.hash;
     setOpening(true);
-    const session = await startSessionIn(folder);
+    // ビュワー用の添付先は従来どおりプロジェクトの既定で作る。
+    const session = viewerUrl ? await startSessionIn(folder) : await startWithRecentSettings(folder, sessions);
     setOpening(false);
     if (!session) return;
     if (origin !== location.hash) {
@@ -257,7 +267,8 @@ function ListScreen({ projectKey, archivedOpen, setArchivedOpen, go }: ArchiveSe
       return;
     }
     go(`#/s/${session.id}`);
-    go(`#/f/${session.id}?path=${encodeURIComponent(project.viewerUrl)}`);
+    if (viewerUrl) go(`#/f/${session.id}?path=${encodeURIComponent(viewerUrl)}`);
+    else setDraft(session.id, '');
   };
   const row = (s: SessionSummary) => (
     <SwipeRow
@@ -277,10 +288,8 @@ function ListScreen({ projectKey, archivedOpen, setArchivedOpen, go }: ArchiveSe
   const historyPage = useShowMore(list.filter(isHistory));
   const visible = [...list.filter(s => !isHistory(s)), ...historyPage.shown];
   const archivedPage = useShowMore(archived);
-  const newHash = project ? `#/new?cwd=${encodeURIComponent(project.path)}&agent=${project.agent}` : '#/new';
   // aidb の Todo（docs/architecture.md の 5.2）。DB が結び付いたプロジェクトでは、一覧の先頭に「Todo n・? m」の行を出す
   const todoDb = project?.registered && !project.archived ? aidbDbFor(info, project.path) : undefined;
-  const canCreate = !project || (project.registered && !project.archived);
   const dbStatus = useStore(s => s.aidb);
   const todos = uniqueTodos(listedProjects(projects).shown.flatMap(p => {
     const db = p.registered && !p.archived && aidbDbFor(info, p.path);
@@ -323,13 +332,12 @@ function ListScreen({ projectKey, archivedOpen, setArchivedOpen, go }: ArchiveSe
             </>
           )}
         </div>
-        {canCreate && <NewSessionButton onClick={() => go(newHash)} />}
       </header>
-      <main {...autoScrollbar} style={{ flex: '1 1 auto', overflowY: 'auto', minHeight: 0 }}>
+      <main className={canCreate ? 'phone-session-list' : undefined} {...autoScrollbar} style={{ flex: '1 1 auto', overflowY: 'auto', minHeight: 0 }}>
         <div className="phone-tools">
           <SearchField label={t("セッションを検索", "Search sessions")} value={search} onChange={setSearch} />
           {project?.viewerUrl && !project.archived && (
-            <button className="btn btn-ghost btn-icon-sm" disabled={opening} data-hover="新しいセッションでビュワーを開く" onClick={() => void openViewer()} aria-label={`${project.name} のビュワーを新しいセッションで開く`}>
+            <button className="btn btn-ghost btn-icon-sm" disabled={opening} data-hover="新しいセッションでビュワーを開く" onClick={() => void openNew(project.viewerUrl)} aria-label={`${project.name} のビュワーを新しいセッションで開く`}>
               <IconGlobe size={18} />
             </button>
           )}
@@ -362,7 +370,7 @@ function ListScreen({ projectKey, archivedOpen, setArchivedOpen, go }: ArchiveSe
           <EmptyState
             large
             text={query ? t("一致するセッションがありません", "No matching sessions") : projects.length === 0 ? t("プロジェクトがまだありません", "No projects yet") : 'セッションはまだありません'}
-            action={!query && canCreate ? { label: t("新しいセッションを始める", "Start a new session"), onClick: () => go(newHash) } : undefined}
+            action={!query && canCreate ? { label: t("新しいセッションを始める", "Start a new session"), onClick: () => void openNew() } : undefined}
           />
         )}
         {project?.archived && list.length > 0 && <h2 className="list-heading">会話履歴 · {list.length}</h2>}
@@ -388,6 +396,11 @@ function ListScreen({ projectKey, archivedOpen, setArchivedOpen, go }: ArchiveSe
           </>
         )}
       </main>
+      {canCreate && (
+        <div className="phone-new-anchor">
+          <NewSessionButton floating disabled={opening} onClick={() => void openNew()} />
+        </div>
+      )}
     </>
   );
 }
