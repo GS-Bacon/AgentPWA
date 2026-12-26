@@ -6,14 +6,14 @@ import { useEffect, useRef, useState } from 'react';
 import type { SessionSummary } from '@agentpwa/hub/api';
 import { findAidbRefIds } from '@agentpwa/shared';
 import { api } from '../lib/api.ts';
-import { clearDraft, getState, loadOlder, run, useStore } from '../lib/store.ts';
+import { clearDraft, getState, loadOlder, run, showInfo, useStore } from '../lib/store.ts';
 import { isRunning } from '../lib/format.ts';
 import { filterCommands, useCommands } from '../lib/commands.ts';
 import { applyCompletion, filterTags, findTrigger, useMentions, type Trigger } from '../lib/completion.ts';
 import { projectTags } from '../lib/projects.ts';
-import { formatBytes, MAX_ATTACHMENTS, MAX_TOTAL_BYTES, nameForPasted, toAttachment, viewerNotes, type PendingFile } from '../lib/attachments.ts';
-import { useDelivery, deliver, checkDelivery, cancelDelivery } from '../lib/outbox.ts';
-import { addFiles, restoreFiles, removePending, takeSent, usePending } from '../lib/pendingFiles.ts';
+import { formatBytes, nameForPasted, type PendingFile } from '../lib/attachments.ts';
+import { useDelivery, deliver, checkDelivery, cancelDelivery, restoreComposer, stopDelivery } from '../lib/outbox.ts';
+import { addFiles, removePending, takeSent, usePending } from '../lib/pendingFiles.ts';
 import { getDraftText, onDraftInserted, setDraftCaret, setDraftText, useDraftText } from '../lib/drafts.ts';
 import { historyOf, wantsHistory } from '../lib/inputHistory.ts';
 import { isSendEnter, isTouchDevice } from '../lib/keyboard.ts';
@@ -115,12 +115,43 @@ interface MenuItem {
 
 const MENU_LABEL: Record<Trigger['kind'], string> = { command: 'コマンド', file: 'ファイル', tag: '候補' };
 
+function PendingMessage({ id, delivery, connected }: {
+  id: string; delivery: NonNullable<ReturnType<typeof useDelivery>>; connected: boolean;
+}) {
+  const { status, original, names } = delivery;
+  const label = {
+    preparing: t('送信準備中', 'Preparing'),
+    waiting: t('送信中', 'Sending'),
+    queued: t('再接続後に送信します', 'Will send when reconnected'),
+    sending: t('送信中', 'Sending'),
+    checking: t('受付結果を確認中', 'Checking delivery'),
+    unknown: t('受付結果が不明です。履歴を確認してください', 'Delivery uncertain. Check the conversation.'),
+    expired: t('24時間経過したため自動送信を停止しました', 'Automatic delivery stopped after 24 hours'),
+    canceling: connected ? t('取り消し中', 'Canceling') : t('再接続後に取り消しを確認します', 'Will check cancellation on reconnect'),
+  }[status];
+  return (
+    <div className="pending-message">
+      <div className="msg-user">
+        {original.trimEnd()}
+        {names.length > 0 && <div className="msg-attach">{names.map((name,i) =>
+          <span className="msg-attach-item" key={i}><IconFile size={14} /><span className="ellipsis">{name}</span></span>)}</div>}
+      </div>
+      <div className="delivery">
+        <span role="status">{label}</span>
+        {status === 'waiting' && connected && <button className="btn btn-sm" onClick={() => checkDelivery(id)}>{t('今すぐ送信', 'Send now')}</button>}
+        {(status === 'checking' || status === 'unknown') && <button className="btn btn-sm" disabled={!connected} onClick={() => checkDelivery(id)}>{t('再確認', 'Check again')}</button>}
+        {status === 'unknown' && <button className="btn btn-sm" onClick={() => void run(() => stopDelivery(id))}>{t('自動送信を止める', 'Stop retrying')}</button>}
+        {!delivery.cancel && <button className="btn btn-sm" onClick={() => void cancelDelivery(id)}>{t('送信を取り消す', 'Undo send')}</button>}
+      </div>
+    </div>
+  );
+}
+
 // 権限モード・モデル・エフォートの切り替えは、セッションの見出しにある（SessionControls.tsx）。ここでは Shift+Tab の巡回だけ扱う
 export function Composer({ session, files }: { session: SessionSummary; files: FilesState }) {
   // 書きかけの文はセッションごとに lib/drafts.ts に持つ（ペインを動かす・閉じる・読み直すと消えないように）
   const text = useDraftText(session.id);
   const setText = (t: string) => setDraftText(session.id, t);
-  const [busy, setBusy] = useState(false);
   const ref = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const starting = session.status === 'starting';
@@ -291,33 +322,28 @@ export function Composer({ session, files }: { session: SessionSummary; files: F
   const [restoring,setRestoring] = useState(true);
   useEffect(() => {
     let live = true;
-    void restoreFiles(session.id).then(() => { if (live) setRestoring(false); });
+    setRestoring(true);
+    void restoreComposer(session.id).then(() => { if (live) setRestoring(false); });
     return () => {live = false;};
   },[session.id]);
-  const canSend = !restoring && !delivery && (!!text.trim() || files.files.length > 0) && !busy && !archived;
-
-  const send = async () => {
-    if (!canSend) return;
-    setBusy(true);
-    // 送信中にビュワーから足された・差し替えられた添付は、送らずに残す
-    const sending = files.files;
-    const ok = await run(async () => {
-      const attachments = await Promise.all(sending.map((f) => toAttachment(f.file)));
-      // ビュワーで書き込んだ絵の説明は本文の末尾に、場所などのデータは .json にして足す（lib/attachments.ts の viewerNotes）
-      const notes = viewerNotes(sending, attachments);
-      if (notes.json) attachments.push(notes.json);
-      if (attachments.length > MAX_ATTACHMENTS) throw new Error(`添付できるファイルは ${MAX_ATTACHMENTS} 件までです`);
-      const total = attachments.reduce((n, a) => n + Math.floor((a.data.length * 3) / 4), 0);
-      if (total > MAX_TOTAL_BYTES) throw new Error(`添付ファイルは合計 ${MAX_TOTAL_BYTES / 1024 / 1024}MB までです（いま ${formatBytes(total)}）`);
-      const body = notes.text ? (text.trim() ? `${text.trimEnd()}\n\n${notes.text}` : notes.text) : text.trimEnd();
-      return deliver(session.id,text,sending.map(f => f.id),attachments.length ? body : text.trim(),attachments.length ? attachments : undefined);
-    });
-    setBusy(false);
-    if (ok) browse.current = null;
+  const draftFiles = delivery ? files.files.filter(f => !delivery.fileIds.includes(f.id)) : files.files;
+  const canSend = !restoring && !delivery && (!!text.trim() || draftFiles.length > 0) && !archived;
+  const send = () => {
+    if (!canSend) {
+      if (delivery && (text.trim() || draftFiles.length)) showInfo(t('前の送信が終わってから送れます', 'Wait for the previous message to finish sending.'));
+      return;
+    }
+    browse.current = null;
+    caretRef.current = 0;
+    setCaret(0);
+    setDraftCaret(session.id, 0);
+    void run(() => deliver(session.id, text, draftFiles));
   };
   const interrupt = () => run(() => api.action(session.id, { type: 'interrupt' }));
 
-  const placeholder = starting && !archived
+  const placeholder = delivery && !archived
+    ? t("次の指示を下書きできます…", "Draft your next message…")
+    : starting && !archived
     ? t("準備中も入力できます。送信すると準備後に届きます", "Type now. Messages will be delivered when ready.")
     : archived
     ? t("アーカイブを解除すると送信できます", "Unarchive this session to send a message")
@@ -361,20 +387,14 @@ export function Composer({ session, files }: { session: SessionSummary; files: F
           ))}
         </div>
       )}
-      {starting && busy && <div className="note" role="status">準備ができ次第、送信します</div>}
-      {(delivery || !connected) && <div className="delivery" role="status">
-        {delivery === 'unknown' ? '受付結果が不明です。履歴を確認してください' : delivery === 'expired' ? '24時間経過したため自動送信を停止しました' :
-         delivery === 'checking' ? '受付結果を確認中' : delivery === 'sending' ? '送信中' : delivery ? '再接続後に送信します' : 'オフライン・下書きを端末に保存'}
-        {(delivery === 'checking' || delivery === 'unknown') && <button className="btn btn-sm" onClick={() => checkDelivery(session.id)}>再確認</button>}
-        {(delivery === 'queued' || delivery === 'checking' || delivery === 'unknown' || delivery === 'expired') &&
-          <button className="btn btn-sm" onClick={() => void cancelDelivery(session.id)}>{delivery === 'unknown' || delivery === 'checking' ? '自動送信を止める' : '取り消す'}</button>}
-      </div>}
-      <FileChips files={files.files} onRemove={files.remove} disabled={busy || !!delivery} />
-      {db && <RefChips db={db} ids={refIds} session={session} flash={flashRef} disabled={busy || archived} onRemove={(id) => setText(removeRef(text, id))} />}
+      {delivery ? <PendingMessage id={session.id} delivery={delivery} connected={connected} /> :
+        !connected && <div className="delivery" role="status">{t('オフライン・下書きを端末に保存', 'Offline · Draft saved on this device')}</div>}
+      <FileChips files={draftFiles} onRemove={files.remove} />
+      {db && <RefChips db={db} ids={refIds} session={session} flash={flashRef} disabled={archived} onRemove={(id) => setText(removeRef(text, id))} />}
       <div className="composer-row">
         {canAttach && (
           <>
-            <button className="btn btn-ghost btn-icon composer-attach" aria-label="ファイルを添付" data-hover="ファイルを添付（貼り付け・ドロップでも添付できます）" disabled={archived || busy} onClick={() => fileInput.current?.click()}>
+            <button className="btn btn-ghost btn-icon composer-attach" aria-label="ファイルを添付" data-hover="ファイルを添付（貼り付け・ドロップでも添付できます）" disabled={archived} onClick={() => fileInput.current?.click()}>
               <IconPaperclip size={14} />
             </button>
             <input
@@ -399,7 +419,6 @@ export function Composer({ session, files }: { session: SessionSummary; files: F
           value={text}
           placeholder={placeholder}
           disabled={archived}
-          readOnly={!!delivery && delivery !== 'sending'}
           style={{ fontSize: isTouch ? 16 : 14 }}
           aria-autocomplete="list"
           aria-expanded={menuOpen}
@@ -476,7 +495,7 @@ export function Composer({ session, files }: { session: SessionSummary; files: F
             }
           }}
         />
-        {running && !text.trim() && files.files.length === 0 && !archived && (
+        {running && !text.trim() && draftFiles.length === 0 && !archived && (
           <button className="btn btn-icon" aria-label={t("中断", "Interrupt")} data-hover={t("中断", "Interrupt")} onClick={interrupt}>
             <IconStop size={14} />
           </button>

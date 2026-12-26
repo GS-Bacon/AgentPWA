@@ -35,9 +35,10 @@ describe('会話の成果物', () => {
   it('並行した同じ送信は待ち扱いにし、成功後の重複も防ぐ', async () => {
     const store = new Store(':memory:');
     try {
-      const send = vi.fn(async () => {});
+      const send = vi.fn(async (beginDispatch: () => void) => beginDispatch());
       const first = store.deliverOnce('s','id',send);
       expect(store.receipt('s','id')).toBe('pending');
+      expect(store.cancelDelivery('s','id')).toBe('pending');
       expect(await store.deliverOnce('s','id',send)).toBe('pending');
       await first;
       expect(await store.deliverOnce('s','id',send)).toBe('accepted');

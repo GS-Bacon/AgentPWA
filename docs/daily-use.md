@@ -26,6 +26,12 @@ Choose the file button to the left of the clock in the session header or **⋯ �
 - If your request references exactly one connected Todo using `@` followed by its ID, the outputs receive that ID. Use **＋Todo** or **⋯** beside the ID to set or change it. Save `-` to clear it. The Hub stores the association. Open Todo details to view outputs by session.
 - Send `/todo` to ask the AI to record the most recent unresolved issue, or give it a specific task such as `/todo Check the estimate assumptions`. Verify the returned ID.
 
+## Undo a send
+
+After you send a message, its text and attachments appear in gray above the composer. The app waits two seconds before sending. Choose **Send now** to skip the wait.
+
+Choose **Undo send** before the Hub hands the message to the AI. The app restores the text and attachments to the composer, placing the original text before any new draft. If the result is unclear, review the conversation and choose **Check again**.
+
 ## Work with an unreliable connection
 
 Work already running on the PC continues. With the session open, you can queue a normal message while offline. On reconnect, the app reloads history and checks the submission ID. It only sends the message if the Hub has not accepted it. Approvals and answers to questions are never sent automatically.

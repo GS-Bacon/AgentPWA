@@ -19,6 +19,8 @@ interface Entry {
 }
 
 const bySession = new Map<string, Entry>();
+// 添付の変換中に閉じても、送信待ちに保存されるまでは元の本文を端末に残す。
+const preparing = new Map<string, Entry>();
 const listeners = new Set<() => void>();
 protectDraft(id => bySession.has(id));
 let warned = false;
@@ -41,7 +43,12 @@ function save(): void {
   timer = null;
   try {
     // 新しい順に上限まで残す
-    const list = [...bySession.entries()].sort((a, b) => b[1].at - a[1].at).slice(0, MAX_COUNT);
+    const entries = new Map(bySession);
+    for (const [id, original] of preparing) {
+      const next = entries.get(id);
+      entries.set(id, next ? {text: original.text + '\n\n' + next.text, at: next.at} : original);
+    }
+    const list = [...entries.entries()].sort((a, b) => b[1].at - a[1].at).slice(0, MAX_COUNT);
     if (list.length === 0) localStorage.removeItem(KEY);
     else localStorage.setItem(KEY, JSON.stringify(Object.fromEntries(list)));
   } catch {
@@ -98,6 +105,17 @@ export function setDraftText(sessionId: string, text: string): void {
   scheduleSave();
 }
 
+export function beginSending(id: string): void {
+  const original = bySession.get(id);
+  if (original) preparing.set(id, original);
+  setDraftText(id, '');
+}
+
+export function finishPreparing(id: string): void {
+  if (preparing.delete(id)) scheduleSave();
+  flush();
+}
+
 export function useDraftText(sessionId: string): string {
   return useSyncExternalStore(
     (cb) => {
@@ -111,6 +129,7 @@ export function useDraftText(sessionId: string): string {
 // アーカイブ・削除したセッションの下書きは捨てる（添付と同じ。lib/pendingFiles.ts）
 onSessionsClosed((ids) => {
   for (const id of ids) {
+    preparing.delete(id);
     setDraftText(id, '');
     carets.delete(id);
   }

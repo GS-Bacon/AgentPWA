@@ -792,7 +792,7 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
    * from.localProgram は、このPCのプログラムがセッションの外から送ったとき。send だけを受け付け、
    * ユーザーの発言と取り違えないよう、そのことを書いた段落を先頭に付ける。
    */
-  async action(id: string, action: UserAction, fromSessionId?: string, from: { localProgram?: boolean } = {}): Promise<void> {
+  async action(id: string, action: UserAction, fromSessionId?: string, from: { localProgram?: boolean; beginDispatch?: () => void } = {}): Promise<void> {
     const rec = this.mustGet(id);
     this.requireActive(rec);
     if (!fromSessionId && from.localProgram) {
@@ -853,6 +853,8 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
       }
       timing.lap('Driver の起動');
     }
+    // 起動・参照展開を待つ間の取消を反映する。ここから Driver に渡すまで await しない。
+    from.beginDispatch?.();
     // 参照の展開後に添える。受け渡し中に別の発言が届いても同じ申し送りを付けない。
     const batch = withNotes && !this.delivering.has(id) ? this.store.handoffs(id) : undefined;
     try {

@@ -245,14 +245,29 @@ export class Store {
 
   receipt(id: string, token: string) {
     const row = this.db.prepare('SELECT accepted FROM send_receipts WHERE session_id=? AND token=?').get(id,token);
-    return !row ? 'missing' : row.accepted ? 'accepted' : 'pending';
+    return !row ? 'missing' : row.accepted === -1 ? 'canceled' : row.accepted === 1 ? 'accepted' : 'pending';
   }
 
-  // Driver に渡す前に予約する。受け渡し中の Hub 終了では成否不明のまま残し、自動再送を止める。
-  async deliverOnce(id: string, token: string, send: () => Promise<void>) {
-    const added = this.db.prepare('INSERT OR IGNORE INTO send_receipts VALUES (?,?,0)').run(id,token);
+  // -1 は取消済み、2 は起動・参照の準備中。従来の 0（受け渡し中・成否不明）と 1（受付済み）は取り消さない。
+  // 添付のアップロードより先に取消が届いた場合も、同じ ID の遅着や再送を止める。
+  cancelDelivery(id: string, token: string) {
+    this.db.prepare(`
+      INSERT INTO send_receipts VALUES (?,?, -1)
+      ON CONFLICT(session_id, token) DO UPDATE SET accepted=-1 WHERE accepted=2
+    `).run(id,token);
+    return this.receipt(id,token);
+  }
+
+  async deliverOnce(id: string, token: string, send: (beginDispatch: () => void) => Promise<void>) {
+    const added = this.db.prepare('INSERT OR IGNORE INTO send_receipts VALUES (?,?,2)').run(id,token);
     if (!added.changes) return this.receipt(id,token);
-    try { await send(); } catch (e) {
+    try {
+      await send(() => {
+        const result = this.db.prepare('UPDATE send_receipts SET accepted=0 WHERE session_id=? AND token=? AND accepted=2').run(id,token);
+        if (!result.changes) throw new Error('送信を取り消しました');
+      });
+    } catch (e) {
+      if (this.receipt(id, token) === 'canceled') return 'canceled';
       this.db.prepare('DELETE FROM send_receipts WHERE session_id=? AND token=?').run(id,token);
       throw e;
     }

@@ -165,6 +165,12 @@ describe('案件と送信の復旧', () => {
       expect((await send('/todo 追加')).statusCode).toBe(400);
       expect((await send('確認')).json()).toMatchObject({ok:true});
       expect((await send('確認')).json()).toMatchObject({ok:true});
+      const cancel = (id: string) => app.inject({ method:'POST', url:base + '/receipt/' + id + '/cancel', headers });
+      expect((await cancel(sendId)).json()).toEqual({state:'accepted'});
+      const late = 'sample-request-00000002';
+      expect((await cancel(late)).json()).toEqual({state:'canceled'});
+      expect((await app.inject({method:'POST',url:base + '/action',headers,payload:{type:'send',text:'遅着',sendId:late}})).json())
+        .toEqual({ok:false,state:'canceled'});
       expect(driver.actions).toHaveLength(1);
       expect((await app.inject({url:base + '/receipt/' + sendId,headers})).json()).toEqual({state:'accepted'});
       driver.emit({type:'message',messageId:'prompt',role:'user',text:'確認'});
@@ -209,6 +215,35 @@ describe('画面を先に開くセッション作成', () => {
       expect(manager.get(s.id)).toMatchObject({ status: 'running', live: true });
     } finally {
       ready();
+      await manager.shutdown();
+      await app.close();
+      store.close();
+    }
+  });
+
+  it.each(['claude', 'codex'] as const)('%s の起動待ちを取り消すと準備完了後も送らない', async agent => {
+    const { manager, driver, store } = setup(new TestDriver(agent));
+    const app = await buildServer({ manager, config, configPath: path.join(dir, 'config.json'), fakeAgents: [agent] });
+    const headers = { 'tailscale-user-login': 'me@example.com', host: 'test.example.ts.net', origin: 'https://test.example.ts.net' };
+    let resolve!: () => void;
+    const promise = new Promise<void>(ready => { resolve = ready; });
+    vi.spyOn(driver, 'checkAuth').mockImplementation(async () => { await promise; return driver.auth; });
+    try {
+      const cwd = config.folders.find(f => f.agent === agent)!.path;
+      const s = await manager.create({agent, cwd, background:true});
+      const base = '/api/sessions/' + s.id;
+      const sendId = 'sample-request-00000003';
+      const send = async () => (await app.inject({method:'POST',url:base + '/action',headers,payload:{type:'send',text:'準備中',sendId}})).json();
+      const sending = send();
+      await vi.waitFor(() => expect(store.receipt(s.id,sendId)).toBe('pending'));
+      const cancel = await app.inject({method:'POST',url:base + '/receipt/' + sendId + '/cancel',headers});
+      expect(cancel.json()).toEqual({state:'canceled'});
+      resolve();
+      expect(await sending).toEqual({ok:false,state:'canceled'});
+      expect(await send()).toEqual({ok:false,state:'canceled'});
+      expect(driver.actions).toEqual([]);
+    } finally {
+      resolve();
       await manager.shutdown();
       await app.close();
       store.close();

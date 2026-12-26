@@ -625,6 +625,14 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
     return { state: manager.storage.receipt(req.params.id, req.params.token) };
   });
 
+  app.post<{ Params: { id: string; token: string } }>('/api/sessions/:id/receipt/:token/cancel', async req => {
+    if (isRestricted(req)) throw new HttpError(403, '送信の取り消しは画面から操作してください');
+    const { id, token } = req.params;
+    if (!/^[a-z0-9-]{20,64}$/i.test(token)) throw new HttpError(400, '送信IDが不正です');
+    manager.get(id);
+    return { state: manager.storage.cancelDelivery(id, token) };
+  });
+
   app.get<{ Params: { id: string } }>('/api/sessions/:id/jobs', async (req) => {
     const s = manager.get(req.params.id);
     return manager.projectJobs(s.cwd, s.agent);
@@ -668,7 +676,7 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
       if (typeof token !== 'string' || !/^[a-z0-9-]{20,64}$/i.test(token)) throw new HttpError(400,'送信IDが不正です');
       const id = req.params.id;
       manager.get(id);
-      const state = await manager.storage.deliverOnce(id, token, () => manager.action(id, action));
+      const state = await manager.storage.deliverOnce(id, token, beginDispatch => manager.action(id, action, undefined, { beginDispatch }));
       return {ok: state === 'accepted', state};
     }
     await manager.action(req.params.id, action, callerSession(req), { localProgram: req.caller?.kind === 'local' });
