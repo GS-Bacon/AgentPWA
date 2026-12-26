@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SessionSummary } from '@agentpwa/hub/api';
 import { projectKey } from '../src/lib/projects.ts';
+import { ProjectSheet } from '../src/phone/ProjectSheet.tsx';
 import { PhoneApp } from '../src/phone/PhoneApp.tsx';
 
 const sample = vi.hoisted(() => ({ sessions: {} as Record<string, SessionSummary> }));
@@ -26,6 +27,24 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe('スマホのセッション一覧', () => {
   const running = { status: 'running', rank: 4, activity: 'sample-command' } as const;
+
+  it('下部の中央からプロジェクトを開き、表示中の範囲を示す', () => {
+    const all = renderList([{}], true);
+    const filtered = renderList([{}]);
+    expect(all).not.toContain('project-tabs');
+    expect(all).toMatch(/phone-tabs.*href="#\/" aria-current="page".*セッション.*aria-haspopup="dialog".*プロジェクト.*設定/);
+    expect(filtered).toContain('<button aria-current="page" aria-haspopup="dialog" aria-expanded="false">');
+    expect(filtered).not.toContain('role="dialog"');
+  });
+
+  it('選択画面は同じ場所の AI を区別し、対応待ちとすべての件数を表示する', () => {
+    renderList([{}, { agent: 'claude', rank: 3, unread: true }, { archived: true }]);
+    const html = renderToStaticMarkup(<ProjectSheet current={projectKey('/sample', 'claude')} close={() => {}} select={() => {}} />);
+    expect(html).toContain('プロジェクトを検索');
+    expect(html.match(/class="phone-project"/g)).toHaveLength(3);
+    expect(html).toMatch(/aria-current="page"><svg[^>]*aria-label="Claude".*対応待ち 1 件.*1 件/);
+    expect(html).toMatch(/すべて.*対応待ち 1 件.*2 件/);
+  });
 
   it('見出しを挟まずに既存の優先順を保ち、通常行には端末・コマンド・時間を出さない', () => {
     const html = renderList([{}, running, { pinned: true }, { rank: 5, laterSince: '2026-01-01' }]);

@@ -2,10 +2,8 @@ import { t } from '../lib/lang.ts';
 import { NewSessionButton, SearchField } from '../components/ListControls.tsx';
 import { autoScrollbar } from '../lib/autoScrollbar.ts';
 import { toggleArchive } from '../lib/projectActions.ts';
-// iPhone: 下部タブ（セッション / 設定）と、上部のプロジェクトのタブ（すべて / プロジェクト…）。
-// AI はプロジェクトごとに固定なので、プロジェクトのタブの横のアイコンで示す。
-// セッションの詳細へは1画面ずつ遷移する。
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { ProjectSheet, SessionListIcon } from './ProjectSheet.tsx';
+import { useEffect, useRef, useState } from 'react';
 import { SessionHeading } from '../components/SessionHeading.tsx';
 import { sessionDetail, sessionJob } from '../lib/sessionOverview.ts';
 import type { SessionSummary } from '@agentpwa/hub/api';
@@ -227,42 +225,6 @@ function SwipeRow({ id, color, openId, setOpenId, actions, children }: { id: str
   );
 }
 
-/** 上部のプロジェクトのタブ（横にスクロール） */
-function ProjectTabs({ projects, current, total, go }: { projects: Project[]; current: string | null; total: number; go: (h: string, replace?: boolean) => void }) {
-  const ref = useRef<HTMLElement>(null);
-  // 選んだタブが見えるようにする
-  useLayoutEffect(() => {
-    ref.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ inline: 'nearest', block: 'nearest' });
-  }, [current]);
-  const tab = (project: Project | null) => {
-    const key = project?.key ?? null;
-    const count = project?.waiting ?? total;
-    const on = current === key;
-    return (
-      <a
-        key={key ?? 'all'}
-        href={key ? `#/p/${encodeURIComponent(key)}` : '#/'}
-        onClick={(e) => {
-          e.preventDefault();
-          go(key ? `#/p/${encodeURIComponent(key)}` : '#/', true);
-        }}
-        aria-current={on ? 'page' : undefined}
-        className={project ? 'project-tab' : undefined}
-        style={project ? projectListStyle(project.color) : undefined}
-      >
-        {project ? <><AgentIcon agent={project.agent} size={13} />{project.name}</> : 'すべて'}
-        {count > 0 && <span className="count">{count}</span>}
-      </a>
-    );
-  };
-  return (
-    <nav ref={ref} className="project-tabs" aria-label={t("プロジェクト", "Projects")}>
-      {tab(null)}
-      {projects.map(tab)}
-    </nav>
-  );
-}
-
 function ListScreen({ projectKey, archivedOpen, setArchivedOpen, go }: ArchiveSectionProps & { projectKey: string | null; go: (h: string, replace?: boolean) => void }) {
   const sessions = useStore((s) => s.sessions);
   const info = useStore((s) => s.info);
@@ -273,14 +235,10 @@ function ListScreen({ projectKey, archivedOpen, setArchivedOpen, go }: ArchiveSe
   const projects = buildProjects(info, sessions);
   const archivedProjects = projects.filter((p) => p.archived);
   const project = projectKey ? findProject(projects, projectKey) : undefined;
-  // 非表示のプロジェクトはタブに出さない（開いているときと、対応待ち・作業中のセッションがあるときは出す）。
-  // 「すべて」にも、そのプロジェクトのセッションは対応待ち・作業中のものだけを出す
   const [search, setSearch] = useState('');
   const [opening, setOpening] = useState(false);
   const query = search.trim().toLowerCase();
   const match = (s: SessionSummary) => !query || s.title.toLowerCase().includes(query) || s.folderName.toLowerCase().includes(query);
-  const tabs = query ? projects : listedProjects(projects).shown;
-  if ((project?.hidden || project?.archived) && !tabs.some((p) => p.key === project.key)) tabs.push(project);
   const list = (project ? project.sessions : sortedSessions(sessions).filter((s) => query || !hiddenSession(info, s))).filter(match);
   const archived = archivedSessions(sessions, project?.key).filter(match);
 
@@ -324,7 +282,7 @@ function ListScreen({ projectKey, archivedOpen, setArchivedOpen, go }: ArchiveSe
   const todoDb = project?.registered && !project.archived ? aidbDbFor(info, project.path) : undefined;
   const canCreate = !project || (project.registered && !project.archived);
   const dbStatus = useStore(s => s.aidb);
-  const todos = uniqueTodos(tabs.flatMap(p => {
+  const todos = uniqueTodos(listedProjects(projects).shown.flatMap(p => {
     const db = p.registered && !p.archived && aidbDbFor(info, p.path);
     return db ? [{ db, p, questions: dbStatus[db]?.questions ?? 0 }] : [];
   }));
@@ -367,7 +325,6 @@ function ListScreen({ projectKey, archivedOpen, setArchivedOpen, go }: ArchiveSe
         </div>
         {canCreate && <NewSessionButton onClick={() => go(newHash)} />}
       </header>
-      <ProjectTabs projects={tabs} current={project ? project.key : null} total={total} go={go} />
       <main {...autoScrollbar} style={{ flex: '1 1 auto', overflowY: 'auto', minHeight: 0 }}>
         <div className="phone-tools">
           <SearchField label={t("セッションを検索", "Search sessions")} value={search} onChange={setSearch} />
@@ -504,7 +461,9 @@ function DetailScreen({ id, back }: { id: string; back: () => void }) {
 
 function TabBar({ route, go }: { route: Route; go: (h: string, replace?: boolean) => void }) {
   const sessions = useStore((s) => s.sessions);
-  const active = route.name === 'settings' ? 'settings' : 'list';
+  const [open, setOpen] = useState(false);
+  const current = route.name === 'list' ? route.project : null;
+  const active = route.name === 'settings' ? 'settings' : current ? 'projects' : 'list';
   const tab = (key: 'list' | 'settings', hash: string, label: string, icon: React.ReactNode, count?: number) => {
     const on = active === key;
     return (
@@ -525,18 +484,22 @@ function TabBar({ route, go }: { route: Route; go: (h: string, replace?: boolean
     );
   };
   return (
-    <nav aria-label="タブ" className="phone-tabs">
-      {tab(
-        'list',
-        '#/',
-        t("セッション", "Sessions"),
-        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
-          <path d="M4 6h16M4 12h16M4 18h10" />
-        </svg>,
-        waitingCount(sessions),
-      )}
-      {tab('settings', '#/settings', t("設定", "Settings"), <IconGear size={22} />)}
-    </nav>
+    <>
+      <nav aria-label={t('タブ', 'Tabs')} className="phone-tabs">
+        {tab('list', '#/', t('セッション', 'Sessions'), <SessionListIcon />, waitingCount(sessions))}
+        <button aria-current={active === 'projects' ? 'page' : undefined} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}>
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" aria-hidden="true">
+            <path d="M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" />
+          </svg>
+          {t('プロジェクト', 'Projects')}
+        </button>
+        {tab('settings', '#/settings', t('設定', 'Settings'), <IconGear size={22} />)}
+      </nav>
+      {open && <ProjectSheet current={current} close={() => setOpen(false)} select={key => {
+        setOpen(false);
+        go(key ? '#/p/' + encodeURIComponent(key) : '#/', true);
+      }} />}
+    </>
   );
 }
 
@@ -656,7 +619,7 @@ export function PhoneApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProps)
           </main>
         </>
       ) : (
-        <ListScreen projectKey={route.project} archivedOpen={archivedOpen} setArchivedOpen={setArchivedOpen} go={go} />
+        <ListScreen key={route.project} projectKey={route.project} archivedOpen={archivedOpen} setArchivedOpen={setArchivedOpen} go={go} />
       )}
       <TabBar route={route} go={go} />
     </div>

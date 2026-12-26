@@ -233,15 +233,16 @@ textarea[data-grow] { field-sizing: content; overflow-y: auto; }
 
 /* スマホの下部タブ */
 .phone-tabs {
-  flex: none; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+  flex: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
   padding: 2px 12px calc(2px + var(--safe-bottom)); background: var(--surface-head);
 }
-.phone-tabs a {
+.phone-tabs button { padding: 0; border: 0; background: transparent; cursor: pointer; }
+.phone-tabs :is(a, button) {
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
   min-height: 48px; color: var(--fg-muted); border-bottom: 2px solid transparent;
   text-decoration: none; font-size: 11px; font-weight: 500;
 }
-.phone-tabs a[aria-current] { color: var(--accent-fg); border-bottom-color: var(--link); font-weight: 600; }
+.phone-tabs :is(a, button)[aria-current] { color: var(--accent-fg); border-bottom-color: var(--link); font-weight: 600; }
 
 /* ---- 一覧 ---- */
 .list-heading {
@@ -279,7 +280,7 @@ textarea[data-grow] { field-sizing: content; overflow-y: auto; }
 }
 
 /* 左一覧は枝線まで行の背景を通し、プロジェクト色は見出しと枝線で示す。 */
-.sidebar-list, .project-tabs { font-family: 'BIZ UDPGothic', 'BIZ UDPゴシック', 'Hiragino Sans', var(--font); }
+.sidebar-list, .phone-project { font-family: 'BIZ UDPGothic', 'BIZ UDPゴシック', 'Hiragino Sans', var(--font); }
 .sidebar-list { flex: 1 1 auto; overflow-y: auto; min-height: 0; background: var(--bg); }
 .sidebar-list .archive-head { background: var(--bg); }
 .srow {
@@ -699,6 +700,35 @@ textarea[data-grow] { field-sizing: content; overflow-y: auto; }
 .dialog-head { padding: 4px 6px 4px 12px; background: var(--surface-head); display: flex; align-items: center; justify-content: space-between; }
 .dialog-head h2 { font-size: 15px; font-weight: 600; }
 .dialog-body { overflow-y: auto; overflow-x: hidden; flex: 1 1 auto; }
+
+/* スマホのプロジェクト選択。検索と「すべて」は一覧のスクロール外に固定する。 */
+.phone-project-overlay { align-items: flex-end; padding: var(--safe-top) 0 0; overflow: hidden; }
+.phone-project-sheet {
+  max-height: 88%; border: 0; border-top: 1px solid var(--border);
+  border-radius: 14px 14px 0 0; padding-bottom: var(--safe-bottom);
+}
+.phone-project-sheet .dialog-head { position: relative; padding: 12px 8px 0 16px; touch-action: none; }
+.phone-project-sheet .dialog-head::before {
+  content: ''; position: absolute; top: 8px; left: calc(50% - 18px);
+  width: 36px; height: 4px; border-radius: 4px; background: var(--fg-faint);
+}
+.phone-project-sheet .dialog-body { position: relative; max-height: 405px; overscroll-behavior: contain; }
+.phone-project {
+  display: flex; align-items: center; gap: 10px; width: 100%; min-height: 50px; padding: 6px 16px 6px 12px;
+  background: transparent; border: 0; border-left: 4px solid var(--project-color, transparent);
+  border-bottom: 1px solid var(--border-muted); text-align: left; cursor: pointer;
+}
+.phone-project-sheet > .phone-project { flex: none; background: var(--surface-head); border-top: 1px solid var(--border-muted); }
+.phone-project-name { flex: 1; min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
+.phone-project .muted { font-size: 12px; }
+.phone-project-check { display: flex; width: 18px; }
+.phone-project[aria-current] { background: var(--accent-bg); color: var(--accent-fg); }
+.phone-project:active { background: var(--accent-muted); }
+@media (prefers-reduced-motion: no-preference) {
+  .phone-project-sheet { animation: project-rise .16s ease-out; }
+  @keyframes project-rise { from { transform: translateY(35%); opacity: .55; } }
+}
+
 .settings-popup > .dialog { position: absolute; max-height: calc(100% - 8px); max-width: calc(100% - 8px); }
 .settings-popup-settings { width: min(720px, 100%); height: min(760px, 100%); }
 .settings-popup-project { width: 352px; }
@@ -791,23 +821,10 @@ textarea[data-grow] { field-sizing: content; overflow-y: auto; }
   --stem: 2px;
   --job-height: 26px;
 }
-.project-tree-head, .project-tab {
+.project-tree-head {
   --fg-muted: color-mix(in srgb, var(--gray) 80%, var(--fg));
   border-left: 4px solid var(--project-color);
   background: color-mix(in srgb, var(--project-color) 18%, var(--bg-muted));
-}
-.project-tabs {
-  display: flex; flex: none; padding: 0 2px; overflow-x: auto; scrollbar-width: none;
-  background: var(--surface-head);
-}
-.project-tabs a {
-  flex: none; min-width: 44px; height: 44px; padding: 0 5px; display: flex; align-items: center; gap: 3px;
-  text-decoration: none; border-bottom: 2px solid transparent; border-left-width: 2px;
-  font-size: 12px; white-space: nowrap; color: var(--fg-muted);
-}
-.project-tabs a[aria-current] { color: var(--accent-fg); border-bottom-color: var(--link); }
-.project-tabs .count { font-size: 10px; padding: 0 3px; min-width: 14px; height: 14px; }
-.project-tree-head {
   position: sticky; top: 0; z-index: 2; display: flex; align-items: center;
   padding: 0 2px; min-height: 25px; border-left-width: 3px;
 }
