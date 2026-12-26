@@ -77,6 +77,8 @@ If aidb returns no HTTP response, `todo.mjs` reports the connection code, checks
 
 Editing time is the median of complete running-to-idle turns with a main-thread edit tool and no approval or input wait. Shell-only edits are excluded. Command time shares deduplicate overlaps. Treat causes inferred from compound command output as estimates. Reproduce failing tests individually using the names in the result. Compare conflicts against current main and avoid resubmitting a pending deployment.
 
+For AgentPWA edits, `db.projectWork` also reports the sample size and separate medians for uncached input, cached input and output tokens. Estimates use main-thread usage notifications with both per-call and cumulative counts. Repeated totals are ignored. Missing notifications can lead to undercounting.
+
 ## Defer a daytime task
 
 For a nonblocking fix, record enough context for another session to act independently.

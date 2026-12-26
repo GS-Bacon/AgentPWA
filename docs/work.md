@@ -14,7 +14,9 @@ node scripts/work.mjs start list-view SessionView
 
 This fetches the latest `origin/main` and creates a fresh `.work-list-view`. Once stderr prints the path, you can read the new checkout while dependency setup and context collection run in parallel. Use the script path supplied by the Hub if the starting checkout is old. On success, stdout contains JSON. Work in the new checkout from then on. If only dependency setup failed, diagnose it there and run `npm ci --no-audit --no-fund`.
 
-For investigation or an existing worktree, use `node scripts/work.mjs context SessionView`. It reports the current version, fetched main, changes, ownership, protocol index, Todo summary and files matching the optional search term. Follow the index to the contract itself. If Todo is unavailable, check aidb connectivity. Keep the output private.
+`start` runs `aidb prime` alongside the Git fetch. Use its Todo summary, compact ownership table and protocol index once. For investigation or an existing worktree, `node scripts/work.mjs context SessionView` includes the full ownership table. Follow the index to the contract itself. If Todo is unavailable, check aidb connectivity. Keep the output private.
+
+An optional literal term on either command includes matching line and file counts, up to 40 paths and representative lines from up to ten files. For another lookup run `node scripts/work.mjs find SessionView packages/web` without repeating setup or Todo retrieval. Paths are optional and relative to the repository root. The default search covers tracked files in `packages`, `scripts` and `docs`. Inspect the suggested declarations and tests first. Use a full search for all references or untracked files.
 
 ## Run focused checks
 

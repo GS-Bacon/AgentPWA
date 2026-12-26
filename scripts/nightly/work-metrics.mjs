@@ -2,7 +2,7 @@
 import { commandMetrics } from './command-metrics.mjs';
 
 function phase(command) {
-  const work = command.match(/\bwork\.mjs\s+(start|context|check|preview|status)\b/i);
+  const work = command.match(/\bwork\.mjs["']?\s+(start|context|find|check|preview|status)\b/i);
   if (work) return work[1].toLowerCase();
   if (/\bnode(?:\.exe)?["']?\s+\S*ship\.mjs\b/i.test(command)) return 'ship';
   if (/\bgit (?:-C \S+ )?(?:worktree add|fetch)\b/i.test(command)) return '準備';
@@ -33,17 +33,30 @@ function occupied(commands) {
 
 /** Hub のセッション・seq 順。ユーザー発言と running の順序は Driver によって異なる。 */
 export function workMetrics(events, agent) {
-  const edits = [], phases = new Map(), open = new Map();
-  let session, turn;
+  const edits = [], usage = [], phases = new Map(), open = new Map();
+  let session, turn, previous;
   for (const e of events) {
     if (e.agent !== agent || e.parentToolId) continue;
     if (e.sessionId !== session) {
       session = e.sessionId;
       turn = undefined;
+      previous = undefined;
       open.clear();
     }
     const time = Date.parse(e.at);
     if (!Number.isFinite(time)) continue;
+    // 累計は再通知の判定だけに使い、各呼び出しの直近値から本流の使用量を見積もる。
+    if (e.type === 'context' && e.totals && e.tokens) {
+      const keys = ['input', 'cached', 'output'];
+      if (previous && keys.every(k => previous[k] === e.totals[k])) continue;
+      previous = e.totals;
+      if (turn) {
+        const u = turn.usage ??= { uncached: 0, cached: 0, output: 0 };
+        u.uncached += e.tokens.input - e.tokens.cached;
+        u.cached += e.tokens.cached;
+        u.output += e.tokens.output;
+      }
+    }
     if (e.type === 'status') {
       if (e.status === 'running') turn ??= { start: time, commands: [] };
       else if (e.status.startsWith('waiting_')) {
@@ -52,6 +65,7 @@ export function workMetrics(events, agent) {
         if (e.status === 'idle' && turn?.edit != null && !turn.waited && time > turn.start && time >= turn.edit) {
           const cmds = turn.commands.filter(c => c.end <= time);
           const total = time - turn.start;
+          if (turn.usage) usage.push(turn.usage);
           edits.push({ total, first: turn.edit - turn.start, count: cmds.length,
             before: cmds.filter(c => c.end <= turn.edit).length, percent: occupied(cmds) * 100 / total });
         }
@@ -91,6 +105,8 @@ export function workMetrics(events, agent) {
   const mid = key => median(edits.map(t => t[key]));
   return {
     commands: commandMetrics(events, agent), steps,
+    tokens: { count: usage.length, uncached: median(usage.map(u => u.uncached)),
+      cached: median(usage.map(u => u.cached)), output: median(usage.map(u => u.output)) },
     edits: { count: edits.length, medianMs: mid('total'), firstEditMs: mid('first'),
       commands: mid('count'), before: mid('before'), commandPercent: edits.length ? Math.round(mid('percent') * 10) / 10 : null },
   };
@@ -104,6 +120,11 @@ export function workReport(agent, data, prev) {
       e.firstEditMs + 'ms（直前までに完了 ' + e.before + ' 回）、コマンド ' + e.commands + ' 回、実行中 ' + e.commandPercent + '%');
     if (prev?.edits?.count) lines.push('前回 ' + prev.edits.count + ' 件、全体 ' + prev.edits.medianMs + 'ms、最初の編集まで ' + prev.edits.firstEditMs + 'ms');
   } else lines.push('集計対象の編集なし');
+  if (data.tokens?.count) {
+    const summary = t => t.count + ' 件、未キャッシュ入力 ' + t.uncached + '、キャッシュ入力 ' + t.cached + '、出力 ' + t.output;
+    lines.push('同条件で内訳のある編集の本流トークン中央値（通知から推定） ' + summary(data.tokens));
+    if (prev?.tokens?.count) lines.push('前回 ' + summary(prev.tokens));
+  }
   if (c.total) {
     lines.push('', 'コマンド（子を含む）完了 ' + c.total + ' 件中、失敗 ' + c.failed + ' 件（' + (100 * c.failed / c.total).toFixed(1) + '%）');
     for (const row of c.failures) {

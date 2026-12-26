@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
-import { localUrl, preview, testPlan, workPath } from './work.mjs';
+import { findMatches, localUrl, preview, testPlan, workPath } from './work.mjs';
 import { git, must, verificationSteps } from './nightly/lib.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -40,6 +40,8 @@ test('一時リポジトリの最新の版から作業を準備して、依存�
     fs.mkdirSync(path.dirname(path.join(repo, f)), { recursive: true });
     fs.writeFileSync(path.join(repo, f), '## 2. sample\n### section\n');
   }
+  fs.writeFileSync(path.join(repo, 'docs/architecture.md'), '## 2. Paths\n| `sample/` | description | Shared |\n### section\n');
+  fs.writeFileSync(path.join(repo, 'packages/shared/src/protocol.ts'), 'export type sample = string;\n');
   fs.writeFileSync(path.join(repo, 'package.json'), '{"name":"sample","version":"1.0.0"}');
   fs.writeFileSync(path.join(repo, 'package-lock.json'), '{"lockfileVersion":3,"packages":{"":{}}}');
   git(repo, 'add', '.');
@@ -50,10 +52,36 @@ test('一時リポジトリの最新の版から作業を準備して、依存�
     { cwd: repo, env: { ...process.env, npm_config_offline: 'true', AIDB_HOME: path.join(dir, 'empty') } }));
   assert.equal(data.head, git(repo, 'rev-parse', 'HEAD'));
   assert.equal(data.tree, tree);
-  assert.match(data.owners, /sample/);
+  assert.equal(data.owners, '`sample/` Shared');
+  assert.deepEqual(data.types, ['1 sample']);
   assert.ok(data.files.includes('docs/protocol.md'));
+  assert.equal(data.count, 3);
+  assert.ok(data.hits.some(line => line.startsWith('docs/protocol.md:1 ')));
   assert.ok(fs.existsSync(path.join(tree, 'node_modules', '.night-lock-hash')));
   assert.throws(() => workPath(repo, 'demo-2'), /既存/);
+});
+
+test('検索は定義とテストを優先し、件数・範囲・該当なし・実行エラーを区別する', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'work-find-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  assert.throws(() => findMatches(dir, 'sample'));
+  git(dir, 'init', '-q');
+  fs.mkdirSync(path.join(dir, 'packages/test'), { recursive: true });
+  for (let i = 0; i < 15; i++) fs.writeFileSync(path.join(dir, 'packages/test', i + '.ts'), 'sample()\n');
+  fs.writeFileSync(path.join(dir, 'packages/定義.ts'), '// sample\nexport async function sample() {}\n');
+  fs.writeFileSync(path.join(dir, 'packages/other.ts'), 'sample(); // --[x]\n');
+  git(dir, 'add', '.');
+  const result = findMatches(dir, 'sample');
+  assert.equal(result.count, 18);
+  assert.equal(result.fileCount, 17);
+  assert.equal(result.hits.length, 10);
+  assert.match(result.hits[0], /定義.ts:2 export/);
+  assert.match(result.hits[1], /packages\/test\//);
+  assert.ok(result.hits.some(line => line.includes('other.ts')));
+  assert.equal(findMatches(dir, '--[x]').count, 1);
+  assert.equal(findMatches(dir, 'sample', ['packages/test']).count, 15);
+  assert.deepEqual(findMatches(dir, 'absent').hits, []);
+  assert.throws(() => findMatches(dir, ''));
 });
 
 test('プレビュー対象をローカルの HTTP(S) に限る', () => {

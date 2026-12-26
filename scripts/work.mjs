@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 // 昼の共通手順。利用例と結果の読み方は docs/work.md。
 import fs from 'node:fs';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { withJobMemory } from './job-memory.mjs';
 import os from 'node:os';
 import path from 'node:path';
@@ -16,11 +18,54 @@ export function workPath(root, name) {
   return tree;
 }
 
-function context(tree, term) {
+// Git や依存の準備中に取得する。失敗しても作業場所と再確認の案内は返す。
+async function primeTodo() {
+  const [cmd, args] = process.platform === 'win32'
+    ? ['cmd.exe', ['/d', '/c', 'aidb --db agentpwa prime']]
+    : ['aidb', ['--db', 'agentpwa', 'prime']];
+  try {
+    const { stdout } = await promisify(execFile)(cmd, args, { timeout: 15000, windowsHide: true, maxBuffer: 64 * 1024 ** 2 });
+    return stdout.trim().slice(0, 2400);
+  } catch {
+    return 'aidb prime を取得できません';
+  }
+}
+
+// 一致行をすべて渡さず、定義候補、テスト、参照の順にファイルごとに代表行を選ぶ。
+export function findMatches(tree, term, paths = []) {
+  if (!term?.trim() || /[\r\n]/.test(term)) throw new Error('検索語は空でない1行で指定してください');
+  const r = gitTry(tree, '--literal-pathspecs', 'grep', '-InzF', '-e', term, '--',
+    ...(paths.length ? paths : ['packages', 'scripts', 'docs']));
+  if (r.code !== 0 && r.code !== 1) throw new Error(r.err || 'git grep に失敗しました');
+  const groups = new Map();
+  let count = 0;
+  for (const [, file, number, text] of r.out.matchAll(/([^\0]+)\0(\d+)\0([^\n]*)\n/g)) {
+    count++;
+    const test = /\/test\/|\.test\./.test(file);
+    const declaration = text.match(/^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?(?:function|class|interface|type|enum|const|let)\s+([\w$]+)/);
+    const rank = file.startsWith('docs/') ? 3 : test ? 1 : declaration?.[1] === term ? 0 : 2;
+    const entry = groups.get(file);
+    if (entry && entry.rank <= rank) continue;
+    const start = Math.max(0, text.indexOf(term) - 32);
+    const excerpt = text.slice(start, start + 100).trim().replace(/^[\uDC00-\uDFFF]|[\uD800-\uDBFF]$/g, '');
+    groups.set(file, { rank, line: number + ' ' + excerpt });
+  }
+  const files = [...groups.keys()].sort((a, b) => groups.get(a).rank - groups.get(b).rank);
+  // テストが多いときも実装の候補を残す。
+  const selected = new Set();
+  for (const rank of [0, 1, 2]) {
+    for (const file of files.filter(f => groups.get(f).rank === rank).slice(0, 3)) selected.add(file);
+  }
+  for (const file of files) {
+    if (selected.size >= 10) break;
+    selected.add(file);
+  }
+  const hits = files.filter(f => selected.has(f)).map(file => file + ':' + groups.get(file).line);
+  return { count, fileCount: files.length, files: files.slice(0, 40), hits };
+}
+
+async function context(tree, term, todo = primeTodo()) {
   const read = (file) => fs.readFileSync(path.join(tree, file), 'utf8');
-  const prime = process.platform === 'win32'
-    ? run('cmd.exe', ['/d', '/c', 'aidb --db agentpwa prime'], { timeout: 15000 })
-    : run('aidb', ['--db', 'agentpwa', 'prime'], { timeout: 15000 });
   const result = {
     tree, head: git(tree, 'rev-parse', 'HEAD'), main: git(tree, 'rev-parse', 'origin/main'),
     changes: git(tree, 'status', '--short', '--untracked-files=normal').split('\n').filter(Boolean).slice(0, 30),
@@ -28,18 +73,14 @@ function context(tree, term) {
     protocol: read('docs/protocol.md').split(/\r?\n/).filter(l => /^## /.test(l)),
     types: read('packages/shared/src/protocol.ts').split(/\r?\n/).flatMap((l, i) =>
       /^export (type|interface) /.test(l) ? [(i + 1) + ' ' + l.split(/[={]/)[0].trim()] : []),
-    todo: prime.code === 0 ? prime.out.trim().slice(0, 2400) : 'aidb prime を取得できません',
   };
-  if (term) {
-    const r = gitTry(tree, '-c', 'core.quotePath=false', 'grep', '-Il', '-F', '-e', term, '--', 'docs', 'packages', 'scripts');
-    if (r.code !== 0 && r.code !== 1) throw new Error(r.err);
-    result.files = r.out.trim().split(/\r?\n/).filter(Boolean).slice(0, 40);
-  }
-  return result;
+  if (term) Object.assign(result, findMatches(tree, term));
+  return { ...result, todo: await todo };
 }
 
 async function start(root, name, term) {
   const tree = workPath(root, name);
+  const todo = primeTodo();
   git(root, 'fetch', '-q', 'origin', 'main');
   // 既存ディレクトリと同名の場合、空でも使わない。
   fs.mkdirSync(tree);
@@ -50,7 +91,14 @@ async function start(root, name, term) {
     worker.on('error', reject);
     worker.on('exit', code => code ? reject(new Error('依存の準備に失敗')) : resolve());
   });
-  const [info] = await Promise.all([Promise.resolve().then(() => context(tree, term)), ready]);
+  const [info] = await Promise.all([context(tree, term, todo), ready]);
+  // 通常の開始時はパスと担当・型名と行番号に絞る。詳しい表は context に残す。
+  const owners = info.owners?.split('\n').flatMap(line => {
+    const cells = line.split('|').map(s => s.trim());
+    return cells.length === 5 && cells[1].startsWith('`') ? [cells[1] + ' ' + cells[3]] : [];
+  });
+  if (owners?.length) info.owners = owners.join('\n');
+  info.types = info.types.map(t => t.replace(/ export (type|interface) /, ' '));
   return { ...info, dependencies: 'ready' };
 }
 
@@ -166,10 +214,14 @@ async function main([action, ...args]) {
   const root = git(process.cwd(), 'rev-parse', '--show-toplevel');
   if (action === 'start' && args.length <= 2) return start(root, ...args);
   if (action === 'context' && args.length <= 1) return context(root, ...args);
+  if (action === 'find') {
+    const { count, fileCount, hits } = findMatches(root, args[0], args.slice(1));
+    return { count, fileCount, hits };
+  }
   if (action === 'check') return check(root, args);
   if (action === 'preview' && args.length === 1) return preview(args[0]);
   if (action === 'status' && args.length === 1) return status(root, args[0]);
-  throw new Error('使い方: node scripts/work.mjs start|context|check|preview|status（docs/work.md）');
+  throw new Error('使い方: node scripts/work.mjs start|context|find|check|preview|status（docs/work.md）');
 }
 
 if (!isMainThread && workerData?.tree) {

@@ -90,11 +90,12 @@ function fromDb() {
     const rows = db
       .prepare(
         `SELECT session_id, type, data FROM events
-         WHERE type IN ('status', 'message', 'error', 'tool', 'approval_request', 'approval_resolved', 'question', 'question_resolved')
+         WHERE (type IN ('status', 'message', 'error', 'tool', 'approval_request', 'approval_resolved', 'question', 'question_resolved')
+                OR (type = 'context' AND session_id IN (SELECT value FROM json_each(?))))
            AND json_extract(data, '$.at') >= ? AND json_extract(data, '$.at') < ?
          ORDER BY session_id, seq`,
       )
-      .all(sinceIso, untilIso);
+      .all(JSON.stringify([...own]), sinceIso, untilIso);
     const ev = rows.map((r) => ({ sessionId: r.session_id, agent: agents.get(r.session_id) ?? '?', ...JSON.parse(r.data) }));
 
     const userMessages = ev.filter((e) => e.type === 'message' && e.role === 'user' && !AI_MESSAGE.test(e.text ?? ''));
@@ -126,7 +127,9 @@ function fromDb() {
     }
     const errors = ev.filter((e) => e.type === 'error');
     const failedTools = ev.filter((e) => e.type === 'tool' && e.state === 'failed');
-    const work = Object.fromEntries(['claude', 'codex'].map(a => [a, workMetrics(ev, a)]));
+    // トークンの内訳は本体開発分だけ取得したので、全案件の統計には混ぜない。
+    const general = ev.filter(e => e.type !== 'context');
+    const work = Object.fromEntries(['claude', 'codex'].map(a => [a, workMetrics(general, a)]));
     const projectEvents = ev.filter(e => own.has(e.sessionId));
     const projectWork = Object.fromEntries(['claude', 'codex'].map(a => [a, workMetrics(projectEvents, a)]));
     return {

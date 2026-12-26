@@ -17,7 +17,7 @@ function developmentGuide(cwd?: string): string[] {
     : fileURLToPath(new URL('../../../scripts/work.mjs', import.meta.url));
   if (!existsSync(path.resolve(cwd, script))) return [];
   return ['AgentPWA 自体の昼の開発依頼では、起点で node "' + script.replaceAll('\\', '/') +
-    '" start <英数字とハイフンの作業名> を使い、作成した専用 worktree の担当ガイドと docs/work.md に従ってください。調査・提案だけのときや準備済みの作業では新規作成は不要です。'];
+    '" start <英数字とハイフンの作業名> [検索語] を一度実行（aidb prime 込み）。専用 worktree の担当ガイドと docs/work.md に従い、定義・テスト候補の追加検索は node scripts/work.mjs find <語> [パス...]。調査・提案だけ、または準備済みなら新規作成不要です。'];
 }
 
 /** 作業先の依存や一時フォルダを探さず、Hub と一緒に導入した検証用モジュールを使う。 */
