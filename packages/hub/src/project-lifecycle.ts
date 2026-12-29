@@ -72,6 +72,7 @@ async function inspect(d: ProjectDeps, ref: ProjectTarget) {
   const affected: FolderEntry[] = [];
   for (const other of d.config.folders) {
     if (f.machine !== other.machine) continue;
+    if (other.workspace?.some(w => contains(w.path))) throw new HttpError(409, '別のプロジェクトで使っている追加フォルダを先に設定から外してください');
     if (api.relative(real, other.path) === '') {
       affected.push(other);
       continue;

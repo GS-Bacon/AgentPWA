@@ -1,7 +1,7 @@
 // 画面の状態（セッション一覧・イベント）と Hub との WebSocket 接続。
 // useSyncExternalStore で購読する小さなストア。
 import { useSyncExternalStore } from 'react';
-import { agentRecord, type AgentKind, type EffortLevel, type SessionEvent } from '@agentpwa/shared';
+import { agentRecord, type AgentKind, type EffortLevel, type SessionEvent, type WorkspaceFolder } from '@agentpwa/shared';
 import type { AidbChange, AidbDbStatus, AidbViewPrefs, ClientMessage, CreateSessionRequest, HubInfo, Notice, ProjectColor, ProjectTag, ServerMessage, SessionSummary, UsageInfo } from '@agentpwa/hub/api';
 import type { TodoLocation } from './todoWindow.ts';
 import { api } from './api.ts';
@@ -780,6 +780,12 @@ export async function setProjectHidden(project: { path: string; agent: AgentKind
     if (state.info?.folders === folders) set({ info: { ...state.info, folders: info.folders } });
     showToast((e as Error).message);
   }
+}
+
+export async function setProjectWorkspace({ path, agent }: { path: string; agent: AgentKind }, workspace: WorkspaceFolder[]) {
+  const entry = await api.updateProject({ path, agent, workspace });
+  const info = state.info;
+  if (info) set({ info: { ...info, folders: info.folders.map(f => f.path === path && f.agent === agent ? entry : f) } });
 }
 
 /** プロジェクトの入力欄の # の候補を置き換える（空で外す）。全端末で共有する。成功したら true */

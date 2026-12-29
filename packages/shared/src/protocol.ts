@@ -83,7 +83,16 @@ export type EffortLevel = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 /** UI での表示順（低い順）。 */
 export const EFFORT_LEVELS: readonly EffortLevel[] = ['low', 'medium', 'high', 'xhigh', 'max'];
 
+/** 同じ実行環境の追加フォルダ。メインは常に cwd。 */
+export interface WorkspaceFolder {
+  name: string;
+  path: string;
+  access: 'read' | 'write';
+}
+
 export interface StartOptions {
+  /** 起動ごとに Hub が実パスを再確認。セッションの制限を優先する。 */
+  workspace?: WorkspaceFolder[];
   /** Hub が採番する ID。Driver はこれをそのまま使う。 */
   sessionId: string;
   /** 作業フォルダ（Hub 側で許可リストに入っていることを確認済み）。 */

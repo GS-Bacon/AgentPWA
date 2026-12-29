@@ -251,3 +251,7 @@ npx tsx packages/driver-codex/scripts/prepare-fixtures.ts
 記録先は `.local/recordings`、作業先は `.local/scenarios/<時刻>` です。自動許可するのはその作業先の `sample.txt` 新規作成と、そのファイルの `Get-Content` だけです。他の承認は拒否します。`fixtures/*.jsonl` はこの Driver で採取した実セッションのイベント列で、ID とローカルパスだけを匿名化しています。認証の通信・トークン・メールアドレスは記録していません。
 
 参照: [公式 app-server 仕様](https://developers.openai.com/codex/app-server/)、[設定リファレンス](https://developers.openai.com/codex/config-reference/)。wire の確認には手元で `codex app-server generate-ts --experimental --out <確認用フォルダ>` を実行しました。生成物は `.local` 内の検証用で、パッケージには含めません。
+
+## 追加フォルダ
+
+Linux の Codex CLI 0.180.0 で生成した型と [App Server 仕様](https://developers.openai.com/codex/app-server/)、隔離した起動応答を確認した。開始・再開時に sandbox_workspace_write を指定し、応答の権限を照合する。各ターンの sandboxPolicy にもメインと編集可能な追加先だけを渡す。読み取り範囲は CLI の標準のまま。複数フォルダでは一時領域を自動で書き込み先に含めず、サンドボックス外の操作は利用者が個別に判断する。

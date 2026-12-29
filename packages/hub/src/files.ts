@@ -131,7 +131,7 @@ export async function resolveProjectFile(
   p: string,
   extraRoots: string[] = [],
   mfs: MachineFs = localFs,
-  opts: { outside?: boolean } = {},
+  opts: { outside?: boolean; workspace?: string[] } = {},
 ): Promise<ResolvedFile> {
   if (typeof p !== 'string' || !p || p.includes('\0')) throw new HttpError(400, 'ファイルのパスを指定してください');
   if (/^[\\/]{2}/.test(p)) throw new HttpError(403, `ネットワークのパスは開けません: ${p}`);
@@ -155,7 +155,8 @@ export async function resolveProjectFile(
   }
   // 先に字面で確かめる（..、別のドライブ、UNC パスなど）
   const target = api.resolve(cwd, p);
-  const allowed = inside(api.resolve(cwd), target) || inside(realRoot, target) || extras.some((r) => inside(r.given, target) || inside(r.real, target));
+  const workspace = opts.workspace?.find(root => inside(root, target));
+  const allowed = workspace || inside(api.resolve(cwd), target) || inside(realRoot, target) || extras.some((r) => inside(r.given, target) || inside(r.real, target));
   const denied = () => new HttpError(403, opts.outside ? `${OUTSIDE_MESSAGE}: ${p}` : `プロジェクトのフォルダの外のファイルは開けません: ${p}`);
   if (!allowed && !(opts.outside && outsideAllowed(target, api))) throw denied();
   let real: string;
@@ -164,9 +165,12 @@ export async function resolveProjectFile(
   } catch {
     throw new HttpError(404, `ファイルが見つかりません: ${p}`);
   }
+  // ワークスペースでは通常の外部ファイル閲覧を利用してリンク先に抜けない。
+  if (workspace && !inside(workspace, real)) throw denied();
+  if (opts.workspace?.length && inside(api.resolve(cwd), target) && !inside(realRoot, real)) throw denied();
   const inProject = inside(realRoot, real);
   // 外のファイルは、リンク先の実パスでも種類を確かめる（a.png という名前のリンクで別のファイルを指すなど）
-  if (!inProject && !extras.some((r) => inside(r.real, real)) && !(opts.outside && outsideAllowed(real, api))) throw denied();
+  if (!inProject && !workspace && !extras.some((r) => inside(r.real, real)) && !(opts.outside && outsideAllowed(real, api))) throw denied();
   const st = await mfs.stat(real);
   if (st.type !== 'file') throw new HttpError(400, `ファイルではありません: ${p}`);
   // プロジェクトの外のファイルは、絶対パスのまま返す（Web はこれを /files/ の URL に使う）

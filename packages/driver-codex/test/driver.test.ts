@@ -536,3 +536,35 @@ describe('設定とトランスポート', () => {
     expect(onFailure).toHaveBeenCalledOnce();
   });
 });
+
+describe('ワークスペースの境界', () => {
+  const workspace = [{ path: '/lib', name: '共有', access: 'write' }, { path: '/ref', name: '資料', access: 'read' }];
+  it.each([undefined, 'thread-test'])('開始・再開と権限モードの変更で書き込み先を制限する %s', async resumeToken => {
+    const { server, start } = setup();
+    server.handler = m => {
+      if (m.method !== (resumeToken ? 'thread/resume' : 'thread/start')) return;
+      return { thread: { id: 'thread-test', turns: [] }, model: 'gpt-test', cwd: '/app', approvalsReviewer: 'user', approvalPolicy: 'on-request',
+        sandbox: { type: 'workspaceWrite', networkAccess: false, writableRoots: ['/lib'], excludeSlashTmp: true, excludeTmpdirEnvVar: true } };
+    };
+    const s = await start({ workspace, resumeToken, cwd: '/app', permissionMode: 'auto', initialPrompt: '確認' });
+    const thread = server.messages.find(m => m.method === (resumeToken ? 'thread/resume' : 'thread/start'))!;
+    expect(thread.params.config.sandbox_workspace_write.writable_roots).toEqual(['/app', '/lib']);
+    const turn = () => server.messages.filter(m => m.method === 'turn/start').at(-1)!.params;
+    expect(turn().sandboxPolicy).toEqual({ type: 'workspaceWrite', writableRoots: ['/app', '/lib'], excludeSlashTmp: true, excludeTmpdirEnvVar: true, networkAccess: false });
+    expect(turn().approvalsReviewer).toBe('user');
+    server.notify('turn/completed', { threadId: 'thread-test', turn: { id: 'turn-1', status: 'completed' } });
+    await s.send({ type: 'set_permission_mode', mode: 'plan' });
+    await s.send({ type: 'send', text: '確認' });
+    expect(turn().sandboxPolicy).toEqual({ type: 'readOnly', networkAccess: false });
+    await expect(s.send({ type: 'set_permission_mode', mode: 'full_auto' })).rejects.toThrow();
+  });
+
+  it('以前の許可先が残るサーバーでは送信しない', async () => {
+    const { server, start } = setup();
+    server.handler = m => m.method === 'thread/resume' ? {
+      thread: { id: 'thread-test', turns: [] }, sandbox: { type: 'workspaceWrite', writableRoots: ['/lib', '/ref'], networkAccess: false, excludeSlashTmp: true, excludeTmpdirEnvVar: true },
+    } : undefined;
+    await expect(start({ workspace, resumeToken: 'thread-test', cwd: '/app', permissionMode: 'auto', initialPrompt: '確認' })).rejects.toThrow(/追加フォルダ/);
+    expect(server.messages.some(m => m.method === 'turn/start')).toBe(false);
+  });
+});

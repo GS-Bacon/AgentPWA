@@ -1,8 +1,10 @@
-import type { EffortLevel, FileChange, PermissionMode, DriverEvent } from '@agentpwa/shared';
+import type { EffortLevel, FileChange, PermissionMode, DriverEvent, WorkspaceFolder } from '@agentpwa/shared';
 import { rateSnapshots } from './auth.ts';
 import type { Wire } from './rpc.ts';
 
-export function permissions(mode: PermissionMode, cwd: string) {
+export function permissions(mode: PermissionMode, cwd: string, workspace?: WorkspaceFolder[]) {
+  const multi = !!workspace?.length;
+  if (multi && mode === 'full_auto') throw new Error('追加フォルダの制限と「すべて自動」は併用できません');
   if (mode === 'full_auto') return {
     approvalPolicy: 'never', approvalsReviewer: 'user', sandbox: 'danger-full-access',
     sandboxPolicy: { type: 'dangerFullAccess' },
@@ -13,9 +15,23 @@ export function permissions(mode: PermissionMode, cwd: string) {
   };
   return {
     approvalPolicy: 'on-request',
-    approvalsReviewer: mode === 'auto' ? 'auto_review' : 'user', sandbox: 'workspace-write',
-    sandboxPolicy: { type: 'workspaceWrite', writableRoots: [cwd], networkAccess: false, excludeTmpdirEnvVar: false, excludeSlashTmp: false },
+    approvalsReviewer: mode === 'auto' && !multi ? 'auto_review' : 'user', sandbox: 'workspace-write',
+    sandboxPolicy: {
+      type: 'workspaceWrite', writableRoots: [cwd, ...(workspace ?? []).filter(w => w.access === 'write').map(w => w.path)],
+      networkAccess: false, excludeTmpdirEnvVar: multi, excludeSlashTmp: multi,
+    },
   };
+}
+
+// 開始・再開の応答を検査し、未対応の CLI で許可範囲が広がるのを防ぐ。
+export function checkSandbox(actual: Wire | undefined, expected: ReturnType<typeof permissions>['sandboxPolicy']) {
+  const roots = expected.writableRoots;
+  if (!actual || actual.type !== expected.type || actual.networkAccess !== false ||
+      (roots && (!actual.excludeTmpdirEnvVar || !actual.excludeSlashTmp ||
+        !Array.isArray(actual.writableRoots) || actual.writableRoots.some((p: string) => !roots.includes(p)) ||
+        roots.slice(1).some(p => !actual.writableRoots.includes(p))))) {
+    throw new Error('Codex の追加フォルダの権限を確認できないため開始しません');
+  }
 }
 
 export function isEffort(value: unknown): value is EffortLevel {

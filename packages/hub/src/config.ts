@@ -362,6 +362,12 @@ function validate(c: HubConfig, file: string): HubConfig {
     if (f.color !== undefined && !PROJECT_COLORS.includes(f.color)) {
       errors.push(`folders の color は ${PROJECT_COLORS.map((c) => `'${c}'`).join(' / ')} のどれかにしてください: ${label}`);
     }
+    if (f.workspace !== undefined) {
+      const workspace = parseWorkspace(f.workspace);
+      if (typeof workspace === 'string') errors.push(workspace);
+      else if (workspace.length && f.agent !== 'codex') errors.push('追加フォルダは Codex のみ対応しています');
+      else f.workspace = workspace;
+    }
     if (f.tags !== undefined) {
       const tags = normalizeTags(f.tags);
       if (typeof tags === 'string') errors.push(`folders の ${tags}: ${label}`);
@@ -398,6 +404,7 @@ function validate(c: HubConfig, file: string): HubConfig {
     allowFullAuto: f.allowFullAuto === true,
     defaultPermissionMode: f.defaultPermissionMode ?? DEFAULT_PERMISSION_MODE,
     ...(f.color ? { color: f.color } : {}),
+    ...(f.workspace?.length ? { workspace: f.workspace } : {}),
     ...(f.tags?.length ? { tags: f.tags } : {}),
     ...(f.viewerUrl ? { viewerUrl: f.viewerUrl } : {}),
     ...(f.archived === true ? { archived: true } : {}),
@@ -465,6 +472,19 @@ export function findAllowedFolder(config: HubConfig, cwd: string, agent?: AgentK
   });
 }
 
+export function parseWorkspace(input: unknown): NonNullable<FolderEntry['workspace']> | string {
+  if (!Array.isArray(input)) return '追加フォルダは配列で指定してください';
+  const rows: NonNullable<FolderEntry['workspace']> = [];
+  for (const entry of input) {
+    const { name, path: dir, access } = entry ?? {};
+    if (typeof name !== 'string' || !name.trim() || name.length > 80 || /[\\/\x00-\x1f]/.test(name)
+      || typeof dir !== 'string' || !dir.trim() || /[\x00-\x1f]/.test(dir)
+      || (access !== 'read' && access !== 'write')) return '追加フォルダの表示名・パス・権限を確認してください';
+    rows.push({ name: name.trim(), path: dir, access });
+  }
+  return rows;
+}
+
 /** プロジェクト（フォルダと AI の組）の既定の権限モード。full_auto が許可されていなければ使わない */
 export function projectDefaultMode(config: HubConfig, cwd: string, agent: AgentKind): PermissionMode | undefined {
   const mode = findAllowedFolder(config, cwd, agent)?.defaultPermissionMode ?? DEFAULT_PERMISSION_MODE;
@@ -477,7 +497,8 @@ export function projectDefaultMode(config: HubConfig, cwd: string, agent: AgentK
  */
 export function isModeAllowed(config: HubConfig, cwd: string, agent: AgentKind, mode: PermissionMode): boolean {
   if (mode !== 'full_auto') return true;
-  return findAllowedFolder(config, cwd, agent)?.allowFullAuto === true;
+  const f = findAllowedFolder(config, cwd, agent);
+  return f?.allowFullAuto === true && !f.workspace?.length;
 }
 
 /**

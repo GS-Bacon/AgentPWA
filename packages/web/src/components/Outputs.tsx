@@ -1,3 +1,5 @@
+import { workspaceLabel } from '../lib/workspace.ts';
+import { useSessionFolder } from '../lib/projects.ts';
 import { useEffect, useState } from 'react';
 import type { SessionOutput, SessionSummary } from '@agentpwa/hub/api';
 import { api } from '../lib/api.ts';
@@ -14,6 +16,7 @@ function useOutputs(id: string) {
   const [items,setItems] = useState<SessionOutput[]>();
   const [error,setError] = useState('');
   const [version,setVersion] = useState(0);
+  const workspace = useSessionFolder(useStore(s => s.sessions[id]))?.workspace;
   const status = useStore(s => s.sessions[id]?.status);
   useEffect(() => {
     let live = true;
@@ -21,7 +24,7 @@ function useOutputs(id: string) {
       if (live) { setItems(rows); setError(''); }
     }, e => { if (live) setError(e.message); });
     return () => { live = false; };
-  }, [id, status, version]);
+  }, [id, status, version, workspace]);
   return {items, error, refresh: () => setVersion(v => v+1)};
 }
 
@@ -54,6 +57,7 @@ export function OutputMenu({s, close}: {s: SessionSummary; close: () => void}) {
 }
 
 export function Outputs({id, onClose, onAnswer, lead}: {id: string; onClose?: () => void; onAnswer?: () => void; lead?: React.ReactNode}) {
+  const folder = useSessionFolder(useStore(s => s.sessions[id]));
   const {items,error,refresh} = useOutputs(id);
   const db = useStore(s => s.sessions[id] ? aidbDbFor(s.info,s.sessions[id].cwd) : undefined);
   const link = async (item: SessionOutput) => {
@@ -72,7 +76,7 @@ export function Outputs({id, onClose, onAnswer, lead}: {id: string; onClose?: ()
     {error ? <p className="note">{error}</p> : !items ? <p className="note">読み込み中…</p> : !items.length && <p className="note">この会話にはまだ成果物がありません</p>}
     {items?.map(item => <div key={item.path} className="output-row">
       <button className="output-file" data-hover={item.path} onClick={() => openFile(id,item.path)}>
-        <IconFile size={15}/><span className="ellipsis">{item.path.split('/').pop()}</span>
+        <IconFile size={15}/><span className="ellipsis">{workspaceLabel(folder, item.path, item.path.split('/').pop())}</span>
       </button>
       {db && <span className="output-todo">
         {item.todo && <button onClick={() => openRef(id,item.todo!,db)}>{item.todo}</button>}

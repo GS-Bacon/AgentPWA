@@ -5,7 +5,9 @@ import { useEffect, useState } from 'react';
 import type { ApprovalDecision, FileChange, QuestionItem } from '@agentpwa/shared';
 import type { ApprovalRequest, QuestionRequest, SessionSummary } from '@agentpwa/hub/api';
 import { api } from '../lib/api.ts';
-import { run } from '../lib/store.ts';
+import { useSessionFolder } from '../lib/projects.ts';
+import { workspaceLabel } from '../lib/workspace.ts';
+import { run, useStore } from '../lib/store.ts';
 import { elapsed, relPath } from '../lib/format.ts';
 import { diffLines } from '../lib/transcript.ts';
 import { FileLink } from './FileLink.tsx';
@@ -33,6 +35,8 @@ export function decide(sessionId: string, requestId: string, decision: ApprovalD
 }
 
 function Files({ changes, open = false, cwd, sessionId }: { changes: FileChange[]; open?: boolean; cwd: string; sessionId: string }) {
+  const folder = useSessionFolder(useStore(s => s.sessions[sessionId]));
+  const display = (path: string) => workspaceLabel(folder, path, relPath(path, cwd));
   const add = changes.reduce((n, c) => n + (c.additions ?? 0), 0);
   const del = changes.reduce((n, c) => n + (c.deletions ?? 0), 0);
   return (
@@ -46,7 +50,7 @@ function Files({ changes, open = false, cwd, sessionId }: { changes: FileChange[
       {changes.map((c) => (
         <details key={c.path} className="file" open={open && changes.length === 1}>
           <summary>
-            <span className="ellipsis">{relPath(c.path, cwd)}</span>
+            <span className="ellipsis">{display(c.path)}</span>
             <span style={{ flex: 'none', display: 'inline-flex', gap: 8, alignItems: 'baseline' }}>
               {/* いまのファイルをビュワーで開く（新しく作るファイルは、まだ無いので出さない） */}
               {c.kind !== 'add' && (

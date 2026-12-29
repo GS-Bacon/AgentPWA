@@ -182,7 +182,8 @@ export function projectTags(info: HubInfo | null, s: { cwd: string; agent: Agent
 
 /** このセッションのプロジェクトで「すべて自動」を選べるか（最終的な判定は Hub がする） */
 export function fullAutoAllowed(info: HubInfo | null, s: { cwd: string; agent: AgentKind }): boolean {
-  return folderOf(info, s.cwd, s.agent)?.allowFullAuto === true;
+  const f = folderOf(info, s.cwd, s.agent);
+  return f?.allowFullAuto === true && !f.workspace?.length;
 }
 
 export function findProject(projects: Project[], key: string): Project | undefined {

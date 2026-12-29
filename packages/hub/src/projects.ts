@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { AGENT_KINDS, DEFAULT_AGENT, agentRecord, isAgentKind, DEFAULT_PERMISSION_MODE, PERMISSION_MODES, type AgentKind } from '@agentpwa/shared';
 import type { AgentDefaults, CreateProjectRequest, DesktopNotifySettings, DirListing, FolderEntry, ProjectTag, UpdateNotifyRequest } from './api.ts';
-import { findAllowedFolder, normalizeAgentDefaults, normalizeNoticeKinds, normalizeTags, normalizeViewerUrl, NOTICE_KINDS, PROJECT_COLORS, type HubConfig } from './config.ts';
+import { findAllowedFolder, parseWorkspace, normalizeAgentDefaults, normalizeNoticeKinds, normalizeTags, normalizeViewerUrl, NOTICE_KINDS, PROJECT_COLORS, type HubConfig } from './config.ts';
 import { localFs, type MachineFs } from './machine-fs.ts';
 import { HttpError } from './sessions.ts';
 
@@ -82,6 +82,41 @@ export async function resolveInsideRoots(config: HubConfig, p: string, t: FsTarg
   return { real, root: root.real };
 }
 
+/** 設定時と起動時に同じ検査を行う。保存後に別の場所へのリンクになったパスは追わない。 */
+export async function validateWorkspace(folder: FolderEntry, t: FsTarget) {
+  const rows = folder.workspace ?? [];
+  if (!rows.length) return;
+  if (folder.agent !== 'codex' || folder.machine !== t.machine) throw new HttpError(400, '同じ実行環境の Codex のみ対応しています');
+  const { path: api, caseInsensitive: ci } = t.fs;
+  const names = new Set([folder.name.trim().toLowerCase()]);
+  const main = await realDir(t, folder.path);
+  const dirs = [main];
+  const roots = await realRoots(t);
+  const overlaps = (a: string, b: string) => {
+    const rel = api.relative(normWith(a, ci), normWith(b, ci));
+    return rel !== '..' && !rel.startsWith('..' + api.sep) && !api.isAbsolute(rel);
+  };
+  const same = (a: string, b: string) => normWith(api.normalize(a), ci) === normWith(api.normalize(b), ci);
+  if (!same(main, folder.path)) throw new HttpError(403, 'メインにはリンクを経由しない実パスを使ってください');
+  for (const row of rows) {
+    const name = row.name.toLowerCase();
+    if (names.has(name)) throw new HttpError(400, 'フォルダの表示名が重複しています');
+    names.add(name);
+    if (!api.isAbsolute(row.path) || /^[\\/]{2}/.test(row.path) || api.normalize(row.path) !== row.path) {
+      throw new HttpError(400, '追加先は同じマシンの絶対パスを指定してください');
+    }
+    if (!roots.some(root => isInside(root.real, row.path, api, ci)) || /(^|[\\/])\.agentpwa-trash-/i.test(row.path)) {
+      throw new HttpError(403, '許可されたルート内のフォルダを選んでください');
+    }
+    const real = await realDir(t, row.path);
+    if (!same(real, row.path)) throw new HttpError(403, '追加先にはリンクを経由しない実パスを使ってください');
+    if (dirs.some(dir => overlaps(dir, real) || overlaps(real, dir))) {
+      throw new HttpError(400, '同じフォルダや親子関係にあるフォルダは併用できません');
+    }
+    dirs.push(real);
+  }
+}
+
 /** そのマシンで、そのフォルダをプロジェクトとして登録済みの AI */
 function registeredAgents(config: HubConfig, t: FsTarget, dir: string): AgentKind[] {
   return AGENT_KINDS.filter((a) => {
@@ -148,6 +183,7 @@ export interface ProjectDeps {
   agentAvailable: (agent: AgentKind, machine?: string) => Promise<boolean>;
   /** マシンのフォルダを見る・作る先（無いマシンなら HttpError を投げる） */
   targetFor?: (machine: string) => FsTarget;
+  changeWorkspace?: (folder: FolderEntry, save: () => Promise<void>) => Promise<void>;
   /** 設定が変わったことを各端末に知らせる */
   onChanged: () => void;
 }
@@ -280,7 +316,7 @@ const projectKey = (p: string, agent: unknown) => `${agent ?? DEFAULT_AGENT}|${p
 /** 設定ファイルの folders の生の項目のキー（パスが正しくなければ undefined） */
 function rawKey(item: unknown): string | undefined {
   const it = item as { path?: unknown; agent?: unknown } | null;
-  return typeof it?.path === 'string' && path.isAbsolute(it.path) ? projectKey(it.path, it.agent) : undefined;
+  return typeof it?.path === 'string' && (path.isAbsolute(it.path) || path.win32.isAbsolute(it.path)) ? projectKey(it.path, it.agent) : undefined;
 }
 
 async function doReorder(deps: ProjectDeps, projects: unknown): Promise<FolderEntry[]> {
@@ -315,7 +351,7 @@ async function doReorder(deps: ProjectDeps, projects: unknown): Promise<FolderEn
 }
 
 /**
- * プロジェクトの設定（色・# の候補・ビュワーの URL・非表示）を変える。設定ファイルの folders の該当項目に color / tags / viewerUrl / hidden を書く
+ * プロジェクトの設定（追加フォルダ・色・# の候補・ビュワーの URL・非表示）を変える。
  * （null や空の配列なら消す。本文で省いた項目は変えない）。ほかの項目は書かれたまま残す。
  */
 export function updateProject(deps: ProjectDeps, body: unknown): Promise<FolderEntry> {
@@ -326,11 +362,11 @@ export function updateProject(deps: ProjectDeps, body: unknown): Promise<FolderE
 
 async function doUpdate(deps: ProjectDeps, body: unknown): Promise<FolderEntry> {
   const { config } = deps;
-  const b = (body ?? {}) as { path?: unknown; agent?: unknown; color?: unknown; tags?: unknown; viewerUrl?: unknown; hidden?: unknown };
-  if (typeof b.path !== 'string' || !path.isAbsolute(b.path)) throw new HttpError(400, 'プロジェクトのフォルダを絶対パスで指定してください');
+  const b = (body ?? {}) as { path?: unknown; agent?: unknown; color?: unknown; tags?: unknown; viewerUrl?: unknown; hidden?: unknown; workspace?: unknown };
+  if (typeof b.path !== 'string' || !(path.isAbsolute(b.path) || path.win32.isAbsolute(b.path))) throw new HttpError(400, 'プロジェクトのフォルダを絶対パスで指定してください');
   if (b.agent !== undefined && !isAgentKind(b.agent)) throw new HttpError(400, 'agent が正しくありません');
-  if (b.color === undefined && b.tags === undefined && b.viewerUrl === undefined && b.hidden === undefined) {
-    throw new HttpError(400, '変える項目（color・tags・viewerUrl・hidden のどれか）を指定してください');
+  if (b.color === undefined && b.tags === undefined && b.viewerUrl === undefined && b.hidden === undefined && b.workspace === undefined) {
+    throw new HttpError(400, '変える項目（color・tags・viewerUrl・hidden・workspace のどれか）を指定してください');
   }
   if (b.hidden !== undefined && b.hidden !== null && typeof b.hidden !== 'boolean') throw new HttpError(400, 'hidden は true か false にしてください');
   // 非表示。false か null で外す
@@ -370,6 +406,17 @@ async function doUpdate(deps: ProjectDeps, body: unknown): Promise<FolderEntry> 
   const nextTags = tags === undefined ? oldTags : tags;
   const nextViewerUrl = viewerUrl === undefined ? oldViewerUrl : viewerUrl;
   const nextHidden = hidden === undefined ? oldHidden === true : hidden;
+  if (b.workspace !== undefined) {
+    const rows = parseWorkspace(b.workspace);
+    if (typeof rows === 'string') throw new HttpError(400, rows);
+    if (rows.length) {
+      await validateWorkspace({ ...folder, workspace: rows }, targetOf(deps, folder.machine));
+      item.workspace = rest.workspace = rows;
+    } else {
+      delete item.workspace;
+      delete rest.workspace;
+    }
+  }
   if (color !== undefined) {
     if (color) item.color = color;
     else delete item.color;
@@ -386,8 +433,6 @@ async function doUpdate(deps: ProjectDeps, body: unknown): Promise<FolderEntry> 
     if (hidden) item.hidden = true;
     else delete item.hidden;
   }
-  await writeConfig(deps.configPath, raw);
-  // 監視による読み直しを待たずに反映する
   const entry: FolderEntry = {
     ...rest,
     ...(nextColor ? { color: nextColor } : {}),
@@ -395,8 +440,13 @@ async function doUpdate(deps: ProjectDeps, body: unknown): Promise<FolderEntry> 
     ...(nextViewerUrl ? { viewerUrl: nextViewerUrl } : {}),
     ...(nextHidden ? { hidden: true } : {}),
   };
-  config.folders = config.folders.map((f, i) => (i === index ? entry : f));
-  deps.onChanged();
+  const save = async () => {
+    await writeConfig(deps.configPath, raw);
+    config.folders = config.folders.map((f, i) => (i === index ? entry : f));
+    deps.onChanged();
+  };
+  if (b.workspace !== undefined && deps.changeWorkspace) await deps.changeWorkspace(folder, save);
+  else await save();
   return entry;
 }
 

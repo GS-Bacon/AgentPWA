@@ -11,7 +11,7 @@ describe('会話の成果物', () => {
     try {
       const rows = [
         {type:'message',role:'user',messageId:'u',text:formatAidbRefs('@ZZ-1234 確認','test',['ZZ-1234'])},
-        {type:'tool',state:'done',name:'apply_patch',paths:['a.ts','b.tmp','../x','temp/n.txt','.env']},
+        {type:'tool',state:'done',name:'apply_patch',paths:['a.ts','b.tmp','../x','/xtra/a.ts','/xtra/.env','temp/n.txt','.env']},
         {type:'tool',state:'done',name:'Read',paths:['b.ts']},
         {type:'tool',state:'failed',name:'Edit',paths:['c.ts']},
         {type:'tool',state:'done',name:'Write',paths:['a.ts']},
@@ -23,6 +23,7 @@ describe('会話の成果物', () => {
       rows.forEach((r,i) => store.insertEvent({...r,sessionId:'s',seq:i+1,at:'2026-01-01'} as SessionEvent));
       const items = collectOutputs('/root',store.searchable('s'),'test');
       expect(items.map(x => x.path)).toEqual(['d e.pdf','a.ts']);
+      expect(collectOutputs('/root', store.searchable('s'), 'test', ['/xtra']).map(x => x.path)).toEqual(['d e.pdf','a.ts','/xtra/a.ts']);
       expect(items[1]).toMatchObject({todo:'ZZ-1234',answer:6});
       store.linkOutput('s','test','a.ts','ZZ-1234');
       expect(store.linkedSessions('test','ZZ-1234')).toEqual(['s']);

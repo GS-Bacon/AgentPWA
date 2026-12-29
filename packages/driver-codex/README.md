@@ -184,3 +184,7 @@ npx tsx packages/driver-codex/scripts/prepare-fixtures.ts
 ```
 
 Keep raw recordings in `.local/recordings` and isolated work in `.local/scenarios/<timestamp>`. Review IDs and paths before publishing fixtures. Compare the [app-server specification](https://developers.openai.com/codex/app-server/) and [configuration reference](https://developers.openai.com/codex/config-reference/) with `codex app-server generate-ts --experimental --out <temporary-directory>`. Keep generated types under `.local` and out of the package.
+
+## 追加フォルダ
+
+Linux の Codex CLI 0.180.0 で生成した型と [App Server 仕様](https://developers.openai.com/codex/app-server/)、隔離した起動応答を確認した。開始・再開時に sandbox_workspace_write を指定し、応答の権限を照合する。各ターンの sandboxPolicy にもメインと編集可能な追加先だけを渡す。読み取り範囲は CLI の標準のまま。複数フォルダでは一時領域を自動で書き込み先に含めず、サンドボックス外の操作は利用者が個別に判断する。

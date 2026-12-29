@@ -20,7 +20,7 @@ import { findAllowedFolder, findMachine, normalizeNoticeKinds, NOTICE_KINDS, typ
 import { downloadDisposition, extraViewerRoots, fileHeaders, resolveProjectFile, toInfo } from './files.ts';
 import { readViewerValue, writeViewerValue, MAX_VIEWER_VALUE } from './viewer-store.ts';
 import { filterMentions, listMentions } from './mentions.ts';
-import { createProject, listDirs, reorderProjects, targetOf, updateAgentDefaults, updateDesktopNotify, updateProject, type ProjectDeps } from './projects.ts';
+import { createProject, listDirs, validateWorkspace, reorderProjects, targetOf, updateAgentDefaults, updateDesktopNotify, updateProject, type ProjectDeps } from './projects.ts';
 import { deleteMachine, saveMachine, type MachineConfigDeps } from './machine-config.ts';
 import type { MachineFs } from './machine-fs.ts';
 import type { MachineManager } from './machines.ts';
@@ -352,11 +352,14 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
    * セッションのプロジェクトのファイルを探す（SSH のマシンなら、そのマシンで。Google ドライブなどこのPCのフォルダは使わない）。
    * プロジェクトの外でも、画像・HTML・Markdown など一般的な種類のファイルは開ける（files.ts の outsideAllowed）
    */
-  function sessionFile(s: SessionSummary, p: string) {
+  async function sessionFile(s: SessionSummary, p: string) {
     if (s.projectClosed === 'removed') throw new HttpError(409, '登録がないプロジェクトです');
-    const machine = findAllowedFolder(config, s.cwd, s.agent)?.machine;
-    if (machine) return resolveProjectFile(s.cwd, p, [], machineFs(machine), { outside: true });
-    return resolveProjectFile(s.cwd, p, extraViewerRoots(config), undefined, { outside: true });
+    const folder = findAllowedFolder(config, s.cwd, s.agent);
+    const machine = folder?.machine;
+    const t = targetOf(projectDeps, machine);
+    if (folder?.workspace?.length) await validateWorkspace(folder, t);
+    return resolveProjectFile(s.cwd, p, machine ? [] : extraViewerRoots(config), t.fs,
+      { outside: true, workspace: folder?.workspace?.map(w => w.path) });
   }
 
   const projectDeps: ProjectDeps = {
@@ -372,8 +375,10 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
       if (!m) throw new HttpError(404, `マシンがありません: ${id}`);
       return { fs: machineFs(id), roots: m.roots ?? [], machine: id };
     },
+    changeWorkspace: (folder, save) => manager.changeProjects([folder], save, true),
     onChanged: () => manager.notifyConfigChanged(),
   };
+  manager.workspaceTarget = projectDeps.targetFor;
   const machineDeps: MachineConfigDeps = {
     config,
     configPath: opts.configPath,
@@ -471,12 +476,15 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
   app.post('/api/projects', async (req) => createProject(projectDeps, (req.body ?? {}) as Partial<CreateProjectRequest>));
   // プロジェクトの並び順（設定ファイルの folders の順）。登録済みのプロジェクトをすべて、新しい順で受け取る
   app.put('/api/projects/order', async (req) => reorderProjects(projectDeps, (req.body as Partial<ReorderProjectsRequest> | undefined)?.projects));
-  // プロジェクトの設定の変更（いまは色だけ。UpdateProjectRequest）
+  // プロジェクトの設定の変更（UpdateProjectRequest）
   // セッションの AI・このPCのプログラムは、# の候補（tags）とビュワーの URL（viewerUrl）だけ（hub-guide.ts）
   app.patch('/api/projects', async (req) => {
     if (isRestricted(req) && req.body && typeof req.body === 'object') {
       const extra = Object.keys(req.body).filter((k) => !RESTRICTED_PROJECT_KEYS.has(k));
       if (extra.length > 0) throw new HttpError(403, `AI からは tags と viewerUrl だけを変えられます（${extra.join(', ')} は画面から変えてください）`);
+    }
+    if (req.body && typeof req.body === 'object' && 'workspace' in req.body && req.caller?.kind !== 'user') {
+      throw new HttpError(403, '追加フォルダは設定画面で変更してください');
     }
     return updateProject(projectDeps, req.body);
   });
@@ -585,11 +593,13 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
 
   // 成果物は一覧を開いたときだけ履歴から復元する。読み取りやプレビューの権限は通常のファイルと同じ。
   // メニューを開くたびに長い履歴を読み直さない。紐づけと DB の設定は常に最新を使う。
-  const outputCache = new Map<string, {seq: number; db?: string; items: ReturnType<typeof collectOutputs>}>();
+  const outputCache = new Map<string, {seq: number; db?: string; roots: string; items: ReturnType<typeof collectOutputs>}>();
   async function outputs(s: SessionSummary, db = opts.refs?.dbOf(s.cwd)) {
     let entry = outputCache.get(s.id);
-    if (!entry || entry.seq !== s.lastSeq || entry.db !== db) {
-      entry = {seq: s.lastSeq, db, items: collectOutputs(s.cwd, manager.storage.searchable(s.id), db)};
+    const roots = findAllowedFolder(config, s.cwd, s.agent)?.workspace?.map(w => w.path) ?? [];
+    const key = JSON.stringify(roots);
+    if (!entry || entry.seq !== s.lastSeq || entry.db !== db || entry.roots !== key) {
+      entry = {seq: s.lastSeq, db, roots: key, items: collectOutputs(s.cwd, manager.storage.searchable(s.id), db, roots)};
       outputCache.set(s.id, entry);
       if (outputCache.size > 64) outputCache.delete(outputCache.keys().next().value!);
     }
@@ -704,7 +714,24 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
     // パスの形（/ を含む）で打っているときは、レコードは出さない
     const records = opts.refs && !/[\\/]/.test(q) ? opts.refs.mentions(s.cwd, q) : Promise.resolve([] as MentionItem[]);
     // SSH のマシンのプロジェクトでは、いまはファイルの候補を出さない
-    const files = findAllowedFolder(config, s.cwd, s.agent)?.machine ? Promise.resolve([] as MentionItem[]) : listMentions(s.cwd).then((all) => filterMentions(all, q));
+    const folder = findAllowedFolder(config, s.cwd, s.agent);
+    const files = (async () => {
+      if (folder?.machine) return [];
+      if (!folder?.workspace?.length) return filterMentions(await listMentions(s.cwd), q);
+      await validateWorkspace(folder, targetOf(projectDeps, folder.machine));
+      const groups = await Promise.all([folder, ...folder.workspace].map(async root => {
+        const prefix = root === folder ? '' : root.path.replace(/\\/g, '/') + '/';
+        const items = await listMentions(root.path);
+        const query = q.startsWith(prefix) ? q.slice(prefix.length) : q;
+        return filterMentions(items, query).map(it => ({ ...it, path: prefix + it.path }));
+      }));
+      // 先頭のフォルダだけで候補が埋まらないよう順に取り出す。
+      const result: MentionItem[] = [];
+      for (let i = 0; i < 50 && result.length < 50; i++) {
+        for (const group of groups) if (group[i]) result.push(group[i]);
+      }
+      return result.slice(0, 50);
+    })();
     const [r, f] = await Promise.all([records, files]);
     return [...r, ...f];
   });

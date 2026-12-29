@@ -1,3 +1,5 @@
+import { workspaceLabel } from '../lib/workspace.ts';
+import { useSessionFolder } from '../lib/projects.ts';
 // ファイルビュワー（docs/architecture.md の 5.1）。iPad / Web のペインと、iPhone の全画面で共通に使う。
 // HTML はサンドボックス付きの iframe（allow-same-origin なし）で開き、スクリプトも動かす（スライドのページ送りなど）。
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
@@ -290,6 +292,7 @@ export function FileViewer({
   const session = useStore((s) => s.sessions[sessionId]);
   const events = useStore((s) => s.events[sessionId]);
   const cwd = session?.cwd ?? '';
+  const folder = useSessionFolder(session);
   const [info, setInfo] = useState<FileInfo | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [nonce, setNonce] = useState(0);
@@ -396,7 +399,7 @@ export function FileViewer({
         <header className="viewer-head" draggable={!!onHeadDragStart} onDragStart={onHeadDragStart}>
           {lead}
           <div style={{ flex: '1 1 auto', minWidth: 0, display: 'flex', flexDirection: 'column' }}>
-            <h2 className="ellipsis mono" style={{ fontSize: 12.5, fontWeight: 600 }} data-hover={shown}>{shown}</h2>
+            <h2 className="ellipsis mono" style={{ fontSize: 12.5, fontWeight: 600 }} data-hover={shown}>{isUrl ? shown : workspaceLabel(folder, shown)}</h2>
             {session && (
               <span className="ellipsis muted" style={{ fontSize: 11 }}>
                 {session.folderName}

@@ -1,6 +1,6 @@
 // Hub ⇔ Web の API で使う型（通知の判定だけ Web と実装を共有する）。
 // Driver との契約（@agentpwa/shared）とは別に、Hub が Web に見せる形をここで決める。
-import type { AgentKind, AuthCheck, DriverEvent, EffortLevel, PermissionMode, SessionEvent, SessionStatus } from '@agentpwa/shared';
+import type { WorkspaceFolder, AgentKind, AuthCheck, DriverEvent, EffortLevel, PermissionMode, SessionEvent, SessionStatus } from '@agentpwa/shared';
 
 export type ApprovalRequest = Extract<DriverEvent, { type: 'approval_request' }> & { at: string };
 export type QuestionRequest = Extract<DriverEvent, { type: 'question' }> & { at: string };
@@ -102,6 +102,8 @@ export interface SessionSummary {
  * 同じフォルダを Claude と Codex の両方のプロジェクトとして登録できる（フォルダと AI の組で1つ）
  */
 export interface FolderEntry {
+  /** メインのほかに利用するフォルダ。空配列で解除。 */
+  workspace?: WorkspaceFolder[];
   name: string;
   path: string;
   agent: AgentKind;
@@ -239,8 +241,10 @@ export interface UpdateAgentDefaultsRequest {
   chrome?: boolean | null;
 }
 
-/** PATCH /api/projects の本文。path のプロジェクトの設定（色・# の候補・ビュワーの URL・非表示）を変える。省いた項目は変えない */
+/** PATCH /api/projects の本文。path のプロジェクトの設定（追加フォルダ・色・# の候補・ビュワーの URL・非表示）を変える。省いた項目は変えない */
 export interface UpdateProjectRequest {
+  /** メインのほかに利用するフォルダ。空配列で解除。 */
+  workspace?: WorkspaceFolder[];
   path: string;
   /** どの AI のプロジェクトか（同じフォルダを両方の AI で登録しているとき用。省くとそのフォルダの最初のプロジェクト） */
   agent?: AgentKind;
@@ -256,7 +260,7 @@ export interface UpdateProjectRequest {
 
 /** GET /api/sessions/:id/mentions?q= の応答の1件（入力欄の @ の候補） */
 export interface MentionItem {
-  /** セッションの作業フォルダからの相対パス（区切りは /。フォルダは末尾に / を付ける）。record のときはレコードの ID */
+  /** メインからの相対パス、追加先は絶対パス（区切りは /。フォルダは末尾に / を付ける）。record のときはレコードの ID */
   path: string;
   /** record: プロジェクトに結び付いた aidb の DB のレコード（docs/architecture.md の 5.2「セッションからの参照」） */
   kind: 'file' | 'dir' | 'record';

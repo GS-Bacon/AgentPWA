@@ -10,7 +10,8 @@ import { clearDraft, getState, loadOlder, run, showInfo, useStore } from '../lib
 import { isRunning } from '../lib/format.ts';
 import { filterCommands, useCommands } from '../lib/commands.ts';
 import { applyCompletion, filterTags, findTrigger, useMentions, type Trigger } from '../lib/completion.ts';
-import { projectTags } from '../lib/projects.ts';
+import { workspaceLabel } from '../lib/workspace.ts';
+import { useSessionFolder, projectTags } from '../lib/projects.ts';
 import { formatBytes, nameForPasted, type PendingFile } from '../lib/attachments.ts';
 import { useDelivery, deliver, checkDelivery, cancelDelivery, restoreComposer, stopDelivery } from '../lib/outbox.ts';
 import { addFiles, removePending, takeSent, usePending } from '../lib/pendingFiles.ts';
@@ -179,6 +180,7 @@ export function Composer({ session, files }: { session: SessionSummary; files: F
   // ---- 補完（/ でコマンド、@ でファイル、# でプロジェクトの候補） ----
   // カーソルの位置で決まるので、入力と選択のたびに覚えておく
   const [caret, setCaret] = useState(0);
+  const workspaceFolder = useSessionFolder(session);
   const tags = useStore((s) => projectTags(s.info, session));
 
   // ---- @ID（aidb のレコードの参照。lib/aidbRefs.ts） ----
@@ -248,7 +250,7 @@ export function Composer({ session, files }: { session: SessionSummary; files: F
         : mentions.list.map((m) =>
             m.kind === 'record'
               ? { key: `r:${m.path}`, value: m.path, label: m.path, hint: m.collection, desc: m.title, record: true }
-              : { key: m.path, value: m.path, label: m.path, dir: m.kind === 'dir' },
+              : { key: m.path, value: m.path, label: workspaceLabel(workspaceFolder, m.path), dir: m.kind === 'dir' },
           );
   const source: { loading: boolean; error?: string } = trigger?.kind === 'command' ? commands : trigger?.kind === 'file' ? mentions : { loading: false };
   const menuOpen = menuWanted && (items.length > 0 || source.loading || !!source.error);

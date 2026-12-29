@@ -8,7 +8,7 @@ import type { FastifyInstance } from 'fastify';
 import WebSocket from 'ws';
 import type { AgentDriver, AgentKind, DriverSession, StartOptions, UserAction } from '@agentpwa/shared';
 import { classifyCaller, restrictedMayCall, withFrameAncestors } from '../src/auth.ts';
-import type { HubConfig } from '../src/config.ts';
+import { loadConfig, type HubConfig } from '../src/config.ts';
 import { Store } from '../src/db.ts';
 import { buildServer } from '../src/server.ts';
 import { loadSessionSecret, SessionTokens } from '../src/session-token.ts';
@@ -465,5 +465,76 @@ describe('クリックジャッキング対策', () => {
     expect(f.statusCode).toBe(200);
     expect(f.headers['content-security-policy']).toBe('sandbox allow-scripts allow-popups');
     expect(f.headers['x-frame-options']).toBeUndefined();
+  });
+});
+
+describe('複数フォルダのプロジェクト', () => {
+  it('画面だけで設定し、同名ファイル・再開時の権限・単独の登録を分離する', async () => {
+    const { manager, config, proj, codex, b, asSession, call } = await setup();
+    const lib = path.join(dir, 'lib');
+    fs.mkdirSync(lib);
+    for (const root of [proj, lib]) {
+      fs.writeFileSync(path.join(root, 'README.md'), path.basename(root));
+      fs.writeFileSync(path.join(root, 'index.ts'), 'export {}');
+    }
+    config.projectRoots = [dir];
+    config.folders.push({ path: lib, name: '単独', agent: 'codex' });
+    const patch = (access: string, headers = BROWSER as Record<string, string>) =>
+      call('PATCH', '/api/projects', headers, { path: proj, agent: 'codex', workspace: access ? [{ name: '共有', path: lib, access }] : [] });
+    expect((await patch('write', asSession(b.id))).statusCode).toBe(403);
+    expect((await patch('write', LOCAL)).statusCode).toBe(403);
+    expect((await patch('invalid')).statusCode).toBe(400);
+    await manager.action(b.id, { type: 'send', text: '開始' });
+    expect((await patch('write')).statusCode).toBe(200);
+    expect(loadConfig(path.join(dir, 'config.json')).config.folders[1].workspace?.[0].path).toBe(lib);
+    await manager.resume(b.id);
+    expect(codex.starts.at(-1)).toMatchObject({ cwd: proj, workspace: [{ path: lib, access: 'write' }] });
+    expect(codex.starts.at(-1)?.hubGuide).toContain('共有');
+    const get = (url: string) => call('GET', url, BROWSER);
+    const file = (p: string) => get('/api/sessions/' + b.id + '/file-info?path=' + encodeURIComponent(p));
+    for (const root of [proj, lib]) {
+      const info = await file(path.join(root, 'README.md'));
+      expect(info.statusCode).toBe(200);
+      expect((await get('/files/' + b.id + '/' + info.json().path)).body).toBe(path.basename(root));
+    }
+    const paths = (await get('/api/sessions/' + b.id + '/mentions?q=README')).json().map((x: { path: string }) => x.path);
+    expect(paths).toEqual(['README.md', lib.replace(/\\/g, '/') + '/README.md']);
+    expect((await file(path.join(lib, 'index.ts'))).statusCode).toBe(200);
+    await manager.create({ cwd: lib, agent: 'codex', prompt: '単独' });
+    expect(codex.starts.at(-1)?.workspace).toBeUndefined();
+    expect((await patch('read')).statusCode).toBe(200);
+    await manager.resume(b.id);
+    expect(codex.starts.at(-1)?.workspace?.[0].access).toBe('read');
+    expect((await patch('')).statusCode).toBe(200);
+    await manager.resume(b.id);
+    expect(codex.starts.at(-1)?.workspace).toBeUndefined();
+    expect((await file(path.join(lib, 'index.ts'))).statusCode).toBe(403);
+  });
+
+  it('親子・許可外・リンクのすり替え・全権限・未対応ドライバーを拒否する', async () => {
+    const { config, proj, b, manager, call } = await setup();
+    const lib = path.join(dir, 'lib');
+    const other = path.join(dir, 'other');
+    fs.mkdirSync(lib);
+    fs.mkdirSync(other);
+    fs.writeFileSync(path.join(other, 'secret.md'), 'outside');
+    config.projectRoots = [proj, lib];
+    config.folders[1].allowFullAuto = true;
+    const patch = (p: string, agent = 'codex') => call('PATCH', '/api/projects', BROWSER, {
+      path: proj, agent, workspace: [{ name: '追加', path: p, access: 'write' }],
+    });
+    expect((await patch(proj)).statusCode).toBe(400);
+    expect((await patch(other)).statusCode).toBe(403);
+    // どちらも許可ルート内でも、同意した場所を別の実パスに差し替えられない。
+    config.projectRoots = [dir];
+    expect((await patch(lib, 'claude')).statusCode).toBe(400);
+    expect((await patch(lib)).statusCode).toBe(200);
+    await expect(manager.action(b.id, { type: 'set_permission_mode', mode: 'full_auto' })).rejects.toThrow();
+    fs.symlinkSync(other, path.join(lib, 'link'), 'junction');
+    const outside = path.join(lib, 'link', 'secret.md');
+    expect((await call('GET', '/api/sessions/' + b.id + '/file-info?path=' + encodeURIComponent(outside), BROWSER)).statusCode).toBe(403);
+    fs.renameSync(lib, lib + '-old');
+    fs.symlinkSync(other, lib, 'junction');
+    await expect(manager.resume(b.id)).rejects.toThrow(/実パス/);
   });
 });

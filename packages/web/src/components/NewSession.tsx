@@ -1,10 +1,11 @@
+import { workspaceDefault } from '../lib/workspace.ts';
 import { t } from '../lib/lang.ts';
 import { Textarea } from './Textarea.tsx';
 // 新しいセッションの作成フォーム（iPhone は全画面、iPad / Web はダイアログ）。
 // プロジェクト（作業フォルダと AI の組）を選んで始める。同じフォルダの Claude と Codex のプロジェクトは別の行に出る。
 import { useDialog } from './useDialog.ts';
 import { useState } from 'react';
-import { DEFAULT_AGENT, DEFAULT_PERMISSION_MODE, PERMISSION_MODES, type AgentKind, type EffortLevel, type PermissionMode } from '@agentpwa/shared';
+import { DEFAULT_AGENT, PERMISSION_MODES, type AgentKind, type EffortLevel, type PermissionMode } from '@agentpwa/shared';
 import type { FolderEntry, SessionSummary } from '@agentpwa/hub/api';
 import { createSession, showToast, useStore } from '../lib/store.ts';
 import { getDraftText, keepInitialPrompt, setDraftText, useDraftText } from '../lib/drafts.ts';
@@ -35,7 +36,7 @@ export async function startWithRecentSettings(folder: FolderEntry, sessions: Rec
   }
   let permissionMode = last?.permissionMode;
   if (permissionMode === 'full_auto') {
-    if (!folder.allowFullAuto) permissionMode = undefined;
+    if (!folder.allowFullAuto || folder.workspace?.length) permissionMode = undefined;
     else if (!(await confirmFullAuto())) return null;
   }
   return startSessionIn(folder, undefined, { model: last?.model, effort: last?.effort, permissionMode });
@@ -50,7 +51,7 @@ export async function startSessionIn(
   try {
     const s = await createSession({
       job, cwd: folder.path, agent: folder.agent, model: settings?.model, effort: settings?.effort,
-      permissionMode: settings?.permissionMode ?? folder.defaultPermissionMode ?? DEFAULT_PERMISSION_MODE,
+      permissionMode: settings?.permissionMode ?? workspaceDefault(folder),
     });
     try {
       localStorage.setItem(LAST_KEY, JSON.stringify({ cwd: folder.path, agent: folder.agent }));
@@ -98,9 +99,9 @@ export function NewSessionForm({
   const folder = folders.find((f) => keyOf(f) === sel);
   const cwd = folder?.path ?? '';
   const agent: AgentKind = folder?.agent ?? DEFAULT_AGENT;
-  const allowFullAuto = folder?.allowFullAuto === true;
+  const allowFullAuto = folder?.allowFullAuto === true && !folder.workspace?.length;
   // 権限モードの既定はプロジェクトの設定（defaultPermissionMode）。なければ「毎回確認」
-  const defaultMode = (f: FolderEntry | undefined): PermissionMode => f?.defaultPermissionMode ?? DEFAULT_PERMISSION_MODE;
+  const defaultMode = (f: FolderEntry | undefined): PermissionMode => workspaceDefault(f);
   // モデルとエフォートは「既定」（空文字）から始める。既定は設定タブで AI ごとに決めたもの（Hub が補う）
   const [model, setModel] = useState('');
   const [effort, setEffort] = useState<EffortLevel | ''>('');
@@ -121,7 +122,7 @@ export function NewSessionForm({
     setAddingProject(false);
     setSel(keyOf(f));
     pickChoice(f.path, f.agent);
-    setMode(f.defaultPermissionMode ?? DEFAULT_PERMISSION_MODE);
+    setMode(workspaceDefault(f));
   };
   const pickMode = async (m: PermissionMode) => {
     // 「すべて自動」は選ぶときに確認を1回挟む

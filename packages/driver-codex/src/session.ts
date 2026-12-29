@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { ApprovalDecision, DriverEvent, DriverSession, EffortLevel, MessagePhase, PermissionMode, StartOptions, UserAction } from '@agentpwa/shared';
 import { assertPlanQuota, environmentAuth, inspectAccess } from './auth.ts';
-import { contextEvent, emitUsage, fileChanges, isEffort, permissions, toolEvent } from './mapping.ts';
+import { checkSandbox, contextEvent, emitUsage, fileChanges, isEffort, permissions, toolEvent } from './mapping.ts';
 import { RpcClient, RpcRequestError, type RpcId, type Wire } from './rpc.ts';
 import { buildUserInput, type AttachmentStore } from './attachments.ts';
 import { loadSkills, slashCommand } from './commands.ts';
@@ -119,7 +119,7 @@ export class CodexSession implements DriverSession {
         ? [config.developer_instructions, this.opts.hubGuide].filter(Boolean).join('\n\n')
         : undefined;
       const threadParams = (starting = !this.opts.resumeToken) => {
-        const perm = permissions(this.mode, this.opts.cwd);
+        const perm = permissions(this.mode, this.opts.cwd, this.opts.workspace);
         return {
           ...(this.opts.resumeToken ? { threadId: this.opts.resumeToken } : {}),
           ...(starting ? { historyMode: 'paginated' } : {}),
@@ -128,6 +128,10 @@ export class CodexSession implements DriverSession {
           cwd: this.opts.cwd, model: this.model ?? this.defaultModel, modelProvider: 'openai', serviceTier: 'default',
           approvalPolicy: perm.approvalPolicy, approvalsReviewer: perm.approvalsReviewer, sandbox: perm.sandbox,
           config: {
+            ...(this.opts.workspace?.length ? { sandbox_workspace_write: {
+              writable_roots: perm.sandboxPolicy.writableRoots ?? [],
+              exclude_tmpdir_env_var: true, exclude_slash_tmp: true, network_access: false,
+            } } : {}),
             model_reasoning_effort: this.effectiveEffort(), service_tier: 'default',
             // 対応版は未設定を null で返す。旧版・明示的な無効化（0）・独自のしきい値はそのまま使う。
             ...(config.model_post_turn_compact_threshold_percent === null && config.model_auto_compact_token_limit == null
@@ -155,7 +159,13 @@ export class CodexSession implements DriverSession {
       if (context) this.emit(context);
       this.drainEarly();
       // 自動レビューが反映されないサーバーでは、人が確認する設定に戻す。
-      if (this.mode === 'auto' && result.approvalsReviewer !== 'auto_review') {
+      if (this.opts.workspace?.length) {
+        const perm = permissions(this.mode, this.opts.cwd, this.opts.workspace);
+        checkSandbox(result.sandbox, perm.sandboxPolicy);
+        if (result.cwd !== this.opts.cwd || result.approvalsReviewer !== 'user' || result.approvalPolicy !== perm.approvalPolicy) {
+          throw new Error('Codex の承認設定を確認できないため開始しません');
+        }
+      } else if (this.mode === 'auto' && result.approvalsReviewer !== 'auto_review') {
         this.mode = 'ask';
         this.emit({ type: 'error', message: '自動承認が反映されないため、毎回確認へ変更します', fatal: false });
         result = await this.rpc.request('thread/resume', { ...threadParams(false), threadId: this.threadId });
@@ -278,7 +288,7 @@ export class CodexSession implements DriverSession {
         if (activeTurn) {
           await this.rpc.request('turn/steer', { threadId: this.threadId, expectedTurnId: activeTurn, input, clientUserMessageId: messageId });
         } else {
-          const perm = permissions(this.mode, this.opts.cwd);
+          const perm = permissions(this.mode, this.opts.cwd, this.opts.workspace);
           let timeout = false;
           const ready = new Promise<void>((resolve) => { this.turnReady = resolve; });
           const timer = setTimeout(() => { timeout = true; this.turnReady?.(); }, 20_000);
@@ -355,6 +365,7 @@ export class CodexSession implements DriverSession {
         return;
       }
       case 'set_permission_mode':
+        if (this.opts.workspace?.length && action.mode === 'full_auto') throw new Error('追加フォルダの制限と「すべて自動」は併用できません');
         this.mode = action.mode;
         this.emit({ type: 'permission_mode', mode: this.mode });
         return;
@@ -577,6 +588,11 @@ export class CodexSession implements DriverSession {
           this.emit({ type: 'message', messageId: item.id, role: 'assistant', text: item.text, ...messagePhase(item, started) });
         } else {
           const event = toolEvent(item, done);
+          if (event?.type === 'tool' && this.opts.workspace?.length) {
+            // Git を含むコマンドの実行位置と差分の対象を履歴にも残す。
+            if (item.type === 'commandExecution') event.summary = '[作業場所 ' + (item.cwd ?? this.opts.cwd) + '] ' + event.summary;
+            if (done && item.type === 'fileChange') event.output = fileChanges(item).map(c => c.path + '\n' + c.diff).join('\n');
+          }
           if (event) this.emit(event);
         }
         break;
@@ -656,6 +672,8 @@ export class CodexSession implements DriverSession {
         ...(available.includes('acceptForSession') ? ['allow_session' as const] : []),
         ...(available.includes('decline') || available.includes('cancel') ? ['deny' as const] : []),
       ];
+      // サンドボックス外の操作は一件ずつ本人に確認し、後続の別リポジトリへ許可を持ち越さない。
+      if (this.opts.workspace?.length && choices.includes('allow_session')) choices.splice(choices.indexOf('allow_session'), 1);
       if (!choices.length) { this.rpc.unsupported(id); return; }
       this.pending.set(key, { id, method, params: p, kind: 'approval', choices });
       this.emit({ type: 'approval_request', requestId: key,

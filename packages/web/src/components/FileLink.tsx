@@ -3,6 +3,8 @@
 // 「エクスプローラーで表示」は、Hub の PC にあるファイル（SSH 先のマシンのプロジェクトでない）のときだけ出し、Hub の PC の画面に開く。
 import { useCallback, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { folderOf } from '../lib/projects.ts';
+import { workspaceLocation } from '../lib/workspace.ts';
 import { api } from '../lib/api.ts';
 import { showToast, useStore } from '../lib/store.ts';
 import { absolutePath, openFile, openFileInWindow } from '../lib/viewer.ts';
@@ -31,6 +33,7 @@ export function FileLink({
   const session = useStore((s) => s.sessions[sessionId]);
   const info = useStore((s) => s.info);
   // Hub の PC のファイルか（SSH 先のマシンのプロジェクトのセッションは、machine がそのマシンの名前になる）
+  const location = workspaceLocation(session && folderOf(info, session.cwd, session.agent), path);
   const local = !!session && !!info && session.machine === info.machine;
   const items = (): MenuItem[] => [
     { label: 'ビュワーで開く', onClick: () => openFile(sessionId, path) },
@@ -75,7 +78,7 @@ export function FileLink({
         // iPad の長押しで、Safari のリンクのメニュー・文字の選択が出ないようにする
         style={{ WebkitTouchCallout: 'none', WebkitUserSelect: 'none' }}
       >
-        {children}
+        {location && <b>{location.name} / </b>}{children}
       </button>
       {/* ペインの中の transform などの影響を受けないように、body の直下に出す */}
       {menu && createPortal(<ContextMenu x={menu.x} y={menu.y} items={items()} onClose={close} />, document.body)}

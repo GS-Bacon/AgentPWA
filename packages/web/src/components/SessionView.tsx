@@ -17,12 +17,17 @@ import { FileLink } from './FileLink.tsx';
 import { PathMarkdown } from './PathMarkdown.tsx';
 import { SentMessage, UserMessage } from './UserMessage.tsx';
 import { CompactDivider } from './Compact.tsx';
+import { WorkspaceSummary } from './Workspace.tsx';
+import { useSessionFolder } from '../lib/projects.ts';
+import { workspaceLocation } from '../lib/workspace.ts';
 import { WorkDetails } from './WorkDetails.tsx';
 
 function ToolLine({ t, cwd, sessionId }: { t: ToolItem; cwd: string; sessionId: string }) {
   const [open, setOpen] = useState(false);
   const mark = t.state === 'done' ? <span className="ok">✓</span> : t.state === 'failed' ? <span className="ng">✗</span> : <span className="run">…</span>;
+  const folder = useSessionFolder(useStore(s => s.sessions[sessionId]));
   const file = t.paths?.[0];
+  const links = folder?.workspace?.length && t.paths?.length ? [...new Set(t.paths)] : undefined;
   return (
     <>
       <div className="tool-line">
@@ -38,7 +43,14 @@ function ToolLine({ t, cwd, sessionId }: { t: ToolItem; cwd: string; sessionId: 
           {!file && <span className="ellipsis">{relPath(t.summary, cwd)}</span>}
         </button>
         {/* 対象ファイルのあるツールは、要約のパスをタップするとビュワーで開く */}
-        {file && (
+        {links ? <div style={{ minWidth: 0 }}>
+          {links.map(path => <div key={path}>
+            <FileLink sessionId={sessionId} path={path} className="path-link ellipsis">
+              {workspaceLocation(folder, path)?.relative ?? relPath(path, cwd)}
+            </FileLink>
+          </div>)}
+          <div className="ellipsis muted" title={t.summary}>{relPath(t.summary, cwd)}</div>
+        </div> : file && (
           <FileLink sessionId={sessionId} path={file} className="path-link ellipsis">
             {relPath(t.summary, cwd)}
           </FileLink>
@@ -472,6 +484,7 @@ export function SessionView({
         files.add([...e.dataTransfer.files]);
       }}
     >
+      <WorkspaceSummary session={session} />
       {session.status === 'error' && session.lastError && (
         <div className="banner banner-error">
           <span className="ellipsis" data-hover={session.lastError}>{session.lastError.split('\n')[0]}</span>

@@ -7,6 +7,7 @@ import os from 'node:os';
 import { DEFAULT_PERMISSION_MODE, EFFORT_LEVELS, PERMISSION_MODES, formatHandoffs, formatPeerMessage, type AgentDriver, type AgentKind, type Attachment, type AuthCheck, type DriverEvent, type DriverSession, type EffortLevel, type ModelInfo, type PermissionMode, type SessionEvent, type SessionEventData, type SlashCommand, type UserAction } from '@agentpwa/shared';
 import type { AidbDescribe, CreateSessionRequest, DeleteSessionResult, ProjectTag, SessionSummary, UpdateSessionRequest, UsageInfo } from './api.ts';
 import { findAllowedFolder, isModeAllowed, isModelName, projectDefaultMode, MODEL_INVALID, type HubConfig } from './config.ts';
+import { targetOf, validateWorkspace, type ProjectDeps } from './projects.ts';
 import { buildHubGuide } from './hub-guide.ts';
 import type { FolderEntry } from './api.ts';
 import { StepTimer } from './hub-log.ts';
@@ -110,7 +111,7 @@ const COMMANDS_CACHE_MS = 5 * 60_000;
 /** モデルの一覧を覚えておく時間（CLI の更新でしか変わらないので長め） */
 const MODELS_CACHE_MS = 60 * 60_000;
 
-const FULL_AUTO_DENIED ='「すべて自動」は、このプロジェクトでは許可されていません（設定ファイルの folders で allowFullAuto: true にしたプロジェクトだけで使えます）';
+const FULL_AUTO_DENIED = '「すべて自動」は、このプロジェクトでは許可されていません（追加フォルダがなく、allowFullAuto: true の場合だけ使えます）';
 
 export interface SessionManagerEvents {
   session: [SessionSummary];
@@ -129,6 +130,11 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
     registerTitle: (id: string, title: string) => this.registerTitle(id, title),
   };
   private live = new Map<string, DriverSession>();
+  private workspaceAtStart = new WeakMap<DriverSession, string>();
+  workspaceTarget?: ProjectDeps['targetFor'];
+
+  private dispatches = new Map<string, number>();
+
   private delivering = new Set<string>();
   private starting = new Map<string, Promise<DriverSession>>();
   private usage = new Map<AgentKind, Map<string, UsageInfo>>();
@@ -164,6 +170,8 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
   inherit(previous: SessionManager): void {
     this.records = previous.records;
     this.live = previous.live;
+    this.workspaceAtStart = previous.workspaceAtStart ?? new WeakMap();
+    this.dispatches = previous.dispatches ?? new Map();
     this.delivering = previous.delivering;
     this.usage = previous.usage;
     this.closed = previous.closed;
@@ -291,6 +299,25 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
   private changing = new Set<FolderEntry>();
   private closed = new Map<string, SessionSummary['projectClosed']>();
 
+  private async checkWorkspace(folder: FolderEntry) {
+    await validateWorkspace(folder, targetOf({ config: this.config, targetFor: this.workspaceTarget }, folder.machine));
+  }
+
+  private usesWorkspace(rec: SessionRecord, session: DriverSession) {
+    return this.workspaceAtStart.has(session) || !!findAllowedFolder(this.config, rec.cwd, rec.agent)?.workspace?.length;
+  }
+
+  private async checkLiveWorkspace(rec: SessionRecord, session: DriverSession) {
+    const f = findAllowedFolder(this.config, rec.cwd, rec.agent);
+    if (!f) throw new HttpError(409, 'プロジェクトの登録を確認してください');
+    if (f.workspace?.length) await this.checkWorkspace(f);
+    this.requireActive(rec);
+    const current = findAllowedFolder(this.config, rec.cwd, rec.agent);
+    if (session !== this.live.get(rec.id) || this.workspaceAtStart.get(session) !== JSON.stringify(current?.workspace)) {
+      throw new HttpError(409, 'フォルダ設定が変わりました。会話を停止してから再開してください');
+    }
+  }
+
   private isChanging(folder: FolderEntry): boolean {
     return [...this.changing].some((f) => f.agent === folder.agent && f.machine === folder.machine && f.path === folder.path);
   }
@@ -306,15 +333,18 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
   }
 
   /** 対象を先にロック。起動中の Driver も停止を待ち、失敗したら移動しない。 */
-  async changeProjects(folders: FolderEntry[], change: () => Promise<void>): Promise<void> {
-    const matches = (r: SessionRecord) => {
-      const f = findAllowedFolder(this.config, r.cwd, r.agent);
-      return f && this.isChanging(f);
-    };
+  async changeProjects(folders: FolderEntry[], change: () => Promise<void>, idleOnly = false): Promise<void> {
     for (const f of folders) this.changing.add(f);
     try {
-      for (const rec of this.records.values()) {
-        if (matches(rec) && (this.starting.has(rec.id) || this.live.has(rec.id))) await this.halt(rec.id);
+      const affected = [...this.records.values()].filter(r => {
+        const f = findAllowedFolder(this.config, r.cwd, r.agent);
+        return f && this.isChanging(f);
+      });
+      if (idleOnly && affected.some(r => isTurnActive(r) || this.starting.has(r.id) || this.dispatches.has(r.id))) {
+        throw new HttpError(409, 'このプロジェクトの作業・承認・質問が終わってから追加フォルダを変更してください');
+      }
+      for (const rec of affected) {
+        if (this.starting.has(rec.id) || this.live.has(rec.id)) await this.halt(rec.id);
       }
       await change();
     } finally {
@@ -674,7 +704,7 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
       const remote = this.remoteMachineOf(agent, folder.path);
       throw new HttpError(400, remote ? `マシン「${remote.name}」では ${agent} をまだ使えません` : `${agent} の Driver がありません`);
     }
-    const permissionMode = req.permissionMode ?? folder.defaultPermissionMode ?? DEFAULT_PERMISSION_MODE;
+    const permissionMode = req.permissionMode ?? (folder.workspace?.length && folder.defaultPermissionMode === 'full_auto' ? 'ask' : folder.defaultPermissionMode) ?? DEFAULT_PERMISSION_MODE;
     if (!PERMISSION_MODES.includes(permissionMode)) throw new HttpError(400, '権限モードが正しくありません');
     if (!isModeAllowed(this.config, folder.path, agent, permissionMode)) throw new HttpError(403, FULL_AUTO_DENIED);
     // AI が作るセッションは、作成元より確認を減らせない（「すべて自動」は作成元も「すべて自動」のときだけ）
@@ -853,10 +883,14 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
       }
       timing.lap('Driver の起動');
     }
+    if (action.type !== 'interrupt' && this.usesWorkspace(rec, s)) {
+      await this.checkLiveWorkspace(rec, s);
+    }
     // 起動・参照展開を待つ間の取消を反映する。ここから Driver に渡すまで await しない。
     from.beginDispatch?.();
     // 参照の展開後に添える。受け渡し中に別の発言が届いても同じ申し送りを付けない。
     const batch = withNotes && !this.delivering.has(id) ? this.store.handoffs(id) : undefined;
+    this.dispatches.set(id, (this.dispatches.get(id) ?? 0) + 1);
     try {
       this.requireActive(rec);
       if (batch?.through && action.type === 'send') {
@@ -877,6 +911,9 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
     } catch (e) {
       throw new HttpError(409, (e as Error).message);
     } finally {
+      const remaining = (this.dispatches.get(id) ?? 1) - 1;
+      if (remaining) this.dispatches.set(id, remaining);
+      else this.dispatches.delete(id);
       if (batch?.through) this.delivering.delete(id);
       timing.lap('Driver への受け渡し');
       timing.warnIfSlow(`操作（${rec.agent} の ${action.type}）`);
@@ -923,6 +960,7 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
     }
     try {
       // 反映できたら Driver が permission_mode を送る。できなければ error（fatal: false）が届き、モードは変わらない
+      if (this.usesWorkspace(rec, s)) await this.checkLiveWorkspace(rec, s);
       await s.send({ type: 'set_permission_mode', mode });
     } catch (e) {
       throw new HttpError(409, (e as Error).message);
@@ -968,6 +1006,7 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
     }
     try {
       // 反映できたら Driver が model を送る。できなければ error（fatal: false）が届き、設定は変わらない
+      if (this.usesWorkspace(rec, s)) await this.checkLiveWorkspace(rec, s);
       await s.send(a);
     } catch (e) {
       throw new HttpError(409, (e as Error).message);
@@ -1241,7 +1280,11 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
 
   private async ensureLive(id: string): Promise<DriverSession> {
     const s = this.live.get(id);
-    if (s) return s;
+    if (s) {
+      const rec = this.mustGet(id);
+      if (this.usesWorkspace(rec, s)) await this.checkLiveWorkspace(rec, s);
+      return s;
+    }
     const pending = this.starting.get(id);
     if (pending) return pending;
     return this.startDriver(id);
@@ -1339,9 +1382,21 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
       let session: DriverSession;
       try {
         this.requireActive(rec);
+        const folder = findAllowedFolder(this.config, rec.cwd, rec.agent)!;
+        if (folder.workspace?.length) await this.checkWorkspace(folder);
+        this.requireActive(rec);
+        const workspace = folder.workspace;
+        const workspaceGuide = workspace?.length ? [
+          '', '## ワークスペース（現在の設定。過去の会話より優先）',
+          'メイン（開始位置） ' + JSON.stringify({ name: folder.name, path: rec.cwd }),
+          ...workspace.map(w => '追加 ' + JSON.stringify(w)),
+          'read は読み取り専用。メインと write は編集モードでのみ書き込み可能。計画は読み取りのみ、毎回確認では編集に承認が必要。制限を回避しない。',
+          '追加先のリンクは絶対パスを使い、表示名も添える。Git の差分・コミット先は各リポジトリの作業ディレクトリで個別に確認する。追加登録は一括コミット・公開の許可ではない。',
+        ].join('\n') : '';
         session = await driver.start(
           {
             sessionId: id,
+            ...(workspace?.length ? { workspace } : {}),
             cwd: rec.cwd,
             model: rec.model,
             effort: rec.effort,
@@ -1354,13 +1409,14 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
             // SSH 先では、Hub の API は Runner の中継（AGENTPWA_HUB_URL）を通し、合言葉（AGENTPWA_HUB_TOKEN）を付ける
             hubGuide: (remote
               ? buildHubGuide(process.env.AGENTPWA_HUB_URL ? '$AGENTPWA_HUB_URL' : undefined, id, rec.agent, { ...guide, relayed: true })
-              : buildHubGuide(process.env.AGENTPWA_HUB_URL, id, rec.agent, { ...guide, token: this.tokens.token(id), cwd: rec.cwd })) + this.workGuide(current),
+              : buildHubGuide(process.env.AGENTPWA_HUB_URL, id, rec.agent, { ...guide, token: this.tokens.token(id), cwd: rec.cwd })) + this.workGuide(current) + workspaceGuide,
           },
           (ev) => {
             if (ev.type === 'error' && ev.fatal) fatalReported = true;
             destination.receive(id, ev);
           },
         );
+        if (workspace?.length) this.workspaceAtStart.set(session, JSON.stringify(workspace));
       } catch (e) {
         if (!fatalReported) this.record(id, { type: 'error', message: `起動できませんでした: ${(e as Error).message}`, fatal: true });
         this.record(id, { type: 'status', status: 'error' });

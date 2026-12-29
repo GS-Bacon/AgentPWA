@@ -3,7 +3,8 @@ import { api } from '../lib/api.ts';
 import { Textarea } from './Textarea.tsx';
 import { aidbDbFor } from '../lib/aidb.ts';
 import { useId, useState } from 'react';
-import { DEFAULT_PERMISSION_MODE } from '@agentpwa/shared';
+import { WorkspaceEditor } from './Workspace.tsx';
+import { workspaceDefault } from '../lib/workspace.ts';
 import type { FolderEntry, ProjectColor, ProjectTag } from '@agentpwa/hub/api';
 import { moveProject, setProjectColor, setProjectHidden, setProjectTags, setProjectViewerUrl, useStore } from '../lib/store.ts';
 import { AGENT_COLOR, AGENT_LABEL, MODE_LABEL, PROJECT_COLOR_VAR, PROJECT_COLOR_LABEL, PROJECT_COLORS } from '../lib/format.ts';
@@ -233,8 +234,8 @@ export function ProjectSettings({ folder: f, index, count, compact, leave }: { f
         {f.path}
       </span>
       <span className="muted" style={{ display: 'block', fontSize: 12 }}>
-        {compact ? '既定' : '既定の権限モード'}: {MODE_LABEL[f.defaultPermissionMode ?? DEFAULT_PERMISSION_MODE]} ·{' '}
-        {f.allowFullAuto ? <span style={{ color: 'var(--attention)' }}>「すべて自動」を許可</span> : '「すべて自動」は不可'}
+        {compact ? '既定' : '既定の権限モード'}: {MODE_LABEL[workspaceDefault(f)]} ·{' '}
+        {f.allowFullAuto && !f.workspace?.length ? <span style={{ color: 'var(--attention)' }}>「すべて自動」を許可</span> : '「すべて自動」は不可'}
       </span>
       {leave && <ProjectDb folder={f} leave={leave} />}
       <ColorPalette name={f.name} value={f.color} onChange={(c) => setProjectColor(f, c)} />
@@ -243,6 +244,7 @@ export function ProjectSettings({ folder: f, index, count, compact, leave }: { f
         一覧で非表示にする
       </label>
       {!f.archived && <ProjectNotes key={f.agent+f.path} folder={f} />}
+      {!f.archived && <WorkspaceEditor folder={f} />}
       <TagsEditor folder={f} />
       <ViewerUrlEditor folder={f} />
     </>
