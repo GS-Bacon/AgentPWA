@@ -146,9 +146,11 @@ describe('呼び出し元の区別（auth.ts）', () => {
     expect(classifyCaller({ ...TS, 'x-agentpwa-session': 's1' }, verify)).toMatchObject({ ok: false });
   });
 
-  it('制限された呼び出し元は、GET と Hub の説明にある書き込みだけ。WebSocket は使えない', () => {
+  it('制限された呼び出し元は、許可された読み取りと Hub の説明にある書き込みだけ。WebSocket は使えない', () => {
     expect(restrictedMayCall('GET', '/api/info')).toBe(true);
-    expect(restrictedMayCall('GET', '/api/sessions/:id/events')).toBe(true);
+    expect(restrictedMayCall('GET', '/api/sessions/:id/events')).toBe(false);
+    expect(restrictedMayCall('GET', '/api/sessions/:id/events', 'own', 'own')).toBe(true);
+    expect(restrictedMayCall('HEAD', '/api/sessions/:id/events', 'own', 'other')).toBe(false);
     expect(restrictedMayCall('GET', '/ws')).toBe(false);
     expect(restrictedMayCall('POST', '/api/sessions')).toBe(true);
     expect(restrictedMayCall('POST', '/api/sessions/:id/action')).toBe(true);
@@ -324,6 +326,40 @@ describe('セッションの AI からの呼び出し（HTTP）', () => {
     }
     expect(manager.get(a.id).title).toBe('設計');
     expect(manager.get(id).title).toBe('手動変更');
+  });
+
+  it('連絡先を同じ作業場所に限定し、画面の一覧と区別する', async () => {
+    const { config, manager, a, b, call, asSession } = await setup();
+    const cwd = path.join(dir, 'other');
+    fs.mkdirSync(cwd);
+    config.folders.push({ name: 'other', path: cwd, agent: 'codex' });
+    const other = await manager.create({ agent: 'codex', cwd, permissionMode: 'ask' });
+    const url = '/api/sessions?brief=1';
+    const list = await call('GET', url, asSession(a.id));
+    expect(list.headers['cache-control']).toContain('no-store');
+    expect(list.json()).toContainEqual(expect.objectContaining({ id: b.id }));
+    expect((await call('GET', url + '&id=' + other.id, asSession(a.id))).json()).toEqual([]);
+    expect((await call('GET', url + '&id=' + other.id, BROWSER)).json()).toMatchObject([{ id: other.id }]);
+  });
+
+  it('会話の詳細は自分だけ。管理情報は画面だけに返し、運用確認に必要な値を残す', async () => {
+    const { a, b, asSession, call } = await setup();
+    const own = asSession(a.id);
+    const history = (id: string) => '/api/sessions/' + id + '/events';
+    expect((await call('GET', history(a.id), own)).statusCode).toBe(200);
+    for (const headers of [own, LOCAL, { ...own, 'sec-fetch-site': 'same-origin' }]) {
+      for (const url of [history(b.id), '/api/machines', '/api/fs/dirs', '/api/aidb/demo/describe']) {
+        expect((await call('GET', url, headers)).statusCode, url).toBe(403);
+      }
+      const info = (await call('GET', '/api/info', headers)).json();
+      expect(info.protocolVersion).toBeTypeOf('number');
+      expect(info).not.toHaveProperty('access');
+      expect(info).not.toHaveProperty('configPath');
+      expect((await call('POST', '/api/access/personal', headers, {})).statusCode).toBe(403);
+    }
+    expect((await call('GET', '/api/sessions', own)).json().map((s: {id:string}) => s.id)).toEqual([a.id]);
+    expect((await call('GET', '/api/sessions', LOCAL)).json()[0]).not.toHaveProperty('title');
+    expect((await call('GET', history(b.id), { ...LOCAL, 'sec-fetch-site': 'same-origin' })).statusCode).toBe(200);
   });
 
   it('合言葉が無い・別のセッションの合言葉なら、GET も 403', async () => {

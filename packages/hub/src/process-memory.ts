@@ -43,18 +43,21 @@ export async function processMemory(pid = process.pid, root = '/proc') {
 }
 
 /** 1 時間の集計では見えない負荷を記録する。更新時に旧世代の監視を止める。 */
-export function watchMemory(dir: string) {
+export function watchMemory(dir: string, runnerPid?: () => number | undefined) {
   if (process.platform !== 'linux') return () => {};
   const file = path.join(dir, 'memory.jsonl');
   let stopped = false;
   let timer: NodeJS.Timeout | undefined;
   async function sample() {
     try {
-      const memory = await processMemory();
+      const pid = runnerPid?.();
+      const [memory, runner] = await Promise.all([processMemory(), pid ? processMemory(pid) : undefined]);
+      // 計測中に切断した値や、参照できなかった PID をゼロとして記録しない。
+      const local = runner && pid === runnerPid?.() && (runner.ownPssMiB || runner.ownSwapMiB) ? runner : undefined;
       if (stopped) return;
       const info = await stat(file).catch(() => undefined);
       if (info && info.size >= 4 * 1024 ** 2) await rename(file, file + '.1');
-      await appendFile(file, JSON.stringify({ at: new Date().toISOString(), ...memory }) + '\n', { mode: 0o600 });
+      await appendFile(file, JSON.stringify({ at: new Date().toISOString(), ...memory, runner: local }) + '\n', { mode: 0o600 });
     } catch { /* 計測の失敗で配信を止めない */ }
     if (!stopped) timer = setTimeout(sample, 30_000).unref();
   }

@@ -122,7 +122,7 @@ function check(tree, files) {
   for (const [dir, tests] of testPlan(tree, files)) {
     const r = withJobMemory('check', workers => {
       const args = dir === '.' ? ['--test', '--test-concurrency=' + workers]
-        : [path.join(tree, 'node_modules/vitest/vitest.mjs'), 'run', '--maxWorkers=' + workers, '--minWorkers=1'];
+        : [path.join(tree, 'node_modules/vitest/vitest.mjs'), 'run', '--maxWorkers=' + workers];
       return run(process.execPath, [...args, ...tests], { cwd: path.join(tree, dir) });
     });
     if (r.code !== 0) throw new Error(dir + '\n' + r.out.slice(-2500) + r.err.slice(-2500));

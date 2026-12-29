@@ -11,9 +11,9 @@ import fastifyWebsocket from '@fastify/websocket';
 import fastifyStatic from '@fastify/static';
 import { AGENT_KINDS, agentRecord, isAgentKind, EFFORT_LEVELS, PERMISSION_MODES, PROTOCOL_VERSION, type AgentKind, type Attachment, type EffortLevel, type ModelInfo, type PermissionMode, type SessionEvent, type SlashCommand, type UserAction } from '@agentpwa/shared';
 import type { AidbChange, AidbDbStatus, AidbRefSession, AidbViewPrefs, ClientMessage, CreateProjectRequest, ReorderProjectsRequest, CreateSessionRequest, FileInfo, HubInfo, LocalRunnerStatus, Notice, ViewerStoreValue, ViewResponse, MentionItem, ServerMessage, SessionSummary, UpdateSessionRequest, UsageInfo } from './api.ts';
-import { phoneConnection } from './tailscale.ts';
+import { phoneConnection, tailscaleStatus } from './tailscale.ts';
 import { prepareDb } from './aidb-setup.ts';
-import { AccessRequests, accessInfo, allowUser, deniedPage, dismissUser, revokeUser, type AccessDeps } from './access.ts';
+import { AccessRequests, accessInfo, enablePersonal, allowUser, deniedPage, dismissUser, revokeUser, type AccessDeps } from './access.ts';
 import { checkOrigin, checkRequest, classifyCaller, restrictedMayCall, withFrameAncestors, RESTRICTED_PROJECT_KEYS, type Caller } from './auth.ts';
 import { effectiveEvents } from './state.ts';
 import { findAllowedFolder, findMachine, normalizeNoticeKinds, NOTICE_KINDS, type HubConfig } from './config.ts';
@@ -32,7 +32,7 @@ import { checkSubscription, type PushService } from './push.ts';
 import type { DesktopNotifier } from './desktop-notify.ts';
 import { isLocalClient, type Notifier, type Presence } from './notifier.ts';
 import { createWebBuildReader } from './web-build.ts';
-import { WsBroadcaster } from './ws-broadcast.ts';
+import { writeSocket, WsBroadcaster } from './ws-broadcast.ts';
 import { resolveRevealPath, revealKind, revealWithFileManager, type RevealFn } from './reveal.ts';
 import { markWork } from './stall-watch.ts';
 
@@ -243,19 +243,23 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
       reply.code(403).type('text/plain; charset=utf-8').send(o.reason);
       return reply;
     }
-    // 呼び出し元を分け、セッションの AI と名乗らないこのPCのプログラムは、Hub の説明にある操作と GET だけにする
+    // 呼び出し元を分け、セッションの AI と名乗らないこのPCのプログラムは、許可された操作だけにする
     // （AI がヘッダーを外したり別のセッションを名乗ったりして、許可の承認や設定の変更をしないように。docs/architecture.md の 6.8・7）
     const c = classifyCaller(req.headers, (id, token) => manager.verifySessionToken(id, token));
     if (!c.ok) {
       reply.code(403).type('text/plain; charset=utf-8').send(c.reason);
       return reply;
     }
-    req.caller = c.caller;
-    if (c.caller.kind !== 'user' && !restrictedMayCall(req.method, req.routeOptions?.url)) {
+    // ブラウザの同一オリジン内の読み取りには Origin が省略されることがある。
+    // セッションの認証情報があれば常にそちらの制限を優先する。
+    const browserRead = c.caller.kind === 'local' && (req.method === 'GET' || req.method === 'HEAD')
+      && req.routeOptions?.url !== '/ws' && !req.headers.origin && req.headers['sec-fetch-site'] === 'same-origin';
+    req.caller = browserRead ? { kind: 'user' } : c.caller;
+    if (isRestricted(req) && !restrictedMayCall(req.method, req.routeOptions?.url, callerSession(req), (req.params as {id?: string})?.id)) {
       const who = c.caller.kind === 'session' ? 'セッションの中の AI' : 'このPCのプログラム（Tailscale のユーザーでも、この画面でもないもの）';
       const msg = req.routeOptions?.url === '/ws'
         ? 'WebSocket は AgentPWA の画面からだけつなげます'
-        : `${who}からは、この操作はできません（AI が使えるのは Hub の説明にある操作と GET だけです。AgentPWA の画面から操作してください）`;
+        : `${who}からは、この操作はできません（AI が使えるのは Hub の説明にある操作だけです。AgentPWA の画面から操作してください）`;
       reply.code(403).type('text/plain; charset=utf-8').send(msg);
       return reply;
     }
@@ -271,6 +275,10 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
   // ビュワーで開くプロジェクトのファイル（/files/・/aidb-files/）は除く: 画面の操作は入っておらず、
   // サンドボックスの HTML（オリジンが null）の中の iframe で別のファイルを開いたときに、frame-ancestors 'self' では表示できなくなるため
   app.addHook('onSend', async (req, reply, payload) => {
+    if (req.url.startsWith('/api/')) {
+      if (!reply.hasHeader('cache-control')) reply.header('cache-control', 'private, no-store');
+      reply.header('x-content-type-options', 'nosniff');
+    }
     if (!String(reply.getHeader('content-type') ?? '').startsWith('text/html')) return payload;
     if (/^\/(files|aidb-files)\//.test(req.url)) return payload;
     const csp = reply.getHeader('content-security-policy');
@@ -388,7 +396,7 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
     },
   };
 
-  await app.register(fastifyWebsocket);
+  await app.register(fastifyWebsocket, { options: { maxPayload: 64 * 1024 } });
 
   // 検索語を URL に残さない。会話単位で読み、巻き戻しを反映してから絞る。
   app.post<{ Params: { id: string }; Body: { q?: string; kind?: string; since?: number; archived?: boolean } }>(
@@ -425,7 +433,18 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
     if (req.caller?.kind !== 'user') throw new HttpError(403, '画面から確認してください');
     return phoneConnection(config.port);
   });
-  app.get('/api/info', async (req) => info(req));
+  app.get('/api/info', async (req) => {
+    if (!isRestricted(req)) return info(req);
+    // 配信確認に必要な項目だけ返す。AI には現在のプロジェクトの編集対象も添える。
+    const id = callerSession(req);
+    const own = id && manager.get(id);
+    return {
+      hubCommit: opts.hubCommit, protocolVersion: PROTOCOL_VERSION, webBuild: webBuild(),
+      liveUpdate: opts.liveUpdate && { version: opts.liveUpdate.version, remaining: opts.liveUpdate.remaining() },
+      folders: own ? config.folders.filter(f => f.path === own.cwd && f.agent === own.agent)
+        .map(({ path, agent, tags, viewerUrl }) => ({ path, agent, tags, viewerUrl })) : [],
+    };
+  });
   // ブラウザで起きたエラーと表示の速さ（packages/web/src/lib/clientLog.ts）。夜の自動作業が集計する
   app.post('/api/client-log', async (req, reply) => {
     const accepted = hubLog?.client(req.body, header(req.headers['user-agent'])) ?? false;
@@ -435,16 +454,21 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
   // brief=1 は、AI がメッセージの宛先を探すための短い一覧（アーカイブしていないものだけ。hub-guide.ts）
   app.get<{ Querystring: { brief?: string; here?: string; active?: string; id?: string; limit?: string } }>('/api/sessions', async (req) => {
     const list = manager.list();
-    if (!req.query.brief) return list;
+    if (req.caller?.kind === 'local') {
+      // 更新待ち判定と作業ツリーの保護に使用する。
+      return list.map(({ status, cwd }) => ({ status, cwd }));
+    }
+    if (!req.query.brief) return isRestricted(req) ? [manager.get(callerSession(req)!)] : list;
     const { here, active, id, limit } = req.query;
     const me = callerSession(req);
     if ((here !== undefined && here !== '1') || (active !== undefined && active !== '1')) throw new HttpError(400, 'here と active は 1 を指定してください');
     if (here && !me) throw new HttpError(403, 'here はセッションからのみ指定できます');
-    const cwd = here && me ? manager.get(me).cwd : undefined;
+    const self = me ? manager.get(me) : undefined;
+    const machine = self && findAllowedFolder(config, self.cwd, self.agent)?.machine;
     if (limit !== undefined && !/^(?:[1-9]\d?|100)$/.test(limit)) throw new HttpError(400, 'limit は1〜100です');
     return list
       .filter((s) => !s.archived)
-      .filter(s => (!cwd || (s.cwd === cwd && s.id !== me)) && (!id || s.id === id) &&
+      .filter(s => (!self || (s.cwd === self.cwd && s.id !== self.id && findAllowedFolder(config, s.cwd, s.agent)?.machine === machine)) && (!id || s.id === id) &&
         (!active || ['starting', 'running', 'waiting_input', 'waiting_approval'].includes(s.status)))
       .slice(0, limit ? Number(limit) : undefined)
       .map((s) => ({ id: s.id, title: s.title, agent: s.agent, project: s.folderName, cwd: s.cwd, status: s.status }));
@@ -519,6 +543,12 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
   });
 
   // アクセスの許可（設定ファイルの allowedUsers）。許可待ちは、許可されていないユーザーが開こうとしたときに覚える
+  app.post('/api/access/personal', async req => {
+    if (req.tailscaleUser || isRestricted(req)) throw new HttpError(403, 'この PC の画面から操作してください');
+    const ts = await tailscaleStatus();
+    if (!ts?.running || !ts.login) throw new HttpError(409, 'この PC の Tailscale ログインを確認できません');
+    return enablePersonal(accessDeps, req.body, ts.login);
+  });
   app.post('/api/access/allow', async (req) => allowUser(accessDeps, req.body));
   app.post('/api/access/revoke', async (req) => revokeUser(accessDeps, req.body, req.tailscaleUser));
   app.post('/api/access/dismiss', async (req) => dismissUser(accessDeps, req.body));
@@ -950,8 +980,10 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
 
   app.get('/ws', { websocket: true }, async (socket, req) => {
     const send = (m: ServerMessage) => {
-      if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(m));
+      writeSocket(socket, JSON.stringify(m));
     };
+    // サイズ制限や通信エラーは接続ごとに処理し、ほかの端末への配信を続ける。
+    socket.on('error', () => socket.terminate());
     broadcaster.add(socket);
     // 設定の読み直しが続いたとき（Hub 自身の書き込みと、その監視など）は、info を1回にまとめて送る
     let infoTimer: NodeJS.Timeout | null = null;

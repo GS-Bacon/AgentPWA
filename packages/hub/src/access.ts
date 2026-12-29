@@ -4,6 +4,9 @@
 // （Hub のメモリだけ。再起動で消える）。すでに許可されたユーザーか、このPCから直接開いた人が、
 // 設定タブで許可すると allowedUsers に書き足す。許可されたユーザーは Hub を通じてこのPCで AI を動かせるので、
 // 許可できるのも同じ権限を持つ人だけにする（許可されていない人はそもそも API に届かない）。
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import type { AccessInfo, PendingUser } from './api.ts';
 import type { HubConfig } from './config.ts';
 import { editConfig } from './projects.ts';
@@ -54,6 +57,29 @@ export function accessInfo(deps: AccessDeps): AccessInfo {
 function parseLogin(v: unknown): string {
   if (typeof v !== 'string' || !LOGIN_RE.test(v.trim())) throw new HttpError(400, 'Tailscale のログイン名が正しくありません');
   return v.trim();
+}
+
+/** 既存の許可を取り消さず、本人だけが登録されているときに画面から移行する。 */
+export async function enablePersonal(deps: AccessDeps, body: unknown, owner: string): Promise<AccessInfo> {
+  const login = parseLogin((body as {login?: string} | null)?.login);
+  if (!same(login, owner)) throw new HttpError(403, 'この PC の本人のログインと一致しません');
+  await editConfig(deps.configPath, raw => {
+    const users = raw.allowedUsers;
+    if (raw.personalOnly || !Array.isArray(users) || users.length !== 1 || typeof users[0] !== 'string' || !same(users[0], owner)) {
+      throw new HttpError(409, '本人だけが許可されていることを確認してください');
+    }
+    // 作業フォルダなどを独自に指定している場合はディレクトリの権限を変えない。
+    const dir = path.dirname(deps.configPath);
+    if (process.platform !== 'win32' && dir === path.join(os.homedir(), '.agentpwa') && fs.lstatSync(dir).isDirectory()) {
+      fs.chmodSync(dir, 0o700);
+    }
+    raw.ownerLogin = owner;
+    raw.personalOnly = true;
+    return true;
+  });
+  Object.assign(deps.config, { personalOnly: true, ownerLogin: owner });
+  deps.onChanged();
+  return accessInfo(deps);
 }
 
 /** ユーザーを許可する（allowedUsers に書き足す） */

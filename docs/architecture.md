@@ -46,8 +46,9 @@ Start with the [driver guide](add-driver.md) and [information display rules](ui-
 - Node.js LTS, TypeScript, ESM and npm workspaces. The Hub uses Fastify, WebSocket, built-in `node:sqlite` and VAPID Web Push. Web uses React, Vite and vite-plugin-pwa with a dark theme.
 - The production build bundles the Hub, drivers and Runner integration into `packages/hub/dist/main.mjs`. Development uses tsx. Windows setup can install a minimized logon command in the Startup folder, with logs in `~/.agentpwa/hub.log`. See [setup](../README.md) for platform differences.
 - At idle entry, choose five minutes below 2 GiB or 10% available, ten below 4 GiB or 20%, and twenty otherwise. Explicit settings take priority. Drivers release safe idle CLI processes while leaving the session idle and resume on the next send.
+- Each Codex driver keeps its most recently idle process on the normal timer, caps the second at five minutes and older ones at three. Explicit timeouts take priority.
 - Local Codex checks memory every 15 seconds, shortening idle time to 60 seconds below 768 MiB and 30 seconds below 512 MiB. Keep active work, child tasks and outstanding decisions alive. Reuse valid Hub auth results to avoid redundant startup probes. The conversation CLI still checks authentication.
-- On Linux, every 30 seconds record Hub and descendant PSS, SwapPss, available memory and swap in `logs/memory.jsonl`. Rotate at 4 MiB and retain one older file. A separately managed Runner is outside this process tree.
+- On Linux, every 30 seconds record Hub and descendant PSS, SwapPss, available memory and swap in `logs/memory.jsonl`. Rotate at 4 MiB and retain one older file. Record the connected local Runner and descendants separately under `runner`. Exclude disconnected and remote Runners.
 
 ## 4. Session priority
 
@@ -223,6 +224,7 @@ At each launch and resume, give the driver a session-scoped guide. Authenticate 
 - Present current and cumulative token counts separately from account quota. Cached tokens are part of input. Truncate tool output and child results to 16,000 characters before storage and broadcast.
 - Coalesce identical Todo reads per database. While subscribed to changes, reuse up to 16 small successful responses for at most one second. Invalidate on writes, changes and disconnects.
 - Persist events and session updates transactionally. Defer frequent progress snapshots by at most one second and flush on shutdown. Persist messages and status promptly. Skip redundant configuration reloads.
+- Render groups of 32 rows near the viewport, keeping recent groups, pending decisions and navigation targets mounted. Pause history rendering for hidden panes. Serialize thumbnail generation and CAD parsing in separate queues per tab. Limit incoming WebSocket messages to 64 KiB. Disconnect on the next send when the backlog reaches 4 MiB and recover on reconnect.
 - Limit transcript redraws to once per 100 ms and reuse unchanged rows. Release unseen history after one minute. Load settings, Todo, viewer and device-specific screens separately.
 
 ### 6.10 Recovery after Hub restart
@@ -239,6 +241,7 @@ Verify staged builds against Git and recorded hashes. Validate new handlers and 
 
 - Bind the Hub to `127.0.0.1`. Use Tailscale Serve and restrict network access to your devices. Check the Serve login against `allowedUsers` and the personal owner policy. See [personal setup](diagnostics.md#connections-and-permissions). Handle 401 and 403 even when the application shell came from cache.
 - `classifyCaller` distinguishes an authorized browser, a credentialed session and an unidentified loopback program. Reject mismatched session credentials. Restrict non-user calls to permitted reads and narrowly scoped operations. Keep approvals, access control, settings and administrative actions in the user interface.
+- Sessions can read their own history, outputs, job options, commands and project tags and viewer URL. Limit contacts to the same machine and folder. Unidentified local programs receive session status and working directories for deployment and cleanup. Both can read the guide and deployment metadata. Local browser reads also use same-origin Fetch Metadata.
 - Scope Runner sockets to the OS user and the authenticated relay to loopback. Enforce folder restrictions, per-project permissions and explicit opt-in for `full_auto`. Delete sessions individually with a warning.
 - Give file HTML a sandbox with scripts and popups but no same-origin privileges. Enforce sandbox policy on direct file responses too. Only eligible external origins can retain their own origin in URL previews. Prevent top-level navigation. Verify browser origins for API writes and WebSocket connections. Reject opaque origins and avoid cross-origin read grants. Restrict the viewer bridge to its documented operations and validate the sending window.
 - Accept only supported HTTPS push endpoints and same-origin registration changes. Keep VAPID private keys in the data directory. Keep credentials, private logs and backups out of source control.

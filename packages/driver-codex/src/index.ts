@@ -72,6 +72,7 @@ export function createDriver(runtime: {
   resolveCwd?: (cwd: string) => string;
 }): AgentDriver {
   const startupModels = new StartupModels();
+  const waiting = new Set<symbol>();
   const attachments = runtime.attachments ?? (runtime.local === false || runtime.allowLocalAttachments === false ? undefined : createLocalAttachmentStore());
   // 一覧取得・フォークでは推論を始めず、毎回接続を閉じる。SSH も通常の起動役を通す。
   async function withRpc<T>(cwd: string, run: (rpc: RpcClient, cwd: string) => Promise<T>): Promise<T> {
@@ -132,7 +133,7 @@ export function createDriver(runtime: {
         if (denied) throw new Error(denied.detail);
         const rpc = new RpcClient(runtime.launch(options.cwd), 20_000, runtime.killProcessTree);
         return new CodexSession(rpc, options, publish, attachments, startupModels, history, runtime.local !== false);
-      }, runtime.idleTimeoutMs, runtime.beforeResume, runtime.available);
+      }, runtime.idleTimeoutMs, runtime.beforeResume, runtime.available, waiting);
     },
   };
 }

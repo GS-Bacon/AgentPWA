@@ -3,6 +3,7 @@
 // 作ったプロジェクトは設定ファイルの folders に書き足す（保存先を SQLite に移すのはフェーズ3）。
 // SSH のマシンのフォルダは、Runner に頼んで見る・作る（machine-fs.ts）。
 import fs from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { AGENT_KINDS, DEFAULT_AGENT, agentRecord, isAgentKind, DEFAULT_PERMISSION_MODE, PERMISSION_MODES, type AgentKind } from '@agentpwa/shared';
 import type { AgentDefaults, CreateProjectRequest, DesktopNotifySettings, DirListing, FolderEntry, ProjectTag, UpdateNotifyRequest } from './api.ts';
@@ -526,7 +527,14 @@ export function editConfig(configPath: string, fn: (raw: Record<string, unknown>
 
 /** 設定ファイルを書き換える。一時ファイルに書いてから置き換える */
 export async function writeConfig(configPath: string, raw: Record<string, unknown>): Promise<void> {
-  const tmp = `${configPath}.${process.pid}.tmp`;
-  await fs.promises.writeFile(tmp, JSON.stringify(raw, null, 2) + '\n');
-  await fs.promises.rename(tmp, configPath);
+  const tmp = `${configPath}.${randomUUID()}.tmp`;
+  const file = await fs.promises.open(tmp, 'wx', 0o600);
+  try {
+    try { await file.writeFile(JSON.stringify(raw, null, 2) + '\n'); }
+    finally { await file.close(); }
+    await fs.promises.rename(tmp, configPath);
+  } catch (error) {
+    await fs.promises.unlink(tmp).catch(() => {});
+    throw error;
+  }
 }

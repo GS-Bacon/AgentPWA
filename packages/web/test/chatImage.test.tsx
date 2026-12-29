@@ -8,7 +8,8 @@ describe('ユーザーの添付画像', () => {
     const file = { name: 'a.png', mimeType: 'image/png', size: 100 };
     const html = renderToStaticMarkup(<AttachmentList sessionId="s" items={[{ ...file, imageId: 'one' }, file, { name: 'b.txt', mimeType: 'text/plain', size: 5 }]} />);
     expect(html.match(/<img /g)).toHaveLength(1);
-    expect(html).toContain('/api/sessions/s/images/one');
+    expect(html).toContain('data-src="/api/sessions/s/images/one"');
+    expect(html).not.toContain(' src="/api/sessions/');
     expect(html).toContain('loading="lazy"');
     expect(html).toContain('b.txt');
     expect(html.match(/>a.png</g)).toHaveLength(2);

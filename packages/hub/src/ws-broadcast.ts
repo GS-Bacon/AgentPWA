@@ -10,6 +10,8 @@ import type { ServerMessage } from './api.ts';
 export interface WsSink {
   readonly readyState: number;
   readonly OPEN: number;
+  readonly bufferedAmount?: number;
+  terminate?(): void;
   send(data: string): void;
 }
 
@@ -73,7 +75,7 @@ export class WsBroadcaster {
   broadcast(m: ServerMessage): void {
     if (this.clients.size === 0) return;
     const raw = JSON.stringify(m);
-    for (const s of this.clients.keys()) write(s, raw);
+    for (const s of this.clients.keys()) writeSocket(s, raw);
   }
 
   /** セッションのイベント（SessionManager の event） */
@@ -94,7 +96,7 @@ export class WsBroadcaster {
     for (const [socket, client] of this.clients) {
       if (client.details && !client.stream?.has(ev.sessionId)) continue;
       raw ??= JSON.stringify({ type: 'event', event: ev });
-      write(socket, raw);
+      writeSocket(socket, raw);
     }
   }
 
@@ -113,7 +115,7 @@ export class WsBroadcaster {
       // 1件だけなら今までと同じ形で送る（fromSeq を付けない）
       const m: ServerMessage = run.fromSeq === run.event.seq ? { type: 'event', event: run.event } : { type: 'event', event: run.event, fromSeq: run.fromSeq };
       const raw = JSON.stringify(m);
-      for (const [s, c] of this.clients) if (!c.stream || c.stream.has(sessionId)) write(s, raw);
+      for (const [s, c] of this.clients) if (!c.stream || c.stream.has(sessionId)) writeSocket(s, raw);
     }
   }
 
@@ -130,6 +132,9 @@ export class WsBroadcaster {
   }
 }
 
-function write(s: WsSink, raw: string): void {
-  if (s.readyState === s.OPEN) s.send(raw);
+// 遅い端末では送信待ちを溜めず、再接続時に保存済みの履歴から補う。
+export function writeSocket(s: WsSink, raw: string): void {
+  if (s.readyState !== s.OPEN) return;
+  if ((s.bufferedAmount ?? 0) >= 4 * 1024 ** 2) return s.terminate?.();
+  s.send(raw);
 }

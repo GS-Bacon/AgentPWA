@@ -62,7 +62,19 @@ function AccessSection() {
   };
   return (
     <Section title="アクセス">
-      <p style={{padding: '8px 16px'}}>{access.personalOnly ? '本人限定。PC と同じ Tailscale アカウントで開いてください。' : '従来の許可設定です。他の人もこの PC の AI を操作できます。個人利用への移行手順は README を確認してください。'}</p>
+      <p style={{padding: '8px 16px'}}>{access.personalOnly ? '本人限定。PC と同じ Tailscale アカウントで開いてください。' : '従来の許可設定です。本人だけを許可した状態で、Hub が動く PC のローカル画面から本人限定に切り替えられます。'}</p>
+      {!access.personalOnly && !info?.user && access.allowedUsers.length === 1 && (
+        <Row label={t('個人利用', 'Personal access')}>
+          <button className="btn btn-sm" onClick={async () => {
+            const login = access.allowedUsers[0];
+            if (await askConfirm({
+              title: t('本人限定に切り替えますか？', 'Restrict access to the owner?'),
+              body: [login, t('この PC の Tailscale 本人と照合します。切り替え後は他のアカウントを追加できません。', 'The account must match this PC. You will no longer be able to add other users.')],
+              confirmLabel: t('本人限定にする', 'Restrict access'),
+            })) await changeAccess('personal', login);
+          }}>{t('本人限定にする', 'Restrict access')}</button>
+        </Row>
+      )}
       {access.pending.map((p) => (
         <Row key={p.login} label="許可待ち">
           <span style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>

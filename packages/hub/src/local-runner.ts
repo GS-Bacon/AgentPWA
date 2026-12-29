@@ -8,6 +8,8 @@ import type { LocalRunnerStatus } from './api.ts';
 
 export interface LocalRunner {
   launcher: ProcessLauncher;
+  /** 接続中のローカル Runner だけを計測する。 */
+  memoryPid(): number | undefined;
   /** いまの接続状態（/api/info の localRunner） */
   status(): LocalRunnerStatus;
   /** 接続状態が変わったら呼ぶ（画面の info を送り直すのに使う）。外す関数を返す */
@@ -123,6 +125,16 @@ export async function setupLocalRunner(log: (msg: string) => void = (m) => conso
     },
   });
   watch = new LocalRunnerWatch(client, { socketPath });
+  let pid: number | undefined;
+  let generation = 0;
+  client.on('disconnected', () => { generation++; pid = undefined; });
+  client.on('ready', () => {
+    const current = ++generation;
+    pid = undefined;
+    void client.request('info', {}).then(info => {
+      if (current === generation && client.ready && Number.isSafeInteger(info.pid) && info.pid > 0) pid = info.pid;
+    }).catch(() => { /* 計測できなくても起動には影響させない */ });
+  });
   client.start();
   const ok = await client.waitReady(INITIAL_WAIT_MS);
   if (!ok) log(`このPCの Runner（${socketPath}）にまだつながりません。つながるまでは CLI を直接起動します`);
@@ -130,6 +142,7 @@ export async function setupLocalRunner(log: (msg: string) => void = (m) => conso
   const w = watch;
   return {
     launcher,
+    memoryPid: () => client.ready ? pid : undefined,
     status: () => w.status(),
     onChange: (fn) => {
       w.on('change', fn);

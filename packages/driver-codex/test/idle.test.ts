@@ -135,6 +135,29 @@ describe('Codex の自動休止', () => {
   });
 });
 
+it('同じ起動先で古い待機だけを順番に休止し、作業中と直近の会話を残す', async () => {
+  const driver = createDriver({
+    launch: () => {
+      const server = new FakeServer();
+      servers.push(server);
+      return server.launch();
+    },
+    version: async () => 'test',
+  });
+  const startOne = (sessionId: string, initialPrompt?: string) =>
+    driver.start({ sessionId, cwd: '.', permissionMode: 'ask', initialPrompt }, () => {});
+  session = await startOne('active', '作業中');
+  const others = [await startOne('first'), await startOne('second'), await startOne('recent')];
+  try {
+    await vi.advanceTimersByTimeAsync(180_000);
+    expect(servers.map(s => s.child.exitCode)).toEqual([null, 0, null, null]);
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(servers[1].child.exitCode).toBe(0);
+    expect(servers[2].child.exitCode).toBe(0);
+    expect(servers[0].child.exitCode).toBeNull();
+  } finally { await Promise.all(others.map(s => s.stop())); }
+});
+
 it('待機中に空きが減ったら休止を早め、回復すれば元の期限を保つ', async () => {
   let free = 1500;
   const driver = createDriver({

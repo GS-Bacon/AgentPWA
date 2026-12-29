@@ -1,4 +1,5 @@
 // セッションの中身（会話・許可要求・入力欄）。iPhone の詳細画面と、iPad / Web のペインで共通に使う。
+import { TranscriptWindow, usePaneVisible } from './TranscriptWindow.tsx';
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { SessionSummary } from '@agentpwa/hub/api';
 import { api } from '../lib/api.ts';
@@ -339,7 +340,12 @@ export function SessionView({
   aboveComposer?: React.ReactNode;
 }) {
   // 返答の断片は次々に届くので、会話の描き直しは 100ms ごとに 1 回までにする
-  const rawEvents = useThrottledStore((s) => s.events[session.id], 100);
+  const scroller = useRef<HTMLDivElement>(null);
+  const visible = usePaneVisible(scroller);
+  const last = useRef<ReturnType<typeof getState>['events'][string] | undefined>(undefined);
+  const rawEvents = useThrottledStore(s =>
+    visible || last.current?.[0]?.sessionId !== session.id ? s.events[session.id] : last.current, 100);
+  useLayoutEffect(() => { last.current = rawEvents; }, [rawEvents]);
   // 表示している間は、このセッションの通知を出さない（Hub に presence で伝える）
   useViewingSession(session.id);
   const previousSnapshot = useRef<TranscriptSnapshot | undefined>(undefined);
@@ -381,7 +387,6 @@ export function SessionView({
     for (let i = items.length - 1; i >= 0; i--) if (items[i].kind === 'user') return items[i].key;
     return undefined;
   }, [items]);
-  const scroller = useRef<HTMLDivElement>(null);
   const answer = useRef<HTMLDivElement>(null);
   const answerKey = latestAnswerKey(items, session.status);
   const older = useStore((s) => s.older[session.id]);
@@ -397,6 +402,12 @@ export function SessionView({
   }, [session.id, first]);
   const stick = useRef(true);
   const jump = useStore(s => s.outputJump?.id === session.id ? s.outputJump : undefined);
+  const jumpKey = useMemo(() => {
+    if (!jump || !events) return;
+    const msg = events.find(e => e.seq === jump.seq);
+    const start = msg?.type === 'message' ? events.find(e => e.type === 'message_delta' && e.messageId === msg.messageId) : undefined;
+    return 'a' + (start?.seq ?? jump.seq);
+  }, [jump, events]);
   useEffect(() => {
     if (!jump || first === undefined || !events) return;
     if (jump.seq < first && older) {
@@ -408,16 +419,14 @@ export function SessionView({
       });
       return;
     }
-    const msg = events.find(e => e.seq === jump.seq);
-    const start = msg?.type === 'message' ? events.find(e => e.type === 'message_delta' && e.messageId === msg.messageId) : undefined;
-    const node = scroller.current?.querySelector<HTMLElement>('[data-answer="a' + (start?.seq ?? jump.seq) + '"]');
+    const node = scroller.current?.querySelector<HTMLElement>('[data-answer="' + jumpKey + '"]');
     if (node) {
       stick.current = false;
       node.scrollIntoView({block:'center'});
       node.animate?.([{background:'var(--accent-bg)'},{background:'transparent'}],1800);
     } else showToast('元の回答が見つかりません');
     jumpToOutput();
-  }, [jump, first, older, events, session.id]);
+  }, [jump, first, older, events, session.id, jumpKey]);
   useLayoutEffect(() => {
     stick.current = true;
     anchor.current = null;
@@ -526,10 +535,10 @@ export function SessionView({
           {/* ページごとに監視し直し、折りたたみで先頭がまだ見えていれば続けて読む。 */}
           {older && <HistoryStart key={session.id + ':' + first} scroller={scroller} load={previous} />}
           {!events && <div className="note">読み込み中…</div>}
-          {items.map((it) => (
+          <TranscriptWindow key={session.id} items={items} scroller={scroller} answerKey={answerKey} jumpKey={jumpKey} render={it => (
             <ItemView key={it.key} item={it} session={session} focused={focused} lastUser={it.key === lastUserKey}
               answerRef={it.key === answerKey ? answer : undefined} />
-          ))}
+          )} />
           {session.pendingApprovals
             .filter((a) => !shownApprovals.has(a.requestId))
             .map((a) => (

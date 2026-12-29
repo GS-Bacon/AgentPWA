@@ -23,9 +23,14 @@
     "playwright-core": "1.65.1",
     "tsx": "^4.19.0",
     "typescript": "^5.7.0",
-    "vitest": "^3.0.0"
+    "vitest": "^4.1.12"
   },
   "engines": {
     "node": ">=22.13"
+  },
+  "overrides": {
+    "workbox-build": {
+      "glob": "^14.0.0"
+    }
   }
 }

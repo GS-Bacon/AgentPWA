@@ -1,8 +1,10 @@
 import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
 import { limit, type Format, type Reply, type Sheet } from './format.ts';
 import { ViewerMode } from '../ViewerMode.tsx';
+import { previewQueue } from '../../lib/previewQueue.ts';
 import './product.css';
 
+const schedule = previewQueue();
 const ModelCanvas = lazy(() => import('./ModelCanvas.tsx'));
 
 export default function ProductPreview({ url, size, format, source }: {
@@ -11,23 +13,28 @@ export default function ProductPreview({ url, size, format, source }: {
   const [result, setResult] = useState<Reply>();
   const [raw, setRaw] = useState(false);
   useEffect(() => {
-    let worker: Worker;
-    try {
-      limit(size, format);
-      worker = new Worker(new URL('./preview.worker.ts', import.meta.url), { type: 'module' });
-    } catch (err) {
-      setResult({ kind: 'error', message: String(err) });
-      return;
-    }
-    function stop() { worker.terminate(); clearTimeout(timer); }
-    const timer = setTimeout(() => {
-      stop();
-      setResult({ kind: 'error', message: '解析が 90 秒を超えたため中止しました。' });
-    }, 90000);
-    worker.onmessage = (e: MessageEvent<Reply>) => { stop(); setResult(e.data); };
-    worker.onerror = () => { stop(); setResult({ kind: 'error', message: '解析を開始できません。再読み込みしてください。' }); };
-    worker.postMessage({ url, format });
-    return stop;
+    setResult(undefined);
+    return schedule(done => {
+      let worker: Worker;
+      try {
+        limit(size, format);
+        worker = new Worker(new URL('./preview.worker.ts', import.meta.url), { type: 'module' });
+      } catch (err) {
+        setResult({ kind: 'error', message: String(err) });
+        done();
+        return () => {};
+      }
+      function stop() { worker.terminate(); clearTimeout(timer); done(); }
+      const timer = setTimeout(() => {
+        stop();
+        setResult({ kind: 'error', message: '解析が 90 秒を超えたため中止しました。' });
+      }, 90000);
+      worker.onmessage = (e: MessageEvent<Reply>) => { stop(); setResult(e.data); };
+      worker.onerror = () => { stop(); setResult({ kind: 'error', message: '解析を開始できません。再読み込みしてください。' }); };
+      try { worker.postMessage({ url, format }); }
+      catch { stop(); setResult({ kind: 'error', message: '解析を開始できません。' }); }
+      return stop;
+    });
   }, [url, size, format]);
 
   const loading = <div className="empty" role="status">{format.toUpperCase()} を読み込み中…</div>;

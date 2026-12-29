@@ -423,10 +423,10 @@ function validate(c: HubConfig, file: string): HubConfig {
 export function loadConfig(file = defaultConfigPath()): LoadedConfig {
   let created = false;
   if (!fs.existsSync(file)) {
-    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
     const { dataDir: _d, ...base } = defaults(file);
     const initial = { ...base, personalOnly: true };
-    fs.writeFileSync(file, JSON.stringify(initial, null, 2) + '\n');
+    fs.writeFileSync(file, JSON.stringify(initial, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
     created = true;
   }
   const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as Partial<HubConfig>;

@@ -113,6 +113,7 @@ export const api = {
   /** Hub のPCに試しのデスクトップ通知を出す */
   testDesktopNotify: () => req<{ ok: true }>('POST', '/api/notify/test-desktop'),
   /** Tailscale ユーザーを許可する（設定ファイルの allowedUsers に書き足す） */
+  enablePersonal: (login: string) => req<AccessInfo>('POST', '/api/access/personal', { login }),
   allowUser: (login: string) => req<AccessInfo>('POST', '/api/access/allow', { login }),
   /** 許可を取り消す（自分自身は取り消せない） */
   revokeUser: (login: string) => req<AccessInfo>('POST', '/api/access/revoke', { login }),

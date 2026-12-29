@@ -133,7 +133,7 @@ export async function prepare(host: Host, commit: string | undefined, previous?:
       retire() { writes.retired = true; },
       canSwitch: (restart = false) => !writes.count && manager.canSwitch(restart),
       activate() {
-        stopMemory ??= watchMemory(hubLog.dir);
+        stopMemory ??= watchMemory(hubLog.dir, localRunner?.memoryPid);
         aidb.sync();
         if (previous && remoteCodex) {
           machines.replaceDrivers(createClaudeDriver, remoteCodex);

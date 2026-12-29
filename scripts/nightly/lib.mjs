@@ -135,7 +135,7 @@ export function checkTree(tree, log) {
     const r = withJobMemory(kind, workers => {
       const env = { ...process.env };
       if (kind === 'test' || kind === 'parallel') {
-        for (const pool of ['FORKS', 'THREADS']) {
+        for (const pool of ['FORKS', 'THREADS', 'WORKERS']) {
           const key = 'VITEST_MAX_' + pool;
           const limit = Number(env[key]);
           env[key] = String(Number.isInteger(limit) && limit > 0 ? Math.min(workers, limit) : workers);

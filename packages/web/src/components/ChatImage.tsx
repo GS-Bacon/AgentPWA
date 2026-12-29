@@ -1,11 +1,72 @@
 // ユーザーの画像だけを対象に、送信待ちと履歴で同じ操作を使う。
-import { useLayoutEffect, useRef, useState, type PointerEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { formatBytes } from '../lib/attachments.ts';
 import { t } from '../lib/lang.ts';
 import { useHoverAnchor } from './HoverCard.tsx';
 import { IconBack, IconChevron, IconClose, IconFile } from './Icons.tsx';
+import { previewQueue } from '../lib/previewQueue.ts';
 import './chatImage.css';
+
+const thumbnails = previewQueue();
+
+/** 原寸は拡大時だけ保持する。画面外では縮小画像の URL も解放する。 */
+function Thumbnail({ src, failed }: { src: string; failed: () => void }) {
+  const ref = useRef<HTMLImageElement>(null);
+  const [url, setUrl] = useState<string>();
+  useEffect(() => {
+    const img = ref.current;
+    if (!img) return;
+    if (!window.createImageBitmap || !window.IntersectionObserver) { setUrl(src); return; }
+    let release: (() => void) | undefined;
+    const observer = new IntersectionObserver(entries => {
+      if (!entries.at(-1)?.isIntersecting) {
+        release?.();
+        release = undefined;
+        setUrl(undefined);
+        return;
+      }
+      if (release) return;
+      const controller = new AbortController();
+      const { signal } = controller;
+      let objectUrl: string | undefined;
+      const cancel = thumbnails(done => {
+        void (async () => {
+          const response = await fetch(src, { signal, mode: 'same-origin' });
+          if (!response.ok) throw new Error();
+          const blob = await response.blob();
+          if (signal.aborted) return;
+          const bmp = await createImageBitmap(blob);
+          try {
+            if (signal.aborted) return;
+            const canvas = document.createElement('canvas');
+            canvas.width = 160;
+            canvas.height = 96;
+            const scale = Math.max(160 / bmp.width, 96 / bmp.height);
+            const w = bmp.width * scale, h = bmp.height * scale;
+            const ctx = canvas.getContext('2d');
+            if (!ctx) throw new Error();
+            ctx.drawImage(bmp, (160 - w) / 2, (96 - h) / 2, w, h);
+            const small = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve));
+            if (signal.aborted) return;
+            if (!small) { setUrl(src); return; }
+            objectUrl = URL.createObjectURL(small);
+            setUrl(objectUrl);
+          } finally { bmp.close(); }
+        })().catch(() => { if (!signal.aborted) setUrl(src); }).finally(done);
+        return () => controller.abort();
+      });
+      release = () => {
+        controller.abort();
+        cancel();
+        if (objectUrl) URL.revokeObjectURL(objectUrl);
+      };
+    }, { rootMargin: '300px' });
+    observer.observe(img);
+    return () => { observer.disconnect(); release?.(); };
+  }, [src]);
+  return <img ref={ref} data-src={src} loading="lazy" decoding="async" draggable={false} src={url} alt="" onError={failed} />;
+}
 
 export interface ChatImage {
   src: string;
@@ -58,7 +119,7 @@ export function ChatThumbnail({ image, images }: { image: ChatImage; images: Cha
       }}
       onPointerDown={hide} onPointerLeave={hide} onPointerCancel={hide}
       onClick={e => { hide(); setPane(e.currentTarget.closest<HTMLElement>('.session-drop')); }}>
-      <img loading="lazy" draggable={false} src={image.src} alt="" onError={() => setBroken(true)} />
+      <Thumbnail key={image.src} src={image.src} failed={() => setBroken(true)} />
       <span className="chat-thumb-info">
         <span className="ellipsis">{image.name}</span>
         <span className="muted">{formatBytes(image.size)}</span>

@@ -827,8 +827,8 @@ export async function setAgentDefaults(agent: AgentKind, patch: { model?: string
 }
 
 /** アクセスの許可・取り消し・許可待ちから外す。Hub の応答（新しい一覧）をすぐ画面に反映する */
-export async function changeAccess(kind: 'allow' | 'revoke' | 'dismiss', login: string): Promise<void> {
-  const call = kind === 'allow' ? api.allowUser : kind === 'revoke' ? api.revokeUser : api.dismissUser;
+export async function changeAccess(kind: 'personal' | 'allow' | 'revoke' | 'dismiss', login: string): Promise<void> {
+  const call = kind === 'personal' ? api.enablePersonal : kind === 'allow' ? api.allowUser : kind === 'revoke' ? api.revokeUser : api.dismissUser;
   const access = await run(() => call(login));
   if (access && state.info) set({ info: { ...state.info, access } });
 }

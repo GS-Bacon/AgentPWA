@@ -7,7 +7,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import type { AgentDriver } from '@agentpwa/shared';
-import { AccessRequests } from '../src/access.ts';
+import { AccessRequests, enablePersonal } from '../src/access.ts';
 import { autoFillConfig } from '../src/autoconfig.ts';
 import { loadConfig, type HubConfig } from '../src/config.ts';
 import { Store } from '../src/db.ts';
@@ -53,6 +53,20 @@ afterEach(async () => {
 
 const raw = () => JSON.parse(fs.readFileSync(configPath, 'utf8'));
 const info = async () => (await app.inject({ method: 'GET', url: '/api/info', headers: as('me@example.com') })).json();
+
+it('本人と単独の許可が一致する時だけ移行し、設定を所有者専用で保存する', async () => {
+  const deps = {config, configPath, requests: new AccessRequests(), onChanged() {}};
+  const login = 'me@example.com';
+  await expect(enablePersonal(deps, { login }, 'another@example.com')).rejects.toMatchObject({ status: 403 });
+  const original = raw();
+  fs.writeFileSync(configPath, JSON.stringify({ ...original, allowedUsers: [login, 'other@example.com'] }));
+  await expect(enablePersonal(deps, { login }, login)).rejects.toMatchObject({ status: 409 });
+  fs.writeFileSync(configPath, JSON.stringify(original));
+  await enablePersonal(deps, { login }, login);
+  expect(raw()).toMatchObject({ ...original, ownerLogin: login, personalOnly: true });
+  expect(config.personalOnly).toBe(true);
+  if (process.platform !== 'win32') expect(fs.statSync(configPath).mode & 0o777).toBe(0o600);
+});
 
 it('本人限定では別人を許可できず、既存の許可リストよりも本人設定を優先する', async () => {
   config.personalOnly = true;

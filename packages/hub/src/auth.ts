@@ -103,7 +103,7 @@ export function classifyCaller(
 
 /**
  * session・local の呼び出し元が使える書き込み系の API（method と Fastify のルートの形）。Hub の説明（hub-guide.ts）にあるものだけ。
- * GET・HEAD はすべて使える。ここに無いもの（許可の承認・権限モードの変更・プロジェクトや Hub の設定・アクセス・マシンなど）は 403
+ * 読み取りは公開情報と自分のセッションの一部に限る。ここに無いもの（許可の承認・権限モードの変更・プロジェクトや Hub の設定・アクセス・マシンなど）は 403
  */
 const RESTRICTED_WRITES = new Set([
   'POST /api/sessions/:id/job', // 自分の未指定の案件だけ（server.ts）
@@ -114,9 +114,18 @@ const RESTRICTED_WRITES = new Set([
   'PATCH /api/projects', // # の候補（tags）とビュワーの URL（viewerUrl）だけ。server.ts で本文を確かめる
 ]);
 
-/** session・local の呼び出し元に、そのリクエストを許すか（route は Fastify のルートの形。見つからないルートは undefined） */
-export function restrictedMayCall(method: string, route: string | undefined): boolean {
-  if (method === 'GET' || method === 'HEAD') return route !== '/ws';
+/** セッション本人の詳細と履歴だけを読み取り対象に含める。 */
+const SELF_READS = new Set([
+  '/api/sessions/:id', '/api/sessions/:id/events', '/api/sessions/:id/jobs',
+  '/api/sessions/:id/outputs', '/api/sessions/:id/commands',
+]);
+
+export function restrictedMayCall(method: string, route: string | undefined, session?: string, target?: string): boolean {
+  if (method === 'GET' || method === 'HEAD') {
+    if (route === '/api/guide' || route === '/api/info' || route === '/api/sessions') return true;
+    if (!route || route === '/*' || route === '/') return true; // 静的配信と未登録のパス
+    return !!session && session === target && SELF_READS.has(route);
+  }
   if (route === undefined) return true; // 404 になる
   return RESTRICTED_WRITES.has(`${method} ${route}`);
 }

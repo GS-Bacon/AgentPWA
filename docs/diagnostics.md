@@ -6,7 +6,9 @@
 
 New configurations enable `personalOnly` and store your Tailscale login in `ownerLogin`. Only that account can connect through Serve, and it must remain on the allowlist. Use a private OS account for loopback access on the PC. Isolation from other users and local processes also depends on OS permissions. Sign in to the same Tailscale account on your phone. The Hub trusts [identity headers from Serve](https://tailscale.com/docs/features/tailscale-serve), so keep it off the LAN.
 
-Existing configurations stay unchanged. To migrate, check for active work first because other users will be disconnected. Back up the configuration on your PC, keep only your own login in `allowedUsers`, set `ownerLogin` to that login, set `personalOnly` to `true` and save. Revocation blocks new actions. Work already started continues. If you revoke your own access from another device, you can restore that same login in settings on the PC.
+Existing configurations stay unchanged. With just your own account on the allowlist, open Settings → Access → Restrict access on the Hub PC via loopback. The Hub checks the local Tailscale login before switching. On Unix, saving sets the file mode to 0600. Creating the default directory or enabling personal access sets its mode to 0700.
+
+To migrate manually, check for active work first because other users will be disconnected. Back up the configuration on your PC, keep only your own login in `allowedUsers`, set `ownerLogin` to that login, set `personalOnly` to `true` and save. Revocation blocks new actions. Work already started continues. If you revoke your own access from another device, you can restore that same login in settings on the PC.
 
 ## AIDB
 

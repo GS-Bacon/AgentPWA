@@ -54,6 +54,22 @@ const until = async (ok: () => boolean, ms = 2000) => {
 };
 
 describe('WebSocket の生存確認', () => {
+  it('受信上限超過で接続を閉じ、リスナーを解放する', async () => {
+    const before = manager.listenerCount('config');
+    const base = (await app.listen({ port: 0, host: '127.0.0.1' })).replace(/^http/, 'ws');
+    const ws = new WebSocket(`${base}/ws`, { headers: H });
+    try {
+      const closed = new Promise<number>((resolve, reject) => {
+        ws.once('close', resolve);
+        ws.once('error', reject);
+        ws.once('message', () => ws.send(Buffer.alloc(64 * 1024 + 1)));
+      });
+      expect(await closed).toBe(1009);
+      await until(() => manager.listenerCount('config') === before);
+      expect(manager.listenerCount('config')).toBe(before);
+    } finally { ws.terminate(); }
+  });
+
   it('pong を返さない接続は切り、リスナーを外す。pong を返す接続は残す', async () => {
     const base = (await app.listen({ port: 0, host: '127.0.0.1' })).replace(/^http/, 'ws');
     // 接続ごとに付くのは config のリスナー（イベントは WsBroadcaster がまとめて配る）

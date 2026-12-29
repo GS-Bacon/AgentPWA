@@ -11,6 +11,7 @@ export async function startWithIdleRelease(
   timeoutMs?: number,
   beforeResume?: () => Promise<unknown>,
   available?: () => number,
+  waiting = new Set<symbol>(),
 ): Promise<DriverSession> {
   let current: CodexSession | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -21,25 +22,38 @@ export async function startWithIdleRelease(
   let actions = 0;
   let helperMissing = false;
 
-  function schedule() {
+  const ticket = Symbol();
+  function cancel() {
     clearTimeout(timer);
+    waiting.delete(ticket);
+  }
+
+  function schedule() {
+    cancel();
     if (stopped || !idle || !current || actions) return;
     const timeout = timeoutMs ?? adaptiveIdleMs(freemem(), totalmem());
     if (timeout <= 0) return;
     // 待機の途中で別の計算が始まることがある。送信や状態変化のたびに待機の起点を更新する。
     const poll = timeoutMs === undefined && !helperMissing ? available : undefined;
+    const managed = timeoutMs === undefined && !helperMissing;
+    if (managed) waiting.add(ticket);
     function arm(elapsed: number) {
       const freeMiB = poll ? poll() / 2 ** 20 : Infinity;
       const pressure = freeMiB < 512 ? 30_000 : freeMiB < 768 ? 60_000 : Infinity;
-      const remaining = Math.min(timeout, helperMissing ? 1000 : pressure) - elapsed;
+      // 同じ起動先の待機順で直近の一つは通常の期限、次は5分、それ以前は3分。
+      // 実行・質問・承認中は待機集合から外れ、休止直前にも再開可能性を確認する。
+      const newer = managed ? waiting.size - 1 - [...waiting].indexOf(ticket) : 0;
+      const ageLimit = newer >= 2 ? 180_000 : newer === 1 ? 300_000 : Infinity;
+      const remaining = Math.min(timeout, ageLimit, helperMissing ? 1000 : pressure) - elapsed;
       if (remaining <= 0) return release();
-      const delay = poll ? Math.min(15_000, remaining) : remaining;
+      const delay = managed ? Math.min(15_000, remaining) : remaining;
       timer = setTimeout(() => arm(elapsed + delay), delay);
       timer.unref?.();
     }
     function release() {
       const next = current?.resumeOptions();
       if (!next || !current) return schedule();
+      cancel();
       opts = next;
       const old = current;
       current = undefined;
@@ -76,7 +90,8 @@ export async function startWithIdleRelease(
       emit(event);
     });
     current = session;
-    await session.start();
+    try { await session.start(); }
+    catch (error) { cancel(); throw error; }
     return session;
   }
 
@@ -86,7 +101,7 @@ export async function startWithIdleRelease(
       if (stopped) throw new Error('セッションは停止しています');
       if (!current && !opening && action.type === 'interrupt') return;
       actions++;
-      clearTimeout(timer);
+      cancel();
       try {
         if (!current && !opening) opening = open(true).finally(() => { opening = undefined; });
         const session = opening ? await opening : current;
@@ -98,7 +113,7 @@ export async function startWithIdleRelease(
       }
     },
     async stop() {
-      clearTimeout(timer);
+      cancel();
       if (stopped) return current?.stop() ?? closing;
       stopped = true;
       if (current) return current.stop();
