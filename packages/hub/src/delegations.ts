@@ -182,7 +182,7 @@ export function registerDelegations(app: FastifyInstance, opts: ServerOptions, d
         'device.target': ['here', 'phone', 'desktop'],
         'device.push': ['enable', 'disable', 'test'],
         'device.settings': ['general', 'projects', 'notifications', 'connection', 'keys'],
-        'device.layout': ['reset', 'equalize', 'sidebar', 'groups', 'resizeColumn', 'focus', 'lock', 'close', 'closeOthers', 'closeViewer', 'preview', 'equalizeRows', 'resizeRow', 'move'],
+        'device.layout': ['reset', 'equalize', 'sidebar', 'workspace', 'groups', 'resizeColumn', 'focus', 'lock', 'close', 'closeOthers', 'closeViewer', 'preview', 'equalizeRows', 'resizeRow', 'move'],
       },
       operations: Object.fromEntries(Object.entries(catalog).filter(([name]) => !workspace(name) || s.agent === 'codex')
         .map(([name, { label, fields, method, read }]) => [name, { label, fields, device: method === 'DEVICE', read }])),
@@ -209,6 +209,10 @@ export function registerDelegations(app: FastifyInstance, opts: ServerOptions, d
     if (spec.method === 'DEVICE' && !['phone', 'desktop', 'here'].some(t => t === input.target)) throw invalid();
     if (operation === 'device.layout' || operation === 'device.shortcut') {
       if (input.target === 'phone') throw invalid();
+    }
+    if (operation === 'device.layout' && (input.action === 'workspace' || 'projectKey' in input)) {
+      fields(input, ['target', 'action', 'projectKey', 'open']);
+      if (input.action !== 'workspace' || typeof input.projectKey !== 'string' || !input.projectKey || typeof input.open !== 'boolean') throw invalid();
     }
     if (operation === 'device.assist' && (typeof input.action !== 'string' || !Object.hasOwn(assistedActions, input.action))) throw invalid();
     if (operation === 'device.open' && typeof input.sessionId !== 'string') throw invalid();

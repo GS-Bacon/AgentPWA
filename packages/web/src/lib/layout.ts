@@ -41,6 +41,8 @@ export interface LayoutState {
   sidebarOpen: boolean;
   sidebarWidth?: number;
   groupedProjects?: string[];
+  /** 左一覧でワークスペースだけを畳んだプロジェクト。未指定なら展開。 */
+  collapsedWorkspaces?: string[];
   /** 一覧で畳んでいるプロジェクト（projectKey） */
   collapsed: string[];
   /**
@@ -157,9 +159,20 @@ export function settlePassiveFocus(prev: LayoutState, next: LayoutState): Layout
   if (!next.passiveFocus) return next;
   if (next.focused !== next.passiveFocus) return { ...next, passiveFocus: null };
   if (next.passiveFocus !== prev.passiveFocus || next === prev) return next;
-  const layoutOnly = next.sidebarWidth !== prev.sidebarWidth || next.groupedProjects !== prev.groupedProjects || next.custom !== prev.custom || next.sidebarOpen !== prev.sidebarOpen || next.collapsed !== prev.collapsed;
+  const layoutOnly = next.sidebarWidth !== prev.sidebarWidth || next.groupedProjects !== prev.groupedProjects ||
+    next.collapsedWorkspaces !== prev.collapsedWorkspaces || next.custom !== prev.custom || next.sidebarOpen !== prev.sidebarOpen || next.collapsed !== prev.collapsed;
   const closing = next.panes.length < prev.panes.length;
   return layoutOnly || closing ? next : { ...next, passiveFocus: null };
+}
+
+export function workspaceOpen(layout: LayoutState, key: string): boolean {
+  return !layout.collapsedWorkspaces?.includes(key);
+}
+
+export function setWorkspaceOpen(layout: LayoutState, key: string, open: boolean): LayoutState {
+  if (workspaceOpen(layout, key) === open) return layout;
+  const folded = layout.collapsedWorkspaces ?? [];
+  return { ...layout, collapsedWorkspaces: open ? folded.filter(k => k !== key) : [...folded, key] };
 }
 
 export function resetLayout(): void {

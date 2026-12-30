@@ -949,12 +949,17 @@ button.phone-new-session:focus-visible { outline: 3px solid var(--fg); outline-o
 .project-job-head b:has(+ .ellipsis) { max-width: 50%; }
 .project-job-head small { margin-left: auto; margin-right: 6px; font-size: 11px; }
 
+.project-workspace ul { list-style: none; margin: 0; padding: 2px 9px 4px calc(var(--indent) + 13px); border-bottom: 1px solid var(--border-muted); }
+.project-workspace li { display: flex; align-items: center; gap: 5px; min-height: 21px; font-size: 12px; }
+.project-workspace li span { flex: 1; min-width: 0; }
+.project-workspace small { flex: none; font-size: 11px; }
+
 /* 固定グループは行ごとに所属が違うので、枝色は各行で解決する。 */
-.project-job { position: relative; }
-.project-job, .project-modes, .project-rows .srow {
+.project-job, .project-workspace { position: relative; }
+.project-job, .project-workspace, .project-modes, .project-rows .srow {
   --branch: color-mix(in srgb, var(--project-color) 68%, var(--bg-muted));
 }
-.project-job::before, .project-job-head::after, .project-modes::before {
+.project-job::before, .project-workspace::before, .project-job-head::after, .project-modes::before {
   content: ''; position: absolute; left: var(--stem); top: 0; bottom: -1px; width: 2px; background: var(--branch);
   z-index: 1; pointer-events: none;
 }

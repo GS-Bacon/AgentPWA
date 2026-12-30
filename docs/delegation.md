@@ -27,6 +27,12 @@ Use the session headers supplied at launch. Keep secrets out of the body. All fo
 3. A busy project, including startup, open questions and approvals, defers the operation. End the turn so it can proceed. The user can cancel before application. Idle connections close during the change. A live, resumable requesting session reconnects automatically.
 4. Read `requests`, `workspace.current` and `effective` with GET. Effective access is null until launch, read-only in plan mode and subject to approval in ask mode. The real driver checks the CLI sandbox and approval policy at launch and resume.
 
+## Sidebar workspaces
+
+Projects with additional folders show the folder count (including the main folder) and configured access above the session list. The section starts expanded. Each device remembers the setting per project and hides the section during search.
+
+At the user's request, pass `{"target":"desktop"}` to `device.read` and check `layout.workspaces` in the result for the name, `projectKey` and `open` state. Pass `{"target":"desktop","action":"workspace","projectKey":"key from the result","open":false}` to `device.layout` to collapse that section or use `true` to expand it. This leaves the parent project's display state, folder configuration and session permissions unchanged.
+
 ## Screen and API coverage
 
 The [operation catalog](../packages/hub/src/operation-catalog.ts) and GET response list operation names and input fields. Use the existing API fields and include route identifiers in input.

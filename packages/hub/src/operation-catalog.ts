@@ -68,7 +68,7 @@ export const catalog: Record<string, ReturnType<typeof op>> = {
   'device.notify': device('この端末の通知を変更', 'events rules inApp system'),
   'device.push': device('この端末のプッシュ通知を操作', 'action'),
   'device.shortcut': device('この端末のキー設定を変更', 'id combo reset'),
-  'device.layout': device('この端末のペインを操作', 'action pane other zone width delta index open groupedProjects collapsed'),
+  'device.layout': device('この端末のペインを操作', 'action pane other zone width delta index open projectKey groupedProjects collapsed'),
   'device.open': device('この端末で会話を開く', 'sessionId'),
   'device.settings': device('この端末で設定を開く', 'tab'),
   'device.archive': device('この端末のアーカイブ一覧を開閉', 'open'),

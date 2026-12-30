@@ -1,17 +1,17 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
-import type { SessionSummary } from '@agentpwa/hub/api';
+import type { FolderEntry, SessionSummary } from '@agentpwa/hub/api';
 import { projectKey, type Project } from '../src/lib/projects.ts';
 import { projectViewerAction, Sidebar } from '../src/desktop/Sidebar.tsx';
 import { UsageCompact } from '../src/components/common.tsx';
 import { jobGroups, setJobFolds } from '../src/desktop/ProjectSessions.tsx';
 
-const sample = vi.hoisted(() => ({ sessions: {} as Record<string, SessionSummary> }));
+const sample = vi.hoisted(() => ({ sessions: {} as Record<string, SessionSummary>, workspace: undefined as FolderEntry['workspace'] }));
 
 vi.mock('../src/lib/store.ts', async original => {
   const store = await original<typeof import('../src/lib/store.ts')>();
-  const folder = { name: 'サンプル', path: '/sample', agent: 'codex', tags: [{ name: 'A' }] };
+  const folder = { name: 'サンプル', path: '/sample', agent: 'codex', tags: [{ name: 'A' }], get workspace() { return sample.workspace; } };
   const info = { folders: [folder], aidb: { links: [{ path: folder.path, db: 'sample' }] } };
   const aidb = { sample: { state: 'ok', remaining: 8, questions: 1 } };
   const state = { ...store.getState(), info, aidb, get sessions() { return sample.sessions; } };
@@ -20,7 +20,7 @@ vi.mock('../src/lib/store.ts', async original => {
 vi.mock('../src/lib/aidbRefs.ts', () => ({ useDescribe: () => undefined }));
 
 const key = projectKey('/sample', 'codex');
-function renderSidebar(collapsed: string[], session?: Partial<SessionSummary> | Partial<SessionSummary>[], open = false) {
+function renderSidebar(collapsed: string[], session?: Partial<SessionSummary> | Partial<SessionSummary>[], open = false, collapsedWorkspaces?: string[]) {
   const at = '2026-01-01T00:00:00Z';
   const rows = Array.isArray(session) ? session : session ? [session] : [];
   sample.sessions = Object.fromEntries(rows.map((row, i) => {
@@ -33,7 +33,7 @@ function renderSidebar(collapsed: string[], session?: Partial<SessionSummary> | 
   const panes = open ? [{ id: 'one', sessionId: 's' }] : [];
   const noop = () => {};
   return renderToStaticMarkup(createElement(Sidebar, {
-    layout: { panes, custom: [], focused: open ? 'one' : null, sidebarOpen: true, collapsed, groupedProjects: [key] },
+    layout: { panes, custom: [], focused: open ? 'one' : null, sidebarOpen: true, collapsed, groupedProjects: [key], collapsedWorkspaces },
     update: noop, onNew: noop, onStartIn: noop, onViewer: noop, archivedOpen: false, setArchivedOpen: noop, onSettings: noop,
   }));
 }
@@ -42,6 +42,32 @@ function project(key: string, ...jobs: (string | undefined)[]): Project {
   const sessions = jobs.map((job, i) => ({ job, id: String(i) }) as SessionSummary);
   return { key, name: key, path: '/sample', agent: 'codex', registered: true, sessions, waiting: 0 };
 }
+
+describe('左一覧のワークスペース', () => {
+  it('追加がある場合だけメインから登録順に表示し、畳んでも案件と会話はそのまま残す', () => {
+    const session = { status: 'idle', rank: 6 } as const;
+    const original = renderSidebar([], session);
+    expect(original).not.toContain('ワークスペース');
+    sample.workspace = [
+      { name: '下書き', path: '/draft', access: 'write' },
+      { name: '参考資料', path: '/docs', access: 'read' },
+      { name: '出力', path: '/out', access: 'write' },
+    ];
+    try {
+      const html = renderSidebar([], session);
+      const section = html.slice(html.indexOf('class="project-workspace"'), html.indexOf('class="project-modes'));
+      expect(section).toContain('aria-expanded="true"');
+      expect(section.replace(/<[^>]*>/g, '')).toContain('ワークスペース（4）サンプルメイン読み書き下書き読み書き参考資料読み取り専用出力読み書き');
+      const folded = renderSidebar([], session, false, [key]);
+      expect(folded).toContain('ワークスペース（4）');
+      expect(folded).not.toContain('参考資料');
+      expect(renderSidebar([key], session)).not.toContain('ワークスペース');
+      const rows = (s: string) => s.slice(s.indexOf('class="project-modes'));
+      expect(rows(html)).toBe(rows(original));
+      expect(rows(folded)).toBe(rows(original));
+    } finally { sample.workspace = undefined; }
+  });
+});
 
 describe('左一覧の状態とペイン番号', () => {
   it('見出しとメニューから、URLを設定した有効なプロジェクトのビュワーだけを開ける', () => {

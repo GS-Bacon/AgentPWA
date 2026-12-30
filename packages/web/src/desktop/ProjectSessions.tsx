@@ -4,7 +4,7 @@ import type { ProjectTag, SessionSummary } from '@agentpwa/hub/api';
 import { IconPlus } from '../components/Icons.tsx';
 import { EmptyState, ShowMoreButton, useShowMore } from '../components/common.tsx';
 import { useDescribe } from '../lib/aidbRefs.ts';
-import type { LayoutState } from '../lib/layout.ts';
+import { setWorkspaceOpen, workspaceOpen, type LayoutState } from '../lib/layout.ts';
 import { folderOf, type Project } from '../lib/projects.ts';
 import { useStore } from '../lib/store.ts';
 
@@ -70,7 +70,9 @@ export function ProjectSessions({ project, db, layout, update, onNew, searching,
   onNew: (job?: string) => void;
   searching: boolean;
 }) {
-  const tags = useStore(st => folderOf(st.info, project.path, project.agent)?.tags);
+  const folder = useStore(st => folderOf(st.info, project.path, project.agent));
+  const tags = folder?.tags;
+  const expanded = workspaceOpen(layout, project.key);
   const schema = useDescribe(db);
   const options = schema?.collections.flatMap(c => c.fields.job?.options ?? []) ?? [];
   const grouped = layout.groupedProjects?.includes(project.key) ?? false;
@@ -86,6 +88,28 @@ export function ProjectSessions({ project, db, layout, update, onNew, searching,
   });
   return (
     <>
+      {!searching && !!folder?.workspace?.length && (
+        <div className="project-workspace">
+          <div className="project-job-head">
+            <button className="project-toggle" aria-expanded={expanded}
+              onClick={() => update(l => setWorkspaceOpen(l, project.key, !expanded))}>
+              <span className={`disclosure${expanded ? ' open' : ''}`} aria-hidden="true">▸</span>
+              ワークスペース（{folder.workspace.length + 1}）
+            </button>
+          </div>
+          {expanded && (
+            <ul aria-label={`${project.name} の登録フォルダとアクセス権`}>
+              {[folder, ...folder.workspace].map(f => (
+                <li key={f.path} data-hover={`${f.name} · ${f.path}`}>
+                  <span className="ellipsis">{f.name}</span>
+                  {f === folder && <small>メイン</small>}
+                  <small className="muted">{'access' in f && f.access === 'read' ? '読み取り専用' : '読み書き'}</small>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
       {switchable && (
         <div className={groups.length ? 'project-modes grouped' : 'project-modes'} role="group" aria-label={`${project.name} の表示`}>
           <button className="btn btn-ghost" aria-pressed={grouped} onClick={() => changeMode(true)}>案件別</button>

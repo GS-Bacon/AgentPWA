@@ -2,10 +2,11 @@
 import { readRules, type NoticeKind } from '@agentpwa/hub/api';
 import type { SettingsTab } from '../components/Settings.tsx';
 import { closeOtherPanes, closePane, closeViewer, equalizeCols, equalizeRows, initial, movePane,
-  resizeColumns, resizePreview, resizeWeights, togglePaneLock, type LayoutState } from './layout.ts';
+  resizeColumns, resizePreview, resizeWeights, setWorkspaceOpen, togglePaneLock, workspaceOpen, type LayoutState } from './layout.ts';
 import { enableSystemNotify, getNotifyPrefs, NOTICE_KINDS, setNotifyPrefs, systemNotifyState } from './notify.ts';
 import { disablePush, enablePush, openNoticeUrl, pushEndpoint, pushState, testPush } from './push.ts';
 import { getShortcuts, rejectReason, resetShortcuts, setShortcut, SHORTCUTS } from './shortcuts.ts';
+import { projectKey } from './projects.ts';
 import { getState, openSession } from './store.ts';
 
 type Input = Record<string, unknown>;
@@ -22,6 +23,11 @@ function pane(s: LayoutState, index: unknown) {
   return typeof index === 'number' && Number.isInteger(index) ? s.panes[index - 1] ?? invalid() : invalid();
 }
 
+function workspaceProjects() {
+  return (getState().info?.folders ?? []).filter(f => f.workspace?.length)
+    .map(f => ({ projectKey: projectKey(f.path, f.agent), name: f.name }));
+}
+
 export function changeLayout(s: LayoutState, b: Input): LayoutState {
   const { action, width, delta, groupedProjects, collapsed } = b;
   const fraction = () => typeof delta === 'number' && Math.abs(delta) <= 1 ? delta : invalid();
@@ -31,6 +37,11 @@ export function changeLayout(s: LayoutState, b: Input): LayoutState {
     if (width !== undefined && (typeof width !== 'number' || width < 180 || width > 600)) invalid();
     if (b.open !== undefined && typeof b.open !== 'boolean') invalid();
     return { ...s, sidebarOpen: b.open ?? s.sidebarOpen, sidebarWidth: width ?? s.sidebarWidth };
+  }
+  if (action === 'workspace') {
+    const key = b.projectKey;
+    if (typeof key !== 'string' || typeof b.open !== 'boolean' || !workspaceProjects().some(p => p.projectKey === key)) invalid();
+    return setWorkspaceOpen(s, key, b.open);
   }
   if (action === 'groups') {
     const keys = (value: unknown): value is string[] => Array.isArray(value) && value.every(x => typeof x === 'string');
@@ -69,7 +80,8 @@ export function deviceState(operation: string, archivedOpen: boolean) {
   const l = screen?.layout;
   const layout = l && { panes: l.panes.map(({ sessionId, locked, view }, i) =>
     ({ pane: i + 1, sessionId, locked: !!locked, preview: !!view })), sidebarOpen: l.sidebarOpen,
-    sidebarWidth: l.sidebarWidth, groupedProjects: l.groupedProjects, collapsed: l.collapsed };
+    sidebarWidth: l.sidebarWidth, groupedProjects: l.groupedProjects, collapsed: l.collapsed,
+    workspaces: workspaceProjects().map(p => ({ ...p, open: workspaceOpen(l, p.projectKey) })) };
   const notify = { ...getNotifyPrefs(), permission: systemNotifyState(), push: !!pushEndpoint() };
   if (operation === 'device.read') return { layout, notify, archivedOpen, shortcuts: l && getShortcuts() };
   if (operation === 'device.layout') return layout;

@@ -936,6 +936,30 @@ describe('本人が委任した操作', () => {
     expect(manager.get(b.id).permissionMode).toBe('plan');
   });
 
+  it('左ペインのワークスペースを端末から読み、表示の開閉だけを委任できる', async () => {
+    const { propose, review, decide, call, state, ai, config } = await fixture();
+    const target = 'desktop';
+    const input = { target, action: 'workspace', projectKey: 'codex:/sample', open: false };
+    expect((await call('GET', '/api/guide', ai)).body).toContain('result.layout.workspaces');
+    expect((await state()).options['device.layout']).toContain('workspace');
+    for (const extra of [{ target: 'phone' }, { open: 0 }, { projectKey: '' }, { collapsed: [] }, { workspace: [] }]) {
+      expect((await propose('device.layout', { ...input, ...extra })).statusCode).toBe(400);
+    }
+    const original = structuredClone(config.folders);
+    const result = { layout: { workspaces: [{ name: '例', projectKey: input.projectKey, open: true }] } };
+    for (const op of ['device.read', 'device.layout']) {
+      const read = op === 'device.read';
+      const { id } = (await propose(op, read ? { target } : input, read ? 'read-display' : 'set-display')).json();
+      const [{ review: { key } }] = await review();
+      expect((await decide(id, key)).json().status).toBe('ready');
+      const { receipt } = (await call('POST', base + '/' + id + '/claim', web, { key, screen: target })).json();
+      const report = await call('POST', base + '/' + id + '/report', web, { receipt, ok: true, result: read ? result : undefined });
+      expect(report.json().status).toBe('applied');
+      if (read) expect((await state()).requests[0].result).toEqual(result);
+    }
+    expect(config.folders).toEqual(original);
+  });
+
   it('端末の操作は判定後に対象端末1台だけに結果報告用の印を渡す', async () => {
     const { propose, review, decide, call, ai } = await fixture();
     await propose('device.layout', { target: 'desktop', action: 'equalize' });
