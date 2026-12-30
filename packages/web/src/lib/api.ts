@@ -52,8 +52,9 @@ async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
 
 export const api = {
   reviews: () => req<import('@agentpwa/hub/api').Delegation[]>('POST', '/api/delegations/review', {}),
-  decide: (id: string, key: string, decision: string, screen?: 'desktop' | 'phone') =>
-    req<{ status: string; receipt?: string; expires?: number }>('POST', '/api/delegations/' + id + '/decision', { key, decision, screen }),
+  cancelDelegation: (id: string, key: string) => req('POST', '/api/delegations/' + id + '/cancel', { key }),
+  claimDevice: (id: string, key: string, screen: 'desktop' | 'phone') =>
+    req<{ receipt: string; expires: number }>('POST', '/api/delegations/' + id + '/claim', { key, screen }),
   report: (id: string, receipt: string, ok: boolean, result?: unknown) =>
     req('POST', '/api/delegations/' + id + '/report', { receipt, ok, result }),
   outputs: (id: string) => req<SessionOutput[]>('GET', '/api/sessions/' + id + '/outputs'),

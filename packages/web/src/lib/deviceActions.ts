@@ -1,4 +1,4 @@
-// 承認した画面だけで実行する。任意の storage キーやイベント名は受け付けない。
+// 判定済みの操作を引き受けた画面だけで実行する。任意の storage キーやイベント名は受け付けない。
 import { readRules, type NoticeKind } from '@agentpwa/hub/api';
 import type { SettingsTab } from '../components/Settings.tsx';
 import { closeOtherPanes, closePane, closeViewer, equalizeCols, equalizeRows, initial, movePane,

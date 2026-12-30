@@ -1,5 +1,5 @@
 import { t as label } from '../lib/lang.ts';
-import { DelegationButton } from './Delegations.tsx';
+import { DelegationButton, useDelegationApprovals } from './Delegations.tsx';
 // セッションの中身（会話・許可要求・入力欄）。iPhone の詳細画面と、iPad / Web のペインで共通に使う。
 import { TranscriptWindow, usePaneVisible } from './TranscriptWindow.tsx';
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -489,6 +489,7 @@ export function SessionView({
   }, [items, first, session.id]);
 
   // 会話の中に出ていない許可要求・質問（読み込み前など）も必ず表示する
+  const approvals = useDelegationApprovals(session.id);
   const shownApprovals = new Set(items.filter((i) => i.kind === 'approval').map((i) => (i.kind === 'approval' ? i.req.requestId : '')));
   const shownQuestions = new Set(items.filter((i) => i.kind === 'question').map((i) => (i.kind === 'question' ? i.req.requestId : '')));
 
@@ -559,7 +560,7 @@ export function SessionView({
             <ItemView key={it.key} item={it} session={session} focused={focused} lastUser={it.key === lastUserKey}
               answerRef={it.key === answerKey ? answer : undefined} />
           )} />
-          {session.pendingApprovals
+          {session.pendingApprovals.concat(approvals)
             .filter((a) => !shownApprovals.has(a.requestId))
             .map((a) => (
               <Fragment key={a.requestId}>

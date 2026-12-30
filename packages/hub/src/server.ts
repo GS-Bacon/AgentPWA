@@ -745,6 +745,9 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
     }
     const action = parseAction(req.body);
     if (isRestricted(req) && action.type !== 'send') throw new HttpError(403, 'AI・このPCのプログラムからは send だけを送れます（承認・回答・権限モードの変更などは AgentPWA の画面から）');
+    if (action.type === 'approve' && action.requestId.startsWith('delegation:')) {
+      return approveDelegation(req, req.params.id, action);
+    }
     const token = (req.body as {sendId?: unknown}).sendId;
     if (token !== undefined && !isRestricted(req) && action.type === 'send') {
       if (typeof token !== 'string' || !/^[a-z0-9-]{20,64}$/i.test(token)) throw new HttpError(400,'送信IDが不正です');
@@ -996,7 +999,7 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
   // 再接続した Web は、表示中のセッションについて /events?after=<最後の seq> で差分を取り直す。
   // セッションの変化・イベント・使用量は全部の接続へ同じものを送るので、WsBroadcaster が JSON を1回だけ作って配る
   const broadcaster = new WsBroadcaster(opts.wsDeltaFlushMs);
-  registerDelegations(app, opts, projectDeps, parseAction, () => accessInfo(accessDeps),
+  const approveDelegation = registerDelegations(app, opts, projectDeps, parseAction, () => accessInfo(accessDeps),
     () => broadcaster.broadcast({ type: 'delegations_changed' }));
   const onSession = (session: SessionSummary, cause?: SessionEvent) => broadcaster.broadcast({ type: 'session', session }, cause);
   const onRemoved = (sessionId: string) => broadcaster.removed(sessionId);

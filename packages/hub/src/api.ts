@@ -713,9 +713,9 @@ export interface Delegation {
   created: number;
   /** 端末の報告待ちと完了後の表示・共有の期限。確認待ち・予約には付けない。 */
   expires?: number;
-  status: 'pending' | 'queued' | 'applying' | 'device' | 'applied' | 'denied' | 'canceled' | 'expired' | 'conflict' | 'failed' | 'unconfirmed';
+  status: 'pending' | 'queued' | 'ready' | 'applying' | 'device' | 'applied' | 'denied' | 'canceled' | 'expired' | 'conflict' | 'failed' | 'unconfirmed';
   detail?: string;
-  /** 承認画面だけに送る。終了した依頼には残さない。 */
+  /** 本人の画面だけに送る。終了した依頼には残さない。 */
   review?: { key: string; before: unknown; input: Record<string, unknown> };
 }
 

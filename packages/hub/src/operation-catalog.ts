@@ -82,7 +82,7 @@ export function fields(input: unknown, keys: string[]): asserts input is Input {
   if (!object(input) || Object.keys(input).some(key => !keys.includes(key))) throw new HttpError(400, '指定項目が正しくありません');
 }
 
-// 承認画面での省略や置換は許可内容の取り違えにつながるため、依頼そのものを断る。
+// 判定や表示で省略・置換が必要な値は、依頼そのものを断る。
 export function sensitive(value: unknown, depth = 0): boolean {
   if (depth > 16) return true;
   if (typeof value === 'number' && !Number.isFinite(value)) return true;

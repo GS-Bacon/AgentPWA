@@ -582,7 +582,7 @@ describe('複数フォルダのプロジェクト', () => {
 describe('本人が委任した操作', () => {
   const web = { ...BROWSER, 'sec-fetch-site': 'same-origin' };
   const base = '/api/delegations';
-  afterEach(() => vi.useRealTimers());
+  afterEach(() => { vi.useRealTimers(); vi.unstubAllEnvs(); });
   function nextDay() {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(Date.now() + 86_400_000);
@@ -590,6 +590,8 @@ describe('本人が委任した操作', () => {
   async function fixture() {
     const ctx = await setup();
     const { config, b, call, asSession } = ctx;
+    const tokens = new SessionTokens(loadSessionSecret(dir));
+    ctx.manager.setSessionTokens(tokens);
     config.projectRoots = [dir];
     const workspace = ['one', 'two', 'three'].map((name, i) => {
       const folder = path.join(dir, name);
@@ -600,8 +602,13 @@ describe('本人が委任した操作', () => {
     const propose = (operation = 'workspace.add', input: unknown = { workspace }, requestId = 'request-1', headers = ai) =>
       call('POST', base, headers, { operation, input, requestId });
     const review = async () => (await call('POST', base + '/review', web, {})).json();
-    const decide = (id: string, key: string, decision = 'approve', headers: Record<string, string> = web) =>
-      call('POST', base + '/' + id + '/decision', headers, { key, decision });
+    const decide = async (id: string, key: string, decision = 'approve', headers: Record<string, string> = web) => {
+      if (decision === 'cancel') return call('POST', base + '/' + id + '/cancel', headers, { key });
+      const session = (await review()).find((r: { id: string }) => r.id === id).sessionId;
+      return call('POST', '/api/sessions/' + session + '/action', headers, {
+        type: 'approve', requestId: 'delegation:' + key, decision: decision === 'approve' ? 'allow' : decision,
+      });
+    };
     const state = async (headers = ai) => (await call('GET', base, headers)).json();
     const withdraw = (id: string, headers = ai, body = {}) => call('POST', base + '/' + id + '/withdraw', headers, body);
     async function restart() {
@@ -609,6 +616,7 @@ describe('本人が委任した操作', () => {
       store!.close();
       store = new Store(path.join(dir, 'hub.db'));
       const manager = new SessionManager(store, new Map([['codex', ctx.codex.driver]]), config);
+      manager.setSessionTokens(tokens);
       manager.init();
       app = await buildServer({ manager, config, configPath: path.join(dir, 'config.json'), fakeAgents: [] });
       return manager;
@@ -628,6 +636,60 @@ describe('本人が委任した操作', () => {
       expect(app.findRoute({ method: spec.method, url: url.split('?')[0] }), name).toBeTruthy();
     }
     expect(await review()).toEqual([]);
+  });
+
+  it('自分の設定は編集可なら直ちに適用し、別会話・権限拡大は標準の権限確認に限る', async () => {
+    const { b, a, manager, propose, review, decide, call } = await fixture();
+    await manager.action(b.id, { type: 'set_permission_mode', mode: 'auto_edit' });
+    expect((await propose('session.update', { id: b.id, pinned: true })).json().status).toBe('applied');
+    expect(manager.get(b.id).pinned).toBe(true);
+    expect((await propose('session.update', { id: a.id, pinned: true }, 'other-session')).json().status).toBe('pending');
+    const [other] = await review();
+    expect((await decide(other.id, other.review.key, 'allow_session')).statusCode).toBe(403);
+    expect((await call('POST', '/api/sessions/' + a.id + '/action', web, {
+      type: 'approve', requestId: 'delegation:' + other.review.key, decision: 'allow',
+    })).statusCode).toBe(409);
+    expect(manager.get(a.id).pinned).toBe(false);
+    expect((await propose('workspace.add', undefined, 'workspace-1')).json().status).toBe('pending');
+  });
+
+  it('旧方式で暗号化保存された期限なしの依頼を再起動で実行しない', async () => {
+    const { b, manager, propose, review, restart, codex } = await fixture();
+    codex.statuses.get(b.id)!('running');
+    const { id } = (await propose()).json();
+    const item = manager.delegations.get(id)!;
+    delete item.scope;
+    item.row.status = 'queued';
+    await propose('session.list', {}, 'save-again');
+    await restart();
+    expect((await review())[1]).toMatchObject({ id, status: 'expired' });
+    expect((await propose()).json()).toEqual({ id, status: 'expired' });
+  });
+
+  it.skipIf(process.platform === 'win32')('実行環境のフックが許可した対象だけを予約し、適用時の拒否や不明な応答を守る', async () => {
+    const { b, config, manager, propose, review, codex, workspace } = await fixture();
+    await manager.action(b.id, { type: 'set_permission_mode', mode: 'auto' });
+    const hook = path.join(dir, 'hook');
+    vi.stubEnv('AGENTPWA_DELEGATION_HOOK', hook);
+    const set = (result: string) => fs.writeFileSync(hook, [
+      '#!/usr/bin/env node', "const data = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));",
+      "if (data.operation !== 'workspace.add' || data.mode !== 'auto' || data.input.workspace.length !== 3) process.exit(1);",
+      'console.log(JSON.stringify({ scope: data.scope, ' + result + ' }));',
+    ].join('\n'), { mode: 0o700 });
+    codex.statuses.get(b.id)!('running');
+    set("decision: 'allow'");
+    expect((await propose()).json().status).toBe('queued');
+    set("decision: 'deny'");
+    codex.statuses.get(b.id)!('idle');
+    await expect.poll(async () => (await review())[0].status, { timeout: 3500 }).toBe('denied');
+    set("decision: 'allow', scope: 'other'");
+    expect((await propose('workspace.add', { workspace }, 'wrong-scope')).json().status).toBe('denied');
+    set("decision: 'invalid'");
+    expect((await propose('workspace.add', { workspace }, 'malformed')).json().status).toBe('denied');
+    expect(config.folders[1].workspace).toBeUndefined();
+    set("decision: 'allow'");
+    expect((await propose('workspace.add', { workspace }, 'new-request')).json().status).toBe('applied');
+    expect(config.folders[1].workspace).toEqual(workspace);
   });
 
   it('承認画面の同時操作で二重実行せず、別の利用者や他のオリジンに許可を渡さない', async () => {
@@ -665,7 +727,7 @@ describe('本人が委任した操作', () => {
       expect((await call('POST', base + '/review', headers, {})).statusCode).toBe(403);
     }
     expect((await decide(id, 'other')).statusCode).toBe(409);
-    expect((await call('POST', base + '/' + id + '/decision', web, { key, decision: 'approve', workspace: [] })).statusCode).toBe(400);
+    expect((await call('POST', base + '/' + id + '/decision', web, { key, decision: 'approve', workspace: [] })).statusCode).toBe(404);
     expect((await decide(id, key)).json().status).toBe('queued');
     expect((await decide(id, key)).statusCode).toBe(409);
     expect(config.folders).toEqual(orig);
@@ -751,7 +813,7 @@ describe('本人が委任した操作', () => {
     expect((await decide(id, key)).statusCode).toBe(409);
   });
 
-  it('稼働中の更新では旧期限内の依頼だけを移行し、失効・拒否済みを復活させない', async () => {
+  it('稼働中の更新でも旧方式の確認待ち・予約を実行せず履歴を残す', async () => {
     const { manager, propose, review, decide, restart } = await fixture();
     await propose();
     await propose('session.list', {}, 'timed-out');
@@ -759,15 +821,17 @@ describe('本人が委任した操作', () => {
     const [denied, old, active] = await review();
     await decide(denied.id, denied.review.key, 'deny');
     manager.delegations.get(old.id)!.row.expires = Date.now() - 1;
-    manager.delegations.get(active.id)!.row.expires = Date.now() + 60_000;
+    const legacy = manager.delegations.get(active.id)!;
+    legacy.row.status = 'queued';
+    delete legacy.scope;
     migrateDelegations(manager.storage, dir, manager.delegations);
     nextDay();
     await restart();
     const rows = await review();
-    expect(rows.map((r: { status: string }) => r.status)).toEqual(['denied', 'expired', 'pending']);
-    expect(rows[2].review.input).toEqual(active.review.input);
+    expect(rows.map((r: { status: string }) => r.status)).toEqual(['denied', 'expired', 'expired']);
+    expect(rows[2].review).toBeUndefined();
     expect((await decide(old.id, old.review.key)).statusCode).toBe(409);
-    expect((await decide(active.id, rows[2].review.key)).json().status).toBe('applied');
+    expect((await decide(active.id, active.review.key)).statusCode).toBe(409);
   });
 
   it('予約後に設定の版が変わった場合は再起動後も適用しない', async () => {
@@ -868,21 +932,24 @@ describe('本人が委任した操作', () => {
     await expect.poll(async () => (await state()).requests[0].status, { timeout: 3500 }).toBe('applied');
     expect(manager.get(b.id).permissionMode).toBe('plan');
     await change('full_auto');
-    const [second] = await review();
-    expect((await decide(second.id, second.review.key)).json().status).toBe('failed');
+    expect((await review())[0].status).toBe('denied');
     expect(manager.get(b.id).permissionMode).toBe('plan');
   });
 
-  it('端末の操作は許可した画面だけに結果報告用の印を一度渡す', async () => {
+  it('端末の操作は判定後に対象端末1台だけに結果報告用の印を渡す', async () => {
     const { propose, review, decide, call, ai } = await fixture();
     await propose('device.layout', { target: 'desktop', action: 'equalize' });
     const [{ id, review: { key } }] = await review();
     nextDay();
-    const decision = (screen: string) => call('POST', base + '/' + id + '/decision', web, { key, decision: 'approve', screen });
+    const decision = (screen: string) => call('POST', base + '/' + id + '/claim', web, { key, screen });
+    expect((await decision('desktop')).statusCode).toBe(409);
+    expect((await decide(id, key)).json().status).toBe('ready');
+    expect((await call('POST', base + '/' + id + '/claim', ai, { key, screen: 'desktop' })).statusCode).toBe(403);
     expect((await decision('phone')).statusCode).toBe(409);
     const { receipt, expires } = (await decision('desktop')).json();
     expect(expires).toBe(Date.now() + 15 * 60_000);
     expect(receipt).toBeTruthy();
+    expect((await decision('desktop')).statusCode).toBe(409);
     const url = base + '/' + id + '/report';
     expect((await call('POST', url, ai, { receipt, ok: true })).statusCode).toBe(403);
     expect((await call('POST', url, web, { receipt: key, ok: true })).statusCode).toBe(409);

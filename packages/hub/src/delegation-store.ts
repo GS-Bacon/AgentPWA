@@ -8,7 +8,7 @@ import { loadSessionSecret } from './session-token.ts';
 
 const historyKey = 'delegations.history.v1';
 const resumeKey = 'delegations.resume.v1';
-export const waiting = (row: Delegation) => row.status === 'pending' || row.status === 'queued';
+export const waiting = (row: Delegation) => row.status === 'pending' || row.status === 'queued' || row.status === 'ready';
 export const unfinished = (row: Delegation) => waiting(row) || row.status === 'applying' || row.status === 'device';
 export const usedKey = (session: string, request: string) =>
   'delegations.used.' + createHash('sha256').update(JSON.stringify([session, request])).digest('hex');
@@ -38,11 +38,11 @@ function open(secret: Buffer, value: string) {
   return JSON.parse(Buffer.concat([cipher.update(data.subarray(28)), cipher.final()]).toString());
 }
 
-function resumeEntry({ row, requestId, digest, revision, folders, user }: PendingOperation) {
+function resumeEntry({ row, requestId, digest, revision, folders, user, scope, authorized }: PendingOperation) {
   const entry = { id: row.id, requestId, digest };
   if (!waiting(row) || !row.review) return { ...entry, row: undefined };
   const { input, before } = row.review;
-  return { ...entry, row: { ...row, review: { input, before } }, revision, folders, user };
+  return { ...entry, row: { ...row, review: { input, before } }, revision, folders, user, scope, authorized };
 }
 
 export function saveDelegations(store: Store, dir: string, items: PendingOperation[], accepted: PendingOperation[] = []) {
@@ -76,7 +76,8 @@ export function restoreDelegations(store: Store, dir: string, items: Map<string,
   for (const row of history) {
     const entry = resume.find(x => x.id === row.id);
     if (waiting(row)) {
-      if (row.expires === undefined && entry?.row && entry.row.id === row.id && entry.row.sessionId === row.sessionId &&
+      if (row.expires === undefined && entry?.row && entry.scope && (row.status === 'pending' || entry.authorized) &&
+          entry.row.id === row.id && entry.row.sessionId === row.sessionId &&
           entry.row.operation === row.operation && entry.row.status === row.status) {
         const { row: original, ...rest } = entry;
         items.set(row.id, { ...rest, row: { ...original, review: { ...original.review, key: randomUUID() } } });
@@ -84,7 +85,7 @@ export function restoreDelegations(store: Store, dir: string, items: Map<string,
       }
       row.status = 'expired';
       recovered = true;
-      row.detail = '依頼内容を復元できませんでした';
+      row.detail = '旧方式の依頼または判定内容を復元できない依頼です。再依頼してください';
     } else if (unfinished(row)) {
       recovered = true;
       row.status = 'unconfirmed';
@@ -95,19 +96,19 @@ export function restoreDelegations(store: Store, dir: string, items: Map<string,
   if (recovered) saveDelegations(store, dir, [...items.values()]);
 }
 
-// 旧 Hub から稼働中に引き継ぐときだけ、まだ有効な依頼を期限なしに移行する。
+// 稼働中の更新でも旧方式の確認待ち・予約には新しい判定を付けず、履歴だけ残す。
 export function migrateDelegations(store: Store, dir: string, items: Map<string, PendingOperation>) {
-  const legacy = [...items.values()].filter(({ row }) => waiting(row) && row.expires !== undefined);
-  if (!legacy.length) return;
   const next = new Map(items);
-  for (const item of legacy) {
-    const { expires, ...row } = item.row;
-    if (!row.review || !expires || expires <= Date.now()) {
-      row.status = 'expired';
-      delete row.review;
-    }
-    next.set(row.id, { ...item, row });
+  let changed = false;
+  for (const [id, item] of items) {
+    const { row, requestId, digest } = item;
+    if (!waiting(row) || (item.scope && row.expires === undefined && (row.status === 'pending' || item.authorized))) continue;
+    changed = true;
+    const { review, ...entry } = row;
+    next.set(id, { requestId, digest, revision: '', row: { ...entry, status: 'expired',
+      detail: '旧方式の依頼です。必要な場合は再依頼してください' } });
   }
+  if (!changed) return;
   const migrated = [...next.values()];
   saveDelegations(store, dir, migrated, migrated);
   for (const [id, item] of next) items.set(id, item);

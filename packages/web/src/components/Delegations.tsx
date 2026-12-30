@@ -1,17 +1,27 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
-import type { Delegation } from '@agentpwa/hub/api';
+import type { ApprovalRequest, Delegation } from '@agentpwa/hub/api';
 import { api } from '../lib/api.ts';
 import { deviceState, runDevice } from '../lib/deviceActions.ts';
 import { openSession, showUndo, useStore } from '../lib/store.ts';
 import { useDialog } from './useDialog.ts';
 
 const labels: Record<Delegation['status'], string> = {
-  pending: '操作の確認', queued: '作業終了後に反映予定', applying: '実行中', device: '端末で実行中',
+  pending: '権限の確認待ち', ready: '対象端末の接続待ち', queued: '作業終了後に反映予定', applying: '実行中', device: '端末で実行中',
   applied: '完了', denied: '拒否済み', canceled: '取消済み', expired: '期限切れ',
   conflict: '競合', failed: '失敗', unconfirmed: '結果未確認',
 };
 const active = (row: Delegation) => !!row.review || row.status === 'device';
 const Reviews = createContext<{ rows: Delegation[]; open: (id: string) => void }>({ rows: [], open: () => {} });
+
+// 審査の内容と一回限りの印は、本人だけが読める応答から通常の権限カードへ渡す。
+export function useDelegationApprovals(sessionId: string): ApprovalRequest[] {
+  return useContext(Reviews).rows.flatMap<ApprovalRequest>(row =>
+    row.sessionId === sessionId && row.status === 'pending' && row.review ? [{
+      type: 'approval_request', kind: 'permission', requestId: 'delegation:' + row.review.key,
+      title: row.label, at: new Date(row.created).toISOString(), choices: ['allow', 'deny'],
+      command: JSON.stringify({ operation: row.operation, before: row.review.before, input: row.review.input }, null, 2),
+    }] : []);
+}
 
 export function DelegationButton({ sessionId }: { sessionId?: string }) {
   const { rows, open } = useContext(Reviews);
@@ -48,7 +58,7 @@ function Changes({ row, before }: { row: Delegation; before: unknown }) {
       <p>{f.agent} · {f.machine} · {f.mode}<br /><code>{f.path}</code></p>
       <h4>現在の追加フォルダ</h4><Folders rows={f.workspace} />
       <h4>変更後の追加フォルダ</h4><Folders rows={input.workspace} />
-      <p>許可は今回の変更だけに使います。設定はこのプロジェクトの全会話に残ります。作業・質問・承認待ちが終わってから保存し、待機中の接続を閉じます。依頼元は再開可能なら再接続します。</p>
+      <p>設定はこのプロジェクトの全会話に残ります。作業・質問・承認待ちが終わってから保存し、待機中の接続を閉じます。依頼元は再開可能なら再接続します。</p>
     </>;
   }
   return <>
@@ -58,8 +68,8 @@ function Changes({ row, before }: { row: Delegation; before: unknown }) {
       <p className="st-error">「すべて自動」はファイルとネットワークへのアクセスを制限せず、操作ごとの確認を省きます。</p>}
     {row.operation === 'machine.save' && <p className="st-error">この接続先でコマンドを実行できるようになります。ホスト名・実行ファイルと引数を確認してください。</p>}
     {row.label.endsWith('共有') && <p>結果は依頼元の AI に渡ります。非公開情報が含まれないか確認してください。</p>}
-    {row.operation === 'device.assist' && <p>画面を開いた後、ご自身で操作し、完了または取消を報告してください。この許可でコマンドが実行されることはありません。</p>}
-    {row.operation.startsWith('device.') && row.operation !== 'device.assist' && <p>この画面を開いている端末で実行します。通知にはブラウザや OS の許可が必要な場合があります。</p>}
+    {row.operation === 'device.assist' && <p>画面を開いた後、ご自身で操作し、完了または取消を報告してください。この依頼でコマンドが実行されることはありません。</p>}
+    {row.operation.startsWith('device.') && row.operation !== 'device.assist' && <p>対象に合う表示中の端末1台で実行します。通知にはブラウザや OS の許可が必要な場合があります。</p>}
   </>;
 }
 
@@ -106,35 +116,60 @@ export function DelegationHost({ phone, archivedOpen, setArchivedOpen, children 
     }
     return !target || target === 'here' || target === (phone ? 'phone' : 'desktop');
   };
-  async function decide(row: Delegation, decision: string, before: unknown) {
+  async function cancel(row: Delegation) {
     if (busy || !row.review) return;
     working(true);
     fail('');
-    try {
-      const screen = row.operation.startsWith('device.') ? (phone ? 'phone' : 'desktop') : undefined;
-      const result = await api.decide(row.id, row.review.key, decision, screen);
-      if (result.receipt && row.operation === 'device.assist') {
-        setManual({ row, receipt: result.receipt });
-        close();
-        const action = row.review.input.action;
-        if (action === 'permission' || action === 'login')
-          await runDevice('device.settings', { tab: action === 'permission' ? 'notifications' : 'general' }, setArchivedOpen);
-        else openSession(row.sessionId);
-      } else if (result.receipt) {
-        let ok = false;
-        try {
-          if (Date.now() >= (result.expires ?? row.expires ?? 0) || !canUse(row) ||
-            (row.operation !== 'device.open' && JSON.stringify(before) !== JSON.stringify(deviceState(row.operation, archivedOpen))))
-            throw new Error('端末の状態が変わりました。');
-          await runDevice(row.operation, row.review.input, setArchivedOpen);
-          ok = true;
-        } finally {
-          await api.report(row.id, result.receipt, ok, ok && row.operation === 'device.read' ? before : undefined);
-        }
-      }
-    } catch (e) { fail('操作結果を確認してください。' + (e as Error).message); }
+    try { await api.cancelDelegation(row.id, row.review.key); }
+    catch (e) { fail('取り下げられませんでした。' + (e as Error).message); }
     finally { working(false); refresh(n => n + 1); }
   }
+
+  const claiming = useRef(false);
+  const current = useRef({ phone, archivedOpen });
+  current.current = { phone, archivedOpen };
+  useEffect(() => {
+    if (!enabled) return;
+    let timer: ReturnType<typeof setTimeout>;
+    let stale = false;
+    async function claim() {
+      if (document.hidden || claiming.current) return;
+      const row = rows.find(r => r.status === 'ready' && canUse(r));
+      if (!row?.review) return;
+      claiming.current = true;
+      const before = deviceState(row.operation, archivedOpen);
+      try {
+        const result = await api.claimDevice(row.id, row.review.key, phone ? 'phone' : 'desktop');
+        let ok = false;
+        let manualReport = false;
+        try {
+          if (document.hidden || current.current.phone !== phone || Date.now() >= result.expires ||
+            JSON.stringify(before) !== JSON.stringify(deviceState(row.operation, current.current.archivedOpen))) return;
+          if (row.operation === 'device.assist') {
+            const action = row.review.input.action;
+            if (action === 'permission' || action === 'login')
+              await runDevice('device.settings', { tab: action === 'permission' ? 'notifications' : 'general' }, setArchivedOpen);
+            else openSession(row.sessionId);
+            setManual({ row, receipt: result.receipt });
+            manualReport = true;
+          } else {
+            await runDevice(row.operation, row.review.input, setArchivedOpen);
+            ok = true;
+          }
+        } finally {
+          if (!manualReport) await api.report(row.id, result.receipt, ok, ok && row.operation === 'device.read' ? before : undefined);
+        }
+      } catch {
+        // 別画面が先に引き受けた場合も履歴を再取得する。
+        if (!stale) timer = setTimeout(() => refresh(n => n + 1), 5000);
+        return;
+      } finally { claiming.current = false; }
+      refresh(n => n + 1);
+    }
+    void claim();
+    document.addEventListener('visibilitychange', claim);
+    return () => { stale = true; clearTimeout(timer); document.removeEventListener('visibilitychange', claim); };
+  }, [enabled, rows, phone, archivedOpen, manual]);
   async function reportManual(ok: boolean) {
     if (!manual || busy) return;
     working(true);
@@ -164,22 +199,13 @@ export function DelegationHost({ phone, archivedOpen, setArchivedOpen, children 
               <p role="status">{labels[row.status]}　{row.detail}</p>
               {row.review && <>
                 <Changes row={row} before={before} />
-                {(row.status === 'pending' || row.status === 'queued') && <>
+                {(row.status === 'pending' || row.status === 'ready' || row.status === 'queued') && <>
                   <p>{row.expires ? '期限　' + new Date(row.expires).toLocaleString() : '期限はありません。実行前なら取り下げられます。'}</p>
-                  <button className="btn" disabled={busy} onClick={() => decide(row, 'cancel', before)}>
+                  <button className="btn" disabled={busy} onClick={() => cancel(row)}>
                     {row.status === 'queued' ? '予約を取り下げる' : '依頼を取り下げる'}
                   </button>
                 </>}
-                {row.status === 'pending' && <>
-                  {row.operation === 'session.action' && row.review.input.type !== 'rewind' && row.review.input.id === row.sessionId &&
-                    <p>この会話が作業中の場合は終了後に適用します。</p>}
-                  {!canUse(row) && <p>対象端末の画面で許可してください。</p>}
-                  <div className="delegation-actions">
-                    <button className="btn" disabled={busy} onClick={() => decide(row, 'deny', before)}>拒否</button>
-                    <button className={'btn ' + (/delete|trash|access|machine|action/.test(row.operation) ? 'btn-danger' : 'btn-primary')}
-                      disabled={busy || !canUse(row)} onClick={() => decide(row, 'approve', before)}>今回だけ許可</button>
-                  </div>
-                </>}
+                {row.status === 'pending' && <p>依頼元の会話で通常の権限確認に回答できます。</p>}
               </>}
             </section>;
           })}

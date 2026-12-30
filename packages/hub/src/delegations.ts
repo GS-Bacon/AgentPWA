@@ -6,6 +6,7 @@ import { AGENT_KINDS, isAgentKind, type UserAction } from '@agentpwa/shared';
 import { assistedActions } from './api.ts';
 import type { AccessInfo, Delegation, FolderEntry, ProjectTarget, SessionSummary } from './api.ts';
 import { restoreDelegations, saveDelegations, unfinished, usedKey, waiting } from './delegation-store.ts';
+import { permission } from './delegation-permission.ts';
 import { checkRequest } from './auth.ts';
 import { findAllowedFolder, parseWorkspace, stableJson } from './config.ts';
 import { catalog, fields, requestFor, sensitive, type Input } from './operation-catalog.ts';
@@ -19,6 +20,8 @@ export interface PendingOperation {
   requestId: string;
   digest: string;
   revision: string;
+  scope?: string;
+  authorized?: 'policy' | 'owner';
   user?: string;
   receipt?: string;
   folders?: string;
@@ -56,7 +59,7 @@ export function registerDelegations(app: FastifyInstance, opts: ServerOptions, d
     const status = row.status;
     if (!opts.notifier || !['pending', 'queued', 'applied', 'failed', 'expired', 'conflict', 'unconfirmed'].includes(status)) return;
     const kind = status === 'pending' ? 'approval' : status === 'applied' || status === 'queued' ? 'done' : 'error';
-    const title = status === 'pending' ? '操作の確認' : status === 'applied' ? '操作完了' : status === 'queued' ? '作業終了後に反映予定' : '操作結果を確認してください';
+    const title = status === 'pending' ? '権限の確認' : status === 'applied' ? '操作完了' : status === 'queued' ? '作業終了後に反映予定' : '操作結果を確認してください';
     void opts.notifier.dispatch({ kind, title, body: row.label, tag: 'delegation:' + row.id,
       sessionId: row.sessionId, url: '/#/s/' + row.sessionId }).catch(() => console.warn('[hub] 委任の通知に失敗しました'));
   }
@@ -130,10 +133,16 @@ export function registerDelegations(app: FastifyInstance, opts: ServerOptions, d
       hash(readFileSync(opts.configPath, 'utf8'))]));
   }
 
+  // 依頼時の本文に加えて add の展開結果・実体・権限・判定元も固定する。
+  function scopeOf({ row, requestId, digest, revision, folders }: PendingOperation) {
+    return hash(stableJson([row.id, row.sessionId, requestId, digest, row.operation, row.review?.input, row.review?.before,
+      revision, folders, process.env.AGENTPWA_DELEGATION_HOOK]));
+  }
+
   function finish(item: PendingOperation, status: Delegation['status'], detail?: string) {
     const { review, ...row } = item.row;
     commit(item, { ...item, row: { ...row, status, detail, expires: Date.now() + resultTtl },
-      user: undefined, receipt: undefined, folders: undefined });
+      scope: undefined, authorized: undefined, user: undefined, receipt: undefined, folders: undefined });
   }
 
   function withdraw(item: PendingOperation, by: string) {
@@ -143,7 +152,7 @@ export function registerDelegations(app: FastifyInstance, opts: ServerOptions, d
 
   function check(item: PendingOperation) {
     const { row, user } = item;
-    if (!row.review || writes?.retired ||
+    if (!row.review || item.scope !== scopeOf(item) || writes?.retired ||
       !checkRequest(user ? { 'tailscale-user-login': user } : { host: 'localhost' }, config).ok) throw conflict();
     const s = manager.get(row.sessionId);
     if (revision(s, row.operation, row.review.input) !== item.revision) throw conflict();
@@ -164,8 +173,8 @@ export function registerDelegations(app: FastifyInstance, opts: ServerOptions, d
     const s = sender(req);
     expireResults();
     return {
-      approval: '本人の画面で今回だけ許可。確認待ち・予約は期限なし。共有結果は完了から15分間取得できます。',
-      withdraw: '本人の指示時のみ POST /api/delegations/:id/withdraw に {}。自分の pending・queued のみ。',
+      approval: '権限とホストのフックで判定。pending は通常の権限確認、ready は対象端末待ち。確認待ち・端末待ち・予約は期限なし。共有結果は完了から15分間取得できます。',
+      withdraw: '本人の指示時のみ POST /api/delegations/:id/withdraw に {}。自分の pending・ready・queued のみ。',
       workspace: manager.workspaceState(s.id),
       options: {
         'session.action': ['set_permission_mode', 'set_model', 'rewind'],
@@ -231,18 +240,33 @@ export function registerDelegations(app: FastifyInstance, opts: ServerOptions, d
       old = preview;
     }
     if (sensitive(old) || sensitive(input) || revisionAtRequest !== revision(manager.get(s.id), operation, input)) throw conflict();
+    const created = Date.now();
+    const label = operation === 'device.assist' ? assistedActions[input.action as keyof typeof assistedActions] : spec.label;
+    const row: Delegation = { id: randomUUID(), sessionId: s.id, operation, label, status: 'pending',
+      created, review: { key: randomUUID(), before: structuredClone(old), input } };
+    const item: PendingOperation = { row, requestId, digest, folders, revision: revisionAtRequest, user: req.tailscaleUser };
+    item.scope = scopeOf(item);
+    const decision = await permission(config, s, row, item.scope);
+    check(item);
     if (all().some(x => x.requestId === requestId && x.row.sessionId === s.id) ||
         manager.storage.cacheValue(usedKey(s.id, requestId))) throw conflict();
     if (all().filter(x => unfinished(x.row) && x.row.sessionId === s.id).length >= 5) throw new HttpError(429, '未完了の依頼が多すぎます');
     const remove = manager.delegations.size >= 200 ? all().find(x => !unfinished(x.row) && x.result === undefined) : undefined;
     if (manager.delegations.size >= 200 && !remove) throw new HttpError(429, '未完了の依頼か共有中の結果が多すぎます');
-    const created = Date.now();
-    const label = operation === 'device.assist' ? assistedActions[input.action as keyof typeof assistedActions] : spec.label;
-    const row: Delegation = { id: randomUUID(), sessionId: s.id, operation, label, status: 'pending',
-      created, review: { key: randomUUID(), before: structuredClone(old), input } };
-    const item = { row, requestId, digest, folders, revision: revisionAtRequest };
+    if (decision === 'unknown' || decision === 'deny') {
+      row.status = 'denied';
+      row.detail = decision === 'deny' ? '実行環境の権限で拒否されました' : 'フックの判定を確認できませんでした';
+      row.expires = Date.now() + resultTtl;
+      delete row.review;
+      delete item.scope;
+      delete item.folders;
+    } else if (decision === 'allow') {
+      row.status = 'applying';
+      item.authorized = 'policy';
+    }
     commit(item, item, remove);
-    return { id: row.id, status: row.status };
+    if (item.authorized) await apply(item, req);
+    return { id: row.id, status: item.row.status };
   });
 
   app.post<{ Params: { id: string } }>('/api/delegations/:id/withdraw', async req => {
@@ -265,6 +289,7 @@ export function registerDelegations(app: FastifyInstance, opts: ServerOptions, d
     const { operation } = row;
     const input = row.review!.input;
     const spec = catalog[operation];
+    if (!item.authorized) throw forbidden();
     const s = check(item);
     const f = current(s);
     const ownSettings = operation === 'session.action' && input.id === s.id && input.type !== 'rewind';
@@ -273,11 +298,10 @@ export function registerDelegations(app: FastifyInstance, opts: ServerOptions, d
       return;
     }
     if (spec.method === 'DEVICE') {
-      const { review, ...entry } = row;
-      commit(item, { ...item, receipt: randomUUID(), row: { ...entry, status: 'device', expires: Date.now() + resultTtl } });
+      commit(item, { ...item, row: { ...row, status: 'ready' } });
       return;
     }
-    commit(item, { ...item, row: { ...row, status: 'applying' } });
+    if (row.status !== 'applying') commit(item, { ...item, row: { ...row, status: 'applying' } });
     const guarded = { ...deps, checkApproval: () => { check(item); } };
     if (workspace(operation)) {
       if (await identities(f, input) !== item.folders) throw conflict();
@@ -325,7 +349,7 @@ export function registerDelegations(app: FastifyInstance, opts: ServerOptions, d
         result = { agentDefaults: config.agentDefaults, desktop: config.desktopNotify, usage: AGENT_KINDS.map(agent => ({ agent, usage: manager.usageOf(agent) })) };
         break;
       default: {
-        // 同じ画面の権限で既存ハンドラーを通す。許可された固定経路だけに限定する。
+        // 判定した1操作に限り、同じ接続元で既存ハンドラーを通す。
         const { method, url, payload } = requestFor(operation, input);
         if (method === 'HUB' || method === 'DEVICE') throw invalid();
         if (['session.delete', 'session.stop'].includes(operation) || (operation === 'session.update' && input.archived)) {
@@ -334,7 +358,7 @@ export function registerDelegations(app: FastifyInstance, opts: ServerOptions, d
         if (operation.startsWith('machine.') && method !== 'GET' &&
           config.folders.some(x => x.machine === input.id && manager.projectBusy(x))) throw conflict();
         const res = await app.inject({ method, url, payload, headers: {
-          host: req.headers.host, origin: req.headers.origin, 'sec-fetch-site': 'same-origin',
+          host: req.headers.host, origin: req.headers.origin ?? 'http://' + req.headers.host, 'sec-fetch-site': 'same-origin',
           ...(item.user && { 'tailscale-user-login': item.user }), ...(payload && { 'content-type': 'application/json' }),
         } });
         if (res.statusCode >= 300) throw new HttpError(res.statusCode, '画面の API が操作を受け付けませんでした');
@@ -354,6 +378,29 @@ export function registerDelegations(app: FastifyInstance, opts: ServerOptions, d
     finish(item, 'applied', spec.read ? '結果を依頼元の会話に共有しました' : '操作が完了しました');
   }
 
+  // 非同期の再判定中は取り下げを優先。古い画面・並行した実行・フックの拒否で確定済みの状態を上書きしない。
+  const checking = new Set<string>();
+  async function recheck(item: PendingOperation, ownerApproval = false) {
+    const { row } = item;
+    if (checking.has(row.id)) throw conflict();
+    checking.add(row.id);
+    try {
+      const decision = await permission(config, check(item), row, item.scope!);
+      if (row !== item.row) throw conflict();
+      check(item);
+      if (decision === 'deny' || decision === 'unknown' ||
+          (decision === 'ask' && !ownerApproval && item.authorized !== 'owner')) {
+        finish(item, 'denied', '実行時に権限を確認できませんでした');
+        return false;
+      }
+      return true;
+    } catch (error) {
+      if (row !== item.row) throw error;
+      finish(item, 'conflict', '対象の状態が変わりました。再確認してください');
+      return false;
+    } finally { checking.delete(row.id); }
+  }
+
   async function apply(item: PendingOperation, req?: FastifyRequest) {
     try { await execute(item, req); }
     catch (error) {
@@ -362,27 +409,51 @@ export function registerDelegations(app: FastifyInstance, opts: ServerOptions, d
     }
   }
 
-  app.post<{ Params: { id: string } }>('/api/delegations/:id/decision', async req => {
+  // セッションの通常の approve で一回だけ受け付ける。Driver には転送しない。
+  async function approve(req: FastifyRequest, sessionId: string, action: Extract<UserAction, { type: 'approve' }>) {
     owner(req);
-    fields(req.body, ['key', 'decision', 'screen']);
-    const { key, decision, screen } = req.body;
-    expireResults();
-    const item = manager.delegations.get(req.params.id);
-    if (!item || !item.row.review || key !== item.row.review.key) throw conflict();
-    const { row } = item;
-    if (decision === 'cancel') withdraw(item, '本人');
-    else if (row.status !== 'pending') throw conflict();
-    else if (decision === 'deny') finish(item, 'denied');
-    else if (decision === 'approve') {
-      const target = row.review!.input.target;
-      if (catalog[row.operation].method === 'DEVICE') {
-        if ((screen !== 'phone' && screen !== 'desktop') || (target !== 'here' && target !== screen)) throw conflict();
-        if (screen !== 'desktop' && ['device.layout', 'device.shortcut'].includes(row.operation)) throw forbidden();
-      } else if (screen !== undefined) throw invalid();
+    const item = all().find(x => x.row.sessionId === sessionId && x.row.status === 'pending' &&
+      x.row.review && action.requestId === 'delegation:' + x.row.review.key);
+    if (!item) throw conflict();
+    const pending = item.row;
+    if (action.decision === 'deny') {
+      if (action.note && !sensitive(action.note)) item.result = { note: action.note };
+      finish(item, 'denied');
+    } else if (action.decision !== 'allow') throw forbidden();
+    else if (await recheck(item, true)) {
+      if (item.row !== pending) throw conflict();
       item.user = req.tailscaleUser;
+      item.authorized = 'owner';
       await apply(item, req);
-    } else throw invalid();
-    return { status: item.row.status, receipt: item.receipt, expires: item.receipt ? item.row.expires : undefined };
+    }
+    return { ok: true, status: item.row.status };
+  }
+
+  app.post<{ Params: { id: string } }>('/api/delegations/:id/cancel', async req => {
+    owner(req);
+    fields(req.body, ['key']);
+    const item = manager.delegations.get(req.params.id);
+    if (!item?.row.review || req.body.key !== item.row.review.key) throw conflict();
+    withdraw(item, '本人');
+    return { status: item.row.status };
+  });
+
+  // 判定済みの操作だけを、対象に合う最初の本人画面が引き受ける。
+  app.post<{ Params: { id: string } }>('/api/delegations/:id/claim', async req => {
+    owner(req);
+    fields(req.body, ['key', 'screen']);
+    const { key, screen } = req.body;
+    const item = manager.delegations.get(req.params.id);
+    if (!item?.authorized || item.row.status !== 'ready' || !item.row.review || item.row.review.key !== key) throw conflict();
+    const { target } = item.row.review.input;
+    if ((screen !== 'phone' && screen !== 'desktop') || (target !== 'here' && target !== screen) ||
+        (screen !== 'desktop' && ['device.layout', 'device.shortcut'].includes(item.row.operation))) throw conflict();
+    const ready = item.row;
+    if (!await recheck(item) || item.row !== ready) throw conflict();
+    const { review, ...entry } = item.row;
+    commit(item, { ...item, user: req.tailscaleUser, receipt: randomUUID(),
+      row: { ...entry, status: 'device', expires: Date.now() + resultTtl } });
+    return { receipt: item.receipt, expires: item.row.expires };
   });
 
   app.post<{ Params: { id: string } }>('/api/delegations/:id/report', async req => {
@@ -410,13 +481,13 @@ export function registerDelegations(app: FastifyInstance, opts: ServerOptions, d
     if (writes?.retired || !manager.delegations.size) return;
     expireResults();
     for (const item of all()) {
-      if (item.row.status !== 'queued') continue;
+      if (item.row.status !== 'queued' || checking.has(item.row.id)) continue;
       try {
         const s = manager.get(item.row.sessionId);
         if (workspace(item.row.operation) ? manager.projectBusy(current(s)) : manager.busy(s.id)) continue;
       } catch { finish(item, 'conflict'); continue; }
       if (writes) writes.count++;
-      void apply(item).catch(reportFailure).finally(() => { if (writes) writes.count--; });
+      void recheck(item).then(ok => ok && item.row.status === 'queued' ? apply(item) : undefined).catch(reportFailure).finally(() => { if (writes) writes.count--; });
     }
   }
   const timer = setInterval(() => {
@@ -425,4 +496,5 @@ export function registerDelegations(app: FastifyInstance, opts: ServerOptions, d
   }, 1000);
   timer.unref();
   app.addHook('onClose', async () => { clearInterval(timer); });
+  return approve;
 }
