@@ -121,6 +121,7 @@ const SELF_READS = new Set([
 ]);
 
 export function restrictedMayCall(method: string, route: string | undefined, session?: string, target?: string): boolean {
+  if (session && method === 'POST' && route === '/api/delegations/:id/withdraw') return true;
   if (session && route === '/api/delegations' && (method === 'GET' || method === 'POST')) return true;
   if (method === 'GET' || method === 'HEAD') {
     if (route === '/api/guide' || route === '/api/info' || route === '/api/sessions') return true;

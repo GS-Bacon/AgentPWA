@@ -3,10 +3,11 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import WebSocket from 'ws';
 import type { AgentDriver, AgentKind, DriverSession, StartOptions, UserAction } from '@agentpwa/shared';
+import { migrateDelegations } from '../src/delegation-store.ts';
 import { catalog, requestFor } from '../src/operation-catalog.ts';
 import { classifyCaller, restrictedMayCall, withFrameAncestors } from '../src/auth.ts';
 import { loadConfig, type HubConfig } from '../src/config.ts';
@@ -581,6 +582,11 @@ describe('複数フォルダのプロジェクト', () => {
 describe('本人が委任した操作', () => {
   const web = { ...BROWSER, 'sec-fetch-site': 'same-origin' };
   const base = '/api/delegations';
+  afterEach(() => vi.useRealTimers());
+  function nextDay() {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(Date.now() + 86_400_000);
+  }
   async function fixture() {
     const ctx = await setup();
     const { config, b, call, asSession } = ctx;
@@ -597,7 +603,17 @@ describe('本人が委任した操作', () => {
     const decide = (id: string, key: string, decision = 'approve', headers: Record<string, string> = web) =>
       call('POST', base + '/' + id + '/decision', headers, { key, decision });
     const state = async (headers = ai) => (await call('GET', base, headers)).json();
-    return { ...ctx, workspace, ai, propose, review, decide, state };
+    const withdraw = (id: string, headers = ai, body = {}) => call('POST', base + '/' + id + '/withdraw', headers, body);
+    async function restart() {
+      await app!.close();
+      store!.close();
+      store = new Store(path.join(dir, 'hub.db'));
+      const manager = new SessionManager(store, new Map([['codex', ctx.codex.driver]]), config);
+      manager.init();
+      app = await buildServer({ manager, config, configPath: path.join(dir, 'config.json'), fakeAgents: [] });
+      return manager;
+    }
+    return { ...ctx, workspace, ai, propose, review, decide, state, withdraw, restart };
   }
 
   it('全操作で許可の持ち込みを拒否し、既存 API の経路は固定する', async () => {
@@ -641,6 +657,7 @@ describe('本人が委任した操作', () => {
     expect((await state()).requests[0]).not.toHaveProperty('review');
     expect((await state(asSession(a.id))).requests).toEqual([]);
     expect((await state(asSession(a.id))).operations).not.toHaveProperty('workspace.add');
+    nextDay();
     const [{ review: { key, input } }] = await review();
     expect(input.workspace).toEqual(workspace);
     for (const headers of [ai, asSession(a.id), LOCAL, BROWSER, { ...web, ...ai }]) {
@@ -653,6 +670,8 @@ describe('本人が委任した操作', () => {
     expect((await decide(id, key)).statusCode).toBe(409);
     expect(config.folders).toEqual(orig);
     expect(codex.starts).toHaveLength(1);
+    vi.setSystemTime(Date.now() + 86_400_000);
+    expect((await review())[0]).toMatchObject({ status: 'queued', review: { input } });
     codex.statuses.get(b.id)!('idle');
     await expect.poll(async () => (await state()).requests[0].status, { timeout: 3500 }).toBe('applied');
     expect(config.folders).toEqual([orig[0], { ...orig[1], workspace }]);
@@ -663,10 +682,10 @@ describe('本人が委任した操作', () => {
     expect((await propose()).json()).toEqual({ id, status: 'applied' });
   });
 
-  it('拒否・取消・失効・競合で保存しない。Claude では追加フォルダ不可', async () => {
-    const { propose, decide, review, a, asSession, config, b, manager, codex, workspace } = await fixture();
+  it('拒否・取り下げ・競合で保存しない。Claude では追加フォルダ不可', async () => {
+    const { propose, decide, review, a, asSession, config, b, codex, workspace } = await fixture();
     expect((await propose('workspace.add', { workspace }, 'request-cl', asSession(a.id))).statusCode).toBe(400);
-    for (const kind of ['deny', 'cancel', 'expire', 'conflict']) {
+    for (const kind of ['deny', 'cancel', 'withdraw', 'conflict']) {
       const { id } = (await propose('workspace.add', { workspace }, 'request-' + kind)).json();
       const [{ review: { key } }] = await review();
       if (kind === 'deny') expect((await decide(id, key, 'deny')).json().status).toBe('denied');
@@ -676,7 +695,7 @@ describe('本人が委任した操作', () => {
         expect((await decide(id, key, 'cancel')).json().status).toBe('canceled');
         codex.statuses.get(b.id)!('idle');
       }
-      if (kind === 'expire') manager.delegations.get(id)!.row.expires = 0;
+      if (kind === 'withdraw') expect((await decide(id, key, 'cancel')).json().status).toBe('canceled');
       if (kind === 'conflict') {
         fs.appendFileSync(path.join(dir, 'config.json'), ' ');
         expect((await decide(id, key)).json().status).toBe('conflict');
@@ -684,6 +703,118 @@ describe('本人が委任した操作', () => {
       expect((await decide(id, key)).statusCode).toBe(409);
       expect(config.folders[1].workspace).toBeUndefined();
     }
+  });
+
+  it('依頼元の会話だけが確認待ちと予約を取り下げられ、古い画面や再送では実行できない', async () => {
+    const { propose, review, decide, withdraw, workspace, asSession, a, b, codex, config, state, ai } = await fixture();
+    for (const queued of [false, true]) {
+      const send = () => propose('workspace.add', { workspace }, 'request-' + queued);
+      const { id } = (await send()).json();
+      const [{ review: { key } }] = await review();
+      if (queued) {
+        codex.statuses.get(b.id)!('running');
+        expect((await decide(id, key)).json().status).toBe('queued');
+      }
+      expect((await withdraw(id, asSession(a.id))).statusCode).toBe(409);
+      expect((await withdraw(id, ai, { decision: 'approve' })).statusCode).toBe(400);
+      expect((await withdraw(id)).json().status).toBe('canceled');
+      expect((await withdraw(id)).statusCode).toBe(409);
+      expect((await decide(id, key)).statusCode).toBe(409);
+      expect((await send()).json()).toEqual({ id, status: 'canceled' });
+      expect((await state()).requests.at(-1).detail).toContain('取り下げ');
+      codex.statuses.get(b.id)!('idle');
+    }
+    expect(config.folders[1].workspace).toBeUndefined();
+  });
+
+  it('再起動で確認内容と予約を復元し、古い印・二重許可・終了した依頼の再利用を防ぐ', async () => {
+    const { propose, review, decide, b, codex, config, restart, workspace, manager } = await fixture();
+    await manager.action(b.id, { type: 'send', text: '確認' });
+    codex.statuses.get(b.id)!('running');
+    const { id } = (await propose()).json();
+    const [{ review: { key } }] = await review();
+    expect((await decide(id, key)).json().status).toBe('queued');
+    await propose('session.list', {}, 'another-id');
+    const [other] = await review();
+    nextDay();
+    await restart();
+    const [pending, queued] = await review();
+    expect(pending).toMatchObject({ status: 'pending', id: other.id });
+    expect(queued).toMatchObject({ id, status: 'queued', review: { input: { workspace }, before: { workspace: [] } } });
+    expect((await decide(other.id, other.review.key)).statusCode).toBe(409);
+    expect((await decide(other.id, pending.review.key, 'cancel')).json().status).toBe('canceled');
+    expect((await decide(id, queued.review.key)).statusCode).toBe(409);
+    await expect.poll(async () => (await review())[1].status, { timeout: 3500 }).toBe('applied');
+    expect(config.folders[1].workspace).toEqual(workspace);
+    await restart();
+    expect((await review()).map((r: { status: string }) => r.status)).toEqual(['canceled', 'applied']);
+    expect((await decide(id, key)).statusCode).toBe(409);
+  });
+
+  it('稼働中の更新では旧期限内の依頼だけを移行し、失効・拒否済みを復活させない', async () => {
+    const { manager, propose, review, decide, restart } = await fixture();
+    await propose();
+    await propose('session.list', {}, 'timed-out');
+    await propose('session.list', {}, 'rejected');
+    const [denied, old, active] = await review();
+    await decide(denied.id, denied.review.key, 'deny');
+    manager.delegations.get(old.id)!.row.expires = Date.now() - 1;
+    manager.delegations.get(active.id)!.row.expires = Date.now() + 60_000;
+    migrateDelegations(manager.storage, dir, manager.delegations);
+    nextDay();
+    await restart();
+    const rows = await review();
+    expect(rows.map((r: { status: string }) => r.status)).toEqual(['denied', 'expired', 'pending']);
+    expect(rows[2].review.input).toEqual(active.review.input);
+    expect((await decide(old.id, old.review.key)).statusCode).toBe(409);
+    expect((await decide(active.id, rows[2].review.key)).json().status).toBe('applied');
+  });
+
+  it('予約後に設定の版が変わった場合は再起動後も適用しない', async () => {
+    const { b, codex, config, propose, review, decide, restart } = await fixture();
+    codex.statuses.get(b.id)!('running');
+    await propose();
+    const [row] = await review();
+    expect((await decide(row.id, row.review.key)).json().status).toBe('queued');
+    fs.appendFileSync(path.join(dir, 'config.json'), ' ');
+    await restart();
+    await expect.poll(async () => (await review())[0].status, { timeout: 3500 }).toBe('conflict');
+    expect(config.folders[1].workspace).toBeUndefined();
+  });
+
+  it('復元不能な予約を失効させ、古い保存内容だけが戻っても再実行しない', async () => {
+    const { propose, review, decide, restart, b, codex, manager, config } = await fixture();
+    codex.statuses.get(b.id)!('running');
+    await propose();
+    const [row] = await review();
+    expect((await decide(row.id, row.review.key)).json().status).toBe('queued');
+    const cache = 'delegations.resume.v1';
+    const saved = manager.storage.cacheValue(cache)!;
+    manager.storage.setCacheValue(cache, '');
+    const restored = await restart();
+    expect((await review())[0].status).toBe('expired');
+    restored.storage.setCacheValue(cache, saved);
+    await restart();
+    expect((await review())[0].status).toBe('expired');
+    expect((await decide(row.id, row.review.key)).statusCode).toBe(409);
+    expect(config.folders[1].workspace).toBeUndefined();
+  });
+
+  it('履歴を整理しても未処理を残し、取り下げた依頼の再送を断る', async () => {
+    const { propose, review, decide, manager } = await fixture();
+    await propose();
+    const [waiting] = await review();
+    const send = () => propose('session.list', {}, 'withdrawn');
+    await send();
+    const [other] = await review();
+    await decide(other.id, other.review.key, 'cancel');
+    for (let i = 0; i < 198; i++) {
+      manager.delegations.set(String(i), { row: { ...manager.delegations.get(other.id)!.row, id: String(i) },
+        revision: '', digest: '', requestId: '' });
+    }
+    expect((await propose('session.list', {}, 'next-request')).statusCode).toBe(200);
+    expect((await review()).at(-1)).toEqual(waiting);
+    expect((await send()).statusCode).toBe(409);
   });
 
   it('認証・承認・経路の指定を拒否し、両 AI の設定と共有の範囲を固定する', async () => {
@@ -746,9 +877,11 @@ describe('本人が委任した操作', () => {
     const { propose, review, decide, call, ai } = await fixture();
     await propose('device.layout', { target: 'desktop', action: 'equalize' });
     const [{ id, review: { key } }] = await review();
+    nextDay();
     const decision = (screen: string) => call('POST', base + '/' + id + '/decision', web, { key, decision: 'approve', screen });
     expect((await decision('phone')).statusCode).toBe(409);
-    const { receipt } = (await decision('desktop')).json();
+    const { receipt, expires } = (await decision('desktop')).json();
+    expect(expires).toBe(Date.now() + 15 * 60_000);
     expect(receipt).toBeTruthy();
     const url = base + '/' + id + '/report';
     expect((await call('POST', url, ai, { receipt, ok: true })).statusCode).toBe(403);

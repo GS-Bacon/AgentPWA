@@ -1509,6 +1509,7 @@ section[data-pane]:focus-visible { outline: none; }
 .delegation h4 { margin: 12px 0 4px; }
 .delegation ul { padding-left: 18px; }
 .delegation pre { background: var(--bg-muted); padding: 8px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; }
-.delegation-actions .btn { min-height: 40px; }
+.delegation-actions { margin-top: 10px; flex-wrap: wrap; }
+.delegation section > .btn, .delegation-actions .btn { min-height: 40px; }
 .delegation-manual { position: fixed; z-index: 72; top: max(12px, env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); width: min(500px, 96vw); display: flex; align-items: center; gap: 8px; padding: 10px; border: 1px solid var(--border); background: var(--surface-panel); }
 .delegation-manual span { flex: 1; font-size: 13px; overflow-wrap: anywhere; }
