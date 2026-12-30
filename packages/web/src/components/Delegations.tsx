@@ -19,7 +19,7 @@ export function DelegationButton({ sessionId }: { sessionId?: string }) {
   const own = rows.filter(r => !sessionId || r.sessionId === sessionId);
   const waiting = own.filter(active);
   const row = waiting[0] ?? own[0];
-  if (!row || (sessionId && !waiting.length && (dismissed === row.id || Date.now() > row.expires))) return null;
+  if (!row || (sessionId && !waiting.length && (dismissed === row.id || Date.now() > (row.expires ?? row.created)))) return null;
   return <div className="delegation-bar">
     <button className="btn-link" onClick={() => open(sessionId ?? '*')}>
       {sessionId ? labels[row.status] + ' · ' + row.label : 'AI への操作の委任・履歴'}
@@ -96,7 +96,8 @@ export function DelegationHost({ phone, archivedOpen, setArchivedOpen, children 
     void load();
     return () => { stale = true; clearTimeout(timer); };
   }, [enabled, seq, reload]);
-  const selected = rows.filter(r => filter === '*' || r.sessionId === filter);
+  const selected = rows.filter(r => filter === '*' || r.sessionId === filter)
+    .sort((a, b) => Number(active(b)) - Number(active(a)));
   const canUse = (row: Delegation) => {
     if (manual && rows.some(r => r.id === manual.row.id && r.status === 'device') && row.operation === 'device.assist') return false;
     const target = row.review?.input.target;
@@ -122,7 +123,7 @@ export function DelegationHost({ phone, archivedOpen, setArchivedOpen, children 
       } else if (result.receipt) {
         let ok = false;
         try {
-          if (Date.now() >= row.expires || !canUse(row) ||
+          if (Date.now() >= (result.expires ?? row.expires ?? 0) || !canUse(row) ||
             (row.operation !== 'device.open' && JSON.stringify(before) !== JSON.stringify(deviceState(row.operation, archivedOpen))))
             throw new Error('端末の状態が変わりました。');
           await runDevice(row.operation, row.review.input, setArchivedOpen);
@@ -163,8 +164,12 @@ export function DelegationHost({ phone, archivedOpen, setArchivedOpen, children 
               <p role="status">{labels[row.status]}　{row.detail}</p>
               {row.review && <>
                 <Changes row={row} before={before} />
-                <p>期限　{new Date(row.expires).toLocaleString()}</p>
-                {row.status === 'queued' && <button className="btn" disabled={busy} onClick={() => decide(row, 'cancel', before)}>予約を取り消す</button>}
+                {(row.status === 'pending' || row.status === 'queued') && <>
+                  <p>{row.expires ? '期限　' + new Date(row.expires).toLocaleString() : '期限はありません。実行前なら取り下げられます。'}</p>
+                  <button className="btn" disabled={busy} onClick={() => decide(row, 'cancel', before)}>
+                    {row.status === 'queued' ? '予約を取り下げる' : '依頼を取り下げる'}
+                  </button>
+                </>}
                 {row.status === 'pending' && <>
                   {row.operation === 'session.action' && row.review.input.type !== 'rewind' && row.review.input.id === row.sessionId &&
                     <p>この会話が作業中の場合は終了後に適用します。</p>}

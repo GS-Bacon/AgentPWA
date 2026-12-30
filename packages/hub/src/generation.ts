@@ -22,6 +22,7 @@ import { createFakeDriver } from './fake-driver.ts';
 import type { LocalRunnerStatus } from './api.ts';
 import { buildServer } from './server.ts';
 import { SessionManager } from './sessions.ts';
+import { migrateDelegations } from './delegation-store.ts';
 import { loadSessionSecret, SessionTokens } from './session-token.ts';
 
 const HOST = '127.0.0.1';
@@ -116,7 +117,8 @@ export async function prepare(host: Host, commit: string | undefined, previous?:
   });
   aidb.on('notify', (n: AidbNotice) => void notifier.dispatch(todoNotice(n, aidb.noticeTarget(n))));
 
-  const writes = { count: 0, retired: false };
+  // 更新準備中の新旧 Hub が同じ予約を実行しないよう、切り替えまでは書き込まない。
+  const writes = { count: 0, retired: !!previous };
   try {
     const app = await buildServer({ writes, manager, machines, ...(localRunnerStatus ? { localRunner: localRunnerStatus } : {}),
       aidb, refs, push, notifier, presence, desktop, config, configPath, accessRequests, webDist, log: hubLog,
@@ -136,8 +138,10 @@ export async function prepare(host: Host, commit: string | undefined, previous?:
         stopMemory ??= watchMemory(hubLog.dir, localRunner?.memoryPid);
         aidb.sync();
         if (previous && remoteCodex) {
+          if (previous.delegations) migrateDelegations(store, config.dataDir, previous.delegations);
           machines.replaceDrivers(createClaudeDriver, remoteCodex);
           manager.takeOver(previous);
+          writes.retired = false;
           previous = undefined;
         } else manager.scheduleAutoResume();
         // 旧データの読み取りに失敗しても稼働版の切り替えは完了させる。
