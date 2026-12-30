@@ -114,7 +114,7 @@ const MODELS_CACHE_MS = 60 * 60_000;
 const FULL_AUTO_DENIED = '「すべて自動」は、このプロジェクトでは許可されていません（追加フォルダがなく、allowFullAuto: true の場合だけ使えます）';
 
 export interface SessionManagerEvents {
-  session: [SessionSummary];
+  session: [SessionSummary, SessionEvent?];
   /** セッションを削除した */
   removed: [string];
   event: [SessionEvent];
@@ -1530,7 +1530,7 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
       this.store.recordEvent(full, next, images, forkFrom);
     }
     this.emit('event', full);
-    if (ev.type !== 'message_delta' || rec.status !== next.status) this.emit('session', this.summary(next));
+    if (ev.type !== 'message_delta' || rec.status !== next.status) this.emit('session', this.summary(next), full);
   }
 }
 

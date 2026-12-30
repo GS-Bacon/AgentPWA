@@ -718,12 +718,20 @@ export interface Delegation {
   review?: { key: string; before: unknown; input: Record<string, unknown> };
 }
 
+export type TrafficMode = 'normal' | 'saver' | 'ultra';
+/** 保存データには加えず、Web への送信時だけ付ける。 */
+export type DisplayEvent = SessionEvent & { deferred?: boolean };
+export type SessionPatch = { id: string; changes: Partial<SessionSummary>; unset: (keyof SessionSummary)[] };
+
 export type ServerMessage =
   | { type: 'delegations_changed' }
   /** 詳細の購読を開始した時点の末尾。履歴の取得と購読の行き違いを補う。 */
   | { type: 'stream_ready'; latest: Record<string, number> }
-  | { type: 'hello'; sessions: SessionSummary[]; info: HubInfo }
-  | { type: 'session'; session: SessionSummary }
+  | { type: 'hello'; sessions: SessionSummary[]; info: HubInfo; mode?: TrafficMode; cursor?: string; removed?: string[] }
+  | { type: 'session'; session: SessionSummary; cursor?: string }
+  | { type: 'session_patch'; patch: SessionPatch; cursor?: string }
+  /** fromSeq から末尾までの連続区間。同じ区間の古い使用量・断片はまとめる。 */
+  | { type: 'events'; events: DisplayEvent[]; fromSeq: number }
   /** セッションを削除したとき（各端末はペインを閉じ、件数を数え直す） */
   | { type: 'session_removed'; sessionId: string }
   /**
@@ -760,4 +768,4 @@ export type ClientMessage =
    * stream: 購読するセッションを送るたびに置き換える。details 指定時は詳細全体を絞る。
    * 旧版は断片だけを絞る。未指定の接続には全部送る。
    */
-  | { type: 'stream'; sessions: string[]; details?: boolean };
+  | { type: 'stream'; sessions: string[]; details?: boolean; hidden?: boolean };

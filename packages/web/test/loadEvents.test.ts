@@ -38,6 +38,28 @@ afterEach(() => {
 });
 
 describe('loadEvents', () => {
+  it.each([['saver', 100], ['ultra', 50]] as const)('%s は初回の履歴を絞り、まとめた区間と一覧の差分を補完なしで反映する', async (mode, size) => {
+    const info = store.getState().info;
+    const sessions = [{ id: 's1', lastSeq: 1000, activity: 'test' }, { id: 's2' }];
+    store.handleServerMessage({ type: 'hello', mode, sessions, info, cursor: '1' } as ServerMessage);
+    before.mockResolvedValueOnce(Array.from({ length: size + 1 }, (_, i) => ev(1000 - size + i)));
+    await store.loadEvents('s1');
+    expect(before).toHaveBeenCalledWith('s1', Number.MAX_SAFE_INTEGER, size + 1);
+    expect(store.getState().events.s1).toHaveLength(size);
+    store.handleServerMessage({ type: 'events', fromSeq: 1001, events: [ev(1004), ev(1005)] } as unknown as ServerMessage);
+    expect(store.getState().events.s1.at(-1)?.seq).toBe(1005);
+    store.handleServerMessage({ type: 'session_patch', patch: { id: 's1', changes: { lastSeq: 1005 }, unset: ['activity'] } });
+    store.handleServerMessage({ type: 'hello', mode, sessions: [], removed: ['s2'], info, cursor: '2' } as ServerMessage);
+    expect(store.getState().sessions.s1).toEqual({ id: 's1', lastSeq: 1005 });
+    expect(store.getState().sessions.s2).toBeUndefined();
+    expect(events).not.toHaveBeenCalled();
+    events.mockResolvedValueOnce([ev(1006), ev(1007)]);
+    store.handleServerMessage({ type: 'events', fromSeq: 1007, events: [ev(1007)] } as unknown as ServerMessage);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(events).toHaveBeenCalledWith('s1', 1005, 5000);
+    expect(store.getState().events.s1.at(-1)?.seq).toBe(1007);
+  });
+
   it('購読前に取得した履歴より新しい末尾があれば差分を一度だけ補う', async () => {
     events.mockResolvedValueOnce([ev(1)]).mockResolvedValueOnce([ev(2)]);
     await store.loadEvents('s1');

@@ -4,12 +4,15 @@ import { useSyncExternalStore } from 'react';
 import { agentRecord, type AgentKind, type EffortLevel, type SessionEvent, type WorkspaceFolder } from '@agentpwa/shared';
 import type { AidbChange, AidbDbStatus, AidbViewPrefs, ClientMessage, CreateSessionRequest, HubInfo, Notice, ProjectColor, ProjectTag, ServerMessage, SessionSummary, UsageInfo } from '@agentpwa/hub/api';
 import type { TodoLocation } from './todoWindow.ts';
+import { countBytes, effectiveMode, historyPage, preference, preferenceKey, setEffectiveMode, type Preference } from './traffic.ts';
 import { api } from './api.ts';
 import { logClientError, logClientPerf, webBuild } from './clientLog.ts';
 
 export interface State {
   delegationSeq?: number;
   outputJump?: {id: string; seq: number};
+  trafficMode?: ReturnType<typeof effectiveMode>;
+  preference?: Preference;
   connected: boolean;
   /** 一度でも接続できたか（最初の読み込み表示に使う） */
   ready: boolean;
@@ -92,6 +95,7 @@ export function useStore<T>(selector: (s: State) => T): T {
       return () => listeners.delete(cb);
     },
     () => selector(state),
+    () => selector(state),
   );
 }
 
@@ -139,15 +143,15 @@ export function useThrottledStore<T>(selector: (s: State) => T, ms: number): T {
 const loading = new Map<string, Promise<void>>();
 /** Hub が 1 回に返すイベントの上限（packages/hub/src/db.ts の EVENTS_PAGE） */
 const EVENTS_PAGE = 5000;
-const HISTORY_PAGE = 500;
 const backfills = new Map<string, Promise<void>>();
 
 /** 境界の手前を 1 件多く取得し、断片の削除で連番でなくても続きの有無を判定する。 */
 async function prependPage(id: string, first?: SessionEvent) {
-  const page = await api.eventsBefore(id, first?.seq ?? Number.MAX_SAFE_INTEGER, HISTORY_PAGE + 1);
+  const size = historyPage();
+  const page = await api.eventsBefore(id, first?.seq ?? Number.MAX_SAFE_INTEGER, size + 1);
   if (!state.sessions[id] || state.events[id]?.[0] !== first) return;
-  const older = page.length > HISTORY_PAGE;
-  const prefix = older ? page.slice(-HISTORY_PAGE) : page;
+  const older = page.length > size;
+  const prefix = older ? page.slice(-size) : page;
   set((s) => ({
     events: { ...s.events, [id]: [...prefix, ...(s.events[id] ?? [])] },
     older: { ...s.older, [id]: older },
@@ -185,7 +189,7 @@ function mergeEvents(id: string, incoming: SessionEvent[]): void {
 }
 
 /**
- * 通信の失敗（fetch 自体の失敗。iOS の「Load failed」・Chrome の「Failed to fetch」）で読み込めなかったセッション。
+ * 非表示中に保留した読み込みと通信の失敗（fetch 自体の失敗。iOS の「Load failed」・Chrome の「Failed to fetch」）で読み込めなかったセッション。
  * 次の hello（つなぎ直し）で読み直す。初めての読み込みが失敗すると state.events に載らず、hello の読み直しから漏れるため
  */
 const failedLoads = new Set<string>();
@@ -212,13 +216,17 @@ export function loadEvents(id: string): Promise<void> {
 function loadEventsTry(id: string, attempt: number): Promise<void> {
   const running = loading.get(id);
   if (running) return running;
+  if (paused()) {
+    failedLoads.add(id);
+    return Promise.resolve();
+  }
   reloadAfter.delete(id);
   // 取りに行く前に、このセッションの断片を送ってもらう（取ったあとの断片を取りこぼさないため）
   syncStream(id);
   const p = (async () => {
     try {
       // 初回だけ末尾から読む。再接続とライブ配信の欠落は従来どおり最後の seq 以降をすべて補う。
-      if (!state.events[id] && state.sessions[id]?.lastSeq > HISTORY_PAGE) {
+      if (!state.events[id] && (effectiveMode() !== 'normal' || state.sessions[id]?.lastSeq > historyPage())) {
         await prependPage(id);
         failedLoads.delete(id);
         return;
@@ -243,7 +251,7 @@ function loadEventsTry(id: string, attempt: number): Promise<void> {
         if (unloading || !state.connected) return;
         if (attempt === 0) {
           setTimeout(() => {
-            if (failedLoads.has(id)) void loadEventsTry(id, 1);
+            if (!paused() && failedLoads.has(id)) void loadEventsTry(id, 1);
           }, LOAD_RETRY_MS);
           return;
         }
@@ -310,14 +318,20 @@ export function retainEvents(id: string): () => void {
 
 // 履歴を一時保持していても、閉じた会話の詳細は購読しない。再表示時に差分を取得する。
 let streamSent: string | null = null;
+let cursor: string | undefined;
+let selected = preference();
+function paused() {
+  return effectiveMode() !== 'normal' && typeof document !== 'undefined' && document.hidden;
+}
 
 function syncStream(extra?: string): void {
   if (!ws || ws.readyState !== 1 /* WebSocket.OPEN */) return;
-  const ids = [...new Set([...Object.keys(state.events).filter(id => !dropTimers.has(id)), ...loading.keys(), ...(extra ? [extra] : [])])].sort();
-  const key = ids.join(',');
+  const hidden = paused();
+  const ids = hidden ? [] : [...new Set([...Object.keys(state.events).filter(id => !dropTimers.has(id)), ...loading.keys(), ...(extra ? [extra] : [])])].sort();
+  const key = hidden ? 'hidden:' : ids.join(',');
   if (key === streamSent) return;
   streamSent = key;
-  sendToHub({ type: 'stream', sessions: ids, details: true });
+  sendToHub({ type: 'stream', sessions: ids, details: true, ...(hidden ? { hidden: true } : {}) });
 }
 
 // ---- WebSocket ----
@@ -415,7 +429,11 @@ export function onConnected(cb: () => void): () => void {
 
 /** WebSocket で Hub へ送る（つながっていなければ捨てる。つなぎ直したときに onConnected で送り直す） */
 export function sendToHub(m: ClientMessage): void {
-  if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(m));
+  if (ws?.readyState === WebSocket.OPEN) {
+    const raw = JSON.stringify(m);
+    ws.send(raw);
+    countBytes('wsOut', raw);
+  }
 }
 
 // ---- AI が作ったセッション ----
@@ -498,7 +516,10 @@ function onMessage(m: ServerMessage): void {
         logClientPerf('ws_reconnect', Date.now() - downSince, document.visibilityState);
         downSince = 0;
       }
-      const sessions: Record<string, SessionSummary> = {};
+      setEffectiveMode(m.mode ?? 'normal');
+      cursor = m.cursor;
+      const sessions: Record<string, SessionSummary> = m.removed ? { ...state.sessions } : {};
+      for (const id of m.removed ?? []) delete sessions[id];
       for (const s of m.sessions) sessions[s.id] = s;
       // 再接続時: 切れている間にアーカイブ・削除されたセッションも閉じる
       const closed = state.ready
@@ -513,14 +534,14 @@ function onMessage(m: ServerMessage): void {
         delete older[id];
       }
       const reconnected = state.ready;
-      set({ sessions, events, older, info: m.info, usage: m.info.usage, connected: true, ready: true, aidb: aidbMap(m.info.aidb?.dbs) });
+      set({ sessions, events, older, preference: selected, trafficMode: effectiveMode(), info: m.info, usage: m.info.usage, connected: true, ready: true, aidb: aidbMap(m.info.aidb?.dbs) });
       notifyClosed(closed);
       // 切れているあいだの aidb の変更は分からないので、開いている Todo は読み直す
       if (reconnected) for (const db of Object.keys(state.aidb)) notifyAidb(db, null);
       // 再接続時: 読み込み済みのセッションは差分を取り直し、通信の失敗で読み込めなかったセッションは読み直す
       for (const id of failedLoads) if (!sessions[id]) failedLoads.delete(id);
       for (const id of new Set([...Object.keys(state.events), ...failedLoads])) {
-        if (!dropTimers.has(id)) void loadEvents(id);
+        if (!paused() && !dropTimers.has(id) && (failedLoads.has(id) || !m.cursor || lastSeqOf(id) < sessions[id].lastSeq)) void loadEvents(id);
       }
       // つなぎ直した接続には、断片を受け取るセッションを伝え直す
       streamSent = null;
@@ -532,12 +553,26 @@ function onMessage(m: ServerMessage): void {
       for (const [id, seq] of Object.entries(m.latest)) {
         // 購読より HTTP が先に完了したときだけ再取得する。通信失敗時は通常の再試行に任せる。
         void Promise.resolve(loading.get(id)).then(() => {
-          if (state.events[id] && !dropTimers.has(id) && !failedLoads.has(id) && lastSeqOf(id) < seq) void loadEvents(id);
+          if (!paused() && state.events[id] && !dropTimers.has(id) && !failedLoads.has(id) && lastSeqOf(id) < seq) void loadEvents(id);
         });
       }
       break;
     }
+    case 'session_patch': {
+      const { id, changes, unset } = m.patch;
+      const previous = state.sessions[id];
+      if (!previous) {
+        cursor = undefined;
+        ws?.close();
+        break;
+      }
+      const session = { ...previous, ...changes };
+      for (const k of unset) delete session[k];
+      onMessage({ type: 'session', session, cursor: m.cursor });
+      break;
+    }
     case 'session': {
+      if (m.cursor) cursor = m.cursor;
       const prev = state.sessions[m.session.id];
       set((s) => ({ sessions: { ...s.sessions, [m.session.id]: m.session } }));
       if (prev && !prev.archived && m.session.archived) notifyClosed([m.session.id]);
@@ -560,8 +595,12 @@ function onMessage(m: ServerMessage): void {
       notifyClosed([id]);
       break;
     }
+    case 'events':
     case 'event': {
-      const id = m.event.sessionId;
+      const batch = m.type === 'events' ? m.events : [m.event];
+      const end = batch.at(-1);
+      if (!end || paused()) break;
+      const id = end.sessionId;
       const cur = state.events[id];
       if (!cur) {
         // 読み込んでいないセッションのイベントは捨てる（開いたときに取得する）。初めての読み込みの最中なら、終わってから差分を取る
@@ -570,10 +609,10 @@ function onMessage(m: ServerMessage): void {
       }
       const last = cur.length ? cur[cur.length - 1].seq : 0;
       // まとめた断片は fromSeq〜seq の分（Hub の ws-broadcast.ts）
-      const from = m.fromSeq ?? m.event.seq;
-      if (from === last + 1) mergeEvents(id, [m.event]);
+      const from = m.fromSeq ?? end.seq;
+      if (from === last + 1) mergeEvents(id, batch);
       // 抜けがあれば（まとめた断片の一部だけ持っていれば）取り直す。読み込み中なら、終わってからもう一度取る
-      else if (m.event.seq > last) {
+      else if (end.seq > last) {
         if (loading.has(id)) reloadAfter.add(id);
         else void loadEvents(id);
       }
@@ -617,23 +656,48 @@ function onMessage(m: ServerMessage): void {
   }
 }
 
+let canUnzip = typeof DecompressionStream !== 'undefined';
+export function selectTraffic(next: Preference) {
+  if (selected === next) return;
+  try { localStorage.setItem(preferenceKey, next); } catch { /* タブ内のみで適用 */ }
+  selected = next;
+  set({ preference: selected });
+  const old = ws;
+  connect();
+  old?.close();
+}
+
 export function connect(): void {
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
   connectStart = performance.now();
   // 自分の版の印を添える（Hub は POST /view の応答で、古い版の画面の数を返す）
   const build = webBuild();
-  const sock = new WebSocket(`${proto}//${location.host}/ws${build ? `?build=${encodeURIComponent(build)}` : ''}`);
+  const query = new URLSearchParams({ traffic: selected });
+  if (build) query.set('build', build);
+  if (cursor) query.set('cursor', cursor);
+  if (canUnzip) query.set('gzip', '1');
+  const sock = new WebSocket(`${proto}//${location.host}/ws?${query}`);
   ws = sock;
   sock.onopen = () => {
     retry = 0;
   };
+  // 圧縮一覧の展開が終わるまで、後続の更新を受信順に待たせる。
+  let decoding = Promise.resolve();
   sock.onmessage = (ev) => {
     if (ws !== sock) return;
-    try {
-      onMessage(JSON.parse(String(ev.data)) as ServerMessage);
-    } catch {
-      /* 壊れたメッセージは無視 */
-    }
+    const data: string | Blob = ev.data;
+    countBytes('wsIn', typeof data === 'string' ? data : data.size);
+    decoding = decoding.then(async () => {
+      if (ws !== sock) return;
+      const text = typeof data === 'string' ? data
+        : await new Response(data.stream().pipeThrough(new DecompressionStream('gzip'))).text();
+      if (ws === sock) onMessage(JSON.parse(text) as ServerMessage);
+    }).catch(() => {
+      if (ws !== sock) return;
+      if (typeof data !== 'string') canUnzip = false;
+      cursor = undefined;
+      sock.close();
+    });
   };
   sock.onclose = () => {
     if (ws !== sock) return;
@@ -664,12 +728,22 @@ if (typeof window !== 'undefined') {
     connect();
     old?.close();
   };
+  window.addEventListener('storage', e => {
+    if (e.key === preferenceKey) selectTraffic(preference(e.newValue));
+  });
   window.addEventListener('online', resume);
   window.addEventListener('pageshow', e => { if (e.persisted) resume(); });
   let backgroundAt = 0;
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) backgroundAt = Date.now();
-    else if (backgroundAt && Date.now()-backgroundAt > 30000 && ws?.readyState === WebSocket.OPEN) resume();
+    if (document.hidden) {
+      backgroundAt = Date.now();
+      syncStream();
+    } else {
+      if (backgroundAt && Date.now()-backgroundAt > 30000 && ws?.readyState === WebSocket.OPEN) resume();
+      else syncStream();
+      for (const id of failedLoads) if (!dropTimers.has(id)) void loadEvents(id);
+      backgroundAt = 0;
+    }
   });
 }
 

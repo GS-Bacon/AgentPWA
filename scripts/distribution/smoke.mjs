@@ -49,6 +49,8 @@ assert.deepEqual(JSON.parse(fs.readFileSync(config, 'utf8')).folders, JSON.parse
 const manifest = JSON.parse(fs.readFileSync(path.join(root, 'version.json')));
 assert.equal(manifest.platform, process.platform);
 assert.equal(manifest.node, execFileSync(node, ['--version'], options).trim());
+// 配布先のランタイムだけで画像変換用のネイティブ依存を読み込めること。
+execFileSync(node, ['-e', "require('sharp')({create:{width:4,height:4,channels:3,background:'red'}}).webp().toBuffer()"], options);
 assert.equal(manifest.aidb.version, aidb('--version').version);
 if (win) assert.equal(JSON.parse(execFileSync(env.ComSpec, ['/d', '/c', 'bin\\aidb.cmd --version'], options)).version, manifest.aidb.version);
 

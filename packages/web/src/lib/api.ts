@@ -1,4 +1,5 @@
 // Hub の REST API
+import { countBytes, previewQuery } from './traffic.ts';
 import type { AgentKind, ModelInfo, SessionEvent, SlashCommand, UserAction } from '@agentpwa/shared';
 import type {
   ProjectTarget, ProjectDeletePreview,
@@ -28,10 +29,12 @@ import type {
 } from '@agentpwa/hub/api';
 
 async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
+  const payload = body !== undefined ? JSON.stringify(body) : undefined;
+  if (payload) countBytes('httpOut', payload);
   const res = await fetch(url, {
     method,
     headers: body !== undefined ? { 'content-type': 'application/json' } : undefined,
-    body: body !== undefined ? JSON.stringify(body) : undefined,
+    body: payload,
     credentials: 'same-origin',
   });
   if (!res.ok) {
@@ -61,8 +64,9 @@ export const api = {
   info: () => req<HubInfo>('GET', '/api/info'),
   sessions: () => req<SessionSummary[]>('GET', '/api/sessions'),
   /** after より後のイベントを古い順に最大 limit 件（Hub の上限は 5000 件。続きは after をずらして取る） */
-  events: (id: string, after: number, limit: number) => req<SessionEvent[]>('GET', `/api/sessions/${id}/events?after=${after}&limit=${limit}`),
-  eventsBefore: (id: string, before: number, limit: number) => req<SessionEvent[]>('GET', `/api/sessions/${id}/events?before=${before}&limit=${limit}`),
+  events: (id: string, after: number, limit: number) => req<SessionEvent[]>('GET', `/api/sessions/${id}/events?after=${after}&limit=${limit}${previewQuery()}`),
+  eventsBefore: (id: string, before: number, limit: number) => req<SessionEvent[]>('GET', `/api/sessions/${id}/events?before=${before}&limit=${limit}${previewQuery()}`),
+  tool: (id: string, seq: number) => req<{ summary: string; output?: string }>('GET', `/api/sessions/${encodeURIComponent(id)}/tools/${seq}`),
   create: (body: CreateSessionRequest) => req<SessionSummary>('POST', '/api/sessions', body),
   sessionJobs: (id: string) => req<ProjectTag[]>('GET', `/api/sessions/${id}/jobs`),
   assignJob: (id: string, job: string) => req<{ job: string }>('POST', `/api/sessions/${id}/job`, { job }),

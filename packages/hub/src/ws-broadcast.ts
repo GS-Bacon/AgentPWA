@@ -4,7 +4,8 @@
 //   ほかのイベントが来たら、先にためた断片を送ってから送る（seq の順は崩さない）。
 // - 詳細の購読に対応する Web には、表示中の会話のイベントだけ送る。旧版は断片だけを絞る。
 import type { SessionEvent } from '@agentpwa/shared';
-import type { ServerMessage } from './api.ts';
+import { Saver, ListCursor } from './bandwidth.ts';
+import type { ServerMessage, SessionSummary, TrafficMode } from './api.ts';
 
 /** 送り先（ws の WebSocket の必要な部分） */
 export interface WsSink {
@@ -42,7 +43,8 @@ export function coalesceDeltas(deltas: readonly DeltaEvent[]): { event: DeltaEve
 
 export class WsBroadcaster {
   /** 接続 → 断片を受け取るセッション（null ならすべて） */
-  private clients = new Map<WsSink, { stream: Set<string> | null; details?: boolean }>();
+  readonly cursor = new ListCursor();
+  private clients = new Map<WsSink, { stream: Set<string> | null; details?: boolean; saver?: Saver }>();
   /** セッション → ためている断片 */
   private pending = new Map<string, { deltas: DeltaEvent[]; timer: NodeJS.Timeout }>();
 
@@ -52,36 +54,51 @@ export class WsBroadcaster {
     return this.clients.size;
   }
 
-  add(sock: WsSink): void {
-    this.clients.set(sock, { stream: null });
+  add(sock: WsSink, mode: TrafficMode = 'normal', list: SessionSummary[] = []): void {
+    if (mode === 'normal') this.clients.set(sock, { stream: null });
+    else {
+      const saver = new Saver(mode, this.cursor, m => writeSocket(sock, JSON.stringify(m)));
+      saver.seed(list);
+      this.clients.set(sock, { stream: new Set(), details: true, saver });
+    }
   }
 
   remove(sock: WsSink): void {
+    this.clients.get(sock)?.saver?.close();
     this.clients.delete(sock);
   }
 
   /** 新しく購読した会話だけ、購読開始時点の末尾を知らせる。 */
-  setStream(sock: WsSink, sessions: readonly string[], details = false): string[] {
+  setStream(sock: WsSink, sessions: readonly string[], details = false, hidden = false): string[] {
     const c = this.clients.get(sock);
     if (!c) return [];
     const next = new Set(sessions.slice(0, MAX_STREAM_SESSIONS));
     const added = details ? [...next].filter(id => !c.details || !c.stream?.has(id)) : [];
+    c.saver?.stream(next, hidden);
     c.stream = next;
     c.details = details;
     return added;
   }
 
   /** 全部の接続へ送る（JSON は1回だけ作る） */
-  broadcast(m: ServerMessage): void {
-    if (this.clients.size === 0) return;
-    const raw = JSON.stringify(m);
-    for (const s of this.clients.keys()) writeSocket(s, raw);
+  broadcast(m: ServerMessage, cause?: SessionEvent): void {
+    if (m.type === 'session') this.cursor.mark(m.session.id);
+    let raw: string | undefined;
+    for (const [s, c] of this.clients) {
+      if (c.saver) c.saver.update(m, cause);
+      else writeSocket(s, raw ??= JSON.stringify(m));
+    }
   }
 
   /** セッションのイベント（SessionManager の event） */
   event(ev: SessionEvent): void {
+    let normal = false;
+    for (const client of this.clients.values()) {
+      if (!client.saver) normal = true;
+      else if (client.stream?.has(ev.sessionId)) client.saver.event(ev);
+    }
+    if (!normal) return;
     if (ev.type === 'message_delta') {
-      if (this.clients.size === 0) return;
       const p = this.pending.get(ev.sessionId);
       if (p) p.deltas.push(ev);
       else {
@@ -94,7 +111,7 @@ export class WsBroadcaster {
     this.flush(ev.sessionId);
     let raw: string | undefined;
     for (const [socket, client] of this.clients) {
-      if (client.details && !client.stream?.has(ev.sessionId)) continue;
+      if (client.saver || (client.details && !client.stream?.has(ev.sessionId))) continue;
       raw ??= JSON.stringify({ type: 'event', event: ev });
       writeSocket(socket, raw);
     }
@@ -103,6 +120,8 @@ export class WsBroadcaster {
   /** セッションを削除した（ためている断片は捨てる） */
   removed(sessionId: string): void {
     this.drop(sessionId);
+    this.cursor.mark(sessionId);
+    for (const c of this.clients.values()) c.saver?.remove(sessionId);
     this.broadcast({ type: 'session_removed', sessionId });
   }
 
@@ -115,12 +134,13 @@ export class WsBroadcaster {
       // 1件だけなら今までと同じ形で送る（fromSeq を付けない）
       const m: ServerMessage = run.fromSeq === run.event.seq ? { type: 'event', event: run.event } : { type: 'event', event: run.event, fromSeq: run.fromSeq };
       const raw = JSON.stringify(m);
-      for (const [s, c] of this.clients) if (!c.stream || c.stream.has(sessionId)) writeSocket(s, raw);
+      for (const [s, c] of this.clients) if (!c.saver && (!c.stream || c.stream.has(sessionId))) writeSocket(s, raw);
     }
   }
 
   close(): void {
     for (const id of [...this.pending.keys()]) this.drop(id);
+    for (const c of this.clients.values()) c.saver?.close();
     this.clients.clear();
   }
 
