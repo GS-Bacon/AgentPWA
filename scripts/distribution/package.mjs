@@ -59,6 +59,10 @@ function include(name, parent = '') {
   for (const dep of Object.keys(pkg.dependencies ?? {})) include(dep, dir);
 }
 deps.forEach(dep => include(dep));
+// sharp のネイティブ部分は OS 別の optionalDependencies に入っている。
+const platform = process.platform + '-' + process.arch;
+include('@img/sharp-' + platform);
+if (!win) include('@img/sharp-libvips-' + platform);
 
 // AIDB は公開済みコミットのソースだけを読み、作業中の変更や利用データを含めない。
 const source = fs.mkdtempSync(path.join(path.dirname(root), 'aidb-build-'));

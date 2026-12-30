@@ -7,6 +7,7 @@ type ApprovalEv = Extract<DriverEvent, { type: 'approval_request' }>;
 type QuestionEv = Extract<DriverEvent, { type: 'question' }>;
 
 export interface ToolItem {
+  detailSeq?: number;
   toolId: string;
   name: string;
   summary: string;
@@ -193,7 +194,7 @@ export function buildItems(events: SessionEvent[], opts: { inner?: boolean; suba
           }
           break;
         }
-        const tool: ToolItem = { toolId: ev.toolId, name: ev.name, summary: ev.summary, paths: ev.paths, state: ev.state, output: ev.output };
+        const tool: ToolItem = { detailSeq: 'deferred' in ev && ev.deferred ? ev.seq : undefined, toolId: ev.toolId, name: ev.name, summary: ev.summary, paths: ev.paths, state: ev.state, output: ev.output };
         const pos = toolIndex.get(ev.toolId);
         if (pos) {
           const it = items[pos.item] as Extract<Item, { kind: 'tools' }>;

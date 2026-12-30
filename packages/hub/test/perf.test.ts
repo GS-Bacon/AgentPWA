@@ -1,4 +1,5 @@
 // 重さへの対策: イベントのページ送り・断片のまとめ送り・出力の上限・本体の保存の遅延・設定の読み直しの省略。
+import { gunzipSync } from 'node:zlib';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -115,6 +116,61 @@ describe('イベントのページ送り', () => {
       await app.close();
     }
   });
+});
+
+it('履歴の圧縮・省略は送信時だけで、指定したツールの保存内容を取り出せる', async () => {
+  const s = await newSession();
+  const output = 'テスト'.repeat(3000);
+  for (let n = 0; n < 12; ++n) emit({ type: 'tool', toolId: String(n), name: 'test', state: 'done', summary: 'x', output });
+  const app = await buildServer({ manager, config, configPath: path.join(dir, 'config.json'), fakeAgents: ['claude'] });
+  try {
+    const base = '/api/sessions/' + s.id;
+    const headers = { ...H, 'accept-encoding': 'br, gzip' };
+    const raw = await app.inject({ url: base + '/events', headers: { ...H, 'accept-encoding': 'gzip;q=0' } });
+    const small = await app.inject({ url: base + '/events?preview=1', headers });
+    expect(raw.headers['content-encoding']).toBeUndefined();
+    expect(small.headers['content-encoding']).toBe('gzip');
+    expect(small.headers['cache-control']).toContain('no-store');
+    expect(small.rawPayload.length).toBeLessThan(raw.rawPayload.length / 10);
+    const events = JSON.parse(gunzipSync(small.rawPayload).toString());
+    const last = events.at(-1);
+    expect(last.deferred).toBe(true);
+    expect(last.output).toBeUndefined();
+    const url = base + '/tools/' + last.seq;
+    const detail = await app.inject({ url, headers });
+    expect(JSON.parse(gunzipSync(detail.rawPayload).toString())).toEqual({ summary: 'x', output });
+    expect((await app.inject({ url: base + '/tools/' + (last.seq + 1), headers: H })).statusCode).toBe(404);
+    expect((await app.inject({ url, headers: { host: 'localhost' } })).statusCode).not.toBe(200);
+  } finally { await app.close(); }
+});
+
+it('リモートの圧縮一覧を再接続時に差分へ切り替える', async () => {
+  for (let i = 0; i < 16; ++i) await newSession();
+  const app = await buildServer({ manager, config, configPath: path.join(dir, 'config.json'), fakeAgents: ['claude'] });
+  try {
+    const base = (await app.listen({ port: 0, host: '127.0.0.1' })).replace(/^http/, 'ws');
+    async function first(cursor = '') {
+      const ws = new WebSocket(base + '/ws?traffic=auto&gzip=1&cursor=' + cursor,
+        { headers: { ...H, 'x-forwarded-for': '192.0.2.10' } });
+      try {
+        return await new Promise<{ binary: boolean; hello: Extract<ServerMessage, { type: 'hello' }> }>((resolve, reject) => {
+          ws.on('error', reject);
+          ws.on('message', (data, binary) => {
+            const hello = JSON.parse(binary ? gunzipSync(data as Buffer).toString() : String(data));
+            if (hello.type === 'hello') resolve({ binary, hello });
+          });
+        });
+      } finally { ws.close(); }
+    }
+    const initial = await first();
+    expect(initial.binary).toBe(true);
+    expect(initial.hello.mode).toBe('saver');
+    expect(initial.hello.sessions).toHaveLength(16);
+    const created = await newSession();
+    const { hello } = await first(initial.hello.cursor);
+    expect(hello.sessions.map(s => s.id)).toEqual([created.id]);
+    expect(hello.removed).toEqual([]);
+  } finally { await app.close(); }
 });
 
 describe('ツールの出力の上限', () => {

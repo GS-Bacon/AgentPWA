@@ -4,6 +4,10 @@ import { readRules } from './notice-rules.ts';
 import { collectOutputs } from './outputs.ts';
 import { archiveProject, previewProject, trashProject, restoreProject } from './project-lifecycle.ts';
 // HTTP / WebSocket サーバー（Fastify）。
+import { promisify } from 'node:util';
+import { gzip, gzipSync } from 'node:zlib';
+import { preview, trafficMode } from './bandwidth.ts';
+import { thumbnail } from './thumbnail.ts';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -36,6 +40,11 @@ import { createWebBuildReader } from './web-build.ts';
 import { writeSocket, WsBroadcaster } from './ws-broadcast.ts';
 import { resolveRevealPath, revealKind, revealWithFileManager, type RevealFn } from './reveal.ts';
 import { markWork } from './stall-watch.ts';
+
+const compress = promisify(gzip);
+function acceptsGzip(value = '') {
+  return value.split(',').some(part => /^\s*gzip\s*(?:;\s*q\s*=\s*(?:1(?:\.0*)?|0?\.\d*[1-9]\d*))?\s*$/i.test(part));
+}
 
 declare module 'fastify' {
   interface FastifyRequest {
@@ -279,6 +288,15 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
     if (req.url.startsWith('/api/')) {
       if (!reply.hasHeader('cache-control')) reply.header('cache-control', 'private, no-store');
       reply.header('x-content-type-options', 'nosniff');
+      if (reply.statusCode === 200 && typeof payload === 'string' &&
+          ['/api/sessions/:id/events', '/api/sessions/:id/tools/:seq', '/api/sessions'].includes(req.routeOptions.url ?? '')) {
+        reply.header('vary', 'Accept-Encoding');
+        if (payload.length >= 1024 && acceptsGzip(req.headers['accept-encoding'])) {
+          const data = await compress(payload, { level: 4 });
+          reply.header('content-encoding', 'gzip').header('content-length', data.length);
+          return data;
+        }
+      }
     }
     if (!String(reply.getHeader('content-type') ?? '').startsWith('text/html')) return payload;
     if (/^\/(files|aidb-files)\//.test(req.url)) return payload;
@@ -604,23 +622,37 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
   app.delete<{ Params: { id: string } }>('/api/sessions/:id', async (req) => manager.remove(req.params.id));
 
   // 1回に返すのは limit 件（省略時と上限は EVENTS_PAGE = 5000）まで。limit 件ちょうど返ったら、最後の seq を after にして続きを取る
-  app.get<{ Params: { id: string }; Querystring: { after?: string; limit?: string; before?: string } }>('/api/sessions/:id/events', async (req) =>
-    manager.events(req.params.id, Number(req.query.after ?? 0) || 0, req.query.limit === undefined ? undefined : Number(req.query.limit),
-      req.query.before === undefined ? undefined : Number(req.query.before)),
-  );
+  app.get<{ Params: { id: string }; Querystring: { after?: string; limit?: string; before?: string; preview?: string } }>('/api/sessions/:id/events', async (req) => {
+    const events = manager.events(req.params.id, Number(req.query.after ?? 0) || 0, req.query.limit === undefined ? undefined : Number(req.query.limit),
+      req.query.before === undefined ? undefined : Number(req.query.before));
+    return req.query.preview === '1' ? events.map(preview) : events;
+  });
+
+  app.get<{ Params: { id: string; seq: string } }>('/api/sessions/:id/tools/:seq', async (req) => {
+    const seq = Number(req.params.seq);
+    if (!Number.isSafeInteger(seq) || seq < 1) throw new HttpError(400, '履歴の位置が不正です');
+    const [ev] = manager.events(req.params.id, seq - 1, 1);
+    if (ev?.seq !== seq || ev.type !== 'tool') throw new HttpError(404, 'ツールの履歴がありません');
+    return { summary: ev.summary, output: ev.output };
+  });
 
   // 履歴の JSON に本体を載せず、画面内の画像だけを遅延読み込みする。
-  app.get<{ Params: { id: string; imageId: string } }>('/api/sessions/:id/images/:imageId', async (req, reply) => {
+  app.get<{ Params: { id: string; imageId: string }; Querystring: { thumb?: string } }>('/api/sessions/:id/images/:imageId', async (req, reply) => {
     // この PC の img 要素からの GET には Origin が付かない。
     if (req.caller?.kind !== 'user' && !(req.caller?.kind === 'local' && req.headers['sec-fetch-site'] === 'same-origin')) {
       throw new HttpError(403, '画面から確認してください');
     }
-    const image = manager.storage.chatImage(req.params.id, req.params.imageId);
-    if (!image) throw new HttpError(404, '添付画像がありません');
-    return reply.type(image.mime).header('cache-control', 'private, no-store')
+    const read = () => manager.storage.chatImage(req.params.id, req.params.imageId);
+    reply.header('cache-control', 'private, no-store')
       .header('cross-origin-resource-policy', 'same-origin').header('x-content-type-options', 'nosniff')
-      .header('content-security-policy', "sandbox; default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'")
-      .send(Buffer.from(image.data.buffer, image.data.byteOffset, image.data.byteLength));
+      .header('content-security-policy', "sandbox; default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'");
+    if (req.query.thumb === '1') {
+      const data = await thumbnail(read);
+      return data ? reply.type('image/webp').send(data) : reply.code(204).send();
+    }
+    const image = read();
+    if (!image) throw new HttpError(404, '添付画像がありません');
+    return reply.type(image.mime).send(Buffer.from(image.data.buffer, image.data.byteOffset, image.data.byteLength));
   });
 
   // 成果物は一覧を開いたときだけ履歴から復元する。読み取りやプレビューの権限は通常のファイルと同じ。
@@ -966,7 +998,7 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
   const broadcaster = new WsBroadcaster(opts.wsDeltaFlushMs);
   registerDelegations(app, opts, projectDeps, parseAction, () => accessInfo(accessDeps),
     () => broadcaster.broadcast({ type: 'delegations_changed' }));
-  const onSession = (session: SessionSummary) => broadcaster.broadcast({ type: 'session', session });
+  const onSession = (session: SessionSummary, cause?: SessionEvent) => broadcaster.broadcast({ type: 'session', session }, cause);
   const onRemoved = (sessionId: string) => broadcaster.removed(sessionId);
   const onEvent = (event: SessionEvent) => broadcaster.event(event);
   const onUsage = (agent: AgentKind, usage: UsageInfo[]) => broadcaster.broadcast({ type: 'usage', agent, usage });
@@ -988,7 +1020,6 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
     };
     // サイズ制限や通信エラーは接続ごとに処理し、ほかの端末への配信を続ける。
     socket.on('error', () => socket.terminate());
-    broadcaster.add(socket);
     // 設定の読み直しが続いたとき（Hub 自身の書き込みと、その監視など）は、info を1回にまとめて送る
     let infoTimer: NodeJS.Timeout | null = null;
     const onConfig = () => {
@@ -1017,7 +1048,7 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
     const onNotice = (notice: Notice) => send({ type: 'notice', notice });
     opts.notifier?.on('notice', onNotice);
     views.on('view', send);
-    const q = (req.query ?? {}) as { build?: unknown };
+    const q = (req.query ?? {}) as { build?: unknown; traffic?: unknown; cursor?: unknown; gzip?: unknown };
     viewBuilds.set(send, typeof q.build === 'string' ? q.build.slice(0, 200) : undefined);
     // この画面を見ているか（presence）。このPCのブラウザなら、デスクトップ通知を押したときに開くオリジンも覚える
     const local = isLocalClient(header(req.headers['x-forwarded-for']), req.socket.remoteAddress);
@@ -1062,7 +1093,7 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
       }
       if (m?.type === 'stream') {
         const added = broadcaster.setStream(socket,
-          Array.isArray(m.sessions) ? m.sessions.filter((s): s is string => typeof s === 'string') : [], m.details === true);
+          Array.isArray(m.sessions) ? m.sessions.filter((s): s is string => typeof s === 'string') : [], m.details === true, m.hidden === true);
         if (added.length) {
           const latest = Object.fromEntries(added.map(id => [id, manager.lastSeq(id) ?? 0]));
           send({ type: 'stream_ready', latest });
@@ -1073,7 +1104,18 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
       const sessions = Array.isArray(m.sessions) ? m.sessions.filter((s): s is string => typeof s === 'string').slice(0, 100) : [];
       opts.presence.set(socket, { active: m.active === true, sessions, endpoint: typeof m.endpoint === 'string' ? m.endpoint : undefined, local });
     });
-    send({ type: 'hello', sessions: manager.list(), info: await info(req) });
+    const initial = await info(req);
+    if (socket.readyState !== socket.OPEN || !checkRequest(req.headers, config).ok) return socket.close();
+    // info の待ち時間中の更新も初回一覧に含める。購読開始と一覧の取得の間には await を挟まない。
+    const mode = trafficMode(q.traffic, local);
+    const list = manager.list();
+    broadcaster.add(socket, mode, list);
+    if (mode === 'normal') return send({ type: 'hello', sessions: list, info: initial, ...(q.traffic ? { mode } : {}) });
+    const hello: ServerMessage = { type: 'hello', mode, info: initial, ...broadcaster.cursor.snapshot(list, q.cursor) };
+    const raw = JSON.stringify(hello);
+    // 初回の大きい一覧だけ独立した gzip にし、常時圧縮用の辞書は持たない。
+    if (q.gzip === '1' && raw.length >= 8192 && raw.length <= 2_000_000) socket.send(gzipSync(raw, { level: 1 }));
+    else writeSocket(socket, raw);
   });
 
   if (opts.webDist && fs.existsSync(path.join(opts.webDist, 'index.html'))) {

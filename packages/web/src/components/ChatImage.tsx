@@ -5,6 +5,7 @@ import { formatBytes } from '../lib/attachments.ts';
 import { t } from '../lib/lang.ts';
 import { useHoverAnchor } from './HoverCard.tsx';
 import { IconBack, IconChevron, IconClose, IconFile } from './Icons.tsx';
+import { useStore } from '../lib/store.ts';
 import { previewQueue } from '../lib/previewQueue.ts';
 import './chatImage.css';
 
@@ -26,6 +27,8 @@ function Thumbnail({ src, failed }: { src: string; failed: () => void }) {
         setUrl(undefined);
         return;
       }
+      // Hub で縮小済みの画像はブラウザで再変換しない。
+      if (src.endsWith('?thumb=1')) { setUrl(src); return; }
       if (release) return;
       const controller = new AbortController();
       const { signal } = controller;
@@ -84,6 +87,9 @@ export function peekPosition(x: number, y: number, width: number, height: number
 
 export function ChatThumbnail({ image, images }: { image: ChatImage; images: ChatImage[] }) {
   const { ref, handlers, anchor } = useHoverAnchor<HTMLButtonElement>();
+  const mode = useStore(s => s.trafficMode);
+  const small = (mode === 'saver' || mode === 'ultra') && image.src.startsWith('/api/sessions/');
+  const src = small ? image.src + '?thumb=1' : image.src;
   const [broken, setBroken] = useState(false);
   const [pane, setPane] = useState<HTMLElement | null>(null);
   const mouse = useRef({ x: 0, y: 0 });
@@ -108,7 +114,8 @@ export function ChatThumbnail({ image, images }: { image: ChatImage; images: Cha
     document.addEventListener('keydown', escape);
     return () => document.removeEventListener('keydown', escape);
   }, [anchor, handlers.onPointerLeave]);
-  if (broken) return <span className="msg-attach-item"><IconFile size={14} /><span className="ellipsis">{image.name}</span></span>;
+  useEffect(() => setBroken(false), [src]);
+  if (broken && !small) return <span className="msg-attach-item"><IconFile size={14} /><span className="ellipsis">{image.name}</span></span>;
   return <>
     <button type="button" className="chat-thumb" ref={ref} aria-haspopup="dialog"
       aria-label={t(image.name + ' を拡大', 'Enlarge ' + image.name)}
@@ -119,13 +126,13 @@ export function ChatThumbnail({ image, images }: { image: ChatImage; images: Cha
       }}
       onPointerDown={hide} onPointerLeave={hide} onPointerCancel={hide}
       onClick={e => { hide(); setPane(e.currentTarget.closest<HTMLElement>('.session-drop')); }}>
-      <Thumbnail key={image.src} src={image.src} failed={() => setBroken(true)} />
+      {broken ? <IconFile size={20} /> : <Thumbnail key={src} src={src} failed={() => setBroken(true)} />}
       <span className="chat-thumb-info">
         <span className="ellipsis">{image.name}</span>
         <span className="muted">{formatBytes(image.size)}</span>
       </span>
     </button>
-    {anchor && !pane && createPortal(<img ref={peek} className="chat-peek" alt="" src={image.src}
+    {anchor && !broken && !pane && createPortal(<img ref={peek} className="chat-peek" alt="" src={src}
       style={peekPosition(mouse.current.x, mouse.current.y, innerWidth, innerHeight)} />, document.body)}
     {pane && createPortal(<ImageOverlay images={images} first={image} close={() => {
       setPane(null);

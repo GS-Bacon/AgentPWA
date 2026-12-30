@@ -1,3 +1,4 @@
+import { t as label } from '../lib/lang.ts';
 import { DelegationButton } from './Delegations.tsx';
 // セッションの中身（会話・許可要求・入力欄）。iPhone の詳細画面と、iPad / Web のペインで共通に使う。
 import { TranscriptWindow, usePaneVisible } from './TranscriptWindow.tsx';
@@ -26,6 +27,21 @@ import { WorkDetails } from './WorkDetails.tsx';
 
 function ToolLine({ t, cwd, sessionId }: { t: ToolItem; cwd: string; sessionId: string }) {
   const [open, setOpen] = useState(false);
+  const [result, setResult] = useState<{ seq: number; text: string }>();
+  const expandable = !!(t.detailSeq || t.output);
+  const seq = t.detailSeq;
+  useEffect(() => {
+    if (!open || !seq) return;
+    let active = true;
+    api.tool(sessionId, seq).then(({ summary, output }) => {
+      if (active) setResult({ seq, text: [summary, output].filter(Boolean).join('\n\n') });
+    }).catch((e: Error) => {
+      if (!active) return;
+      showToast(e.message);
+      setOpen(false);
+    });
+    return () => { active = false; };
+  }, [open, sessionId, seq]);
   const mark = t.state === 'done' ? <span className="ok">✓</span> : t.state === 'failed' ? <span className="ng">✗</span> : <span className="run">…</span>;
   const folder = useSessionFolder(useStore(s => s.sessions[sessionId]));
   const file = t.paths?.[0];
@@ -34,9 +50,9 @@ function ToolLine({ t, cwd, sessionId }: { t: ToolItem; cwd: string; sessionId: 
     <>
       <div className="tool-line">
         <button
-          onClick={() => t.output && setOpen(!open)}
-          aria-expanded={t.output ? open : undefined}
-          data-hover={t.output ? '出力を表示' : undefined}
+          onClick={() => { if (expandable) { setResult(undefined); setOpen(!open); } }}
+          aria-expanded={expandable ? open : undefined}
+          data-hover={expandable ? label('出力を表示', 'Show output') : undefined}
           // パスを横に出すときは、ツール名が縮んでパスと重ならないようにする
           style={file ? { flex: 'none' } : undefined}
         >
@@ -58,7 +74,10 @@ function ToolLine({ t, cwd, sessionId }: { t: ToolItem; cwd: string; sessionId: 
           </FileLink>
         )}
       </div>
-      {open && t.output && <div className="codebox tool-out">{t.output}</div>}
+      {!open && seq && t.output && <div className="codebox tool-out">{t.output}</div>}
+      {open && expandable && <div className="codebox tool-out">
+        {seq ? result?.seq === seq ? result.text : label('読み込み中…', 'Loading…') : t.output}
+      </div>}
     </>
   );
 }

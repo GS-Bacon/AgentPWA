@@ -86,6 +86,21 @@ afterEach(async () => {
 const action = (sid: string, payload: unknown) => app.inject({ method: 'POST', url: `/api/sessions/${sid}/action`, headers: H, payload: payload as object });
 
 describe('添付ファイルつきの送信', () => {
+  it('縮小表示には小さい WebP を返し、拡大用の元画像を残す', async () => {
+    const sharp = (await import('sharp')).default;
+    const source = await sharp({ create: { width: 1000, height: 600, channels: 3, background: 'red' } }).png().toBuffer();
+    const file = { name: 'a.png', mimeType: 'image/png', data: source.toString('base64') };
+    await action(claudeSid, { type: 'send', text: '', attachments: [file] });
+    const message = store.eventsAfter(claudeSid, 0).find(e => e.type === 'message');
+    const url = '/api/sessions/' + claudeSid + '/images/' + message?.attachments?.[0].imageId;
+    const small = await app.inject({ url: url + '?thumb=1', headers: H });
+    expect(small.headers['content-type']).toBe('image/webp');
+    expect(small.headers['cache-control']).toContain('no-store');
+    expect(small.rawPayload.length).toBeLessThan(source.length);
+    expect(await sharp(small.rawPayload).metadata()).toMatchObject({ width: 320, height: 192 });
+    expect((await app.inject({ url, headers: H })).rawPayload).toEqual(source);
+  });
+
   it('画像だけを別保存し、同名の添付を区別する。フォーク後に元を削除しても開ける', async () => {
     const file = { name: 'a.png', mimeType: 'image/png', data: 'AQID' };
     const r = await action(claudeSid, { type: 'send', text: '', attachments: [
@@ -107,6 +122,7 @@ describe('添付ファイルつきの送信', () => {
     expect((await app.inject({ url, headers: { host: H.host } })).statusCode).toBe(401);
     expect((await app.inject({ url, headers: { host: 'localhost' } })).statusCode).toBe(403);
     expect((await app.inject({ url, headers: { host: 'localhost', 'sec-fetch-site': 'same-origin' } })).statusCode).toBe(200);
+    expect((await app.inject({ url: url + '?thumb=1', headers: H })).statusCode).toBe(204);
     expect(first.rawPayload).toEqual(Buffer.from([1, 2, 3]));
     expect((await image(claudeSid, two.imageId)).rawPayload).toEqual(Buffer.from([4, 5, 6]));
     expect((await image(codexSid)).statusCode).toBe(404);

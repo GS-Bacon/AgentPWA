@@ -11,7 +11,9 @@ import { enableSystemNotify, NOTICE_KINDS, NOTICE_LABEL, setNotifyPrefs, showSys
 import { AGENT_KINDS, EFFORT_LEVELS, type AgentKind, type EffortLevel } from '@agentpwa/shared';
 import type { LocalRunnerStatus, MachineOsName, MachineStatus, NoticeKind } from '@agentpwa/hub/api';
 import { api } from '../lib/api.ts';
-import { askConfirm, changeAccess, setAgentDefaults, showInfo, showToast, useStore } from '../lib/store.ts';
+import { formatBytes } from '../lib/attachments.ts';
+import { traffic, observesHttp, resetTraffic, preference, type Preference } from '../lib/traffic.ts';
+import { selectTraffic, askConfirm, changeAccess, setAgentDefaults, showInfo, showToast, useStore } from '../lib/store.ts';
 import { EFFORT_LABEL, effortChoices, knownDefault, modelChoices, modelLabel, resolvedModelLabel } from '../lib/models.ts';
 import { useModelList } from '../lib/modelList.ts';
 import { resetLayout } from '../lib/layout.ts';
@@ -41,6 +43,44 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
       <span className="settings-value">{children}</span>
     </div>
   );
+}
+
+function TrafficSection() {
+  const mode = useStore(s => s.trafficMode) ?? 'normal';
+  const selected = useStore(s => s.preference) ?? preference();
+  const [bytes, refresh] = useState(traffic);
+  useEffect(() => {
+    const timer = setInterval(() => refresh(traffic()), 2000);
+    return () => clearInterval(timer);
+  }, []);
+  const modes = {
+    auto: t('自動', 'Automatic'), normal: t('通常', 'Normal'),
+    saver: t('節約', 'Saver'), ultra: t('超節約', 'Ultra saver'),
+  };
+  const title = t('通信量', 'Data usage');
+  return <Section title={title}>
+    <Row label={t('この端末', 'This device')}>
+      <select className="select" aria-label={title} value={selected}
+        onChange={e => selectTraffic(e.target.value as Preference)}>
+        {Object.entries(modes).map(([key, name]) => <option key={key} value={key}>{name}</option>)}
+      </select>
+      <span className="muted"> {t('適用中', 'Active')} · {modes[mode]}</span>
+    </Row>
+    <p style={{ margin: '8px 16px' }}>{t(
+      '自動ではこのPCは通常、リモートは節約です。節約／超節約では返答を0.5秒／2秒、コマンドを5秒／15秒ごとにまとめます。承認・質問・エラー・完了はすぐに届きます。',
+      'Automatic uses Normal on the host and Saver remotely. Saver / Ultra batch replies every 0.5 / 2 seconds and commands every 5 / 15 seconds. Approvals, questions, errors and completion arrive immediately.')}</p>
+    <Row label={t('受信', 'Received')}>
+      {formatBytes(bytes.wsIn + bytes.httpIn)} · WS {formatBytes(bytes.wsIn)} / HTTP {observesHttp ? formatBytes(bytes.httpIn) : '—'}
+    </Row>
+    <Row label={t('送信', 'Sent')}>
+      {formatBytes(bytes.wsOut + bytes.httpOut)} · WS {formatBytes(bytes.wsOut)} / HTTP {formatBytes(bytes.httpOut)}
+    </Row>
+    <div style={{ padding: '8px 16px' }}>
+      <p className="muted">{t('このタブでの概算です。WebSocket本文、同じサイトのHTTP受信本文（圧縮後）、主要APIの送信本文を集計します。ヘッダーや暗号化の分は含みません。',
+        'Estimates for this tab include WebSocket payloads, same-origin HTTP response bodies after compression and main API request bodies. Headers and encryption overhead are excluded.')}</p>
+      <button className="btn" onClick={() => { resetTraffic(); refresh(traffic()); }}>{t('計測をリセット', 'Reset counters')}</button>
+    </div>
+  </Section>;
 }
 
 /**
@@ -718,7 +758,7 @@ export function Settings({ fullscreen, leave = () => {}, activeTab, onTabChange 
     },
     { key: 'keys', label: t("キー設定", "Shortcuts"), content: <ShortcutsSection /> },
     { key: 'notifications', label: t("通知", "Notifications"), content: <NotificationsSection /> },
-    { key: 'connection', label: t("接続", "Connection"), content: <><AccessSection /><MachinesSection /></> },
+    { key: 'connection', label: t("接続", "Connection"), content: <><TrafficSection /><AccessSection /><MachinesSection /></> },
   ];
   const visible = tabs.filter((tab) => !fullscreen || tab.key !== 'keys');
   return (
