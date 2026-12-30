@@ -1,10 +1,11 @@
 // 送ったメッセージ（ユーザーの発言）と、その下の操作（フォーク・巻き戻し・編集・コピー）。
 // 並びと振る舞いは Claude のデスクトップアプリに合わせる:
-// - 発言の下の右端に、送った時刻と操作のアイコンを出す（マウスでは発言に重ねたときだけ）
+// - 発言の下の右端に、送った時刻と操作のアイコンを出す（マウスではホバー、タッチでは長押し）
 // - 編集: 発言がその場で入力欄になり、送信すると、この発言から後の会話を取り消して送り直す
 // - 巻き戻し: 戻すもの（会話とコード / 会話だけ / コードだけ）を選ぶダイアログを出す。会話を戻したら発言を入力欄に戻す
 // - フォーク: このターンまでの会話を引き継ぐ新しいセッションを作って開く
 import { useEffect, useRef, useState } from 'react';
+import { useDismiss, useLongPress } from './common.tsx';
 import { Textarea } from './Textarea.tsx';
 import { parsePeerMessage, splitAidbRefs, splitHandoffs, type AttachmentInfo, type PeerSession, type RewindRestore } from '@agentpwa/shared';
 import type { SessionSummary } from '@agentpwa/hub/api';
@@ -194,6 +195,29 @@ function ActionButton({ label, disabled, onClick, children }: { label: string; d
   );
 }
 
+/** iPad ではマウスと指を併用できるので、端末の種類ではなく実際の入力で操作を出す。 */
+function MessageFrame({ content, children }: { content: React.ReactNode; children: React.ReactNode }) {
+  const [shown, setShown] = useState<'hover' | 'touch' | null>(null);
+  const frame = useRef<HTMLDivElement>(null);
+  const press = useLongPress(() => setShown('touch'));
+  useDismiss(shown === 'touch', frame, () => setShown(null));
+
+  return (
+    <div ref={frame} className="msg-user-wrap" data-actions={shown ?? undefined}
+      onPointerEnter={e => { if (e.pointerType === 'mouse') setShown('hover'); }}
+      onPointerLeave={e => { if (e.pointerType === 'mouse') setShown(null); }}>
+      <div className="msg-user" {...press}
+        onPointerDown={e => {
+          if (e.pointerType === 'touch') setShown(null);
+          if (!(e.target as Element).closest('button, a')) press.onPointerDown(e);
+        }}>
+        {content}
+      </div>
+      {children}
+    </div>
+  );
+}
+
 function MessageActions({ at, text, children }: { at: string; text: string; children?: React.ReactNode }) {
   const [copied, setCopied] = useState(false);
   // 時刻の表示を1分ごとに更新する
@@ -228,10 +252,9 @@ function MessageActions({ at, text, children }: { at: string; text: string; chil
 export function SentMessage({ session, to, text, at }: Pick<UserMessageProps, 'session' | 'text' | 'at'> & { to: PeerSession }) {
   return (
     <PeerMessage direction="sent" peer={to} text={text}>
-      <div className="msg-user-wrap">
-        <div className="msg-user"><RefText text={text} db={undefined} session={session} /></div>
+      <MessageFrame content={<RefText text={text} db={undefined} session={session} />}>
         <MessageActions at={at} text={text} />
-      </div>
+      </MessageFrame>
     </PeerMessage>
   );
 }
@@ -283,40 +306,37 @@ export function UserMessage({ session, messageId, text: raw, at, attachments, re
     setMode('view');
   };
 
-  const body = (
+  const body = mode === 'edit' ? (
     <div className="msg-user-wrap">
-      {mode === 'edit' ? (
-        <EditBox initial={text} busy={busy} onSubmit={(t) => void submitEdit(t)} onCancel={() => setMode('view')} />
-      ) : (
-        <div className="msg-user">
-          <RefText text={text} db={refs?.db} session={session} />
-          {attachments && attachments.length > 0 && <AttachmentList sessionId={session.id} items={attachments} />}
-        </div>
-      )}
-      {mode !== 'edit' && (
-        <MessageActions at={at} text={text}>
-          {canFork && (
-            <ActionButton label={last && active ? 'このターンが終わるとフォークできます' : 'ここからフォーク'} disabled={busy || (last && active)} onClick={() => void fork()}>
-              <IconFork size={14} />
-            </ActionButton>
-          )}
-          {canRewind && (
-            <ActionButton label={active ? busyNote : 'ここまで巻き戻す'} disabled={busy || active} onClick={() => setMode('rewind')}>
-              <IconRewind size={14} />
-            </ActionButton>
-          )}
-          {canRewind && (
-            <ActionButton label={active ? busyNote : '編集'} disabled={busy || active} onClick={() => setMode('edit')}>
-              <IconPencil size={14} />
-            </ActionButton>
-          )}
-        </MessageActions>
-      )}
-      {mode === 'rewind' && <RewindDialog session={session} text={text} onClose={(r) => (r ? void rewind(r) : setMode('view'))} />}
+      <EditBox initial={text} busy={busy} onSubmit={(t) => void submitEdit(t)} onCancel={() => setMode('view')} />
     </div>
+  ) : (
+    <MessageFrame content={<>
+      <RefText text={text} db={refs?.db} session={session} />
+      {attachments && attachments.length > 0 && <AttachmentList sessionId={session.id} items={attachments} />}
+    </>}>
+      <MessageActions at={at} text={text}>
+        {canFork && (
+          <ActionButton label={last && active ? 'このターンが終わるとフォークできます' : 'ここからフォーク'} disabled={busy || (last && active)} onClick={() => void fork()}>
+            <IconFork size={14} />
+          </ActionButton>
+        )}
+        {canRewind && (
+          <ActionButton label={active ? busyNote : 'ここまで巻き戻す'} disabled={busy || active} onClick={() => setMode('rewind')}>
+            <IconRewind size={14} />
+          </ActionButton>
+        )}
+        {canRewind && (
+          <ActionButton label={active ? busyNote : '編集'} disabled={busy || active} onClick={() => setMode('edit')}>
+            <IconPencil size={14} />
+          </ActionButton>
+        )}
+      </MessageActions>
+    </MessageFrame>
   );
   return <>
     {peer ? <PeerMessage direction="received" peer={peer.from} text={text}>{body}</PeerMessage> : body}
+    {mode === 'rewind' && <RewindDialog session={session} text={text} onClose={(r) => (r ? void rewind(r) : setMode('view'))} />}
     {notes.map(({ from, topic, text }) => (
       <PeerMessage key={from.sessionId + ':' + topic} direction="received" peer={from} text={`申し送り（${topic}）${text}`}>
         <div className="msg-user-wrap"><div className="msg-user">申し送り（{topic}）{'\n'}{text}</div></div>
