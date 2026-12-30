@@ -1,3 +1,4 @@
+import { DelegationHost } from './components/Delegations.tsx';
 import { english, t } from './lib/lang.ts';
 // 画面幅で iPhone 用（タブと1画面ずつの遷移）と iPad / Web 用（複数ペイン）を切り替える。
 import { lazy, Suspense, useEffect, useState } from 'react';
@@ -149,7 +150,7 @@ export function App() {
   }, [ready]);
   if (!ready) return <Connecting />;
   return (
-    <>
+    <DelegationHost phone={phone} archivedOpen={archivedOpen} setArchivedOpen={setArchivedOpen}>
       <Suspense fallback={null}>
         {phone ? <PhoneApp archivedOpen={archivedOpen} setArchivedOpen={setArchivedOpen} /> : <DesktopApp archivedOpen={archivedOpen} setArchivedOpen={setArchivedOpen} />}
       </Suspense>
@@ -157,6 +158,6 @@ export function App() {
       <Toast />
       <NoticeToasts />
       <ConfirmHost />
-    </>
+    </DelegationHost>
   );
 }

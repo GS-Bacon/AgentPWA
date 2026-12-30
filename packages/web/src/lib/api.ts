@@ -48,6 +48,11 @@ async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
 }
 
 export const api = {
+  reviews: () => req<import('@agentpwa/hub/api').Delegation[]>('POST', '/api/delegations/review', {}),
+  decide: (id: string, key: string, decision: string, screen?: 'desktop' | 'phone') =>
+    req<{ status: string; receipt?: string }>('POST', '/api/delegations/' + id + '/decision', { key, decision, screen }),
+  report: (id: string, receipt: string, ok: boolean, result?: unknown) =>
+    req('POST', '/api/delegations/' + id + '/report', { receipt, ok, result }),
   outputs: (id: string) => req<SessionOutput[]>('GET', '/api/sessions/' + id + '/outputs'),
   linkOutput: (id: string, path: string, db: string, todo: string) => req('POST','/api/sessions/' + id + '/outputs',{path, db, todo}),
   search: (id: string, q: string, kind: string, since: number, archived: boolean) =>

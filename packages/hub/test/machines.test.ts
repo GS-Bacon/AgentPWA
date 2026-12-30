@@ -169,6 +169,8 @@ describe('SSH のマシン', () => {
       "(async () => {",
       "  const a = await fetch(u + '/api/sessions?brief=1', { headers: h });",
       "  const b = await fetch(u + '/api/sessions/x/action', { method: 'POST', headers: h, body: JSON.stringify({ type: 'send', text: 'hi' }) });",
+      "  await fetch(u + '/api/delegations', { headers: h });",
+      "  await fetch(u + '/api/delegations', { method: 'POST', headers: h, body: '{}' });",
       "  const c = await fetch(u + '/api/info', { headers: { 'X-AgentPWA-Token': 'wrong' } });",
       "  console.log([a.status, b.status, c.status].join(','));",
       "})();",
@@ -183,6 +185,8 @@ describe('SSH のマシン', () => {
     expect(seen.map((s) => [s.method, s.url, s.session, s.token])).toEqual([
       ['GET', '/api/sessions?brief=1', 'sess-box', 'token-of-sess-box'],
       ['POST', '/api/sessions/x/action', 'sess-box', 'token-of-sess-box'],
+      ['GET', '/api/delegations', 'sess-box', 'token-of-sess-box'],
+      ['POST', '/api/delegations', 'sess-box', 'token-of-sess-box'],
     ]);
     expect(seen[1]?.body).toBe(JSON.stringify({ type: 'send', text: 'hi' }));
 

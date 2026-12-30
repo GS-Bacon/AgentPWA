@@ -1,0 +1,53 @@
+# 会話から AgentPWA の操作を委任する
+
+**[English](delegation.md)** · [ドキュメント一覧](README.ja.md)
+
+会話で変更を依頼し、入力欄の上の「操作の確認」を開きます。対象、現在の設定と変更内容を確認して「今回だけ許可」または「拒否」を選びます。許可はその操作のみに使います。変更した設定は保存されます。別の端末からも「設定 → 一般 → AI への操作の委任・履歴」で経過を確認できます。
+
+## 追加フォルダの例
+
+同じ実行先にある3つのフォルダを1件にまとめます。セッションの認証ヘッダーは起動時の案内を使います。秘密の値を本文に入れないでください。
+
+```json
+{
+  "requestId": "b170a35d-e8fb-419d-a300-bbd41dda6500",
+  "operation": "workspace.add",
+  "input": {
+    "workspace": [
+      { "name": "ライブラリ", "path": "/work/lib", "access": "write" },
+      { "name": "仕様", "path": "/work/spec", "access": "read" },
+      { "name": "ツール", "path": "/work/tools", "access": "write" }
+    ]
+  }
+}
+```
+
+1. AI が `GET /api/delegations` の `operations`、`options`、`workspace` を確認し、上の形式で同じパスに POST します。依頼本文は32 KiBまで。通信が切れたら同じ会話から同じ ID・本文で再送できます。
+2. Hub は現在のプロジェクト、実行先、メインと追加フォルダの実体、モード、設定の版を照合します。追加先は許可ルート内の実パスに限り、リンクや親子の重複を拒否します。追加フォルダに対応するのは Codex のみです。
+3. 同じプロジェクトで作業中、起動中、質問・承認待ちなら予約します。AI は待機ループをせずターンを終えます。本人は適用前に予約を取り消せます。適用時は待機中の接続を閉じ、依頼元が稼働中で再開可能なら再接続します。
+4. AI は GET の `requests` と `workspace.current`、`effective` を確認します。再開前の実効値は null。計画では読み取りのみ、毎回確認では書き込みに確認が必要です。実 Driver は起動・再開時に CLI のサンドボックスと承認設定を検査します。
+
+## 画面と API の対応
+
+操作名の正確な一覧と入力項目は [Hub の操作一覧](../packages/hub/src/operation-catalog.ts)と GET の応答で確認できます。入力項目は原則として既存 API と同じです。URL の ID も input に含めます。
+
+| 画面・機能 | 既存 API と委任操作 | 条件 |
+|---|---|---|
+| 追加フォルダ | PATCH /api/projects、workspace.add・replace | add は既存分を維持。replace は全置換。SSH は実体確認に対応した Runner が必要 |
+| プロジェクト・登録・順序・色・非表示・タグ・URL・指示書 | /api/projects、/api/fs/dirs、/api/project-notes、projects.list・folders.list・project.* | 作成は既存・新規・clone。ごみ箱は preview の対象と版、確認名を照合 |
+| 会話・一覧・検索・ピン・既読・あとで返信・ミュート・案件・分岐・削除 | /api/sessions、session.* | 1会話ずつ。動作中の強制停止は不可。履歴全文は本人の会話のみ直接取得 |
+| モデル・権限・巻き戻し・AI 既定値・利用枠 | /action、/api/agent-defaults、agent.*・session.action・settings.read | 自分のモデル・モード変更も作業終了を待つ。各 Driver とプロジェクトの制約を維持 |
+| 入力・送信・申し送り・スラッシュコマンド・候補 | /action、/commands、/mentions、session.mentions | 従来の送信元表示を維持。添付・貼り付け・質問回答・コマンド承認・中断は device.assist から本人が操作 |
+| 成果物・ビュワー・ファイル・プレビュー | /outputs、/view、/viewer-store、/file-info、/reveal、output.link・viewer.*・file.* | /view は直接利用可。端末保存・ファイル選択・別窓はブラウザの操作が必要 |
+| Todo・表示設定・参照・DB | /api/aidb、/api/aidb-prefs、/api/aidb-refs、todo.*・project.aidb・device.todo | 連携 DB のみ。更新は rev と values を指定。人用の欄や外部サービスの許可は連携先に従う |
+| 接続・マシン・アクセス管理 | /api/machines、/api/access、/api/phone-connection、machine.*・access.*・phone.connection | 本人専用への切替はホストPC。ログインと OS の設定は本人が操作 |
+| 通知・時間帯・種類・テスト | /api/notify、/api/push、notify.*・device.notify・device.push | OS 許可やホーム画面への追加が必要な場合あり。購読情報は端末内で処理 |
+| 端末表示・設定タブ・アーカイブ・ペイン・ショートカット | device.read・open・settings・archive・layout・shortcut | ペイン操作・キー設定は PC とタブレット。ペイン番号は表示順で1から。スマホは1画面ずつ表示 |
+
+Codex と Claude、ローカルと SSH で同じ依頼経路を使います。SSH は Runner が会話を固定して中継します。device 系は target を phone、desktop（タブレット含む）、here（許可した画面）から選びます。本人が対象端末で許可し、その画面だけが結果を報告します。device.assist は操作手順を表示し、本人の完了報告か取消を待ちます。ブラウザを閉じた場合や OS が結果を返さない場合は未確認になります。
+
+## 許可と記録
+
+- 本人の画面は POST /api/delegations/review で内容を取得し、/:id/decision で判断します。セッションと無署名のローカル呼び出しでは判断できません。共有環境で所有者を特定できない場合はホスト PC で判断します。[Hub の認証境界](architecture.ja.md)に従い、ホスト OS・同一オリジン・中継経路を信頼します。
+- 許可は依頼作成から15分間に1回。pending は確認待ち、queued は予約、applying は実行中、device は端末の結果待ちです。完了は applied、拒否・取消・失効は denied・canceled・expired、競合・失敗・未確認は conflict・failed・unconfirmed です。未確認なら実際の状態を調べてから再依頼してください。
+- 最大200件の操作名・会話 ID・日時・状態と定型の結果を記録します。本文、許可用の印と共有結果は履歴に保存しません。共有を許可した結果は期限まで依頼元だけが取得できます。Hub のプロセス再起動で未使用の許可は失効し、実行途中の結果は未確認になります。

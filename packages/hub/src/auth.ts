@@ -121,6 +121,7 @@ const SELF_READS = new Set([
 ]);
 
 export function restrictedMayCall(method: string, route: string | undefined, session?: string, target?: string): boolean {
+  if (session && route === '/api/delegations' && (method === 'GET' || method === 'POST')) return true;
   if (method === 'GET' || method === 'HEAD') {
     if (route === '/api/guide' || route === '/api/info' || route === '/api/sessions') return true;
     if (!route || route === '/*' || route === '/') return true; // 静的配信と未登録のパス

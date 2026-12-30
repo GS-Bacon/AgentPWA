@@ -1,0 +1,428 @@
+// 依頼・審査・実行を分離。AI に許可証を返さず、Hub が保持した内容を一度だけ適用する。
+import { randomUUID, createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { AGENT_KINDS, isAgentKind, type UserAction } from '@agentpwa/shared';
+import { assistedActions } from './api.ts';
+import type { AccessInfo, Delegation, FolderEntry, ProjectTarget, SessionSummary } from './api.ts';
+import { checkRequest } from './auth.ts';
+import { findAllowedFolder, parseWorkspace, stableJson } from './config.ts';
+import { catalog, fields, requestFor, sensitive, type Input } from './operation-catalog.ts';
+import { archiveProject, previewProject, trashProject } from './project-lifecycle.ts';
+import { targetOf, updateProject, validateWorkspace, type ProjectDeps } from './projects.ts';
+import type { ServerOptions } from './server.ts';
+import { HttpError } from './sessions.ts';
+
+export interface PendingOperation {
+  row: Delegation;
+  requestId: string;
+  digest: string;
+  revision: string;
+  user?: string;
+  receipt?: string;
+  folders?: string;
+  result?: unknown;
+}
+
+const hash = (s: string) => createHash('sha256').update(s).digest('hex');
+const pending = (row: Delegation) => ['pending', 'queued', 'applying', 'device'].includes(row.status);
+const conflict = () => new HttpError(409, '依頼の状態・対象・権限が変わりました');
+const invalid = () => new HttpError(400, '操作・対象・引数を確認してください');
+const forbidden = () => new HttpError(403, '本人の画面で操作してください');
+const ttl = 15 * 60_000;
+
+function summary({ id, agent, cwd, machine, title, permissionMode, model, effort, pinned, archived, unread, laterSince, muteUntil, job }: SessionSummary) {
+  return { id, agent, cwd, machine, title, permissionMode, model, effort, pinned, archived, unread, laterSince, muteUntil, job };
+}
+
+export function registerDelegations(app: FastifyInstance, opts: ServerOptions, deps: ProjectDeps,
+  parseAction: (value: unknown) => UserAction, access: () => AccessInfo, notify: () => void) {
+  const { manager, config, writes } = opts;
+  const all = () => [...manager.delegations.values()];
+  const workspace = (operation: string) => operation.startsWith('workspace.');
+  const logKey = 'delegations.history.v1';
+  // 永続化するのは操作名・状態・時刻とランダム ID のみ。再起動後は決して許可を復元しない。
+  const saved = manager.storage.cacheValue(logKey);
+  if (saved && !manager.delegations.size) {
+    let history: Delegation[] = [];
+    try {
+      const parsed = JSON.parse(saved);
+      if (Array.isArray(parsed)) history = parsed.filter(r => r && Object.hasOwn(catalog, r.operation) && !r.review);
+    } catch { console.warn('[hub] 委任履歴を読み込めませんでした'); }
+    for (const row of history) {
+      if (pending(row)) {
+        row.status = row.status === 'pending' || row.status === 'queued' ? 'expired' : 'unconfirmed';
+        row.detail = 'Hub の再起動で以前の許可は無効になりました';
+      }
+      manager.delegations.set(row.id, { row, revision: '', digest: '', requestId: '' });
+    }
+  }
+
+  function changed(row: Delegation) {
+    try { manager.storage.setCacheValue(logKey, JSON.stringify(all().map(({ row: { review, ...entry } }) => entry))); }
+    catch { console.warn('[hub] 委任履歴を保存できませんでした'); }
+    notify();
+    const status = row.status;
+    if (!opts.notifier || !['pending', 'queued', 'applied', 'failed', 'expired', 'conflict', 'unconfirmed'].includes(status)) return;
+    const kind = status === 'pending' ? 'approval' : status === 'applied' || status === 'queued' ? 'done' : 'error';
+    const title = status === 'pending' ? '操作の確認' : status === 'applied' ? '操作完了' : status === 'queued' ? '作業終了後に反映予定' : '操作結果を確認してください';
+    void opts.notifier.dispatch({ kind, title, body: row.label, tag: 'delegation:' + row.id,
+      sessionId: row.sessionId, url: '/#/s/' + row.sessionId }).catch(() => console.warn('[hub] 委任の通知に失敗しました'));
+  }
+
+  async function identities(f: FolderEntry, input: Input) {
+    const { fs } = targetOf(deps, f.machine);
+    const rows = parseWorkspace(input.workspace);
+    if (typeof rows === 'string') throw invalid();
+    try {
+      return hash(stableJson(await Promise.all([f, ...rows].map(w => fs.projectIdentity(w.path)))));
+    } catch { throw new HttpError(409, 'フォルダの実体を確認できません。リモートでは Runner の対応も確認してください'); }
+  }
+
+  function sender(req: FastifyRequest) {
+    if (req.caller?.kind !== 'session') throw forbidden();
+    return manager.get(req.caller.sessionId);
+  }
+
+  function owner(req: FastifyRequest) {
+    if (req.caller?.kind !== 'user' || !req.headers.origin || req.headers['sec-fetch-site'] !== 'same-origin'
+      || req.headers['x-agentpwa-token'] !== undefined || req.headers['x-agentpwa-session'] !== undefined) throw forbidden();
+    if (req.tailscaleUser && (config.ownerLogin ? req.tailscaleUser.toLowerCase() !== config.ownerLogin.toLowerCase()
+      : config.allowedUsers.length !== 1)) throw forbidden();
+  }
+
+  function current(s: SessionSummary) {
+    const f = findAllowedFolder(config, s.cwd, s.agent);
+    if (!f || s.projectClosed || s.archived) throw conflict();
+    return f;
+  }
+
+  function before(s: SessionSummary, operation: string, input: Input): unknown {
+    const f = current(s);
+    if (workspace(operation)) return { path: f.path, agent: f.agent, machine: f.machine ?? 'local',
+      mode: s.permissionMode, workspace: f.workspace ?? [] };
+    if (operation === 'project.order') return config.folders.map(({ path, agent }) => ({ path, agent }));
+    if (operation === 'project.restore') return config.projectTrash?.find(r => r.id === input.id)?.path;
+    if (['project.update', 'project.archive', 'project.trash'].includes(operation)) {
+      if (typeof input.path !== 'string' || !isAgentKind(input.agent)) throw invalid();
+      const folder = findAllowedFolder(config, input.path, input.agent);
+      if (!folder || folder.path !== input.path) throw invalid();
+      return folder;
+    }
+    if (operation === 'notify.desktop') return config.desktopNotify ?? { enabled: false };
+    if (operation === 'agent.defaults' && isAgentKind(input.agent)) return config.agentDefaults?.[input.agent];
+    if (operation.startsWith('access.')) return access().allowedUsers;
+    if (operation === 'machine.save' || operation === 'machine.delete') {
+      const m = config.machines?.find(m => m.id === input.id);
+      if (m) {
+        const { id, name, host, os, roots, runnerCommand, claudePath, codexPath } = m;
+        return { id, name, host, os, roots, runnerCommand, claudePath, codexPath };
+      }
+    }
+    if (operation === 'device.open' && typeof input.sessionId === 'string') return summary(manager.get(input.sessionId));
+    if (operation === 'session.action') {
+      if (typeof input.id !== 'string') throw invalid();
+      const { id, agent, cwd, machine, model, effort, permissionMode } = manager.get(input.id);
+      return { id, agent, cwd, machine, model, effort, permissionMode };
+    }
+    if (catalog[operation].route.startsWith('/sessions/:id')) {
+      if (typeof input.id !== 'string') throw invalid();
+      return summary(manager.get(input.id));
+    }
+    return null;
+  }
+
+  // スナップショット自体（設定ファイルの鍵等）は保管しない。外部での編集も検出する。
+  function revision(s: SessionSummary, operation: string, input: Input) {
+    return hash(stableJson([s.id, s.agent, s.cwd, s.permissionMode, current(s), before(s, operation, input),
+      config.allowedUsers, config.ownerLogin, config.personalOnly, config.machines, config.projectRoots,
+      hash(readFileSync(opts.configPath, 'utf8'))]));
+  }
+
+  function finish(item: PendingOperation, status: Delegation['status'], detail?: string) {
+    item.row.status = status;
+    item.row.detail = detail;
+    delete item.row.review;
+    delete item.user;
+    delete item.receipt;
+    delete item.folders;
+    changed(item.row);
+  }
+
+  function check(item: PendingOperation) {
+    const { row, user } = item;
+    if (!row.review || Date.now() >= row.expires || writes?.retired ||
+      !checkRequest(user ? { 'tailscale-user-login': user } : { host: 'localhost' }, config).ok) throw conflict();
+    const s = manager.get(row.sessionId);
+    if (revision(s, row.operation, row.review.input) !== item.revision) throw conflict();
+    return s;
+  }
+
+  function expire() {
+    const now = Date.now();
+    for (const item of all()) {
+      const { row } = item;
+      if (now < row.expires) continue;
+      delete item.result;
+      if (row.status === 'pending' || row.status === 'queued') finish(item, 'expired');
+      else if (row.status === 'device') finish(item, 'unconfirmed', '端末からの結果が未着です');
+    }
+  }
+
+  app.get('/api/delegations', async req => {
+    const s = sender(req);
+    expire();
+    return {
+      approval: '本人の画面で1回・15分以内。共有は指定した結果を依頼元の会話に返します。',
+      workspace: manager.workspaceState(s.id),
+      options: {
+        'session.action': ['set_permission_mode', 'set_model', 'rewind'],
+        'device.assist': assistedActions,
+        'device.target': ['here', 'phone', 'desktop'],
+        'device.push': ['enable', 'disable', 'test'],
+        'device.settings': ['general', 'projects', 'notifications', 'connection', 'keys'],
+        'device.layout': ['reset', 'equalize', 'sidebar', 'groups', 'resizeColumn', 'focus', 'lock', 'close', 'closeOthers', 'closeViewer', 'preview', 'equalizeRows', 'resizeRow', 'move'],
+      },
+      operations: Object.fromEntries(Object.entries(catalog).filter(([name]) => !workspace(name) || s.agent === 'codex')
+        .map(([name, { label, fields, method, read }]) => [name, { label, fields, device: method === 'DEVICE', read }])),
+      requests: all().filter(x => x.row.sessionId === s.id).map(({ row: { review, ...row }, requestId, result }) => ({ ...row, requestId, result })),
+    };
+  });
+
+  app.post('/api/delegations', { bodyLimit: 32768 }, async req => {
+    const s = sender(req);
+    fields(req.body, ['operation', 'input', 'requestId']);
+    const { operation, input, requestId } = req.body;
+    if (typeof requestId !== 'string' || !/^[a-z0-9_-]{8,80}$/i.test(requestId)
+      || typeof operation !== 'string' || !Object.hasOwn(catalog, operation)) throw invalid();
+    const spec = catalog[operation];
+    fields(input, spec.fields);
+    if (sensitive(input)) throw new HttpError(400, '認証情報・制御文字を含む操作は依頼できません');
+    const digest = hash(stableJson(req.body));
+    expire();
+    const previous = all().find(x => x.requestId === requestId && x.row.sessionId === s.id);
+    if (previous) {
+      if (previous.digest !== digest) throw conflict();
+      return { id: previous.row.id, status: previous.row.status };
+    }
+    if (spec.method === 'DEVICE' && !['phone', 'desktop', 'here'].some(t => t === input.target)) throw invalid();
+    if (operation === 'device.layout' || operation === 'device.shortcut') {
+      if (input.target === 'phone') throw invalid();
+    }
+    if (operation === 'device.assist' && (typeof input.action !== 'string' || !Object.hasOwn(assistedActions, input.action))) throw invalid();
+    if (operation === 'device.open' && typeof input.sessionId !== 'string') throw invalid();
+    if (operation === 'device.todo' && !opts.aidb?.info()?.links.some(l => l.path === input.path && l.db === input.db)) throw invalid();
+    if (operation === 'session.action' && !['set_permission_mode', 'set_model', 'rewind'].some(t => t === input.type)) throw forbidden();
+    if (operation === 'session.update' && !Object.keys(input).some(k => k !== 'id')) throw invalid();
+    requestFor(operation, input);
+    if (operation === 'session.action') {
+      fields(input, ['id', 'type', ...(input.type === 'set_model' ? ['model', 'effort'] :
+        input.type === 'set_permission_mode' ? ['mode'] : ['messageId', 'restore'])]);
+      parseAction(input);
+    }
+    const f = current(s);
+    let folders: string | undefined;
+    const revisionAtRequest = revision(s, operation, input);
+    let old = before(s, operation, input) ?? null;
+    if (workspace(operation)) {
+      if (f.agent !== 'codex' || s.permissionMode === 'full_auto') throw invalid();
+      const rows = parseWorkspace(input.workspace);
+      if (Array.isArray(input.workspace)) for (const row of input.workspace) fields(row, ['name', 'path', 'access']);
+      if (typeof rows === 'string' || rows.length > 100 || (operation === 'workspace.add' && !rows.length)) throw invalid();
+      input.workspace = operation === 'workspace.add' ? [...(f.workspace ?? []), ...rows] : rows;
+      await validateWorkspace({ ...f, workspace: input.workspace as FolderEntry['workspace'] }, targetOf(deps, f.machine));
+      folders = await identities(f, input);
+    }
+    if (operation === 'project.trash') {
+      const preview = await previewProject(deps, input as ProjectTarget);
+      if (preview.revision !== input.revision || preview.folderName !== input.confirm) throw conflict();
+      old = preview;
+    }
+    if (sensitive(old) || sensitive(input) || revisionAtRequest !== revision(manager.get(s.id), operation, input)) throw conflict();
+    if (all().some(x => x.requestId === requestId && x.row.sessionId === s.id)) throw conflict();
+    if (all().filter(x => pending(x.row) && x.row.sessionId === s.id).length >= 5) throw new HttpError(429, '未完了の依頼が多すぎます');
+    if (manager.delegations.size >= 200) {
+      const remove = all().find(x => !pending(x.row) && x.row.expires <= Date.now());
+      if (!remove) throw new HttpError(429, 'しばらく待ってから依頼してください');
+      manager.delegations.delete(remove.row.id);
+    }
+    const created = Date.now();
+    const label = operation === 'device.assist' ? assistedActions[input.action as keyof typeof assistedActions] : spec.label;
+    const row: Delegation = { id: randomUUID(), sessionId: s.id, operation, label, status: 'pending',
+      created, expires: created + ttl, review: { key: randomUUID(), before: structuredClone(old), input } };
+    manager.delegations.set(row.id, { row, requestId, digest, folders, revision: revisionAtRequest });
+    changed(row);
+    return { id: row.id, status: row.status, expires: row.expires };
+  });
+
+  app.post('/api/delegations/review', async req => {
+    owner(req);
+    expire();
+    return all().map(item => item.row).reverse();
+  });
+
+  async function execute(item: PendingOperation, req?: FastifyRequest) {
+    const { row } = item;
+    const { operation } = row;
+    const input = row.review!.input;
+    const spec = catalog[operation];
+    const s = check(item);
+    const f = current(s);
+    const ownSettings = operation === 'session.action' && input.id === s.id && input.type !== 'rewind';
+    if ((workspace(operation) && manager.projectBusy(f)) || (ownSettings && manager.busy(s.id))) {
+      row.status = 'queued';
+      changed(row);
+      return;
+    }
+    if (spec.method === 'DEVICE') {
+      row.status = 'device';
+      item.receipt = randomUUID();
+      delete row.review;
+      changed(row);
+      return;
+    }
+    row.status = 'applying';
+    changed(row);
+    const guarded = { ...deps, checkApproval: () => { check(item); } };
+    if (workspace(operation)) {
+      if (await identities(f, input) !== item.folders) throw conflict();
+      check(item);
+      const saved = await updateProject({
+        ...guarded,
+        changeWorkspace: (folder, save) => manager.changeProjects([folder], async () => {
+          if (await identities(folder, input) !== item.folders) throw conflict();
+          await save();
+        }, true),
+      }, { agent: f.agent, path: f.path, workspace: input.workspace });
+      if (stableJson(saved.workspace ?? []) !== stableJson(input.workspace)) throw conflict();
+      if (s.live && s.resumable) {
+        try { await manager.resume(s.id); }
+        catch { return finish(item, 'unconfirmed', '設定保存済み。再開時の権限を確認できませんでした'); }
+      }
+      const state = manager.workspaceState(s.id);
+      return finish(item, 'applied', state.current ? '設定を保存し、再開後の権限を確認しました' : '設定保存済み。次回起動時に権限を確認します');
+    }
+    if (operation === 'session.action') {
+      const id = String(input.id);
+      if (manager.busy(id)) throw conflict();
+      const action = parseAction(input);
+      if (action.type !== 'set_model' && action.type !== 'set_permission_mode' && action.type !== 'rewind') throw forbidden();
+      await manager.action(id, action);
+      const after = manager.get(id);
+      if (action.type === 'set_permission_mode' && after.permissionMode !== action.mode ||
+        action.type === 'set_model' && (action.model !== undefined && after.model !== (action.model ?? config.agentDefaults?.[after.agent]?.model) ||
+          action.effort !== undefined && after.effort !== (action.effort ?? config.agentDefaults?.[after.agent]?.effort)))
+        return finish(item, 'unconfirmed', 'AI 側で変更を確認できませんでした');
+      return finish(item, 'applied');
+    }
+    if (!req) throw forbidden();
+    let result: unknown;
+    switch (operation) {
+      case 'project.update': await updateProject(guarded, input); break;
+      case 'project.archive': await archiveProject(guarded, manager, input as ProjectTarget & { archived: boolean }); break;
+      case 'project.trash': await trashProject(guarded, manager, input as ProjectTarget & { revision: string; confirm: string }); break;
+      case 'projects.list':
+        result = { folders: config.folders, links: opts.aidb?.info()?.links, roots: config.projectRoots, trash: config.projectTrash?.map(({ id, path, machine }) => ({ id, path, machine })) };
+        break;
+      case 'access.read': result = access(); break;
+      case 'session.list': result = manager.list().map(summary); break;
+      case 'settings.read':
+        result = { agentDefaults: config.agentDefaults, desktop: config.desktopNotify, usage: AGENT_KINDS.map(agent => ({ agent, usage: manager.usageOf(agent) })) };
+        break;
+      default: {
+        // 同じ画面の権限で既存ハンドラーを通す。許可された固定経路だけに限定する。
+        const { method, url, payload } = requestFor(operation, input);
+        if (method === 'HUB' || method === 'DEVICE') throw invalid();
+        if (['session.delete', 'session.stop'].includes(operation) || (operation === 'session.update' && input.archived)) {
+          if (manager.busy(String(input.id))) throw conflict();
+        }
+        if (operation.startsWith('machine.') && method !== 'GET' &&
+          config.folders.some(x => x.machine === input.id && manager.projectBusy(x))) throw conflict();
+        const res = await app.inject({ method, url, payload, headers: {
+          host: req.headers.host, origin: req.headers.origin, 'sec-fetch-site': 'same-origin',
+          ...(item.user && { 'tailscale-user-login': item.user }), ...(payload && { 'content-type': 'application/json' }),
+        } });
+        if (res.statusCode >= 300) throw new HttpError(res.statusCode, '画面の API が操作を受け付けませんでした');
+        if (spec.read) result = res.json();
+        else if (['session.create', 'session.fork', 'todo.create', 'todo.update'].includes(operation)) {
+          const { id, rev } = res.json();
+          result = { id, rev };
+        } else if (operation === 'session.delete' && res.json().historyError) {
+          return finish(item, 'unconfirmed', 'Hub の会話は削除済み。AI 側の履歴を確認してください');
+        }
+      }
+    }
+    if (result !== undefined) {
+      if (sensitive(result) || JSON.stringify(result).length > 100_000) return finish(item, 'unconfirmed', '機密項目または容量のため結果を共有できません');
+      item.result = structuredClone(result);
+    }
+    finish(item, 'applied', spec.read ? '結果を依頼元の会話に共有しました' : '操作が完了しました');
+  }
+
+  async function apply(item: PendingOperation, req?: FastifyRequest) {
+    try { await execute(item, req); }
+    catch (error) {
+      const code = error instanceof HttpError ? error.status : 500;
+      finish(item, code === 409 ? 'conflict' : 'failed', code === 409 ? '対象の状態が変わりました。再確認してください' : '実行できませんでした（' + code + '）');
+    }
+  }
+
+  app.post<{ Params: { id: string } }>('/api/delegations/:id/decision', async req => {
+    owner(req);
+    fields(req.body, ['key', 'decision', 'screen']);
+    const { key, decision, screen } = req.body;
+    expire();
+    const item = manager.delegations.get(req.params.id);
+    if (!item || !item.row.review || key !== item.row.review.key) throw conflict();
+    const { row } = item;
+    if (decision === 'cancel' && (row.status === 'pending' || row.status === 'queued')) finish(item, 'canceled');
+    else if (row.status !== 'pending') throw conflict();
+    else if (decision === 'deny') finish(item, 'denied');
+    else if (decision === 'approve') {
+      const target = row.review!.input.target;
+      if (catalog[row.operation].method === 'DEVICE') {
+        if ((screen !== 'phone' && screen !== 'desktop') || (target !== 'here' && target !== screen)) throw conflict();
+        if (screen !== 'desktop' && ['device.layout', 'device.shortcut'].includes(row.operation)) throw forbidden();
+      } else if (screen !== undefined) throw invalid();
+      item.user = req.tailscaleUser;
+      await apply(item, req);
+    } else throw invalid();
+    return { status: row.status, receipt: item.receipt };
+  });
+
+  app.post<{ Params: { id: string } }>('/api/delegations/:id/report', async req => {
+    owner(req);
+    fields(req.body, ['receipt', 'ok', 'result']);
+    expire();
+    const item = manager.delegations.get(req.params.id);
+    if (!item || item.row.status !== 'device' || item.user !== req.tailscaleUser ||
+      !item.receipt || item.receipt !== req.body.receipt || typeof req.body.ok !== 'boolean') throw conflict();
+    if (item.row.operation === 'device.read' && req.body.ok) {
+      fields(req.body.result, ['layout', 'notify', 'archivedOpen', 'shortcuts']);
+      if (sensitive(req.body.result)) throw invalid();
+      item.result = req.body.result;
+    } else if (req.body.result !== undefined) throw invalid();
+    if (item.row.operation === 'device.assist') {
+      finish(item, req.body.ok ? 'applied' : 'canceled', req.body.ok ? '本人が操作完了を報告しました' : '本人が操作を取り消しました');
+      return { status: item.row.status };
+    }
+    finish(item, req.body.ok ? 'applied' : 'failed', req.body.ok ? '端末で実行しました' : '端末の対応状況と OS の許可を確認してください');
+    return { status: item.row.status };
+  });
+
+  const timer = setInterval(() => {
+    if (writes?.retired || !manager.delegations.size) return;
+    expire();
+    for (const item of all()) {
+      if (item.row.status !== 'queued') continue;
+      try {
+        const s = manager.get(item.row.sessionId);
+        if (workspace(item.row.operation) ? manager.projectBusy(current(s)) : manager.busy(s.id)) continue;
+      } catch { finish(item, 'conflict'); continue; }
+      if (writes) writes.count++;
+      void apply(item).finally(() => { if (writes) writes.count--; });
+    }
+  }, 1000);
+  timer.unref();
+  app.addHook('onClose', async () => { clearInterval(timer); });
+}

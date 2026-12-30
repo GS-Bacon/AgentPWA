@@ -8,6 +8,7 @@ import { api } from './api.ts';
 import { logClientError, logClientPerf, webBuild } from './clientLog.ts';
 
 export interface State {
+  delegationSeq?: number;
   outputJump?: {id: string; seq: number};
   connected: boolean;
   /** 一度でも接続できたか（最初の読み込み表示に使う） */
@@ -488,6 +489,9 @@ export function handleServerMessage(m: ServerMessage): void {
 
 function onMessage(m: ServerMessage): void {
   switch (m.type) {
+    case 'delegations_changed':
+      set({ delegationSeq: (state.delegationSeq ?? 0) + 1 });
+      break;
     case 'hello': {
       logClientPerf('ws_hello', performance.now() - connectStart);
       if (downSince) {

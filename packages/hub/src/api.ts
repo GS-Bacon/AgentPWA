@@ -308,6 +308,7 @@ export interface TrashEntry {
 }
 
 export interface HubInfo {
+  delegations?: boolean;
   projectTrash?: Pick<TrashEntry, 'id' | 'path' | 'machine' | 'deletedAt'>[];
   machine: string;
   /** Tailscale-User-Login（このPCから直接開いたときは undefined） */
@@ -692,7 +693,33 @@ export interface DeleteSessionResult {
 }
 
 /** WebSocket で Hub から Web へ送るメッセージ */
+export const assistedActions = {
+  attach: '会話でファイルを選んで添付',
+  download: '会話でファイルを開いて端末に保存',
+  clipboard: '会話でコピー・貼り付け',
+  answer: '会話で質問に回答',
+  approval: '会話で実行内容を確認し、本人が承認または拒否',
+  interrupt: '会話で実行中の作業を中断',
+  install: 'ブラウザからホーム画面に追加',
+  login: '実行先で AI にログインし、設定で接続を確認',
+  permission: 'ブラウザまたは OS の設定で通知を許可',
+} as const;
+
+export interface Delegation {
+  id: string;
+  sessionId: string;
+  operation: string;
+  label: string;
+  created: number;
+  expires: number;
+  status: 'pending' | 'queued' | 'applying' | 'device' | 'applied' | 'denied' | 'canceled' | 'expired' | 'conflict' | 'failed' | 'unconfirmed';
+  detail?: string;
+  /** 承認画面だけに送る。終了した依頼には残さない。 */
+  review?: { key: string; before: unknown; input: Record<string, unknown> };
+}
+
 export type ServerMessage =
+  | { type: 'delegations_changed' }
   /** 詳細の購読を開始した時点の末尾。履歴の取得と購読の行き違いを補う。 */
   | { type: 'stream_ready'; latest: Record<string, number> }
   | { type: 'hello'; sessions: SessionSummary[]; info: HubInfo }

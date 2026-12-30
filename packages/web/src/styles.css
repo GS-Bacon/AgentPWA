@@ -1499,3 +1499,16 @@ section[data-pane]:focus-visible { outline: none; }
 .project-notes { font-size:13px; margin:6px 0; }
 .project-notes summary { cursor:pointer; color:var(--link); }
 .project-notes pre { max-height:32vh; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; background:var(--bg-inset); padding:8px; }
+
+.delegation-bar { display: flex; align-items: center; justify-content: space-between; background: var(--surface-panel); padding: 6px 12px; overflow-wrap: anywhere; }
+.delegation-bar .btn-link { text-align: left; white-space: normal; }
+.delegation .dialog-head, .delegation-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.delegation .dialog-head, .delegation section, .delegation [role=alert] { padding: 12px 16px; }
+.delegation section { border-bottom: 1px solid var(--border); overflow-wrap: anywhere; font-size: 14px; line-height: 1.55; }
+.delegation h3, .delegation p, .delegation ul { margin: 6px 0; }
+.delegation h4 { margin: 12px 0 4px; }
+.delegation ul { padding-left: 18px; }
+.delegation pre { background: var(--bg-muted); padding: 8px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; }
+.delegation-actions .btn { min-height: 40px; }
+.delegation-manual { position: fixed; z-index: 72; top: max(12px, env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); width: min(500px, 96vw); display: flex; align-items: center; gap: 8px; padding: 10px; border: 1px solid var(--border); background: var(--surface-panel); }
+.delegation-manual span { flex: 1; font-size: 13px; overflow-wrap: anywhere; }

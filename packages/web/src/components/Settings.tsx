@@ -1,3 +1,4 @@
+import { DelegationButton } from './Delegations.tsx';
 import { t } from '../lib/lang.ts';
 import { Textarea } from './Textarea.tsx';
 import { autoScrollbar } from '../lib/autoScrollbar.ts';
@@ -622,6 +623,7 @@ export function Settings({ fullscreen, leave = () => {}, activeTab, onTabChange 
         <>
           <p className="settings-help">色や表示の切り替えはすぐに反映されます。入力内容は「保存」または「追加」で確定します。</p>
           <Search leave={leave} />
+          <DelegationButton />
           <Section title="Hub">
             <Row label={t("スマホ", "Phone")}><PhoneConnect /></Row>
             <Row label={t("接続", "Connection")}>{connected ? <span className="st-running">{t("● 接続中", "● Connected")}</span> : <span className="st-error">{t("● 切断", "● Disconnected")}</span>}</Row>

@@ -1,3 +1,4 @@
+import { registerDelegations } from './delegations.ts';
 import { operationGuide } from './hub-guide.ts';
 import { readRules } from './notice-rules.ts';
 import { collectOutputs } from './outputs.ts';
@@ -317,6 +318,7 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
     // 画面の表示用なので、期限切れでも前の結果をすぐ返す（裏で取り直す）
     const auths = await Promise.all(AGENT_KINDS.map((a) => manager.checkAuth(a, false, undefined, { allowStale: true })));
     return {
+      delegations: true,
       machine: config.machineName,
       user: req.tailscaleUser,
       folders: config.folders,
@@ -962,6 +964,8 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
   // 再接続した Web は、表示中のセッションについて /events?after=<最後の seq> で差分を取り直す。
   // セッションの変化・イベント・使用量は全部の接続へ同じものを送るので、WsBroadcaster が JSON を1回だけ作って配る
   const broadcaster = new WsBroadcaster(opts.wsDeltaFlushMs);
+  registerDelegations(app, opts, projectDeps, parseAction, () => accessInfo(accessDeps),
+    () => broadcaster.broadcast({ type: 'delegations_changed' }));
   const onSession = (session: SessionSummary) => broadcaster.broadcast({ type: 'session', session });
   const onRemoved = (sessionId: string) => broadcaster.removed(sessionId);
   const onEvent = (event: SessionEvent) => broadcaster.event(event);

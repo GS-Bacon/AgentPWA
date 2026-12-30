@@ -130,6 +130,7 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
     registerTitle: (id: string, title: string) => this.registerTitle(id, title),
   };
   private live = new Map<string, DriverSession>();
+  delegations = new Map<string, import('./delegations.ts').PendingOperation>();
   private workspaceAtStart = new WeakMap<DriverSession, string>();
   workspaceTarget?: ProjectDeps['targetFor'];
 
@@ -186,6 +187,7 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
 
   /** 新版の検査後に実行する。保留中の質問・承認を含め、同じ DriverSession を使い続ける。 */
   takeOver(previous: SessionManager): void {
+    this.delegations = previous.delegations ?? new Map();
     if (!previous.canSwitch() || previous.destination !== this.destination) throw new Error('切り替えの準備中です');
     previous.shuttingDown = true;
     if (previous.autoResumeTimer) clearTimeout(previous.autoResumeTimer);
@@ -332,6 +334,29 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
     if (!f || f.archived || this.isChanging(f)) throw new HttpError(409, 'プロジェクトが利用できません。設定で登録・アーカイブ状態を確認してください');
   }
 
+  busy(id: string): boolean {
+    return isTurnActive(this.mustGet(id)) || this.starting.has(id) || this.dispatches.has(id);
+  }
+
+  projectBusy(f: FolderEntry): boolean {
+    return [...this.records.values()].some(r =>
+      findAllowedFolder(this.config, r.cwd, r.agent) === f && this.busy(r.id));
+  }
+
+  workspaceState(id: string) {
+    const rec = this.mustGet(id);
+    const folder = findAllowedFolder(this.config, rec.cwd, rec.agent);
+    const session = this.live.get(id);
+    const mode = rec.permissionMode;
+    const current = !!session && this.workspaceAtStart.get(session) === JSON.stringify(folder?.workspace);
+    return {
+      supported: rec.agent === 'codex', mode, current, configured: folder?.workspace ?? [],
+      effective: current ? (folder?.workspace ?? []).map(w => ({
+        ...w, access: mode === 'plan' ? 'read' : mode === 'ask' && w.access === 'write' ? 'ask' : w.access,
+      })) : null,
+    };
+  }
+
   /** 対象を先にロック。起動中の Driver も停止を待ち、失敗したら移動しない。 */
   async changeProjects(folders: FolderEntry[], change: () => Promise<void>, idleOnly = false): Promise<void> {
     for (const f of folders) this.changing.add(f);
@@ -340,7 +365,7 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
         const f = findAllowedFolder(this.config, r.cwd, r.agent);
         return f && this.isChanging(f);
       });
-      if (idleOnly && affected.some(r => isTurnActive(r) || this.starting.has(r.id) || this.dispatches.has(r.id))) {
+      if (idleOnly && affected.some(r => this.busy(r.id))) {
         throw new HttpError(409, 'このプロジェクトの作業・承認・質問が終わってから追加フォルダを変更してください');
       }
       for (const rec of affected) {

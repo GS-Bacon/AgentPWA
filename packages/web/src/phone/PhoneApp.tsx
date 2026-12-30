@@ -8,6 +8,8 @@ import { useEffect, useRef, useState } from 'react';
 import { SessionHeading } from '../components/SessionHeading.tsx';
 import { sessionDetail, sessionJob } from '../lib/sessionOverview.ts';
 import type { SessionSummary } from '@agentpwa/hub/api';
+import { bindScreen } from '../lib/deviceActions.ts';
+import type { SettingsTab } from '../components/Settings.tsx';
 import { DEFAULT_AGENT, isAgentKind, type AgentKind } from '@agentpwa/shared';
 import { discardIfEmpty, onSessionCreatedByAgent, onSessionsClosed, onViewRequest, setDraft, sortedSessions, useStore, waitingCount } from '../lib/store.ts';
 import type { ArchiveSectionProps } from '../App.tsx';
@@ -515,6 +517,9 @@ function TabBar({ route, go }: { route: Route; go: (h: string, replace?: boolean
 
 export function PhoneApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProps) {
   const [route, go] = useRoute();
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>('general');
+  useEffect(() => bindScreen({ settings: tab => { setSettingsTab(tab); go('#/settings'); } }));
+  useEffect(() => { if (route.name !== 'settings') setSettingsTab('general'); }, [route.name]);
   const back = () => {
     if (history.length > 1) history.back();
     else go('#/', true);
@@ -625,7 +630,7 @@ export function PhoneApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProps)
             <h1 style={{ fontSize: 18, fontWeight: 600 }}>{t("設定", "Settings")}</h1>
           </header>
           <main style={{ display: 'flex', flexDirection: 'column', flex: '1 1 auto', minHeight: 0 }}>
-            <Settings fullscreen />
+            <Settings fullscreen activeTab={settingsTab} onTabChange={setSettingsTab} />
           </main>
         </>
       ) : (

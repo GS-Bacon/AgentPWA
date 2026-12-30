@@ -2,6 +2,7 @@ import { t } from '../lib/lang.ts';
 // iPad / Web: 左の一覧と、何枚でも並べられるペイン。
 // 見出しをドラッグして列の間や上下に差し込む。境界をドラッグして大きさを変え、ダブルクリックで均等にする。
 // 画面に収まらないときは横スクロール（iPad は横スワイプ）で表示する。
+import { bindScreen } from '../lib/deviceActions.ts';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { api } from '../lib/api.ts';
 import type { SessionSummary } from '@agentpwa/hub/api';
@@ -604,6 +605,7 @@ export function DesktopApp({ archivedOpen, setArchivedOpen }: ArchiveSectionProp
   // 新しいセッションの画面。project は初めに選んでおくプロジェクト
   const [newSession, setNewSession] = useState<{ project?: ProjectRef } | null>(null);
   const [settings, setSettings] = useState<SettingsTab | null>(null);
+  useLayoutEffect(() => bindScreen({ layout, update, settings: setSettings }));
   const [settingsAt, setSettingsAt] = useState<SettingsPoint>();
   const openSettings = (point: SettingsPoint) => {
     setSettingsAt(point);

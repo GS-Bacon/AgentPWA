@@ -71,7 +71,7 @@ export function newId(prefix = 'p'): string {
   return `${prefix}${Date.now().toString(36)}${(counter++).toString(36)}`;
 }
 
-function initial(): LayoutState {
+export function initial(): LayoutState {
   const p: Pane = { id: newId(), sessionId: null };
   const wide = typeof window !== 'undefined' && window.innerWidth >= 1100;
   return {

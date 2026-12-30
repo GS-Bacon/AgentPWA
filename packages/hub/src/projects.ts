@@ -184,6 +184,8 @@ export interface ProjectDeps {
   agentAvailable: (agent: AgentKind, machine?: string) => Promise<boolean>;
   /** マシンのフォルダを見る・作る先（無いマシンなら HttpError を投げる） */
   targetFor?: (machine: string) => FsTarget;
+  /** 委任時は設定の更新待ちと非同期のパス検査を終えた後にも許可を再確認する。 */
+  checkApproval?: () => void;
   changeWorkspace?: (folder: FolderEntry, save: () => Promise<void>) => Promise<void>;
   /** 設定が変わったことを各端末に知らせる */
   onChanged: () => void;
@@ -442,10 +444,12 @@ async function doUpdate(deps: ProjectDeps, body: unknown): Promise<FolderEntry> 
     ...(nextHidden ? { hidden: true } : {}),
   };
   const save = async () => {
+    deps.checkApproval?.();
     await writeConfig(deps.configPath, raw);
     config.folders = config.folders.map((f, i) => (i === index ? entry : f));
     deps.onChanged();
   };
+  deps.checkApproval?.();
   if (b.workspace !== undefined && deps.changeWorkspace) await deps.changeWorkspace(folder, save);
   else await save();
   return entry;

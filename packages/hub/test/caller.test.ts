@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import WebSocket from 'ws';
 import type { AgentDriver, AgentKind, DriverSession, StartOptions, UserAction } from '@agentpwa/shared';
+import { catalog, requestFor } from '../src/operation-catalog.ts';
 import { classifyCaller, restrictedMayCall, withFrameAncestors } from '../src/auth.ts';
 import { loadConfig, type HubConfig } from '../src/config.ts';
 import { Store } from '../src/db.ts';
@@ -17,12 +18,14 @@ import { LOCAL_PROGRAM_HEAD, SessionManager } from '../src/sessions.ts';
 /** 起動の引数と、受け取った操作を記録する Driver */
 function recorder(kind: AgentKind) {
   const starts: StartOptions[] = [];
+  const statuses = new Map<string, (status: 'running' | 'idle' | 'waiting_input') => void>();
   const actions: { sessionId: string; action: UserAction }[] = [];
   const driver: AgentDriver = {
     kind,
     checkAuth: async () => ({ ok: true, auth: 'subscription' }),
     start: async (opts, emit): Promise<DriverSession> => {
       starts.push(opts);
+      statuses.set(opts.sessionId, status => emit({ type: 'status', status }));
       emit({ type: 'resume_token', token: `t-${opts.sessionId}` });
       emit({ type: 'permission_mode', mode: opts.permissionMode });
       emit({ type: 'status', status: 'idle' });
@@ -36,7 +39,7 @@ function recorder(kind: AgentKind) {
       };
     },
   };
-  return { driver, starts, actions };
+  return { driver, starts, actions, statuses };
 }
 
 const LOCAL_HOST = '127.0.0.1:8787';
@@ -572,5 +575,185 @@ describe('複数フォルダのプロジェクト', () => {
     fs.renameSync(lib, lib + '-old');
     fs.symlinkSync(other, lib, 'junction');
     await expect(manager.resume(b.id)).rejects.toThrow(/実パス/);
+  });
+});
+
+describe('本人が委任した操作', () => {
+  const web = { ...BROWSER, 'sec-fetch-site': 'same-origin' };
+  const base = '/api/delegations';
+  async function fixture() {
+    const ctx = await setup();
+    const { config, b, call, asSession } = ctx;
+    config.projectRoots = [dir];
+    const workspace = ['one', 'two', 'three'].map((name, i) => {
+      const folder = path.join(dir, name);
+      fs.mkdirSync(folder);
+      return { name, path: folder, access: i === 1 ? 'read' : 'write' };
+    });
+    const ai = asSession(b.id);
+    const propose = (operation = 'workspace.add', input: unknown = { workspace }, requestId = 'request-1', headers = ai) =>
+      call('POST', base, headers, { operation, input, requestId });
+    const review = async () => (await call('POST', base + '/review', web, {})).json();
+    const decide = (id: string, key: string, decision = 'approve', headers: Record<string, string> = web) =>
+      call('POST', base + '/' + id + '/decision', headers, { key, decision });
+    const state = async (headers = ai) => (await call('GET', base, headers)).json();
+    return { ...ctx, workspace, ai, propose, review, decide, state };
+  }
+
+  it('全操作で許可の持ち込みを拒否し、既存 API の経路は固定する', async () => {
+    const { app, propose, review, b, state } = await fixture();
+    expect(Object.keys((await state()).operations).sort()).toEqual(Object.keys(catalog).sort());
+    for (const [name, spec] of Object.entries(catalog)) {
+      expect((await propose(name, { approved: true })).statusCode, name).toBe(400);
+      if (spec.method === 'HUB' || spec.method === 'DEVICE') continue;
+      const input = { id: b.id, db: 'demo', collection: 'todo', agent: 'codex', rev: 1, values: {} };
+      const { url } = requestFor(name, input);
+      expect(url, name).not.toMatch(/delegations|\.\.|%2f/i);
+      expect(app.findRoute({ method: spec.method, url: url.split('?')[0] }), name).toBeTruthy();
+    }
+    expect(await review()).toEqual([]);
+  });
+
+  it('承認画面の同時操作で二重実行せず、別の利用者や他のオリジンに許可を渡さない', async () => {
+    const { propose, review, decide, config, call } = await fixture();
+    config.ownerLogin = TS['tailscale-user-login'];
+    config.allowedUsers.push('another@example.com');
+    await propose('agent.defaults', { agent: 'codex', effort: 'medium' });
+    const [{ id, review: { key } }] = await review();
+    const phone = { ...TS, origin: 'https://' + TS_HOST, 'sec-fetch-site': 'same-origin' };
+    expect((await call('POST', base + '/review', { ...phone, 'tailscale-user-login': 'another@example.com' }, {})).statusCode).toBe(403);
+    expect((await decide(id, key, 'approve', { ...phone, origin: 'null' })).statusCode).toBe(403);
+    const decisions = await Promise.all([decide(id, key, 'approve', phone), decide(id, key)]);
+    expect(decisions.map(r => r.statusCode).sort()).toEqual([200, 409]);
+    expect(config.agentDefaults?.codex.effort).toBe('medium');
+  });
+
+  it('3フォルダをまとめて予約し、待機後に再開して権限を確認。重複送信・別会話・権限変更を分離', async () => {
+    const { propose, decide, review, state, b, a, asSession, manager, codex, config, workspace, call, ai } = await fixture();
+    await manager.action(b.id, { type: 'set_permission_mode', mode: 'auto_edit' });
+    codex.statuses.get(b.id)!('running');
+    const orig = structuredClone(config.folders);
+    const r = await propose();
+    expect(r.statusCode).toBe(200);
+    const { id } = r.json();
+    expect((await propose()).json().id).toBe(id);
+    expect((await propose('workspace.replace')).statusCode).toBe(409);
+    expect((await state()).requests[0]).not.toHaveProperty('review');
+    expect((await state(asSession(a.id))).requests).toEqual([]);
+    expect((await state(asSession(a.id))).operations).not.toHaveProperty('workspace.add');
+    const [{ review: { key, input } }] = await review();
+    expect(input.workspace).toEqual(workspace);
+    for (const headers of [ai, asSession(a.id), LOCAL, BROWSER, { ...web, ...ai }]) {
+      expect((await decide(id, key, 'approve', headers)).statusCode).toBe(403);
+      expect((await call('POST', base + '/review', headers, {})).statusCode).toBe(403);
+    }
+    expect((await decide(id, 'other')).statusCode).toBe(409);
+    expect((await call('POST', base + '/' + id + '/decision', web, { key, decision: 'approve', workspace: [] })).statusCode).toBe(400);
+    expect((await decide(id, key)).json().status).toBe('queued');
+    expect((await decide(id, key)).statusCode).toBe(409);
+    expect(config.folders).toEqual(orig);
+    expect(codex.starts).toHaveLength(1);
+    codex.statuses.get(b.id)!('idle');
+    await expect.poll(async () => (await state()).requests[0].status, { timeout: 3500 }).toBe('applied');
+    expect(config.folders).toEqual([orig[0], { ...orig[1], workspace }]);
+    expect(codex.starts.at(-1)?.workspace).toEqual(workspace);
+    expect((await state()).workspace).toMatchObject({ current: true, effective: workspace });
+    expect((await review())[0]).not.toHaveProperty('review');
+    expect((await decide(id, key)).statusCode).toBe(409);
+    expect((await propose()).json()).toEqual({ id, status: 'applied' });
+  });
+
+  it('拒否・取消・失効・競合で保存しない。Claude では追加フォルダ不可', async () => {
+    const { propose, decide, review, a, asSession, config, b, manager, codex, workspace } = await fixture();
+    expect((await propose('workspace.add', { workspace }, 'request-cl', asSession(a.id))).statusCode).toBe(400);
+    for (const kind of ['deny', 'cancel', 'expire', 'conflict']) {
+      const { id } = (await propose('workspace.add', { workspace }, 'request-' + kind)).json();
+      const [{ review: { key } }] = await review();
+      if (kind === 'deny') expect((await decide(id, key, 'deny')).json().status).toBe('denied');
+      if (kind === 'cancel') {
+        codex.statuses.get(b.id)!('waiting_input');
+        expect((await decide(id, key)).json().status).toBe('queued');
+        expect((await decide(id, key, 'cancel')).json().status).toBe('canceled');
+        codex.statuses.get(b.id)!('idle');
+      }
+      if (kind === 'expire') manager.delegations.get(id)!.row.expires = 0;
+      if (kind === 'conflict') {
+        fs.appendFileSync(path.join(dir, 'config.json'), ' ');
+        expect((await decide(id, key)).json().status).toBe('conflict');
+      }
+      expect((await decide(id, key)).statusCode).toBe(409);
+      expect(config.folders[1].workspace).toBeUndefined();
+    }
+  });
+
+  it('認証・承認・経路の指定を拒否し、両 AI の設定と共有の範囲を固定する', async () => {
+    const { propose, review, decide, asSession, state, manager, a, b, config } = await fixture();
+    for (const [op, body] of [
+      ['session.action', { id: a.id, type: 'approve' }], ['session.action', { id: a.id, type: 'answer' }],
+      ['session.update', { id: b.id, title: 'password=sample' }], ['agent.defaults', { agent: 'codex', url: '/api/access/allow' }],
+      ['session.stop', { id: '../access/allow' }], ['constructor', {}], ['project.update', { workspace: [] }],
+    ] as const) expect((await propose(op, body)).statusCode).toBeGreaterThanOrEqual(400);
+    for (const [op, input] of [
+      ['session.update', { id: b.id, pinned: true }], ['project.update', { path: a.cwd, agent: a.agent, color: 'blue' }],
+      ['agent.defaults', { agent: b.agent, effort: 'low' }], ['notify.desktop', { desktop: { enabled: true } }],
+      ['session.list', {}], ['access.read', {}], ['machine.list', {}],
+    ] as const) {
+      const result = await propose(op, input, 'request-' + op.replace('.', '-'), asSession(a.id));
+      expect(result.statusCode, op).toBe(200);
+      const [{ id, review: { key } }] = await review();
+      expect((await decide(id, key)).json().status, op).toBe('applied');
+    }
+    expect(manager.get(b.id).pinned).toBe(true);
+    expect(config.folders[0].color).toBe('blue');
+    expect(config.desktopNotify?.enabled).toBe(true);
+    expect(config.agentDefaults?.codex.effort).toBe('low');
+    expect((await state()).requests).toEqual([]);
+    expect((await state(asSession(a.id))).requests[4].result).toHaveLength(3);
+  });
+
+  it('フォルダのすり替えを拒否し、依頼本文・許可用の印を永続化しない', async () => {
+    const { workspace, propose, review, decide, config, manager } = await fixture();
+    const { id } = (await propose()).json();
+    const [{ review: { key } }] = await review();
+    fs.renameSync(workspace[0].path, workspace[0].path + '-old');
+    fs.mkdirSync(workspace[0].path);
+    expect((await decide(id, key)).json().status).toBe('conflict');
+    expect(config.folders[1].workspace).toBeUndefined();
+    const history = manager.storage.cacheValue('delegations.history.v1')!;
+    expect(history).toContain('conflict');
+    expect(history).not.toContain(workspace[0].path);
+    expect(history).not.toContain(key);
+  });
+
+  it('自分の会話の権限設定は実行終了まで保留。権限が広がる不正な指定は Driver に送らない', async () => {
+    const { b, manager, codex, propose, review, decide, state } = await fixture();
+    codex.statuses.get(b.id)!('running');
+    const change = (mode: string) => propose('session.action', { id: b.id, type: 'set_permission_mode', mode }, 'request-' + mode);
+    const { id } = (await change('plan')).json();
+    const [{ review: { key } }] = await review();
+    expect((await decide(id, key)).json().status).toBe('queued');
+    expect(manager.get(b.id).permissionMode).toBe('ask');
+    codex.statuses.get(b.id)!('idle');
+    await expect.poll(async () => (await state()).requests[0].status, { timeout: 3500 }).toBe('applied');
+    expect(manager.get(b.id).permissionMode).toBe('plan');
+    await change('full_auto');
+    const [second] = await review();
+    expect((await decide(second.id, second.review.key)).json().status).toBe('failed');
+    expect(manager.get(b.id).permissionMode).toBe('plan');
+  });
+
+  it('端末の操作は許可した画面だけに結果報告用の印を一度渡す', async () => {
+    const { propose, review, decide, call, ai } = await fixture();
+    await propose('device.layout', { target: 'desktop', action: 'equalize' });
+    const [{ id, review: { key } }] = await review();
+    const decision = (screen: string) => call('POST', base + '/' + id + '/decision', web, { key, decision: 'approve', screen });
+    expect((await decision('phone')).statusCode).toBe(409);
+    const { receipt } = (await decision('desktop')).json();
+    expect(receipt).toBeTruthy();
+    const url = base + '/' + id + '/report';
+    expect((await call('POST', url, ai, { receipt, ok: true })).statusCode).toBe(403);
+    expect((await call('POST', url, web, { receipt: key, ok: true })).statusCode).toBe(409);
+    expect((await call('POST', url, web, { receipt, ok: true })).json().status).toBe('applied');
+    expect((await call('POST', url, web, { receipt, ok: true })).statusCode).toBe(409);
   });
 });

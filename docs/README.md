@@ -6,6 +6,7 @@
 
 - [Get started](../README.md) with Windows or Git, then [connect your phone](../README.md#connect-your-phone).
 - [Organize sessions by job](daily-use.md), review outputs, queue messages offline and set up notifications.
+- [Delegate a change and review API coverage](delegation.md)
 - [Troubleshoot access and AIDB](diagnostics.md) and check what you can safely include in a report.
 - [Share a table template](templates.md) without sharing your records.
 - [Understand Codex sign-in and usage](codex-auth.md).

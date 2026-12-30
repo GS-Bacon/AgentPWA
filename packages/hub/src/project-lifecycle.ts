@@ -50,7 +50,8 @@ export function archiveProject(d: ProjectDeps, manager: SessionManager, ref: Pro
     const item = cfg.match(f);
     if (ref.archived) item.archived = true;
     else delete item.archived;
-    await manager.changeProjects([f], cfg.save);
+    d.checkApproval?.();
+    await manager.changeProjects([f], cfg.save, !!d.checkApproval);
     return { ok: true };
   });
 }
@@ -117,6 +118,7 @@ export function trashProject(d: ProjectDeps, manager: SessionManager, ref: Proje
     const entry: TrashEntry = { id, path: preview.path, machine: t.machine, deletedAt: new Date().toISOString(), identity, folders, positions };
     cfg.raw.folders = cfg.folders.filter((f) => !folders.includes(f));
     cfg.raw.projectTrash = [...(cfg.raw.projectTrash ?? []), entry];
+    d.checkApproval?.();
     await manager.changeProjects(affected, async () => {
       // 先に復元に必要な情報を残す。SSH の応答が途切れても移動先を見失わない。
       await cfg.save();
@@ -130,7 +132,7 @@ export function trashProject(d: ProjectDeps, manager: SessionManager, ref: Proje
         }
         throw new HttpError(409, '移動の結果を確認できません。接続を確認し、設定のごみ箱から復元できます。');
       }
-    });
+    }, !!d.checkApproval);
     return { ok: true };
   });
 }

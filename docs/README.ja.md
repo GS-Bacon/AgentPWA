@@ -6,6 +6,7 @@
 
 - [Windows・Git からの導入](../README.ja.md)と[スマホの接続](../README.ja.md#スマホを接続する)
 - [案件別の会話と成果物](daily-use.ja.md)、オフライン時の送信待ち、通知の設定
+- [会話から操作を委任する・画面と API の対応](delegation.ja.md)
 - [接続と AIDB の診断](diagnostics.ja.md)、報告前に確認すること
 - [レコードを含めず管理表の構造を共有する](templates.ja.md)
 - [Codex の認証と利用範囲](codex-auth.ja.md)
