@@ -256,27 +256,26 @@ function HistoryStart({ scroller, load }: { scroller: DivRef; load: (target: HTM
 }
 
 /** 会話欄より下に回答が隠れている間だけ表示する。ペインの高さが変わったときも追従する。 */
-function AnswerJump({ scroller, answer }: { scroller: DivRef; answer: DivRef }) {
+function AnswerJump({ scroller, answer }: { scroller: DivRef; answer: HTMLDivElement }) {
   const [visible, setVisible] = useState(false);
   useEffect(() => {
     const root = scroller.current;
-    const target = answer.current;
-    if (!root || !target) return;
+    if (!root) return;
     const observer = new IntersectionObserver((entries) => {
+      if (!root.contains(answer)) return;
       const entry = entries[entries.length - 1];
       setVisible(!entry.isIntersecting && !!entry.rootBounds && entry.boundingClientRect.top >= entry.rootBounds.bottom);
     }, { root });
-    observer.observe(target);
+    observer.observe(answer);
     return () => observer.disconnect();
   }, [scroller, answer]);
 
   if (!visible) return null;
   const jump = () => {
     const root = scroller.current;
-    const target = answer.current;
-    if (!root || !target) return;
+    if (!root) return;
     // 長文でも冒頭から読める位置へ。この会話の外側はスクロールさせない。
-    root.scrollTop += target.getBoundingClientRect().top - root.getBoundingClientRect().top - 10;
+    root.scrollTop += answer.getBoundingClientRect().top - root.getBoundingClientRect().top - 10;
   };
   return (
     <div className="answer-jump">
@@ -407,7 +406,8 @@ export function SessionView({
     for (let i = items.length - 1; i >= 0; i--) if (items[i].kind === 'user') return items[i].key;
     return undefined;
   }, [items]);
-  const answer = useRef<HTMLDivElement>(null);
+  // 履歴の追加で同じ回答の DOM が作り直されたときも、監視先を切り替える。
+  const [answer, setAnswer] = useState<HTMLDivElement | null>(null);
   const answerKey = latestAnswerKey(items, session.status);
   const older = useStore((s) => s.older[session.id]);
   const first = rawEvents?.[0]?.seq;
@@ -558,7 +558,7 @@ export function SessionView({
           {!events && <div className="note">読み込み中…</div>}
           <TranscriptWindow key={session.id} items={items} scroller={scroller} answerKey={answerKey} jumpKey={jumpKey} render={it => (
             <ItemView key={it.key} item={it} session={session} focused={focused} lastUser={it.key === lastUserKey}
-              answerRef={it.key === answerKey ? answer : undefined} />
+              answerRef={it.key === answerKey ? setAnswer : undefined} />
           )} />
           {session.pendingApprovals.concat(approvals)
             .filter((a) => !shownApprovals.has(a.requestId))
@@ -584,7 +584,7 @@ export function SessionView({
           )}
         </div>
       </div>
-      {answerKey && <AnswerJump key={session.id + answerKey} scroller={scroller} answer={answer} />}
+      {answerKey && answer && <AnswerJump key={session.id + answerKey} scroller={scroller} answer={answer} />}
       {showPane && <SubPane subs={subs} ui={ui} setUi={setUi} layout={full ? 'full' : 'split'} area={area} />}
       </div>
       </SubCtx.Provider>
