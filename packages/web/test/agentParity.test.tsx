@@ -31,6 +31,18 @@ describe.each(AGENT_KINDS)('%s の共通操作', (agent) => {
   });
 });
 
+it('一覧と会話の継続許可は引数と範囲を開いてから選ぶ', () => {
+  const session = { id: 'test', agent: 'codex' } as SessionSummary;
+  const req: ApprovalRequest = {
+    type: 'approval_request', requestId: 'test', title: '検査', kind: 'command',
+    choices: ['allow', 'deny', 'allow_prefix'], prefixRule: ['node', '/project/browser.mjs'], at: new Date().toISOString(),
+  };
+  for (const Component of [ApprovalInline, ApprovalCard]) {
+    const html = renderToStaticMarkup(<Component session={session} req={req} />);
+    expect(html).toMatch(/<details>.*他のフォルダ.*browser\.mjs.*常に許可して実行.*<\/details>/);
+  }
+});
+
 it('未登録の AI をほかの AI として扱わない', () => {
   for (const unknown of ['other', 'constructor', '__proto__', null]) expect(isAgentKind(unknown)).toBe(false);
   expect(parseTodoUrl('#/t/test?agent=other')?.agent).toBeUndefined();

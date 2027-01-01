@@ -10,6 +10,7 @@ import { FileRewind } from './rewind.ts';
 import { Subagents } from './subagents.ts';
 import type { StartupModels } from './models.ts';
 import { CompactionTracker } from './compaction.ts';
+import { approvalPrefix } from './approval.ts';
 
 type Pending = { id: RpcId; params: Wire; kind: 'approval' | 'question'; method: string; choices?: ApprovalDecision[] };
 
@@ -55,6 +56,8 @@ export class CodexSession implements DriverSession {
   private draining = false;
   private restorations = new Set<Promise<void>>();
   private resolvedRequests = new Set<string>();
+  // app-server 再起動後の RPC 番号の再利用で、古い画面から別の接頭辞を許可させない。
+  private prefixKeys = new Map<RpcId, string>();
   private turnRevision = 0;
   private compactions: CompactionTracker;
 
@@ -341,7 +344,11 @@ export class CodexSession implements DriverSession {
         if (action.decision !== 'deny') await this.guard(true);
         if (this.pending.get(action.requestId) !== pending) throw new Error('この承認要求はすでに解決しています');
         let result: Wire;
-        if (pending.method === 'item/permissions/requestApproval') {
+        if (action.decision === 'allow_prefix') {
+          const rule = approvalPrefix(pending.params);
+          if (!rule) throw new Error('継続許可の候補がありません');
+          result = { decision: { acceptWithExecpolicyAmendment: { execpolicy_amendment: rule } } };
+        } else if (pending.method === 'item/permissions/requestApproval') {
           result = { permissions: action.decision === 'deny' ? {} : pending.params.permissions, scope: action.decision === 'allow_session' ? 'session' : 'turn' };
         } else {
           const available = pending.params.availableDecisions;
@@ -608,7 +615,7 @@ export class CodexSession implements DriverSession {
     }
   }
 
-  private requestKey(id: RpcId) { return `rpc:${typeof id}:${id}`; }
+  private requestKey(id: RpcId) { return this.prefixKeys.get(id) ?? `rpc:${typeof id}:${id}`; }
 
   private resolveForThread(p: Wire) {
     const key = this.requestKey(p.requestId);
@@ -635,7 +642,7 @@ export class CodexSession implements DriverSession {
   }
 
   private request(id: RpcId, method: string, p: Wire) {
-    const key = this.requestKey(id);
+    let key = this.requestKey(id);
     if (this.resolvedRequests.has(JSON.stringify([p.threadId ?? this.threadId, key])) || this.pending.has(key)) return;
     if (method === 'item/tool/call' && p.tool === titleTool.name) {
       // 登録中に接続が閉じた場合の終了通知は RpcClient が扱う。
@@ -674,12 +681,20 @@ export class CodexSession implements DriverSession {
       ];
       // サンドボックス外の操作は一件ずつ本人に確認し、後続の別リポジトリへ許可を持ち越さない。
       if (this.opts.workspace?.length && choices.includes('allow_session')) choices.splice(choices.indexOf('allow_session'), 1);
+      const prefixRule = !this.opts.workspace?.length && method === 'item/commandExecution/requestApproval'
+        ? approvalPrefix(p) : undefined;
+      if (prefixRule) {
+        choices.push('allow_prefix');
+        key = 'rpc:prefix:' + randomUUID();
+        this.prefixKeys.set(id, key);
+      }
       if (!choices.length) { this.rpc.unsupported(id); return; }
       this.pending.set(key, { id, method, params: p, kind: 'approval', choices });
       this.emit({ type: 'approval_request', requestId: key,
         kind: changes ? 'file_change' : method === 'item/permissions/requestApproval' ? 'permission' : 'command',
         title: method === 'item/permissions/requestApproval' ? `${p.reason ?? '追加権限を許可してよいですか？'} ${JSON.stringify(p.permissions)}` : p.reason ?? (changes ? 'ファイルを変更してよいですか？' : 'コマンドを実行してよいですか？'),
         command: p.command ?? item.command, cwd: p.cwd ?? item.cwd, changes, choices,
+        ...(prefixRule ? { prefixRule: [...prefixRule] } : {}),
       });
       this.waitStatus();
       return;
@@ -694,6 +709,7 @@ export class CodexSession implements DriverSession {
     this.initialContext.clear();
     this.early = [];
     this.resolvedRequests.clear();
+    this.prefixKeys.clear();
     this.compactions.fail('圧縮の完了通知を受け取る前にセッションが停止しました');
     this.turnReady?.();
     this.stopPromise = (async () => {

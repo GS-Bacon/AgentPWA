@@ -15,11 +15,13 @@ function recorder(kind: AgentKind) {
   const starts: StartOptions[] = [];
   const actions: { sessionId: string; action: UserAction }[] = [];
   const control = { reject: false };
+  const emitters = new Map<string, Parameters<AgentDriver['start']>[1]>();
   const driver: AgentDriver = {
     kind,
     checkAuth: async () => ({ ok: true, auth: 'subscription' }),
     start: async (opts, emit): Promise<DriverSession> => {
       starts.push(opts);
+      emitters.set(opts.sessionId, emit);
       emit({ type: 'resume_token', token: `t-${opts.sessionId}` });
       emit({ type: 'status', status: 'idle' });
       return { send: async (action) => {
@@ -28,7 +30,7 @@ function recorder(kind: AgentKind) {
       }, stop: async () => {} };
     },
   };
-  return { driver, starts, actions, control };
+  return { driver, starts, actions, control, emitters };
 }
 
 let dir: string;
@@ -247,6 +249,33 @@ describe('セッション間のメッセージ', () => {
 });
 
 describe('Hub の説明（hubGuide）', () => {
+  it('新規 Codex と中継先にだけ、継続許可の範囲と例外を案内する', async () => {
+    const { codex, claude } = await setup();
+    for (const guide of [codex.starts[0].hubGuide, buildHubGuide('$AGENTPWA_HUB_URL', 'test', 'codex', { relayed: true })]) {
+      expect(guide).toContain('必ず prefix_rule');
+      expect(guide).toContain('todo まで');
+      expect(guide).toContain('Chromium');
+      expect(guide).toContain('python・node');
+      expect(guide).toContain('今回限り');
+    }
+    expect(claude.starts[0].hubGuide).not.toContain('prefix_rule');
+  });
+  it('継続許可は画面から候補付きの要求に限り受け、本文で接頭辞を指定できない', async () => {
+    const { manager, config, codex, b } = await setup();
+    const app = await buildServer({ manager, config, configPath: path.join(dir, 'config.json'), fakeAgents: [] });
+    const web = { 'tailscale-user-login': 'me@example.com', host: 'testhost.example.ts.net', origin: 'https://testhost.example.ts.net' };
+    const payload = { type: 'approve', decision: 'allow_prefix', requestId: 'r' };
+    const post = (headers: Record<string, string>) => app.inject({ method: 'POST', url: `/api/sessions/${b.id}/action`,
+      headers, payload: { ...payload, prefixRule: ['node'] } });
+    try {
+      expect((await post(web)).statusCode).toBe(400);
+      codex.emitters.get(b.id)!({ type: 'approval_request', requestId: 'r', title: '検査', kind: 'command',
+        choices: ['allow', 'deny', 'allow_prefix'], prefixRule: ['node', '/project/browser.mjs'] });
+      expect((await post({ ...web, 'x-agentpwa-session': b.id, 'x-agentpwa-token': manager.sessionToken(b.id) })).statusCode).toBe(403);
+      expect((await post(web)).statusCode).toBe(200);
+      expect(codex.actions.at(-1)?.action).toEqual(payload);
+    } finally { await app.close(); }
+  });
   it('通常の案内を短く保ち、連絡の詳細は必要時に取得する', () => {
     const guide = buildHubGuide('http://localhost', 'test', 'codex', { titlePending: true, token: 'example' })!;
     expect(guide.length).toBeLessThan(2100);

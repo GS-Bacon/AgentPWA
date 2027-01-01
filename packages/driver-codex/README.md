@@ -67,6 +67,8 @@ Plan quota is consumed. These checks reflect the current account and cannot lock
 
 Honor `availableDecisions`. Map `allow` to `accept`, `allow_session` to `acceptForSession` and `deny` to `decline` or `cancel`. File approvals without an explicit list allow all three. Explain that a `note` must be sent as a follow-up. When another client resolves a request without reporting its decision, conservatively close the card as denied.
 
+Verified command approvals with the generated types and fresh sessions on Codex CLI 0.180.0 for Linux. For a supported scoped proposal in a single folder, offer `allow_prefix` only if the decision list, when present, includes that same amendment. Send the original `proposedExecpolicyAmendment` via `acceptWithExecpolicyAmendment` only on explicit selection. Codex on the execution host manages [rules](https://developers.openai.com/codex/rules/) across folders and sessions. Any trailing arguments match. An automatic review alone does not save a rule.
+
 CLI 0.179.0-alpha.5.1 supplies integer `commandExecution.exitCode` on completion. Preserve the CLI’s success or failure state independently. Update the initial phase of main-thread message fragments on finalization. Partial and final answers, asynchronous notices and questions remain visible when progress is collapsed.
 
 ### Context usage
