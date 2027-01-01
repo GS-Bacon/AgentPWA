@@ -87,6 +87,22 @@ function Files({ changes, open = false, cwd, sessionId }: { changes: FileChange[
   );
 }
 
+/** 一回の許可と押し間違えないよう、保存範囲を開いたときだけ決定ボタンを出す。 */
+function PrefixApproval({ req, busy, act }: { req: ApprovalRequest; busy: boolean; act: (d: ApprovalDecision) => void }) {
+  if (!req.choices.includes('allow_prefix') || !req.prefixRule?.length) return null;
+  return (
+    <details>
+      <summary>{t("次のセッションでも許可する範囲を確認", "Review permission for future sessions")}</summary>
+      <p>{t("この実行先の Codex で、他のフォルダでも次の引数列で始まるコマンドを許可します。後続の引数は問いません。",
+        "On this host, Codex will allow commands starting with these arguments in any folder, with any following arguments.")}</p>
+      <div className="codebox">{JSON.stringify(req.prefixRule)}</div>
+      <button className="btn btn-lg" disabled={busy} onClick={() => act('allow_prefix')}>
+        {t("この範囲を常に許可して実行", "Always allow this prefix and run")}
+      </button>
+    </details>
+  );
+}
+
 /** 一覧の行の中に出す小さな許可操作（iPhone の一覧） */
 export function ApprovalInline({ session, req }: { session: SessionSummary; req: ApprovalRequest }) {
   const [busy, setBusy] = useState(false);
@@ -112,6 +128,7 @@ export function ApprovalInline({ session, req }: { session: SessionSummary; req:
           {t("許可", "Allow")}
         </button>
       </div>
+      <PrefixApproval req={req} busy={busy} act={act} />
     </div>
   );
 }
@@ -173,6 +190,7 @@ export function ApprovalCard({ session, req, focused }: { session: SessionSummar
                 {allowSessionLabel(req)}
               </button>
             )}
+            <PrefixApproval req={req} busy={busy} act={act} />
           </>
         )}
       </div>

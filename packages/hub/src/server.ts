@@ -170,8 +170,8 @@ function parseAction(body: unknown): UserAction {
       return attachments ? { type: 'send', text: b.text, attachments } : { type: 'send', text: b.text };
     }
     case 'approve':
-      if (typeof b.requestId !== 'string' || !['allow', 'allow_session', 'deny'].includes(String(b.decision))) break;
-      return { type: 'approve', requestId: b.requestId, decision: b.decision as 'allow' | 'allow_session' | 'deny', note: typeof b.note === 'string' ? b.note : undefined };
+      if (typeof b.requestId !== 'string' || (b.decision !== 'allow' && b.decision !== 'allow_session' && b.decision !== 'allow_prefix' && b.decision !== 'deny')) break;
+      return { type: 'approve', requestId: b.requestId, decision: b.decision, note: typeof b.note === 'string' ? b.note : undefined };
     case 'answer':
       if (typeof b.requestId !== 'string' || typeof b.text !== 'string') break;
       if (b.answers !== undefined) {
@@ -752,6 +752,10 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
     }
     const action = parseAction(req.body);
     if (isRestricted(req) && action.type !== 'send') throw new HttpError(403, 'AI・このPCのプログラムからは send だけを送れます（承認・回答・権限モードの変更などは AgentPWA の画面から）');
+    if (action.type === 'approve' && action.decision === 'allow_prefix' &&
+        !manager.get(req.params.id).pendingApprovals.some(a => a.requestId === action.requestId && a.prefixRule?.length && a.choices.includes('allow_prefix'))) {
+      throw new HttpError(400, 'この要求には継続許可の候補がありません');
+    }
     if (action.type === 'approve' && action.requestId.startsWith('delegation:')) {
       return approveDelegation(req, req.params.id, action);
     }

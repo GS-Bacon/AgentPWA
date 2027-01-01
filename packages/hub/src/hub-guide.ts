@@ -92,6 +92,8 @@ export function buildHubGuide(hubUrl: string | undefined, sessionId: string, age
     ] : []),
     ...(agent === 'codex' ? [
       '通信制限下での aidb・Todo サーバー・Hub API（localhost 含む）、ブラウザ起動やソケット必須の検証（Node の子プロセスの入出力含む）は、他の読取と分け、必要な操作だけ初回から所定の承認手順を使う。権限設定は変えない。',
+      '継続許可できる承認申請には初回から必ず prefix_rule を付ける。実際の引数列の先頭から用途が限定できる固定のサブコマンドまで。可変の検索語・ID・本文は含めない。Todo の確認・編集はセッションをまたいで同じ接頭辞を使う（例 .venv/bin/python -X utf8 -m <モジュール> todo は todo まで、brief 等を除く）。',
+      'Chromium 検証は既存の専用スクリプトの絶対パスと必要な検査名までを指定。python・node・シェル・ブラウザ本体の一括許可は禁止。破壊的操作、秘密を含むもの、インライン実行、一時スクリプト、ヒアドキュメント、その他安全に限定できない場合は今回限り。',
     ] : []),
     ...(!relayed ? [
       '', ...(process.platform === 'win32' ? windowsGuide() : []),

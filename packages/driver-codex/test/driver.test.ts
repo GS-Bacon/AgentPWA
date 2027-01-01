@@ -379,6 +379,44 @@ describe('セッションと状態遷移', () => {
 });
 
 describe('承認と質問', () => {
+  const todo = ['.venv/bin/python', '-X', 'utf8', '-m', 'sample', 'todo'];
+  const browser = ['pwsh', '-NoProfile', '-File', '/project/scripts/browser.ps1', 'check'];
+  const amendment = (rule: string[]) => ({ acceptWithExecpolicyAmendment: { execpolicy_amendment: rule } });
+  it.each([todo, browser].map(rule => ({ rule })))('新規セッションで提示した接頭辞だけを明示的な継続許可で返す $rule', async ({ rule }) => {
+    const { start, server, events } = setup();
+    const session = await start({ initialPrompt: '開始' });
+    server.request(71, 'item/commandExecution/requestApproval', {
+      kind: 'command', command: rule.join(' '), proposedExecpolicyAmendment: rule,
+      availableDecisions: ['accept', amendment(rule), 'cancel'],
+    });
+    const req = events.find(e => e.type === 'approval_request')!;
+    expect(req).toMatchObject({ prefixRule: rule, choices: ['allow', 'deny', 'allow_prefix'] });
+    expect(req.requestId).not.toBe('rpc:number:71');
+    expect(server.messages.some(m => m.result?.decision)).toBe(false);
+    await session.send({ type: 'approve', requestId: req.requestId, decision: 'allow_prefix' });
+    expect(server.messages.at(-1)).toMatchObject({ id: 71, result: { decision: amendment(rule) } });
+    await expect(session.send({ type: 'approve', requestId: req.requestId, decision: 'allow_prefix' })).rejects.toThrow();
+  });
+  it('広すぎる候補、別の候補、継続不可の要求では保存を受け付けない', async () => {
+    const { start, server, events } = setup();
+    const session = await start({ initialPrompt: '開始' });
+    const rejected = [
+      ...[['python'], ['python', '-c', 'print(1)'], todo.slice(0, -1), ['node'], ['node', '-e', 'fn()'],
+        ['node', '/tmp/browser.mjs'], ['bash', '-lc', 'npm test'], ['chromium', '--headless'], ['rm', '-rf'], browser.slice(0, 3)]
+        .map(proposedExecpolicyAmendment => ({ proposedExecpolicyAmendment })),
+      { proposedExecpolicyAmendment: todo, availableDecisions: ['accept', amendment(browser), 'decline'] },
+      { proposedExecpolicyAmendment: todo, availableDecisions: ['accept', 'decline'] },
+      { proposedExecpolicyAmendment: todo, kind: 'writeStdin' },
+      { proposedExecpolicyAmendment: todo, networkApprovalContext: { host: 'example.org' } },
+    ];
+    for (const [id, params] of rejected.entries()) {
+      server.request(id, 'item/commandExecution/requestApproval', params);
+      const req = events.filter(e => e.type === 'approval_request').at(-1)!;
+      expect(req.choices).not.toContain('allow_prefix');
+      expect(req.prefixRule).toBeUndefined();
+      await expect(session.send({ type: 'approve', requestId: req.requestId, decision: 'allow_prefix' })).rejects.toThrow();
+    }
+  });
   it('複数承認をすべて解決するまで待機し、RPC の ID を区別する', async () => {
     const { start, server, events } = setup(); const session = await start({ initialPrompt: '開始' });
     for (const id of [1, '1']) server.request(id, 'item/commandExecution/requestApproval', { threadId: 'thread-test', itemId: 'cmd', command: 'npm test', availableDecisions: ['accept', 'decline'] });
@@ -552,6 +590,9 @@ describe('ワークスペースの境界', () => {
     const turn = () => server.messages.filter(m => m.method === 'turn/start').at(-1)!.params;
     expect(turn().sandboxPolicy).toEqual({ type: 'workspaceWrite', writableRoots: ['/app', '/lib'], excludeSlashTmp: true, excludeTmpdirEnvVar: true, networkAccess: false });
     expect(turn().approvalsReviewer).toBe('user');
+    server.request(75, 'item/commandExecution/requestApproval', { proposedExecpolicyAmendment: ['npm', 'test'] });
+    await expect(s.send({ type: 'approve', requestId: 'rpc:number:75', decision: 'allow_prefix' })).rejects.toThrow();
+    await s.send({ type: 'approve', requestId: 'rpc:number:75', decision: 'deny' });
     server.notify('turn/completed', { threadId: 'thread-test', turn: { id: 'turn-1', status: 'completed' } });
     await s.send({ type: 'set_permission_mode', mode: 'plan' });
     await s.send({ type: 'send', text: '確認' });

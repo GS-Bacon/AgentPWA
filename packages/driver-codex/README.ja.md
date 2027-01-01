@@ -82,6 +82,8 @@ Hub の説明には両エージェント共通で作業中の逐次報告を減�
 
 承認の選択肢はサーバーの `availableDecisions` に限定します。`allow` は `accept`、`allow_session` は `acceptForSession`、`deny` は `decline`（なければ `cancel`）です。ファイル承認に選択肢指定がない場合は3種類とも使えます。補足文 `note` を返す欄はないため、理由を通知し、追加指示として送るよう案内します。別クライアント等で解決された要求は、決定が通知に含まれないため、承認カードを保守的に `deny` として閉じます。
 
+Linux の Codex CLI 0.180.0 で、生成した型と新規セッションのコマンド承認を確認しました。単一フォルダで CLI の `proposedExecpolicyAmendment` が対象の形式に合い、選択肢が指定された場合はその中にも同じ候補があれば、`allow_prefix` を提示します。利用者が保存範囲を開いて継続許可したときだけ、元の引数列を `acceptWithExecpolicyAmendment` で返します。[ルール](https://developers.openai.com/codex/rules/)の保存と次回の判定は実行先の Codex が行います。同じ接頭辞なら他のフォルダや異なる後続引数にも適用されます。自動レビューがその場で許可しただけでは保存されません。
+
 ### コンテキスト使用量の確認版
 
 **codex-cli 0.176.0-alpha.10.1 / Windows** の `app-server generate-ts --experimental` で、`ThreadTokenUsageUpdatedNotification`、`ThreadTokenUsage`、`TokenUsageBreakdown` を照合しました（2026-12-12）。確認した `ThreadResumeResponse` と `Thread` には使用量の項目がないため、再開時も同じ通知を受けて送ります。開始・再開の応答より先に届いた通知は、応答の `thread.id` と一致する最新値だけを `resume_token` の後に送ります。通知がなければ値を推測せず、追加の履歴取得も行いません。

@@ -293,6 +293,7 @@ export type ApprovalKind = 'command' | 'file_change' | 'permission' | 'other';
 export type ApprovalDecision =
   | 'allow' // 今回だけ許可
   | 'allow_session' // このセッション中は同種の操作を許可
+  | 'allow_prefix' // 提示済みのコマンド接頭辞を次のセッションでも許可
   | 'deny'; // 拒否（note があればエージェントへの指示として渡す）
 
 export interface FileChange {
@@ -397,6 +398,8 @@ export type DriverEvent =
       command?: string;
       cwd?: string;
       changes?: FileChange[];
+      /** 継続許可を選んだときに実行先で保存される引数列の先頭。 */
+      prefixRule?: string[];
       /** このリクエストで選べる決定。allow_session が無いエージェントもある。 */
       choices: ApprovalDecision[];
     }

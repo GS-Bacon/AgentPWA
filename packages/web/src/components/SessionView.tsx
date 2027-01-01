@@ -198,8 +198,10 @@ function ItemViewImpl({ item, session, focused, lastUser = false, answerRef }: I
         );
       // 許可したものはツールの行で分かるので出さない。拒否・常に許可・取り下げだけ残す
       if (item.decision === 'allow') return null;
-      const label = item.decision === 'deny' ? '✗ 拒否' : item.decision === 'allow_session' ? '✓ 常に許可' : '– 取り下げ';
-      const target = item.req.command?.split('\n')[0] ?? item.req.changes?.map((c) => c.path).join(', ') ?? item.req.title;
+      const label = item.decision === 'deny' ? '✗ 拒否' : item.decision === 'allow_session' ? '✓ セッション中のみ許可'
+        : item.decision === 'allow_prefix' ? '✓ 継続許可' : '– 取り下げ';
+      const target = item.decision === 'allow_prefix' ? JSON.stringify(item.req.prefixRule)
+        : item.req.command?.split('\n')[0] ?? item.req.changes?.map((c) => c.path).join(', ') ?? item.req.title;
       return (
         <div className="resolved ellipsis">
           {label}: {relPath(target, session.cwd)}
