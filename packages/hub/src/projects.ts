@@ -118,6 +118,26 @@ export async function validateWorkspace(folder: FolderEntry, t: FsTarget) {
   }
 }
 
+/** 表示用。登録した直下だけを調べ、worktree の .git ファイルも対象にする。リンク先やファイルの内容は使わない。 */
+export async function workspaceRepositories(folder: FolderEntry, t: FsTarget): Promise<string[]> {
+  if (!folder.workspace?.length) return [];
+  await validateWorkspace(folder, t);
+  const repositories: string[] = [];
+  for (const row of [folder, ...folder.workspace]) {
+    // SSH 先でも大量のファイル名を転送せず、目印だけ確認する。
+    const marker = t.fs.path.join(row.path, '.git');
+    try {
+      const real = await t.fs.realpath(marker);
+      if (normWith(real, t.fs.caseInsensitive) !== normWith(marker, t.fs.caseInsensitive)) continue;
+      const { type } = await t.fs.stat(marker);
+      if (type === 'dir' || type === 'file') repositories.push(row.path);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
+  }
+  return repositories;
+}
+
 /** そのマシンで、そのフォルダをプロジェクトとして登録済みの AI */
 function registeredAgents(config: HubConfig, t: FsTarget, dir: string): AgentKind[] {
   return AGENT_KINDS.filter((a) => {

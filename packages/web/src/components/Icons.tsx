@@ -25,6 +25,16 @@ function Svg({ size = 16, children, fill = false, sw = 2 }: { size?: number; chi
   );
 }
 
+export const IconJobTree = (p: { size?: number }) => (
+  <Svg {...p}><rect x="3" y="3" width="6" height="5" rx="1" /><path d="M6 8v10q0 1 1 1h6M6 11h7" />
+    <rect x="13" y="8.5" width="8" height="5" rx="1" /><rect x="13" y="16.5" width="8" height="5" rx="1" /></Svg>
+);
+export const IconSessionList = (p: { size?: number }) => (
+  <Svg {...p}><path d="M9 5h12M9 12h12M9 19h12" /><path d="M3.5 5h.5m-.5 7h.5m-.5 7h.5" strokeWidth="3" /></Svg>
+);
+export const IconRepository = (p: { size?: number }) => (
+  <Svg {...p}><path d="M5 19V5a2 2 0 0 1 2-2h12v14H7a2 2 0 0 0 0 4h2m10-4v4h-3M9 7h6M9 10h3" /></Svg>
+);
 export const IconPlus = (p: { size?: number }) => <Svg {...p}><path d="M12 5v14M5 12h14" /></Svg>;
 export const IconClose = (p: { size?: number }) => <Svg {...p}><path d="M6 6l12 12M18 6L6 18" /></Svg>;
 export const IconChat = (p: { size?: number }) => <Svg {...p}><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z" /></Svg>;

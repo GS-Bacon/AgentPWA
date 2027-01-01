@@ -5,6 +5,7 @@ import type { FolderEntry, SessionSummary } from '@agentpwa/hub/api';
 import { projectKey, type Project } from '../src/lib/projects.ts';
 import { projectViewerAction, Sidebar } from '../src/desktop/Sidebar.tsx';
 import { UsageCompact } from '../src/components/common.tsx';
+import { WorkspaceFolders } from '../src/desktop/WorkspaceButton.tsx';
 import { jobGroups, setJobFolds } from '../src/desktop/ProjectSessions.tsx';
 
 const sample = vi.hoisted(() => ({ sessions: {} as Record<string, SessionSummary>, workspace: undefined as FolderEntry['workspace'] }));
@@ -20,7 +21,7 @@ vi.mock('../src/lib/store.ts', async original => {
 vi.mock('../src/lib/aidbRefs.ts', () => ({ useDescribe: () => undefined }));
 
 const key = projectKey('/sample', 'codex');
-function renderSidebar(collapsed: string[], session?: Partial<SessionSummary> | Partial<SessionSummary>[], open = false, collapsedWorkspaces?: string[]) {
+function renderSidebar(collapsed: string[], session?: Partial<SessionSummary> | Partial<SessionSummary>[], open = false, workspaceProject?: string) {
   const at = '2026-01-01T00:00:00Z';
   const rows = Array.isArray(session) ? session : session ? [session] : [];
   sample.sessions = Object.fromEntries(rows.map((row, i) => {
@@ -33,7 +34,7 @@ function renderSidebar(collapsed: string[], session?: Partial<SessionSummary> | 
   const panes = open ? [{ id: 'one', sessionId: 's' }] : [];
   const noop = () => {};
   return renderToStaticMarkup(createElement(Sidebar, {
-    layout: { panes, custom: [], focused: open ? 'one' : null, sidebarOpen: true, collapsed, groupedProjects: [key], collapsedWorkspaces },
+    layout: { panes, custom: [], focused: open ? 'one' : null, sidebarOpen: true, collapsed, groupedProjects: [key], workspaceProject },
     update: noop, onNew: noop, onStartIn: noop, onViewer: noop, archivedOpen: false, setArchivedOpen: noop, onSettings: noop,
   }));
 }
@@ -44,28 +45,35 @@ function project(key: string, ...jobs: (string | undefined)[]): Project {
 }
 
 describe('左一覧のワークスペース', () => {
-  it('追加がある場合だけメインから登録順に表示し、畳んでも案件と会話はそのまま残す', () => {
+  it('案件別・一覧はアイコンと操作説明を使い、追加先がある場合だけリポジトリを表示する', () => {
     const session = { status: 'idle', rank: 6 } as const;
     const original = renderSidebar([], session);
-    expect(original).not.toContain('ワークスペース');
-    sample.workspace = [
-      { name: '下書き', path: '/draft', access: 'write' },
-      { name: '参考資料', path: '/docs', access: 'read' },
-      { name: '出力', path: '/out', access: 'write' },
-    ];
+    expect(original).toContain('data-hover="会話を案件ごとにまとめて表示"');
+    expect(original).toContain('data-hover="案件を分けずに全会話を一覧表示"');
+    expect(original).not.toMatch(/>(案件別|一覧)<|workspace-toggle/);
+    sample.workspace = [{ name: '参考資料', path: '/docs', access: 'read' }];
     try {
       const html = renderSidebar([], session);
-      const section = html.slice(html.indexOf('class="project-workspace"'), html.indexOf('class="project-modes'));
-      expect(section).toContain('aria-expanded="true"');
-      expect(section.replace(/<[^>]*>/g, '')).toContain('ワークスペース（4）サンプルメイン読み書き下書き読み書き参考資料読み取り専用出力読み書き');
-      const folded = renderSidebar([], session, false, [key]);
-      expect(folded).toContain('ワークスペース（4）');
-      expect(folded).not.toContain('参考資料');
-      expect(renderSidebar([key], session)).not.toContain('ワークスペース');
-      const rows = (s: string) => s.slice(s.indexOf('class="project-modes'));
+      expect(html).toContain('aria-expanded="false" data-hover="リポジトリと権限を表示"');
+      expect(html).not.toContain('参考資料');
+      const opened = renderSidebar([], session, false, key);
+      expect(opened).toContain('リポジトリの詳細を閉じる');
+      expect(renderSidebar([key], session)).not.toContain('workspace-toggle');
+      const rows = (s: string) => s.slice(s.indexOf('class="project-job"'));
       expect(rows(html)).toBe(rows(original));
-      expect(rows(folded)).toBe(rows(original));
+      expect(rows(opened)).toBe(rows(original));
     } finally { sample.workspace = undefined; }
+  });
+
+  it('Git の有無と読み書きは独立し、未判定でも登録先を失わない', () => {
+    const folder: FolderEntry = { name: '本体', path: '/main', agent: 'codex', workspace: [
+      { name: '部品', path: '/lib', access: 'read' }, { name: '出力', path: '/out', access: 'write' },
+    ] };
+    const render = (repositories: Set<string> | null) =>
+      renderToStaticMarkup(createElement(WorkspaceFolders, { folder, repositories })).replace(/<[^>]+>/g, '');
+    expect(render(new Set(['/main', '/lib']))).toContain('リポジトリ 2設定上の権限本体メイン/main読み書き部品/lib読取専用補助フォルダ　1出力/out読み書き');
+    expect(render(new Set(['/lib']))).toContain('本体メイン/main読み書きリポジトリ 1');
+    expect(render(null)).toContain('登録フォルダ設定上の権限本体メイン/main読み書き部品/lib読取専用出力/out読み書き');
   });
 });
 

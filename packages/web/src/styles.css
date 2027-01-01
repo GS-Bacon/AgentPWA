@@ -940,7 +940,20 @@ button.phone-new-session:focus-visible { outline: 3px solid var(--fg); outline-o
 }
 .project-modes { padding: 0 8px 0 calc(var(--indent) + 1px); gap: 2px; flex-wrap: wrap; }
 .project-modes .btn { height: var(--control-sm); border-bottom: 2px solid transparent; font-size: 12px; padding: 0 4px; border-radius: 0; }
-.project-modes [aria-pressed=true] { border-bottom-color: var(--link); color: var(--accent-fg); }
+.project-modes .mode-icon { width: 34px; height: 32px; flex: none; }
+.project-modes .workspace-toggle { gap: 3px; width: auto; min-width: 46px; font-variant-numeric: tabular-nums; }
+.project-modes .mode-icon + .workspace-toggle { position: relative; margin-left: 10px; }
+.project-modes .mode-icon + .workspace-toggle::before { content: ''; position: absolute; left: -7px; width: 1px; height: 15px; background: var(--border); }
+.project-modes .mode-icon:focus-visible { outline: 2px solid var(--link); outline-offset: -2px; }
+@media (pointer: coarse) { .project-modes .mode-icon { width: 40px; height: 40px; } }
+@container (max-width: 230px) {
+  .project-modes .mode-icon { width: 29px; }
+  .project-modes .workspace-toggle { min-width: 38px; }
+  .project-modes .mode-icon + .workspace-toggle { margin-left: 6px; }
+  .project-modes .mode-icon + .workspace-toggle::before { left: -5px; }
+  .project-modes .fold-jobs { padding-inline: 1px; }
+}
+.project-modes [aria-pressed=true], .project-modes [aria-expanded=true] { border-bottom-color: var(--link); color: var(--accent-fg); }
 .project-modes .fold-jobs { margin-left: auto; font-size: 11px; }
 .project-job-head { padding: 0 4px 0 calc(var(--indent) + 1px); min-height: var(--job-height); font-size: 12px; }
 .project-job-head:hover { background: var(--btn-bg); }
@@ -949,17 +962,33 @@ button.phone-new-session:focus-visible { outline: 3px solid var(--fg); outline-o
 .project-job-head b:has(+ .ellipsis) { max-width: 50%; }
 .project-job-head small { margin-left: auto; margin-right: 6px; font-size: 11px; }
 
-.project-workspace ul { list-style: none; margin: 0; padding: 2px 9px 4px calc(var(--indent) + 13px); border-bottom: 1px solid var(--border-muted); }
-.project-workspace li { display: flex; align-items: center; gap: 5px; min-height: 21px; font-size: 12px; }
-.project-workspace li span { flex: 1; min-width: 0; }
-.project-workspace small { flex: none; font-size: 11px; }
+/* 左ペインの右隣に重ね、会話の幅とスクロール位置を保つ。 */
+.workspace-panel {
+  position: absolute; left: 100%; inset-block: 0; z-index: 10; width: min(500px, 100vw - 100%);
+  display: flex; flex-direction: column; background: var(--bg); border-inline: 1px solid var(--border);
+}
+.workspace-panel .sidebar-head { justify-content: space-between; }
+.workspace-body { overflow: auto; padding: clamp(10px, 4cqw, 20px); overflow-wrap: anywhere; }
+.workspace-body h3 { font-size: 18px; }
+.workspace-caption { display: flex; justify-content: space-between; margin: 16px 0 4px; font-size: 12px; }
+.workspace-body ul { list-style: none; margin: 0; padding: 0; }
+.workspace-body li { display: flex; gap: 8px; align-items: center; padding-block: 12px; border-top: 1px solid var(--border-muted); }
+.workspace-body li > svg, .workspace-body small { color: var(--accent-fg); flex: none; }
+.workspace-body small { margin-left: 8px; }
+.workspace-body li div { flex: 1; min-width: 0; }
+.workspace-body code { display: block; font-size: 12px; color: var(--fg-muted); }
+.workspace-body li span { display: flex; gap: 4px; align-items: center; flex: none; font-size: 12px; }
+.workspace-write { color: var(--teal); }
+.workspace-body details { border-block: 1px solid var(--border); margin-top: 10px; }
+.workspace-body summary { padding-block: 12px; cursor: pointer; font-size: 13px; }
+.workspace-body p { margin-top: 16px; font-size: 12px; line-height: 1.8; }
 
 /* 固定グループは行ごとに所属が違うので、枝色は各行で解決する。 */
-.project-job, .project-workspace { position: relative; }
-.project-job, .project-workspace, .project-modes, .project-rows .srow {
+.project-job { position: relative; }
+.project-job, .project-modes, .project-rows .srow {
   --branch: color-mix(in srgb, var(--project-color) 68%, var(--bg-muted));
 }
-.project-job::before, .project-workspace::before, .project-job-head::after, .project-modes::before {
+.project-job::before, .project-job-head::after, .project-modes::before {
   content: ''; position: absolute; left: var(--stem); top: 0; bottom: -1px; width: 2px; background: var(--branch);
   z-index: 1; pointer-events: none;
 }
