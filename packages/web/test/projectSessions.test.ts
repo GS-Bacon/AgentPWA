@@ -86,15 +86,22 @@ describe('左一覧の状態とペイン番号', () => {
     [59, '59s', '59秒前'], [60, '1m', '1分前'], [3599, '59m', '59分前'],
     [3600, '1h', '1時間前'], [71999, '19h', '19時間前'], [86399, '23h', '23時間前'],
     [86400, '1d', '1日前'], [172799, '1d', '1日前'], [172800, '2d', '2日前'],
-  ] as const)('未読の経過時間を短く表示する（%i秒）', (seconds, expected, hint) => {
+  ] as const)('未読の経過時間はホバー時だけ表示する（%i秒）', (seconds, expected, hint) => {
     const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-01-01T00:00:00Z') + seconds * 1000);
     try {
       const html = renderSidebar([], { status: 'idle', rank: 3, unread: true, updatedAt: '2025-12-01T00:00:00Z' });
-      expect(html).toContain(`<time class="muted">${expected}</time>`);
-      expect(html).toContain(`未読 · ${hint}`);
+      expect(html.replace(/<[^>]*>/g, '')).not.toContain(expected);
+      expect(html).toContain(`サンプル · 未読 · ${hint}`);
     } finally {
       clock.mockRestore();
     }
+  });
+
+  it('固定グループの許可待ちと進行中の行にも経過時間を出さない', () => {
+    const html = renderSidebar([key], [{ status: 'waiting_approval', rank: 1 }, { status: 'running', rank: 4 }]);
+    expect(html).toContain('サンプル · 許可待ち');
+    expect(html).toContain('サンプル · 進行中');
+    expect(html).not.toContain('<time');
   });
 
   it('週と5時間の枠は棒の中に期間を添え、その他の枠は左に名前を残す', () => {

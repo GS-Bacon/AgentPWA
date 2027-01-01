@@ -317,8 +317,8 @@ button.phone-new-session:focus-visible { outline: 3px solid var(--fg); outline-o
 .srow-attention:hover, .srow-attention.selected { background: var(--attention-bg-hover); }
 .srow-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .srow-title { font-size: 13px; line-height: 19px; }
-.srow-sub, .srow time { font-size: 11px; }
-.srow time, .srow > .srow-sub { flex: none; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.srow-sub { font-size: 11px; }
+.srow > .srow-sub { flex: none; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .srow-quiet { padding-block: 3px; min-height: 26px; }
 .srow-quiet .srow-title { font-size: 12px; color: color-mix(in srgb, var(--fg-muted) 75%, var(--fg)); }
 .srow-quiet:hover .srow-title { color: var(--fg); }
