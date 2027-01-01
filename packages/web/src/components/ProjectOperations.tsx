@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { AidbCollection, AidbRecord, FolderEntry, OperationPage, OperationSettings, ProjectOperation } from '@agentpwa/hub/api';
 import { api } from '../lib/api.ts';
+import { MODE_LABEL } from '../lib/format.ts';
 import { buildDisplay } from '../lib/aidbView.ts';
 import { emptyQuery, matchCondition } from '../lib/todoQuery.ts';
 import { SearchField } from './ListControls.tsx';
@@ -105,6 +106,14 @@ function Content({ folder }: { folder: FolderEntry }) {
   const busy = loading || saving;
   const [error, fail] = useState('');
   const [version, refresh] = useState(0);
+  async function revoke(id: string) {
+    lock(true);
+    try {
+      set(await api.operations(folder, offset, q.trim(), undefined, id));
+      fail('');
+    } catch (e) { fail((e as Error).message); }
+    finally { lock(false); }
+  }
   async function save({ enabled, sources, revision }: OperationSettings) {
     lock(true);
     try {
@@ -128,6 +137,14 @@ function Content({ folder }: { folder: FolderEntry }) {
   const page = result?.history;
   return <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 8, marginTop: 8 }}>
     {result && <Permissions key={result.policy.revision} policy={result.policy} busy={busy} save={save} />}
+    {!!result?.policy.commands?.length && <details>
+      <summary>コマンドの継続許可（{result.policy.commands.length}）</summary>
+      {result.policy.commands.map(g => <div key={g.id}>
+        <div className="codebox">{JSON.stringify(g.rule)}</div>
+        <small>{g.sessionId ? '会話 ' + g.sessionId.slice(0, 8) : 'このプロジェクト'} · {MODE_LABEL[g.mode]}</small>{' '}
+        <button className="btn btn-sm" disabled={busy} onClick={() => revoke(g.id)}>解除</button>
+      </div>)}
+    </details>}
     <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
       <strong>操作履歴 · AIDB</strong>
       <button className="btn btn-sm" disabled={busy} onClick={() => refresh(version + 1)}>更新</button>

@@ -10,7 +10,7 @@ import { FileRewind } from './rewind.ts';
 import { Subagents } from './subagents.ts';
 import type { StartupModels } from './models.ts';
 import { CompactionTracker } from './compaction.ts';
-import { approvalPrefix } from './approval.ts';
+import { approvalPrefix, commandRule } from './approval.ts';
 
 type Pending = { id: RpcId; params: Wire; kind: 'approval' | 'question'; method: string; choices?: ApprovalDecision[] };
 
@@ -667,6 +667,25 @@ export class CodexSession implements DriverSession {
     if (!this.stopped) this.rpc.respond(id, { success, contentItems: [{ type: 'inputText', text }] });
   }
 
+  private async checkGrant(id: RpcId, key: string, p: Wire, rule: string[], show: () => void) {
+    const mode = this.mode;
+    const current = () => !this.stopped && this.requestKey(id) === key &&
+      !this.completedTurns.has(p.turnId) && !this.resolvedRequests.has(JSON.stringify([this.threadId, key]));
+    try {
+      const check = this.opts.checkCommandGrant!;
+      if (await check(rule, mode) && current() && this.mode === mode) {
+        await this.guard(true);
+        // 認証確認中の取消・失効を反映する。実行先にはこの一回の許可だけを返す。
+        if (current() && await check(rule, mode) && current() && this.mode === mode) {
+          this.rpc.respond(id, { decision: 'accept' });
+          this.resolvedRequests.add(JSON.stringify([this.threadId, key]));
+          return;
+        }
+      }
+    } catch { /* 照合できなければ手動で確認する。 */ }
+    if (current()) show();
+  }
+
   private request(id: RpcId, method: string, p: Wire) {
     let key = this.requestKey(id);
     if (this.resolvedRequests.has(JSON.stringify([p.threadId ?? this.threadId, key])) || this.pending.has(key)) return;
@@ -709,24 +728,33 @@ export class CodexSession implements DriverSession {
         ...(available.includes('acceptForSession') ? ['allow_session' as const] : []),
         ...(available.includes('decline') || available.includes('cancel') ? ['deny' as const] : []),
       ];
-      // サンドボックス外の操作は一件ずつ本人に確認し、後続の別リポジトリへ許可を持ち越さない。
+      // 複数フォルダでは CLI 全体に効く許可を出さず、Hub の範囲限定の候補だけを使う。
       if (this.opts.workspace?.length && choices.includes('allow_session')) choices.splice(choices.indexOf('allow_session'), 1);
       const prefixRule = !this.opts.workspace?.length && method === 'item/commandExecution/requestApproval'
         ? approvalPrefix(p) : undefined;
-      if (prefixRule) {
-        choices.push('allow_prefix');
+      const rule = this.opts.checkCommandGrant && method === 'item/commandExecution/requestApproval' &&
+        choices.includes('allow') && this.mode !== 'plan' && p.threadId === this.threadId
+        ? commandRule(p, this.opts.cwd) : undefined;
+      if (prefixRule) choices.push('allow_prefix');
+      if (prefixRule || rule) {
         key = 'rpc:prefix:' + randomUUID();
         this.prefixKeys.set(id, key);
       }
       if (!choices.length) { this.rpc.unsupported(id); return; }
-      this.pending.set(key, { id, method, params: p, kind: 'approval', choices });
-      this.emit({ type: 'approval_request', requestId: key,
+      const event: Extract<DriverEvent, { type: 'approval_request' }> = { type: 'approval_request', requestId: key,
         kind: changes ? 'file_change' : method === 'item/permissions/requestApproval' ? 'permission' : 'command',
         title: method === 'item/permissions/requestApproval' ? `${p.reason ?? '追加権限を許可してよいですか？'} ${JSON.stringify(p.permissions)}` : p.reason ?? (changes ? 'ファイルを変更してよいですか？' : 'コマンドを実行してよいですか？'),
         command: p.command ?? item.command, cwd: p.cwd ?? item.cwd, changes, choices,
         ...(prefixRule ? { prefixRule: [...prefixRule] } : {}),
-      });
-      this.waitStatus();
+        ...(rule ? { commandRule: { prefix: [...rule], mode: this.mode } } : {}),
+      };
+      const show = () => {
+        this.pending.set(key, { id, method, params: p, kind: 'approval', choices });
+        this.emit(event);
+        this.waitStatus();
+      };
+      if (rule) void this.checkGrant(id, key, p, rule, show);
+      else show();
       return;
     }
     this.rpc.unsupported(id);

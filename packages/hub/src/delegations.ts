@@ -7,6 +7,7 @@ import { assistedActions } from './api.ts';
 import type { AccessInfo, Delegation, FolderEntry, ProjectTarget, SessionSummary } from './api.ts';
 import { restoreDelegations, saveDelegations, unfinished, usedKey, waiting } from './delegation-store.ts';
 import { projectOperationsFor, scopedOps } from './project-operations.ts';
+import { commandGrants } from './command-grants.ts';
 import { permission } from './delegation-permission.ts';
 import { checkRequest } from './auth.ts';
 import { findAllowedFolder, parseWorkspace, stableJson } from './config.ts';
@@ -45,6 +46,7 @@ export function registerDelegations(app: FastifyInstance, opts: ServerOptions, d
   parseAction: (value: unknown) => UserAction, access: () => AccessInfo, notify: () => void) {
   const { manager, config, writes } = opts;
   const project = projectOperationsFor(opts, deps);
+  const commands = commandGrants(opts, deps);
   const history = opts.operationHistory;
   function audit(sessionId: string, operation: string, label: string, decision: string, status: string) {
     if (!history || writes?.retired) return;
@@ -110,14 +112,20 @@ export function registerDelegations(app: FastifyInstance, opts: ServerOptions, d
 
   app.post('/api/project-operations', async req => {
     owner(req);
-    fields(req.body, ['path', 'agent', 'settings', 'offset', 'query']);
-    const { path, agent, settings, offset = 0, query = '' } = req.body;
+    fields(req.body, ['path', 'agent', 'settings', 'offset', 'query', 'revokeCommand']);
+    const { path, agent, settings, offset = 0, query = '', revokeCommand } = req.body;
     if (typeof path !== 'string' || !isAgentKind(agent) || !Number.isSafeInteger(offset) || Number(offset) < 0 ||
         typeof query !== 'string' || query.length > 128) throw invalid();
     const f = findAllowedFolder(config, path, agent);
     if (!f || f.path !== path || f.archived) throw invalid();
     if (settings !== undefined) fields(settings, ['enabled', 'sources', 'revision']);
+    if (revokeCommand !== undefined) {
+      if (settings !== undefined || typeof revokeCommand !== 'string') throw invalid();
+      commands.revoke(f, revokeCommand);
+      history?.record(f, '', 'approval', 'コマンドの継続許可を解除', '本人', 'applied');
+    }
     const policy = await project.settings(f, settings);
+    policy.commands = commands.list(f);
     if (settings !== undefined) history?.record(f, '', 'settings', '継続許可の変更', '本人', 'applied');
     return { policy, history: await history?.list(f, Number(offset), query) };
   });
@@ -502,9 +510,17 @@ export function registerDelegations(app: FastifyInstance, opts: ServerOptions, d
     }
   }
 
-  // セッションの通常の approve で一回だけ受け付ける。Driver には転送しない。
+  // 継続許可は本人画面からのみ。委任操作は従来どおり一回だけ受け付ける。
   async function approve(req: FastifyRequest, sessionId: string, action: Extract<UserAction, { type: 'approve' }>) {
     owner(req);
+    if (!action.requestId.startsWith('delegation:')) {
+      fields(req.body, ['type', 'requestId', 'decision', 'remember']);
+      const scope = req.body.remember;
+      if (action.decision !== 'allow' || (scope !== 'session' && scope !== 'project')) throw invalid();
+      await commands.remember(sessionId, action.requestId, scope);
+      audit(sessionId, 'approval', 'コマンドの継続許可', scope === 'session' ? '会話中' : 'プロジェクト', 'applied');
+      return { ok: true };
+    }
     const item = all().find(x => x.row.sessionId === sessionId && x.row.status === 'pending' &&
       x.row.review && action.requestId === 'delegation:' + x.row.review.key);
     if (!item) throw conflict();

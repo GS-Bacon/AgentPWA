@@ -127,7 +127,9 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
   private records = new Map<string, SessionRecord>();
   // 起動済みの Driver は所有者の参照だけを保持する。世代の切り替えは同期的で、イベントの再送は不要。
   projectOperation?: (id: string, payload: unknown) => Promise<unknown>;
+  checkCommandGrant?: (id: string, rule: string[], mode: PermissionMode) => Promise<boolean>;
   private destination = {
+    checkCommandGrant: (id: string, rule: string[], mode: PermissionMode) => this.checkCommandGrant?.(id, rule, mode) ?? Promise.resolve(false),
     projectOperation: (id: string, payload: unknown) => this.projectOperation!(id, payload),
     receive: (id: string, ev: DriverEvent) => this.onDriverEvent(id, ev),
     registerTitle: (id: string, title: string) => this.registerTitle(id, title),
@@ -197,6 +199,7 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
     previous.flushSaves();
     this.destination.receive = (id, ev) => this.onDriverEvent(id, ev);
     this.destination.projectOperation = (id, payload) => this.projectOperation!(id, payload);
+    this.destination.checkCommandGrant = (id, rule, mode) => this.checkCommandGrant?.(id, rule, mode) ?? Promise.resolve(false);
     this.destination.registerTitle = (id, title) => this.registerTitle(id, title);
     this.scheduleAutoResume();
   }
@@ -1455,6 +1458,8 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
             defaultPermissionMode: projectDefaultMode(this.config, rec.cwd, rec.agent),
             initialPrompt: refs?.text,
             resumeToken: this.resumeTokenFor(rec),
+            ...(rec.agent === 'codex' ? { checkCommandGrant: (rule: string[], mode: PermissionMode) =>
+              destination.checkCommandGrant(id, rule, mode) } : {}),
             ...(rec.agent === 'codex' && this.projectOperation
               ? { projectOperation: (payload: unknown) => destination.projectOperation(id, payload) } : {}),
             ...(rec.agent === 'codex' && current.titlePending && process.env.AGENTPWA_HUB_URL

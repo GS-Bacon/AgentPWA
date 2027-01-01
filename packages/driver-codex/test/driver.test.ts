@@ -3,6 +3,7 @@ import { formatPeerMessage, type DriverEvent, type DriverSession } from '@agentp
 import { createDriver } from '../src/index.ts';
 import { FakeServer } from './fake-server.ts';
 import { RpcClient } from '../src/rpc.ts';
+import { approvalPrefix, commandRule } from '../src/approval.ts';
 
 const sessions: DriverSession[] = [];
 afterEach(async () => { await Promise.all(sessions.splice(0).map((s) => s.stop())); vi.unstubAllEnvs(); });
@@ -401,6 +402,39 @@ describe('承認と質問', () => {
   const todo = ['.venv/bin/python', '-X', 'utf8', '-m', 'sample', 'todo'];
   const browser = ['pwsh', '-NoProfile', '-File', '/project/scripts/browser.ps1', 'check'];
   const amendment = (rule: string[]) => ({ acceptWithExecpolicyAmendment: { execpolicy_amendment: rule } });
+  it.each([['cargo', 'test'], ['python', '-m', 'pytest']].map(rule => ({ rule })))('検査 $rule の候補を実行先全体には保存しない', ({ rule }) => {
+    const p = { cwd: '/app', command: rule.join(' ') + ' tests', proposedExecpolicyAmendment: rule,
+      availableDecisions: ['accept', amendment(rule), 'cancel'] };
+    expect(commandRule(p, '/app')).toEqual(rule);
+    expect(approvalPrefix(p)).toBeUndefined();
+  });
+  it('同じ候補と主作業場所でのみ許可を照合し、実行先には今回限りの決定を返す', async () => {
+    const { start, server, events } = setup();
+    const check = vi.fn(async () => true);
+    await start({ initialPrompt: '開始', checkCommandGrant: check });
+    const request = (id: number, changes = {}) => server.request(id, 'item/commandExecution/requestApproval', {
+      threadId: 'thread-test', turnId: 'turn-1', cwd: process.cwd(), environmentId: 'local',
+      command: '/bin/bash -lc "' + todo.join(' ') + ' add --json \'{\\"title\\":\\"追加です\\"}\'"',
+      proposedExecpolicyAmendment: todo, availableDecisions: ['accept', amendment(todo), 'cancel'], ...changes,
+    });
+    request(101);
+    await vi.waitFor(() => expect(server.messages.find(m => m.id === 101 && m.result)).toMatchObject({ result: { decision: 'accept' } }));
+    expect(check).toHaveBeenCalledWith(todo, 'ask');
+    expect(events.some(e => e.type === 'approval_request')).toBe(false);
+    check.mockClear();
+    for (const [i, changes] of [
+      { cwd: '/elsewhere' }, { command: 'other' }, { command: todo.join(' ') + ' && other' },
+      { command: todo.join(' ') + ' $(other)' }, { additionalPermissions: {} }, { networkApprovalContext: {} },
+      { availableDecisions: ['accept', 'decline'] }, { kind: 'writeStdin' },
+      { command: "/bin/bash -lc '" + todo.join(' ') + " && other'" }, { environmentId: 'elsewhere' },
+    ].entries()) request(110 + i, changes);
+    expect(check).not.toHaveBeenCalled();
+    expect(events.filter(e => e.type === 'approval_request')).toHaveLength(10);
+    check.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    request(120);
+    await vi.waitFor(() => expect(events.filter(e => e.type === 'approval_request')).toHaveLength(11));
+    expect(server.messages.some(m => m.id === 120 && m.result)).toBe(false);
+  });
   it.each([todo, browser].map(rule => ({ rule })))('新規セッションで提示した接頭辞だけを明示的な継続許可で返す $rule', async ({ rule }) => {
     const { start, server, events } = setup();
     const session = await start({ initialPrompt: '開始' });
@@ -597,13 +631,13 @@ describe('設定とトランスポート', () => {
 describe('ワークスペースの境界', () => {
   const workspace = [{ path: '/lib', name: '共有', access: 'write' }, { path: '/ref', name: '資料', access: 'read' }];
   it.each([undefined, 'thread-test'])('開始・再開と権限モードの変更で書き込み先を制限する %s', async resumeToken => {
-    const { server, start } = setup();
+    const { server, start, events } = setup();
     server.handler = m => {
       if (m.method !== (resumeToken ? 'thread/resume' : 'thread/start')) return;
       return { thread: { id: 'thread-test', turns: [] }, model: 'gpt-test', cwd: '/app', approvalsReviewer: 'user', approvalPolicy: 'on-request',
         sandbox: { type: 'workspaceWrite', networkAccess: false, writableRoots: ['/lib'], excludeSlashTmp: true, excludeTmpdirEnvVar: true } };
     };
-    const s = await start({ workspace, resumeToken, cwd: '/app', permissionMode: 'auto', initialPrompt: '確認' });
+    const s = await start({ workspace, resumeToken, cwd: '/app', permissionMode: 'auto', initialPrompt: '確認', checkCommandGrant: async () => false });
     const thread = server.messages.find(m => m.method === (resumeToken ? 'thread/resume' : 'thread/start'))!;
     expect(thread.params.config.sandbox_workspace_write.writable_roots).toEqual(['/app', '/lib']);
     const turn = () => server.messages.filter(m => m.method === 'turn/start').at(-1)!.params;
@@ -612,6 +646,13 @@ describe('ワークスペースの境界', () => {
     server.request(75, 'item/commandExecution/requestApproval', { proposedExecpolicyAmendment: ['npm', 'test'] });
     await expect(s.send({ type: 'approve', requestId: 'rpc:number:75', decision: 'allow_prefix' })).rejects.toThrow();
     await s.send({ type: 'approve', requestId: 'rpc:number:75', decision: 'deny' });
+    server.request(76, 'item/commandExecution/requestApproval', { threadId: 'thread-test', turnId: 'turn-1',
+      cwd: '/app', command: "/bin/bash -lc 'npm test'", environmentId: 'local', proposedExecpolicyAmendment: ['npm', 'test'] });
+    await vi.waitFor(() => expect(events.filter(e => e.type === 'approval_request')).toHaveLength(2));
+    const req = events.filter(e => e.type === 'approval_request').at(-1)!;
+    expect(req).toMatchObject({ choices: ['allow', 'deny'], commandRule: { prefix: ['npm', 'test'], mode: 'auto' } });
+    expect(req.prefixRule).toBeUndefined();
+    await s.send({ type: 'approve', requestId: req.requestId, decision: 'deny' });
     server.notify('turn/completed', { threadId: 'thread-test', turn: { id: 'turn-1', status: 'completed' } });
     await s.send({ type: 'set_permission_mode', mode: 'plan' });
     await s.send({ type: 'send', text: '確認' });

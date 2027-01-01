@@ -714,7 +714,14 @@ export const assistedActions = {
 
 export const projectOperations = ['todo', 'conversations', 'checks', 'layout'] as const;
 export type ProjectOperation = typeof projectOperations[number];
+export interface CommandGrant {
+  id: string;
+  rule: string[];
+  sessionId?: string;
+  mode: PermissionMode;
+}
 export interface OperationSettings {
+  commands?: CommandGrant[];
   enabled: ProjectOperation[];
   sources: string[];
   targets: { key: string; name: string; path: string; agent: AgentKind }[];

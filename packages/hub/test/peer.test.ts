@@ -276,6 +276,50 @@ describe('Hub の説明（hubGuide）', () => {
       expect(codex.actions.at(-1)?.action).toEqual(payload);
     } finally { await app.close(); }
   });
+  it('継続許可は本人画面で提示された候補だけを保存し、会話・プロジェクト・作業場所を区別して解除できる', async () => {
+    const { manager, config, codex, b } = await setup();
+    const cwd = b.cwd;
+    fs.mkdirSync(cwd);
+    const app = await buildServer({ manager, config, configPath: path.join(dir, 'config.json'), fakeAgents: [] });
+    const web = { 'tailscale-user-login': 'me@example.com', host: 'testhost.example.ts.net', origin: 'https://testhost.example.ts.net',
+      'sec-fetch-site': 'same-origin' };
+    const rule = ['npm', 'test'];
+    const request = (requestId: string) => codex.emitters.get(b.id)!({ type: 'approval_request', requestId,
+      title: 'テスト', command: 'npm test', kind: 'command', choices: ['allow', 'deny'], cwd, commandRule: { prefix: rule, mode: 'ask' } });
+    const post = (requestId: string, remember: string, extra = {}, headers = web) => app.inject({ method: 'POST', headers,
+      url: '/api/sessions/' + b.id + '/action', payload: { type: 'approve', requestId, decision: 'allow', remember, ...extra } });
+    const settings = async (revokeCommand?: string) => (await app.inject({ method: 'POST', headers: web,
+      url: '/api/project-operations', payload: { agent: 'codex', path: cwd, revokeCommand } })).json().policy.commands;
+    try {
+      const first = codex.starts[0].checkCommandGrant!;
+      await manager.create({ agent: 'codex', cwd, permissionMode: 'ask', title: '別の会話' });
+      const second = codex.starts[1].checkCommandGrant!;
+      request('rpc:prefix:1');
+      expect((await post('rpc:prefix:1', 'project', { commandRule: ['other'] })).statusCode).toBe(400);
+      expect((await post('rpc:prefix:1', 'project', {}, { ...web, 'sec-fetch-site': 'cross-site' })).statusCode).toBe(403);
+      expect((await post('rpc:prefix:missing', 'project')).statusCode).toBe(409);
+      expect(await first(rule, 'ask')).toBe(false);
+      codex.control.reject = true;
+      expect((await post('rpc:prefix:1', 'project')).statusCode).toBe(409);
+      expect(await settings()).toEqual([]);
+      codex.control.reject = false;
+      expect((await post('rpc:prefix:1', 'session')).statusCode).toBe(200);
+      expect(codex.actions.at(-1)?.action).toMatchObject({ decision: 'allow' });
+      expect(await first(rule, 'ask')).toBe(true);
+      expect(await second(rule, 'ask')).toBe(false);
+      expect(await first(['npm', 'run', 'build'], 'ask')).toBe(false);
+      const [grant] = await settings();
+      expect(grant.sessionId).toBe(b.id);
+      expect(await settings(grant.id)).toEqual([]);
+      expect(await first(rule, 'ask')).toBe(false);
+      request('rpc:prefix:2');
+      expect((await post('rpc:prefix:2', 'project')).statusCode).toBe(200);
+      expect(await second(rule, 'ask')).toBe(true);
+      fs.renameSync(cwd, cwd + '-old');
+      fs.mkdirSync(cwd);
+      expect(await second(rule, 'ask')).toBe(false);
+    } finally { await app.close(); }
+  });
   it('通常の案内を短く保ち、連絡の詳細は必要時に取得する', () => {
     const guide = buildHubGuide('http://localhost', 'test', 'codex', { titlePending: true, token: 'example' })!;
     expect(guide.length).toBeLessThan(2100);

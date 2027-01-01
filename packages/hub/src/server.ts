@@ -766,7 +766,7 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
         !manager.get(req.params.id).pendingApprovals.some(a => a.requestId === action.requestId && a.prefixRule?.length && a.choices.includes('allow_prefix'))) {
       throw new HttpError(400, 'この要求には継続許可の候補がありません');
     }
-    if (action.type === 'approve' && action.requestId.startsWith('delegation:')) {
+    if (action.type === 'approve' && (action.requestId.startsWith('delegation:') || 'remember' in body)) {
       return approveDelegation(req, req.params.id, action);
     }
     const token = (req.body as {sendId?: unknown}).sendId;

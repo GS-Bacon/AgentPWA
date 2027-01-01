@@ -92,7 +92,7 @@ function PrefixApproval({ req, busy, act }: { req: ApprovalRequest; busy: boolea
   if (!req.choices.includes('allow_prefix') || !req.prefixRule?.length) return null;
   return (
     <details>
-      <summary>{t("次のセッションでも許可する範囲を確認", "Review permission for future sessions")}</summary>
+      <summary>{t("実行先の全フォルダで許可する範囲を確認", "Review permission across all folders")}</summary>
       <p>{t("この実行先の Codex で、他のフォルダでも次の引数列で始まるコマンドを許可します。後続の引数は問いません。",
         "On this host, Codex will allow commands starting with these arguments in any folder, with any following arguments.")}</p>
       <div className="codebox">{JSON.stringify(req.prefixRule)}</div>
@@ -101,6 +101,38 @@ function PrefixApproval({ req, busy, act }: { req: ApprovalRequest; busy: boolea
       </button>
     </details>
   );
+}
+
+function ApprovalOptions({ session, req, busy, act, setBusy }: {
+  session: SessionSummary; req: ApprovalRequest; busy: boolean;
+  act: (d: ApprovalDecision) => void; setBusy: (value: boolean) => void;
+}) {
+  const scoped = !!req.commandRule?.prefix.length && req.commandRule.mode === session.permissionMode && req.choices.includes('allow');
+  const remember = async (scope: 'session' | 'project') => {
+    setBusy(true);
+    try { await run(() => api.rememberCommand(session.id, req.requestId, scope)); }
+    finally { setBusy(false); }
+  };
+  return <>
+    {scoped ? <details>
+      <summary>{t("この会話・プロジェクトでの継続許可", "Allow in this conversation or project")}</summary>
+      <div className="codebox">{req.cwd}{'\n'}{JSON.stringify(req.commandRule?.prefix)}</div>
+      <p>{t("同じ作業場所・権限モードで、この引数列から始まるコマンドを許可します。後続の引数は変わることがあります。サンドボックス外で実行される場合があります。",
+        "Allow this command prefix in the same working directory and permission mode. Later arguments may vary. Commands may run outside the sandbox.")}</p>
+      <div style={{ display: 'grid', gap: 8 }}>
+        <button className="btn btn-lg" disabled={busy} onClick={() => remember('session')}>
+          {t("この会話では許可", "Allow in this conversation")}
+        </button>
+        <button className="btn btn-lg" disabled={busy} onClick={() => remember('project')}>
+          {t("このプロジェクトでは常に許可", "Always allow in this project")}
+        </button>
+      </div>
+    </details> : req.choices.includes('allow_session') ?
+      <button className="btn-link" disabled={busy} onClick={() => act('allow_session')}>{allowSessionLabel(req)}</button>
+      : session.agent === 'codex' && req.kind === 'command' && !req.prefixRule?.length ?
+        <small className="muted">{t("継続許可できる範囲を特定できないため、今回のみの確認です。", "No eligible recurring permission was identified. Approval applies once.")}</small> : null}
+    <PrefixApproval req={req} busy={busy} act={act} />
+  </>;
 }
 
 /** 一覧の行の中に出す小さな許可操作（iPhone の一覧） */
@@ -128,7 +160,7 @@ export function ApprovalInline({ session, req }: { session: SessionSummary; req:
           {t("許可", "Allow")}
         </button>
       </div>
-      <PrefixApproval req={req} busy={busy} act={act} />
+      <ApprovalOptions session={session} req={req} busy={busy} act={act} setBusy={setBusy} />
     </div>
   );
 }
@@ -185,12 +217,7 @@ export function ApprovalCard({ session, req, focused }: { session: SessionSummar
                 {focused && <kbd style={{ borderColor: 'color-mix(in srgb, var(--primary-fg) 40%, transparent)' }}>Enter</kbd>}
               </button>
             </div>
-            {req.choices.includes('allow_session') && (
-              <button className="btn-link" disabled={busy} onClick={() => act('allow_session')}>
-                {allowSessionLabel(req)}
-              </button>
-            )}
-            <PrefixApproval req={req} busy={busy} act={act} />
+            <ApprovalOptions session={session} req={req} busy={busy} act={act} setBusy={setBusy} />
           </>
         )}
       </div>

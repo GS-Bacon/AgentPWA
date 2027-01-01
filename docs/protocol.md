@@ -161,5 +161,6 @@ The original [request log and dated mapping tables](protocol.ja.md#5-エージ�
 | 2026-12-24 | 20 | Added optional `AttachmentInfo.imageId` assigned by the Hub to user images. | Codex |
 | 2026-12-25 | 20 | Added optional `StartOptions.registerTitle` to submit the current session’s initial title in process. No wire format changes. | Codex |
 | 2026-12-29 | 20 | 任意の `StartOptions.workspace` に追加先の実パス・表示名・権限を渡す。メインは従来どおり `cwd`。 | Codex |
+| 2027-01-01 | 20 | 会話・プロジェクトに限定した許可のため、任意の `approval_request.commandRule` と照合専用の `StartOptions.checkCommandGrant` を追加。 | Codex |
 | 2027-01-01 | 20 | コマンド承認に任意の `prefixRule` と、その候補だけを次回以降も許可する選択肢 `allow_prefix` を追加。 | Codex |
 | 2027-01-01 | 20 | `StartOptions.projectOperation` を任意追加。Hub が依頼元を固定し、委任の判定・保留・実行を共用する。 | Codex |

@@ -43,6 +43,19 @@ it('一覧と会話の継続許可は引数と範囲を開いてから選ぶ', (
   }
 });
 
+it('一覧と会話の両方に、会話・プロジェクト限定の許可と既存の会話中の許可を表示する', () => {
+  const session = { id: 'test', agent: 'codex', permissionMode: 'ask' } as SessionSummary;
+  const req: ApprovalRequest = { type: 'approval_request', requestId: 'command', title: '検査', kind: 'command',
+    command: 'npm test', cwd: '/project', choices: ['allow', 'deny'], commandRule: { prefix: ['npm', 'test'], mode: 'ask' }, at: new Date().toISOString() };
+  for (const Component of [ApprovalInline, ApprovalCard]) {
+    const html = renderToStaticMarkup(<Component session={session} req={req} />);
+    expect(html).toMatch(/<details>.*\/project[\s\S]*この会話では許可.*このプロジェクトでは常に許可.*<\/details>/);
+    expect(html).not.toContain('他のフォルダ');
+    expect(renderToStaticMarkup(<Component session={session} req={{ ...req, commandRule: undefined,
+      choices: ['allow', 'allow_session', 'deny'] }} />)).toContain('このセッション中は');
+  }
+});
+
 it('未登録の AI をほかの AI として扱わない', () => {
   for (const unknown of ['other', 'constructor', '__proto__', null]) expect(isAgentKind(unknown)).toBe(false);
   expect(parseTodoUrl('#/t/test?agent=other')?.agent).toBeUndefined();

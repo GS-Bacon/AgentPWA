@@ -120,6 +120,8 @@ export interface StartOptions {
   registerTitle?: (title: string) => Promise<boolean>;
   /** Hub で依頼元を固定し、通常の委任と同じ認可と履歴を通す。 */
   projectOperation?: (request: unknown) => Promise<unknown>;
+  /** 本人が画面で保存したコマンドの許可を照合する。Driver から登録・変更はできない。 */
+  checkCommandGrant?: (rule: string[], mode: PermissionMode) => Promise<boolean>;
 }
 
 /** セッション間のメッセージの相手。受信時は送り元、送信時は宛先。 */
@@ -402,6 +404,8 @@ export type DriverEvent =
       changes?: FileChange[];
       /** 継続許可を選んだときに実行先で保存される引数列の先頭。 */
       prefixRule?: string[];
+      /** この会話・プロジェクトだけで照合できる引数列。実行先全体の prefixRule とは別。 */
+      commandRule?: { prefix: string[]; mode: PermissionMode };
       /** このリクエストで選べる決定。allow_session が無いエージェントもある。 */
       choices: ApprovalDecision[];
     }

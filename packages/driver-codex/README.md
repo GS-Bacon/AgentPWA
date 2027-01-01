@@ -191,4 +191,8 @@ Keep raw recordings in `.local/recordings` and isolated work in `.local/scenario
 
 ## 追加フォルダ
 
-Linux の Codex CLI 0.180.0 で生成した型と [App Server 仕様](https://developers.openai.com/codex/app-server/)、隔離した起動応答を確認した。開始・再開時に sandbox_workspace_write を指定し、応答の権限を照合する。各ターンの sandboxPolicy にもメインと編集可能な追加先だけを渡す。読み取り範囲は CLI の標準のまま。複数フォルダでは一時領域を自動で書き込み先に含めず、サンドボックス外の操作は利用者が個別に判断する。
+Linux の Codex CLI 0.180.0 で生成した型と [App Server 仕様](https://developers.openai.com/codex/app-server/)、隔離した起動応答を確認した。開始・再開時に sandbox_workspace_write を指定し、応答の権限を照合する。各ターンの sandboxPolicy にもメインと編集可能な追加先だけを渡す。読み取り範囲は CLI の標準のまま。複数フォルダでは一時領域を自動で書き込み先に含めず、実行先全体の継続許可を提示しない。
+
+メインフォルダで実行する定型コマンドには、本人が会話またはプロジェクトを選んで許可できる `commandRule` を提示する。Hub は権限モード、フォルダの実体、追加先とその権限、コマンドの候補を照合する。CLI に返す決定は毎回 `accept` に限る。本人はプロジェクトの「自動承認・操作履歴」から解除できる。連結したコマンド、追加権限の要求、候補が一致しない場合は個別に確認する。
+
+Linux 版 Codex CLI 0.180.0 で生成した承認要求の型と、ローカル模擬応答によるテスト実行・Todo 追加の承認候補を確認した。
