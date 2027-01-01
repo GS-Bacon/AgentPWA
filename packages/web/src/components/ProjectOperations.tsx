@@ -76,7 +76,8 @@ function Permissions({ policy, save, busy }: { policy: OperationSettings; save: 
   }
   return <details>
     <summary>継続許可を管理</summary>
-    <p>このプロジェクトの次の会話にも適用します。オフにすると操作ごとに確認します。毎回確認・計画モードや実行先の制限が優先されます。</p>
+    <p>このプロジェクトの次の会話にも適用します。オフにすると操作ごとに確認します。実行先の制限が優先されます。</p>
+    <p>Todo・コメントをオンにすると、「毎回確認」でも専用操作で確認なしに読み書きできます。「計画のみ」では読み取りに限ります。その他の操作はどちらのモードでも自動化しません。</p>
     {(Object.keys(groups) as ProjectOperation[]).map(k => <label key={k} style={{ display: 'block', padding: '5px 0' }}>
       <input type="checkbox" checked={next.enabled.includes(k)} disabled={busy}
         onChange={() => set({ ...next, enabled: toggle(next.enabled, k) })} /> {groups[k]}

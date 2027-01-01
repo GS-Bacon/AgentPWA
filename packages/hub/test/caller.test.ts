@@ -8,6 +8,8 @@ import type { FastifyInstance } from 'fastify';
 import WebSocket from 'ws';
 import type { AgentDriver, AgentKind, DriverSession, StartOptions, UserAction } from '@agentpwa/shared';
 import { migrateDelegations } from '../src/delegation-store.ts';
+import { AidbHub } from '../src/aidb.ts';
+import * as aidbSetup from '../src/aidb-setup.ts';
 import { catalog, requestFor } from '../src/operation-catalog.ts';
 import { classifyCaller, restrictedMayCall, withFrameAncestors } from '../src/auth.ts';
 import { loadConfig, type HubConfig } from '../src/config.ts';
@@ -72,7 +74,7 @@ afterEach(async () => {
   else process.env.AGENTPWA_HUB_URL = prevUrl;
 });
 
-async function setup(opts: { webDist?: string } = {}) {
+async function setup(opts: { webDist?: string; aidb?: AidbHub } = {}) {
   const proj = path.join(dir, 'p');
   fs.mkdirSync(proj, { recursive: true });
   fs.writeFileSync(path.join(proj, 'a.html'), '<p>hi</p>');
@@ -100,7 +102,7 @@ async function setup(opts: { webDist?: string } = {}) {
   const a = await manager.create({ agent: 'claude', cwd: proj, permissionMode: 'ask', title: '設計' });
   const full = await manager.create({ agent: 'claude', cwd: proj, permissionMode: 'full_auto', title: 'まかせ' });
   const b = await manager.create({ agent: 'codex', cwd: proj, permissionMode: 'ask', title: '実装' });
-  app = await buildServer({ manager, config, configPath, fakeAgents: [], webDist: opts.webDist });
+  app = await buildServer({ manager, config, configPath, fakeAgents: [], webDist: opts.webDist, aidb: opts.aidb });
   const asSession = (id: string, token = manager.sessionToken(id)) => ({ host: LOCAL_HOST, 'x-agentpwa-session': id, 'x-agentpwa-token': token });
   const call = (method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE', url: string, headers: Record<string, string>, payload?: unknown) =>
     app!.inject({
@@ -609,8 +611,8 @@ describe('本人が委任した操作', () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(Date.now() + 86_400_000);
   }
-  async function fixture() {
-    const ctx = await setup();
+  async function fixture(aidb?: AidbHub) {
+    const ctx = await setup({ aidb });
     const { config, b, call, asSession } = ctx;
     const tokens = new SessionTokens(loadSessionSecret(dir));
     ctx.manager.setSessionTokens(tokens);
@@ -645,6 +647,43 @@ describe('本人が委任した操作', () => {
     }
     return { ...ctx, workspace, ai, propose, review, decide, state, withdraw, restart };
   }
+
+  it('毎回確認でも連携した Todo は自動で読み書きし、計画では読むだけ。継続許可を外すと確認する', async () => {
+    const aidb = new AidbHub({} as HubConfig, { rescanMs: 0 });
+    const cli = vi.spyOn(aidbSetup, 'cli').mockImplementation(async args =>
+      args.includes('describe') ? { collections: [{ name: 'todo', prefix: 'T' }, { name: 'comment', prefix: 'C' }] }
+        : { id: args.includes('comment') ? 'C-1' : 'T-1', rev: 2 });
+    try {
+      const { b, proj, manager, propose, call, state } = await fixture(aidb);
+      vi.spyOn(aidb, 'dbForPath').mockImplementation(folder => folder === proj ? 'demo' : undefined);
+      const read = { id: 'T-1' };
+      const write = { ...read, rev: 1, values: { title: '変更' } };
+      expect(manager.get(b.id).permissionMode).toBe('ask');
+      expect(await manager.projectOperation!(b.id, { operation: 'project.todo', input: read, requestId: 'todo-read' }))
+        .toMatchObject({ status: 'applied', result: { id: 'T-1' } });
+      expect((await propose('project.saveTodo', write, 'todo-edit')).json().status).toBe('applied');
+      expect((await state()).requests).toMatchObject([{ automatic: true }, { automatic: true }]);
+      const comment = { collection: 'comment', values: { todo: 'T-1', body: '追記' } };
+      expect(await manager.projectOperation!(b.id, { operation: 'project.saveTodo', input: comment, requestId: 'comment-add' }))
+        .toMatchObject({ status: 'applied', result: { id: 'C-1' } });
+      expect((await propose('todo.read', { db: 'demo', ...read }, 'other-read')).json().status).toBe('pending');
+      expect((await propose('project.sessions', {}, 'other-op')).json().status).toBe('pending');
+      await manager.action(b.id, { type: 'set_permission_mode', mode: 'plan' });
+      expect((await propose('project.todo', read, 'plan-read')).json().status).toBe('applied');
+      expect((await propose('project.saveTodo', write, 'plan-edit')).json().status).toBe('denied');
+      await manager.action(b.id, { type: 'set_permission_mode', mode: 'auto' });
+      const options = { path: proj, agent: 'codex' };
+      const { policy } = (await call('POST', '/api/project-operations', web, options)).json();
+      expect((await call('POST', '/api/project-operations', web, { ...options,
+        settings: { revision: policy.revision, enabled: [], sources: [] } })).statusCode).toBe(200);
+      expect((await propose('project.todo', read, 'held-read')).json().status).toBe('pending');
+      expect((await propose('project.saveTodo', write, 'held-edit')).json().status).toBe('pending');
+      expect(cli.mock.calls.filter(([args]) => args.includes('set'))).toHaveLength(1);
+    } finally {
+      cli.mockRestore();
+      aidb.close();
+    }
+  });
 
   it('同一フォルダの会話を検索し、範囲外は保留。独立作業を続行して確認後に一度だけ結果を取得する', async () => {
     const { b, a, manager, config, proj, review, decide, call, ai } = await fixture();

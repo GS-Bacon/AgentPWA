@@ -43,6 +43,10 @@ export async function permission(config: HubConfig, session: SessionSummary, row
     if (result !== 'allow') return result;
   }
 
+  // 連携 DB を AI 権限で扱う専用操作だけは、毎回確認でもプロジェクトの継続許可を使う。
+  // 計画モードの書き込みと実行先の制限は上で判定済み。
+  if (scoped && (operation === 'project.todo' || operation === 'project.saveTodo')) return 'allow';
+
   // 管理権限の付与や実行先の変更は自動化しない。通常の本人確認に限る。
   if (mode === 'ask' || operation.startsWith('access.') || operation === 'machine.save' || operation === 'machine.delete'
     || input.type === 'set_permission_mode' || input.allowFullAuto === true || input.permissionMode === 'full_auto'

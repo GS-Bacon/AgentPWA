@@ -48,6 +48,7 @@ export const MODE_LABEL: Record<PermissionMode, string> = {
 
 /** 権限モードの説明（メニューと新規セッションの画面で添える） */
 export const MODE_NOTE: Partial<Record<PermissionMode, string>> = {
+  ask: t("継続許可した連携 Todo の読み書きは確認を省きます", "Linked Todo reads and writes with standing permission run without confirmation."),
   auto: t("安全と判定した操作は確認せずに実行します", "Actions judged safe run without confirmation."),
   full_auto: t("すべての操作を確認せずに実行します", "All actions run without confirmation."),
 };

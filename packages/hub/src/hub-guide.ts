@@ -86,6 +86,7 @@ export function buildHubGuide(hubUrl: string | undefined, sessionId: string, age
       '大量出力は絞るか node "' + fileURLToPath(new URL('../../../scripts/brief.mjs', import.meta.url)).replaceAll('\\', '/') + '" の標準入力で抜粋。',
     ] : ['任意の検索は rg・grep 単体の終了1（該当なし）だけ正常として扱い、読込・構文エラーを保持。']),
     'Hub API は下例のURLと認証ヘッダーを使用。合言葉はセッション専用で保存・転送禁止。案内された操作と自分の会話の読み取りのみ可。他の会話は本人の依頼時に許可された委任操作で参照。設定等の委任は GET /api/guide。権限確認は標準の経路に任せ、自己承認禁止。',
+    '連携 Todo・コメントは project.todo / project.saveTodo を使用。専用ツールがない会話では GET /api/guide の手順で同じ操作を POST /api/delegations に依頼。',
     ...(agent === 'claude' ? [
       '- 既存ファイルは対象ごとに Read 後に Edit または Write。変更されたら読み直す。Grep やシェルの表示は未読扱い。Python の -c や heredoc での書き換えは避ける。',
       '- 再帰検索は Grep の head_limit か rg -m で絞る。WebFetch 等はこの会話で直接使える場合のみ呼ぶ。',
