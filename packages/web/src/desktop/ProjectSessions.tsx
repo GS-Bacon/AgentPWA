@@ -1,7 +1,9 @@
 // 左の一覧の、プロジェクト見出しより下の部分。開閉はプロジェクト・案件ごとに端末に覚える。
 import type { ReactNode } from 'react';
 import type { ProjectTag, SessionSummary } from '@agentpwa/hub/api';
-import { IconPlus } from '../components/Icons.tsx';
+import { WorkspaceButton } from './WorkspaceButton.tsx';
+import { t } from '../lib/lang.ts';
+import { IconJobTree, IconPlus, IconSessionList } from '../components/Icons.tsx';
 import { EmptyState, ShowMoreButton, useShowMore } from '../components/common.tsx';
 import { useDescribe } from '../lib/aidbRefs.ts';
 import { setWorkspaceOpen, workspaceOpen, type LayoutState } from '../lib/layout.ts';
@@ -72,6 +74,7 @@ export function ProjectSessions({ project, db, layout, update, onNew, searching,
 }) {
   const folder = useStore(st => folderOf(st.info, project.path, project.agent));
   const tags = folder?.tags;
+  const workspace = !searching && folder?.workspace?.length ? folder : undefined;
   const expanded = workspaceOpen(layout, project.key);
   const schema = useDescribe(db);
   const options = schema?.collections.flatMap(c => c.fields.job?.options ?? []) ?? [];
@@ -88,32 +91,20 @@ export function ProjectSessions({ project, db, layout, update, onNew, searching,
   });
   return (
     <>
-      {!searching && !!folder?.workspace?.length && (
-        <div className="project-workspace">
-          <div className="project-job-head">
-            <button className="project-toggle" aria-expanded={expanded}
-              onClick={() => update(l => setWorkspaceOpen(l, project.key, !expanded))}>
-              <span className={`disclosure${expanded ? ' open' : ''}`} aria-hidden="true">▸</span>
-              ワークスペース（{folder.workspace.length + 1}）
+      {(switchable || workspace) && (
+        <div className={groups.length ? 'project-modes grouped' : 'project-modes'} role="group" aria-label={t(project.name + ' の表示', project.name + ' view')}>
+          {switchable && <>
+            <button className="btn btn-ghost mode-icon" aria-pressed={grouped} aria-label={t('案件別', 'By job')}
+              data-hover={t('会話を案件ごとにまとめて表示', 'Group sessions by job')} onClick={() => changeMode(true)}>
+              <IconJobTree size={17} />
             </button>
-          </div>
-          {expanded && (
-            <ul aria-label={`${project.name} の登録フォルダとアクセス権`}>
-              {[folder, ...folder.workspace].map(f => (
-                <li key={f.path} data-hover={`${f.name} · ${f.path}`}>
-                  <span className="ellipsis">{f.name}</span>
-                  {f === folder && <small>メイン</small>}
-                  <small className="muted">{'access' in f && f.access === 'read' ? '読み取り専用' : '読み書き'}</small>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-      )}
-      {switchable && (
-        <div className={groups.length ? 'project-modes grouped' : 'project-modes'} role="group" aria-label={`${project.name} の表示`}>
-          <button className="btn btn-ghost" aria-pressed={grouped} onClick={() => changeMode(true)}>案件別</button>
-          <button className="btn btn-ghost" aria-pressed={!grouped} onClick={() => changeMode(false)}>一覧</button>
+            <button className="btn btn-ghost mode-icon" aria-pressed={!grouped} aria-label={t('一覧', 'List')}
+              data-hover={t('案件を分けずに全会話を一覧表示', 'List all sessions together')} onClick={() => changeMode(false)}>
+              <IconSessionList size={17} />
+            </button>
+          </>}
+          {workspace && <WorkspaceButton folder={workspace} open={expanded}
+            setOpen={open => update(l => setWorkspaceOpen(l, project.key, open))} />}
           {groups.length > 0 && (
             <button className="btn btn-ghost fold-jobs" onClick={() => fold(groups.map(g => g.key), !allClosed)}>
               {allClosed ? 'すべて開く' : 'すべて畳む'}

@@ -29,7 +29,9 @@ Use the session headers supplied at launch. Keep secrets out of the body. All fo
 
 ## Sidebar workspaces
 
-Projects with additional folders show the folder count (including the main folder) and configured access above the session list. The section starts expanded. Each device remembers the setting per project and hides the section during search.
+Projects with additional folders show a repository icon and count in the sidebar. The count includes registered roots with a `.git` directory or file directly inside them. Select the icon to see names, paths and configured access to the right of the sidebar. The main folder stays visible. Other folders without a repository appear under **Additional folders**. If detection fails, the count shows a dash and the panel lists all registered folders.
+
+The panel starts closed. Each device remembers one open project at a time and hides the panel during search. Switching between the job and list views leaves the workspace unchanged.
 
 At the user's request, pass `{"target":"desktop"}` to `device.read` and check `layout.workspaces` in the result for the name, `projectKey` and `open` state. Pass `{"target":"desktop","action":"workspace","projectKey":"key from the result","open":false}` to `device.layout` to collapse that section or use `true` to expand it. This leaves the parent project's display state, folder configuration and session permissions unchanged.
 

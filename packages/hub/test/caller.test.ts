@@ -509,6 +509,28 @@ describe('クリックジャッキング対策', () => {
 });
 
 describe('複数フォルダのプロジェクト', () => {
+  it('画面にだけ登録直下のリポジトリを返し、worktree と補助フォルダを区別する', async () => {
+    const { config, proj, b, asSession, call } = await setup();
+    const lib = path.join(dir, 'lib');
+    const docs = path.join(dir, 'docs');
+    fs.mkdirSync(path.join(proj, '.git'));
+    fs.mkdirSync(lib);
+    fs.writeFileSync(path.join(lib, '.git'), 'gitdir: ../main/.git/worktrees/lib');
+    fs.mkdirSync(path.join(docs, 'nested', '.git'), { recursive: true });
+    config.projectRoots = [dir];
+    config.folders[1].workspace = [
+      { name: '部品', path: lib, access: 'read' },
+      { name: '資料', path: docs, access: 'write' },
+    ];
+    const url = '/api/workspace-repositories?path=' + encodeURIComponent(proj);
+    expect((await call('GET', url, BROWSER)).json()).toEqual([proj, lib]);
+    expect((await call('GET', url, LOCAL)).statusCode).toBe(403);
+    expect((await call('GET', url, asSession(b.id))).statusCode).toBe(403);
+    expect((await call('GET', '/api/workspace-repositories?path=' + encodeURIComponent(lib), BROWSER)).statusCode).toBe(404);
+    config.projectRoots = [lib];
+    expect((await call('GET', url, BROWSER)).statusCode).toBe(403);
+  });
+
   it('画面だけで設定し、同名ファイル・再開時の権限・単独の登録を分離する', async () => {
     const { manager, config, proj, codex, b, asSession, call } = await setup();
     const lib = path.join(dir, 'lib');

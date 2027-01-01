@@ -31,18 +31,20 @@ it('端末の委任で追加のあるプロジェクトだけを確認・開閉�
     screen.layout = restoreLayout(JSON.parse(JSON.stringify(settlePassiveFocus(screen.layout, fn(screen.layout)))));
   } };
   const unbind = bindScreen(screen);
-  const input = { action: 'workspace', projectKey: 'codex:/one', open: false };
+  const input = { action: 'workspace', projectKey: 'codex:/one', open: true };
   try {
     const read = () => deviceState('device.read', false);
-    const first = { name: '一', projectKey: 'codex:/one', open: true };
-    const second = { name: '二', projectKey: 'codex:/two', open: true };
+    const first = { name: '一', projectKey: 'codex:/one', open: false };
+    const second = { name: '二', projectKey: 'codex:/two', open: false };
     expect(read()).toMatchObject({ layout: { workspaces: [first, second] } });
     await runDevice('device.layout', input, () => {});
-    expect(read()).toMatchObject({ layout: { workspaces: [{ ...first, open: false }, second] } });
-    expect(screen.layout).toMatchObject({ ...layout, collapsedWorkspaces: ['codex:/one'] });
+    expect(read()).toMatchObject({ layout: { workspaces: [{ ...first, open: true }, second] } });
+    expect(screen.layout).toMatchObject({ ...layout, workspaceProject: 'codex:/one' });
     expect(() => changeLayout(screen.layout, { ...input, projectKey: 'codex:/three' })).toThrow();
     expect(() => changeLayout(screen.layout, { ...input, open: 'false' })).toThrow();
-    await runDevice('device.layout', { ...input, open: true }, () => {});
+    await runDevice('device.layout', { ...input, projectKey: second.projectKey }, () => {});
+    expect(read()).toMatchObject({ layout: { workspaces: [first, { ...second, open: true }] } });
+    await runDevice('device.layout', { ...input, projectKey: second.projectKey, open: false }, () => {});
     expect(read()).toMatchObject({ layout: { workspaces: [first, second] } });
   } finally {
     unbind();

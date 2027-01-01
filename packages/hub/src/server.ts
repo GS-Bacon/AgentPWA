@@ -25,7 +25,7 @@ import { findAllowedFolder, findMachine, normalizeNoticeKinds, NOTICE_KINDS, typ
 import { downloadDisposition, extraViewerRoots, fileHeaders, resolveProjectFile, toInfo } from './files.ts';
 import { readViewerValue, writeViewerValue, MAX_VIEWER_VALUE } from './viewer-store.ts';
 import { filterMentions, listMentions } from './mentions.ts';
-import { createProject, listDirs, validateWorkspace, reorderProjects, targetOf, updateAgentDefaults, updateDesktopNotify, updateProject, type ProjectDeps } from './projects.ts';
+import { createProject, listDirs, validateWorkspace, workspaceRepositories, reorderProjects, targetOf, updateAgentDefaults, updateDesktopNotify, updateProject, type ProjectDeps } from './projects.ts';
 import { deleteMachine, saveMachine, type MachineConfigDeps } from './machine-config.ts';
 import type { MachineFs } from './machine-fs.ts';
 import type { MachineManager } from './machines.ts';
@@ -535,6 +535,13 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
   // AI ごとの既定のモデルとエフォート（設定ファイルの agentDefaults。UpdateAgentDefaultsRequest）
   app.patch('/api/agent-defaults', async (req) => updateAgentDefaults(projectDeps, req.body));
   // Hub のPCに直接出すデスクトップ通知（設定ファイルの desktopNotify。UpdateNotifyRequest）と、その試し
+  app.get<{ Querystring: { path: string } }>('/api/workspace-repositories', async req => {
+    if (isRestricted(req)) throw new HttpError(403, '画面から確認してください');
+    const { path } = req.query;
+    const folder = typeof path === 'string' && findAllowedFolder(config, path, 'codex');
+    if (!folder || !folder.workspace?.length) throw new HttpError(404, 'ワークスペースが見つかりません');
+    return workspaceRepositories(folder, targetOf(projectDeps, folder.machine));
+  });
   // プロジェクトの指示は指定のファイルだけを、既存のファイル境界内で表示する。
   app.get<{ Querystring: {path: string; agent: string} }>('/api/project-notes', async req => {
     const {path,agent} = req.query;
