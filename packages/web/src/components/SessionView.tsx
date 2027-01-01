@@ -1,7 +1,6 @@
 import { t as label } from '../lib/lang.ts';
 import { DelegationButton, useDelegationApprovals } from './Delegations.tsx';
 // セッションの中身（会話・許可要求・入力欄）。iPhone の詳細画面と、iPad / Web のペインで共通に使う。
-import { TranscriptWindow, usePaneVisible } from './TranscriptWindow.tsx';
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { SessionSummary } from '@agentpwa/hub/api';
 import { api } from '../lib/api.ts';
@@ -164,7 +163,6 @@ function ItemViewImpl({ item, session, focused, lastUser = false, answerRef }: I
       return (
         <UserMessage
           key={session.id}
-          historyKey={item.key}
           session={session}
           messageId={item.messageId}
           text={item.text}
@@ -230,6 +228,25 @@ function ItemViewImpl({ item, session, focused, lastUser = false, answerRef }: I
 }
 
 type DivRef = React.RefObject<HTMLDivElement | null>;
+
+/** 非表示ペインの履歴更新を止める。再表示時はストアの最新状態を読む。 */
+function usePaneVisible(scroller: DivRef) {
+  const [visible, setVisible] = useState(true);
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    let inView = true;
+    const sync = () => setVisible(inView && !document.hidden);
+    const observer = new IntersectionObserver(entries => {
+      inView = !!entries.at(-1)?.isIntersecting;
+      sync();
+    });
+    observer.observe(el);
+    document.addEventListener('visibilitychange', sync);
+    return () => { observer.disconnect(); document.removeEventListener('visibilitychange', sync); };
+  }, [scroller]);
+  return visible;
+}
 
 /** 先頭が近づいたら、スクロールできない短い会話でも前のページを読む。 */
 function HistoryStart({ scroller, load }: { scroller: DivRef; load: (target: HTMLElement) => Promise<boolean> }) {
@@ -414,16 +431,16 @@ export function SessionView({
   const answerKey = latestAnswerKey(items, session.status);
   const older = useStore((s) => s.older[session.id]);
   const first = rawEvents?.[0]?.seq;
-  const [anchor, setAnchor] = useState<({ first: number } & ReturnType<typeof captureHistoryPosition>) | null>(null);
+  const anchor = useRef<{ first: number; restore: () => void } | null>(null);
   const previous = useCallback(async (marker: HTMLElement) => {
     const el = scroller.current;
     // ストアの更新から描画までの間に、次のページまで先読みしない。
     if (!el || first === undefined || getState().events[session.id]?.[0]?.seq !== first) return true;
-    const saved = { first, ...captureHistoryPosition(el, marker) };
-    setAnchor(saved);
+    const saved = { first, restore: captureHistoryPosition(el, marker) };
+    anchor.current = saved;
     await loadOlder(session.id);
     const changed = getState().events[session.id]?.[0]?.seq !== first;
-    if (!changed) setAnchor(current => current === saved ? null : current);
+    if (!changed && anchor.current === saved) anchor.current = null;
     return changed || !getState().older[session.id];
   }, [session.id, first]);
   const stick = useRef(true);
@@ -455,7 +472,7 @@ export function SessionView({
   }, [jump, first, older, events, session.id, jumpKey]);
   useLayoutEffect(() => {
     stick.current = true;
-    setAnchor(null);
+    anchor.current = null;
   }, [session.id]);
   const files = useFiles(session.id);
   const [dragging, setDragging] = useState(false);
@@ -487,11 +504,12 @@ export function SessionView({
   useLayoutEffect(() => {
     const el = scroller.current;
     if (el && stick.current) el.scrollTop = el.scrollHeight;
-    if (anchor && first !== undefined && first < anchor.first) {
-      if (!stick.current) anchor.restore();
-      setAnchor(null);
+    const saved = anchor.current;
+    if (saved && first !== undefined && first < saved.first) {
+      if (!stick.current) saved.restore();
+      anchor.current = null;
     }
-  }, [items, first, session.id, anchor]);
+  }, [items, first, session.id]);
 
   // 会話の中に出ていない許可要求・質問（読み込み前など）も必ず表示する
   const approvals = useDelegationApprovals(session.id);
@@ -561,11 +579,13 @@ export function SessionView({
           {/* ページごとに監視し直し、折りたたみで先頭がまだ見えていれば続けて読む。 */}
           {older && <HistoryStart key={session.id + ':' + first} scroller={scroller} load={previous} />}
           {!events && <div className="note">読み込み中…</div>}
-          <TranscriptWindow key={session.id} items={items} scroller={scroller} answerKey={answerKey} jumpKey={jumpKey}
-            anchorPositions={anchor?.positions} render={it => (
-            <ItemView key={it.key} item={it} session={session} focused={focused} lastUser={it.key === lastUserKey}
-              answerRef={it.key === answerKey ? setAnswer : undefined} />
-          )} />
+          {/* 取得済みの行は画面外でも残し、スクロール中に高さや開閉状態を変えない。 */}
+          <Fragment key={session.id}>
+            {items.map(it => (
+              <ItemView key={it.key} item={it} session={session} focused={focused} lastUser={it.key === lastUserKey}
+                answerRef={it.key === answerKey ? setAnswer : undefined} />
+            ))}
+          </Fragment>
           {session.pendingApprovals.concat(approvals)
             .filter((a) => !shownApprovals.has(a.requestId))
             .map((a) => (

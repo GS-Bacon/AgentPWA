@@ -33,47 +33,15 @@ it('開いたときも上にスクロールしたときも、表示中のペイ�
   expect(disconnect).toHaveBeenCalledOnce();
 });
 
-it('一気に遡ったときは先頭の組の描画を待ち、離れたら監視を解除する', () => {
-  let placeholder = true;
-  const first = { hasAttribute: (name: string) => name === 'data-placeholder' && placeholder };
-  const marker = { nextElementSibling: first } as unknown as HTMLElement;
-  const load = vi.fn();
-  const disconnect = vi.fn();
-  let notify!: (visible: boolean) => void;
-  let rendered!: () => void;
-  vi.stubGlobal('IntersectionObserver', class {
-    constructor(cb: IntersectionObserverCallback) {
-      notify = isIntersecting => cb([{ isIntersecting } as IntersectionObserverEntry], this as unknown as IntersectionObserver);
-    }
-    observe() {}
-    disconnect() {}
-  });
-  vi.stubGlobal('MutationObserver', class {
-    constructor(cb: () => void) { rendered = cb; }
-    observe(target: Element) { expect(target).toBe(first); }
-    disconnect = disconnect;
-  });
-  const stop = watchHistoryStart({ clientHeight: 640 } as HTMLElement, marker, load);
-  notify(true);
-  expect(load).not.toHaveBeenCalled();
-  notify(false);
-  expect(disconnect).toHaveBeenCalledOnce();
-  notify(true);
-  placeholder = false;
-  rendered();
-  expect(load).toHaveBeenCalledOnce();
-  stop();
-});
-
 it('取得中に新着が届き、さらにスクロールしても、上に追加された分だけ位置を補正する', () => {
   const root = {
-    scrollTop: 150, scrollHeight: 900, contains: () => true, querySelectorAll: () => [],
+    scrollTop: 150, scrollHeight: 900, contains: () => true,
     getBoundingClientRect: () => ({ top: 30 }),
   };
   let y = 140;
   const row = { getBoundingClientRect: () => ({ top: y - root.scrollTop + 30, bottom: y - root.scrollTop + 90 }) };
   const marker = { nextElementSibling: { getBoundingClientRect: () => ({ bottom: -20 }), nextElementSibling: row } };
-  const { restore } = captureHistoryPosition(root as unknown as HTMLElement, marker as unknown as HTMLElement);
+  const restore = captureHistoryPosition(root as unknown as HTMLElement, marker as unknown as HTMLElement);
   root.scrollTop = 100;
   y += 400;
   root.scrollHeight += 400 + 70;
@@ -82,30 +50,26 @@ it('取得中に新着が届き、さらにスクロールしても、上に追�
 });
 
 it('折りたたみで基準の行が消えたときは高さの差を使う', () => {
-  const root = { scrollTop: 10, scrollHeight: 800, contains: () => false, querySelectorAll: () => [], getBoundingClientRect: () => ({ top: 0 }) };
+  const root = { scrollTop: 10, scrollHeight: 800, contains: () => false, getBoundingClientRect: () => ({ top: 0 }) };
   const marker = { nextElementSibling: { getBoundingClientRect: () => ({ top: 20, bottom: 70 }) } };
-  const { restore } = captureHistoryPosition(root as unknown as HTMLElement, marker as unknown as HTMLElement);
+  const restore = captureHistoryPosition(root as unknown as HTMLElement, marker as unknown as HTMLElement);
   root.scrollHeight += 300;
   restore();
   expect(root.scrollTop).toBe(310);
 });
 
-it.each([true, false])('組の作り直しで仮の高さが減っても発言の位置を保つ（境界の回答が残る %s）', (keepAnswer) => {
+it('ページ境界の行がまとまった場合は次の行を使い、末尾の伸びを含めない', () => {
+  let y = 300;
   const root = {
-    scrollTop: 180, scrollHeight: 12000, contains: () => false,
+    scrollTop: 180, scrollHeight: 12000, contains: (el: Element) => el === next,
     getBoundingClientRect: () => ({ top: 30 }),
-    querySelectorAll: () => rows,
   };
-  const message = (dataset: Record<string, string>, y: number) => ({
-    dataset, getBoundingClientRect: () => ({ top: y - root.scrollTop + 30, bottom: y - root.scrollTop + 130 }),
-  });
-  let rows = [message({ historyKey: 'u1' }, 40), message({ answer: 'a2' }, 150), message({ historyKey: 'u3' }, 260)];
-  const marker = { nextElementSibling: { getBoundingClientRect: () => ({ top: -110, bottom: 6000 }) } };
-  const { positions, restore } = captureHistoryPosition(root as unknown as HTMLElement, marker as unknown as HTMLElement);
-  expect([...positions.keys()]).toEqual(['a2', 'u3']);
+  const next = { getBoundingClientRect: () => ({ top: y - root.scrollTop + 30, bottom: y - root.scrollTop + 130 }) };
+  const row = { nextElementSibling: next, getBoundingClientRect: () => ({ top: -10, bottom: 150 }) };
+  const restore = captureHistoryPosition(root as unknown as HTMLElement, { nextElementSibling: row } as unknown as HTMLElement);
   root.scrollTop = 120;
-  root.scrollHeight = 10300;
-  rows = [message({ answer: keepAnswer ? 'a2' : 'a0' }, 1950), message({ historyKey: 'u3' }, 2100)];
+  root.scrollHeight += 2100;
+  y += 1800;
   restore();
-  expect(root.scrollTop).toBe(keepAnswer ? 1920 : 1960);
+  expect(root.scrollTop).toBe(1920);
 });

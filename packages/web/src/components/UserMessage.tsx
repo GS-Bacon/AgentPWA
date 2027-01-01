@@ -42,7 +42,6 @@ export function AttachmentList({ sessionId, items }: { sessionId: string; items:
 
 export interface UserMessageProps {
   session: SessionSummary;
-  historyKey?: string;
   messageId: string;
   text: string;
   at: string;
@@ -197,14 +196,14 @@ function ActionButton({ label, disabled, onClick, children }: { label: string; d
 }
 
 /** iPad ではマウスと指を併用できるので、端末の種類ではなく実際の入力で操作を出す。 */
-function MessageFrame({ content, children, historyKey }: { content: React.ReactNode; children: React.ReactNode; historyKey?: string }) {
+function MessageFrame({ content, children }: { content: React.ReactNode; children: React.ReactNode }) {
   const [shown, setShown] = useState<'hover' | 'touch' | null>(null);
   const frame = useRef<HTMLDivElement>(null);
   const press = useLongPress(() => setShown('touch'));
   useDismiss(shown === 'touch', frame, () => setShown(null));
 
   return (
-    <div ref={frame} className="msg-user-wrap" data-actions={shown ?? undefined} data-history-key={historyKey}
+    <div ref={frame} className="msg-user-wrap" data-actions={shown ?? undefined}
       onPointerEnter={e => { if (e.pointerType === 'mouse') setShown('hover'); }}
       onPointerLeave={e => { if (e.pointerType === 'mouse') setShown(null); }}>
       <div className="msg-user" {...press}
@@ -260,7 +259,7 @@ export function SentMessage({ session, to, text, at }: Pick<UserMessageProps, 's
   );
 }
 
-export function UserMessage({ session, historyKey, messageId, text: raw, at, attachments, rewindable, last }: UserMessageProps) {
+export function UserMessage({ session, messageId, text: raw, at, attachments, rewindable, last }: UserMessageProps) {
   // 要約にも全文にも、Hub が付けた送り元や @ID の読み方の段落を含めない。
   const { text: main, notes } = splitHandoffs(raw);
   const peer = parsePeerMessage(main);
@@ -308,11 +307,11 @@ export function UserMessage({ session, historyKey, messageId, text: raw, at, att
   };
 
   const body = mode === 'edit' ? (
-    <div className="msg-user-wrap" data-history-key={historyKey}>
+    <div className="msg-user-wrap">
       <EditBox initial={text} busy={busy} onSubmit={(t) => void submitEdit(t)} onCancel={() => setMode('view')} />
     </div>
   ) : (
-    <MessageFrame historyKey={historyKey} content={<>
+    <MessageFrame content={<>
       <RefText text={text} db={refs?.db} session={session} />
       {attachments && attachments.length > 0 && <AttachmentList sessionId={session.id} items={attachments} />}
     </>}>
