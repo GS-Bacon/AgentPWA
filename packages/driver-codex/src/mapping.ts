@@ -15,7 +15,7 @@ export function permissions(mode: PermissionMode, cwd: string, workspace?: Works
   };
   return {
     approvalPolicy: 'on-request',
-    approvalsReviewer: mode === 'auto' && !multi ? 'auto_review' : 'user', sandbox: 'workspace-write',
+    approvalsReviewer: mode === 'auto' ? 'auto_review' : 'user', sandbox: 'workspace-write',
     sandboxPolicy: {
       type: 'workspaceWrite', writableRoots: [cwd, ...(workspace ?? []).filter(w => w.access === 'write').map(w => w.path)],
       networkAccess: false, excludeTmpdirEnvVar: multi, excludeSlashTmp: multi,

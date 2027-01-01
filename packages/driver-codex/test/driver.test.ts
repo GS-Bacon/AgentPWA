@@ -634,15 +634,16 @@ describe('ワークスペースの境界', () => {
     const { server, start, events } = setup();
     server.handler = m => {
       if (m.method !== (resumeToken ? 'thread/resume' : 'thread/start')) return;
-      return { thread: { id: 'thread-test', turns: [] }, model: 'gpt-test', cwd: '/app', approvalsReviewer: 'user', approvalPolicy: 'on-request',
+      return { thread: { id: 'thread-test', turns: [] }, model: 'gpt-test', cwd: '/app', approvalsReviewer: 'auto_review', approvalPolicy: 'on-request',
         sandbox: { type: 'workspaceWrite', networkAccess: false, writableRoots: ['/lib'], excludeSlashTmp: true, excludeTmpdirEnvVar: true } };
     };
     const s = await start({ workspace, resumeToken, cwd: '/app', permissionMode: 'auto', initialPrompt: '確認', checkCommandGrant: async () => false });
     const thread = server.messages.find(m => m.method === (resumeToken ? 'thread/resume' : 'thread/start'))!;
+    expect(thread.params.approvalsReviewer).toBe('auto_review');
     expect(thread.params.config.sandbox_workspace_write.writable_roots).toEqual(['/app', '/lib']);
     const turn = () => server.messages.filter(m => m.method === 'turn/start').at(-1)!.params;
     expect(turn().sandboxPolicy).toEqual({ type: 'workspaceWrite', writableRoots: ['/app', '/lib'], excludeSlashTmp: true, excludeTmpdirEnvVar: true, networkAccess: false });
-    expect(turn().approvalsReviewer).toBe('user');
+    expect(turn().approvalsReviewer).toBe('auto_review');
     server.request(75, 'item/commandExecution/requestApproval', { proposedExecpolicyAmendment: ['npm', 'test'] });
     await expect(s.send({ type: 'approve', requestId: 'rpc:number:75', decision: 'allow_prefix' })).rejects.toThrow();
     await s.send({ type: 'approve', requestId: 'rpc:number:75', decision: 'deny' });
@@ -658,6 +659,25 @@ describe('ワークスペースの境界', () => {
     await s.send({ type: 'send', text: '確認' });
     expect(turn().sandboxPolicy).toEqual({ type: 'readOnly', networkAccess: false });
     await expect(s.send({ type: 'set_permission_mode', mode: 'full_auto' })).rejects.toThrow();
+  });
+
+  it('追加先が読み取り専用で自動レビュー未対応なら、確認モードで権限を再検査する', async () => {
+    const { server, start } = setup();
+    server.handler = m => {
+      if (!['thread/start', 'thread/resume'].includes(m.method)) return;
+      const auto = m.params.approvalsReviewer === 'auto_review';
+      return { thread: { id: 'thread-test', turns: [] }, cwd: '/app', approvalsReviewer: 'user',
+        approvalPolicy: auto ? 'on-request' : 'untrusted', sandbox: auto
+          ? { type: 'workspaceWrite', networkAccess: false, writableRoots: [], excludeSlashTmp: true, excludeTmpdirEnvVar: true }
+          : { type: 'readOnly', networkAccess: false } };
+    };
+    await start({ workspace: workspace.slice(1), permissionMode: 'auto', cwd: '/app', initialPrompt: '確認' });
+    const thread = server.messages.find(m => m.method === 'thread/start')!;
+    expect(thread.params.approvalsReviewer).toBe('auto_review');
+    expect(thread.params.config.sandbox_workspace_write.writable_roots).toEqual(['/app']);
+    expect(server.messages.find(m => m.method === 'turn/start')!.params).toMatchObject({
+      approvalsReviewer: 'user', sandboxPolicy: { type: 'readOnly', networkAccess: false },
+    });
   });
 
   it('以前の許可先が残るサーバーでは送信しない', async () => {

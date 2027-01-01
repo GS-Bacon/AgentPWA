@@ -347,7 +347,7 @@ describe('セッションの AI からの呼び出し（HTTP）', () => {
     expect(manager.get(id).title).toBe('手動変更');
   });
 
-  it('連絡先を同じ作業場所に限定し、画面の一覧と区別する', async () => {
+  it('登録先の連絡先を取得し、here で同じ作業場所に限定できる', async () => {
     const { config, manager, a, b, call, asSession } = await setup();
     const cwd = path.join(dir, 'other');
     fs.mkdirSync(cwd);
@@ -357,7 +357,8 @@ describe('セッションの AI からの呼び出し（HTTP）', () => {
     const list = await call('GET', url, asSession(a.id));
     expect(list.headers['cache-control']).toContain('no-store');
     expect(list.json()).toContainEqual(expect.objectContaining({ id: b.id }));
-    expect((await call('GET', url + '&id=' + other.id, asSession(a.id))).json()).toEqual([]);
+    expect((await call('GET', url + '&id=' + other.id, asSession(a.id))).json()).toMatchObject([{ id: other.id }]);
+    expect((await call('GET', url + '&here=1&id=' + other.id, asSession(a.id))).json()).toEqual([]);
     expect((await call('GET', url + '&id=' + other.id, BROWSER)).json()).toMatchObject([{ id: other.id }]);
   });
 
@@ -680,7 +681,7 @@ describe('本人が委任した操作', () => {
       expect(await manager.projectOperation!(b.id, { operation: 'project.saveTodo', input: comment, requestId: 'comment-add' }))
         .toMatchObject({ status: 'applied', result: { id: 'C-1' } });
       expect((await propose('todo.read', { db: 'demo', ...read }, 'other-read')).json().status).toBe('pending');
-      expect((await propose('project.sessions', {}, 'other-op')).json().status).toBe('pending');
+      expect((await propose('project.sessions', {}, 'other-op')).json().status).toBe('applied');
       await manager.action(b.id, { type: 'set_permission_mode', mode: 'plan' });
       expect((await propose('project.todo', read, 'plan-read')).json().status).toBe('applied');
       expect((await propose('project.saveTodo', write, 'plan-edit')).json().status).toBe('denied');
@@ -698,9 +699,8 @@ describe('本人が委任した操作', () => {
     }
   });
 
-  it('同一フォルダの会話を検索し、範囲外は保留。独立作業を続行して確認後に一度だけ結果を取得する', async () => {
-    const { b, a, manager, config, proj, review, decide, call, ai } = await fixture();
-    await manager.action(b.id, { type: 'set_permission_mode', mode: 'auto' });
+  it('別プロジェクトへの連絡・参照に個別確認は不要で、参照を無効にすると確認を待つ', async () => {
+    const { b, a, manager, config, proj, review, decide, call, ai, propose } = await fixture();
     await manager.action(a.id, { type: 'send', text: '同じ場所の検証' });
     await manager.action(a.id, { type: 'send', text: 'password=sample' });
     const other = path.join(dir, 'other');
@@ -711,28 +711,37 @@ describe('本人が委任した操作', () => {
     const perform = (requestId: string, operation: string, input = {}) => manager.projectOperation!(b.id, { requestId, operation, input });
     const read = (id: string, requestId: string) => perform(requestId, 'project.messages', { id });
     expect(await read(a.id, 'request-01')).toMatchObject({ status: 'applied', result: [{ text: '同じ場所の検証' }] });
-    expect(await read(target.id, 'request-02')).toEqual(expect.objectContaining({ status: 'pending' }));
-    const [held] = await review();
+    expect(await read(target.id, 'request-02')).toMatchObject({ status: 'applied', result: [{ text: '参照先' }] });
     const own = await perform('request-03', 'project.sessions');
     expect(JSON.stringify(own)).not.toContain(target.id);
     expect(own).toMatchObject({ status: 'applied' });
-    const waiting = perform('request-02', 'result', { wait: true });
-    expect((await decide(held.id, held.review.key)).json().status).toBe('applied');
-    expect(await waiting).toMatchObject({ status: 'applied', result: [{ text: '参照先' }] });
-    expect(await perform('request-02', 'result')).toMatchObject({ result: [{ text: '参照先' }] });
-    expect((await decide(held.id, held.review.key)).statusCode).toBe(409);
+    expect(await perform('list-all', 'project.sessions', { all: true })).toMatchObject({
+      status: 'applied', result: expect.arrayContaining([expect.objectContaining({ id: target.id })]),
+    });
+    expect(await perform('list-sessions', 'session.list')).toMatchObject({ status: 'applied' });
+    expect((await propose('session.search', { id: target.id, q: '参照先' }, 'search-id')).json().status).toBe('applied');
+    expect(await perform('handoff-id', 'session.handoff', { id: target.id, topic: '検証', text: '申し送り' }))
+      .toMatchObject({ status: 'applied' });
+    expect(manager.storage.handoffs(target.id).notes).toMatchObject([{ text: '申し送り' }]);
+    expect(await perform('send-now', 'session.send', { id: target.id, text: '即時連絡' })).toMatchObject({ status: 'applied' });
     const access = (headers: Record<string,string>, settings?: object) => call('POST', '/api/project-operations', headers,
       { path: proj, agent: 'codex', settings });
     expect((await access(ai)).statusCode).toBe(403);
     const { policy } = (await access(web)).json();
-    const update = { revision: policy.revision, enabled: ['todo'], sources: [policy.targets[0].key] };
+    const update = { revision: policy.revision, enabled: ['todo'], sources: [] };
     expect((await access(web, update)).statusCode).toBe(200);
     expect((await access(web, update)).statusCode).toBe(409);
-    expect(await read(target.id, 'request-04')).toMatchObject({ status: 'applied' });
+    expect(await read(target.id, 'request-04')).toMatchObject({ status: 'pending' });
+    const [held] = await review();
+    const waiting = perform('request-04', 'result', { wait: true });
+    expect((await decide(held.id, held.review.key)).json().status).toBe('applied');
+    expect(await waiting).toMatchObject({ status: 'applied', result: [
+      { text: expect.stringContaining(b.id) }, { text: '参照先' },
+    ] });
+    expect((await decide(held.id, held.review.key)).statusCode).toBe(409);
     expect(await read(a.id, 'request-05')).toMatchObject({ status: 'pending' });
-    fs.renameSync(other, other + '-old');
-    fs.mkdirSync(other);
-    expect(await read(target.id, 'request-06')).toMatchObject({ status: 'pending' });
+    config.folders.at(-1)!.archived = true;
+    await expect(read(target.id, 'request-06')).rejects.toThrow();
     expect((await call('GET', '/api/sessions/' + a.id + '/events', ai)).statusCode).toBe(403);
   });
 
@@ -749,7 +758,8 @@ describe('本人が委任した操作', () => {
     await manager.action(b.id, { type: 'set_permission_mode', mode: 'plan' });
     expect((await propose('device.layout', { action: 'equalize', target: 'desktop' }, 'layout-01')).json().status).toBe('denied');
     expect((await review())[0].status).toBe('denied');
-    expect((await propose('project.sessions', {}, 'read-plan')).json().status).toBe('pending');
+    expect((await propose('project.sessions', {}, 'list-plan')).json().status).toBe('applied');
+    expect((await propose('access.read', {}, 'read-plan')).json().status).toBe('pending');
     const held = manager.projectOperation!(b.id, { requestId: 'read-plan', operation: 'result', input: { wait: true } });
     await manager.stop(b.id);
     expect(await held).toMatchObject({ status: 'pending' });
@@ -769,18 +779,18 @@ describe('本人が委任した操作', () => {
     expect(await review()).toEqual([]);
   });
 
-  it('自分の設定は編集可なら直ちに適用し、別会話・権限拡大は標準の権限確認に限る', async () => {
+  it('表示設定は直ちに適用し、アーカイブと権限拡大は標準の権限確認に限る', async () => {
     const { b, a, manager, propose, review, decide, call } = await fixture();
     await manager.action(b.id, { type: 'set_permission_mode', mode: 'auto_edit' });
     expect((await propose('session.update', { id: b.id, pinned: true })).json().status).toBe('applied');
     expect(manager.get(b.id).pinned).toBe(true);
-    expect((await propose('session.update', { id: a.id, pinned: true }, 'other-session')).json().status).toBe('pending');
+    expect((await propose('session.update', { id: a.id, archived: true }, 'other-session')).json().status).toBe('pending');
     const [other] = await review();
     expect((await decide(other.id, other.review.key, 'allow_session')).statusCode).toBe(403);
     expect((await call('POST', '/api/sessions/' + a.id + '/action', web, {
       type: 'approve', requestId: 'delegation:' + other.review.key, decision: 'allow',
     })).statusCode).toBe(409);
-    expect(manager.get(a.id).pinned).toBe(false);
+    expect(manager.get(a.id).archived).toBeFalsy();
     expect((await propose('workspace.add', undefined, 'workspace-1')).json().status).toBe('pending');
   });
 
@@ -791,7 +801,7 @@ describe('本人が委任した操作', () => {
     const item = manager.delegations.get(id)!;
     delete item.scope;
     item.row.status = 'queued';
-    await propose('session.list', {}, 'save-again');
+    await propose('access.read', {}, 'save-again');
     await restart();
     expect((await review())[1]).toMatchObject({ id, status: 'expired' });
     expect((await propose()).json()).toEqual({ id, status: 'expired' });
@@ -927,7 +937,7 @@ describe('本人が委任した操作', () => {
     const { id } = (await propose()).json();
     const [{ review: { key } }] = await review();
     expect((await decide(id, key)).json().status).toBe('queued');
-    await propose('session.list', {}, 'another-id');
+    await propose('access.read', {}, 'another-id');
     const [other] = await review();
     nextDay();
     await restart();
@@ -947,8 +957,8 @@ describe('本人が委任した操作', () => {
   it('稼働中の更新でも旧方式の確認待ち・予約を実行せず履歴を残す', async () => {
     const { manager, propose, review, decide, restart } = await fixture();
     await propose();
-    await propose('session.list', {}, 'timed-out');
-    await propose('session.list', {}, 'rejected');
+    await propose('access.read', {}, 'timed-out');
+    await propose('access.read', {}, 'rejected');
     const [denied, old, active] = await review();
     await decide(denied.id, denied.review.key, 'deny');
     manager.delegations.get(old.id)!.row.expires = Date.now() - 1;
@@ -999,7 +1009,7 @@ describe('本人が委任した操作', () => {
     const { propose, review, decide, manager } = await fixture();
     await propose();
     const [waiting] = await review();
-    const send = () => propose('session.list', {}, 'withdrawn');
+    const send = () => propose('access.read', {}, 'withdrawn');
     await send();
     const [other] = await review();
     await decide(other.id, other.review.key, 'cancel');
@@ -1007,7 +1017,7 @@ describe('本人が委任した操作', () => {
       manager.delegations.set(String(i), { row: { ...manager.delegations.get(other.id)!.row, id: String(i) },
         revision: '', digest: '', requestId: '' });
     }
-    expect((await propose('session.list', {}, 'next-request')).statusCode).toBe(200);
+    expect((await propose('access.read', {}, 'next-request')).statusCode).toBe(200);
     expect((await review()).at(-1)).toEqual(waiting);
     expect((await send()).statusCode).toBe(409);
   });
@@ -1026,8 +1036,12 @@ describe('本人が委任した操作', () => {
     ] as const) {
       const result = await propose(op, input, 'request-' + op.replace('.', '-'), asSession(a.id));
       expect(result.statusCode, op).toBe(200);
-      const [{ id, review: { key } }] = await review();
-      expect((await decide(id, key)).json().status, op).toBe('applied');
+      if (op === 'session.update' || op === 'session.list') {
+        expect(result.json().status, op).toBe('applied');
+      } else {
+        const [{ id, review: { key } }] = await review();
+        expect((await decide(id, key)).json().status, op).toBe('applied');
+      }
     }
     expect(manager.get(b.id).pinned).toBe(true);
     expect(config.folders[0].color).toBe('blue');
@@ -1068,7 +1082,7 @@ describe('本人が委任した操作', () => {
   });
 
   it('左ペインのワークスペースを端末から読み、表示の開閉だけを委任できる', async () => {
-    const { propose, review, decide, call, state, ai, config } = await fixture();
+    const { propose, review, manager, b, call, state, ai, config } = await fixture();
     const target = 'desktop';
     const input = { target, action: 'workspace', projectKey: 'codex:/sample', open: false };
     expect((await call('GET', '/api/guide', ai)).body).toContain('result.layout.workspaces');
@@ -1081,19 +1095,44 @@ describe('本人が委任した操作', () => {
     for (const op of ['device.read', 'device.layout']) {
       const read = op === 'device.read';
       const { id } = (await propose(op, read ? { target } : input, read ? 'read-display' : 'set-display')).json();
-      const [{ review: { key } }] = await review();
-      expect((await decide(id, key)).json().status).toBe('ready');
+      const [row] = await review();
+      expect(row).toMatchObject({ id, status: 'ready', automatic: true });
+      const key = row.review.key;
+      const waiting = manager.projectOperation!(b.id, { requestId: read ? 'read-display' : 'set-display', operation: 'result', input: { wait: true } });
       const { receipt } = (await call('POST', base + '/' + id + '/claim', web, { key, screen: target })).json();
       const report = await call('POST', base + '/' + id + '/report', web, { receipt, ok: true, result: read ? result : undefined });
       expect(report.json().status).toBe('applied');
+      expect(await waiting).toMatchObject({ status: 'applied' });
       if (read) expect((await state()).requests[0].result).toEqual(result);
     }
     expect(config.folders).toEqual(original);
   });
 
+  it('別会話の表示やペインの操作は自動で進み、無効化もできる', async () => {
+    const { b, a, manager, proj, call } = await fixture();
+    await manager.action(b.id, { type: 'set_permission_mode', mode: 'auto' });
+    const target = 'desktop';
+    const perform = (requestId: string, operation: string, input: object) => manager.projectOperation!(b.id, { requestId, operation, input });
+    expect(await perform('open-pane', 'device.open', { target, sessionId: a.id })).toMatchObject({ status: 'ready' });
+    for (const action of ['close', 'closeOthers', 'reset']) {
+      expect(await perform('pane-' + action, 'device.layout', { target, action, pane: 'pane1' })).toMatchObject({ status: 'ready' });
+    }
+    const settings = (settings?: object) => call('POST', '/api/project-operations', web, { path: proj, agent: 'codex', settings });
+    const { policy } = (await settings()).json();
+    expect((await settings({ revision: policy.revision, enabled: [] })).statusCode).toBe(200);
+    expect(await perform('manual-open', 'device.open', { target, sessionId: a.id })).toMatchObject({ status: 'pending' });
+  });
+
+  it('自動承認でも会話削除や権限変更は本人を待つ', async () => {
+    const { b, a, manager, propose } = await fixture();
+    await manager.action(b.id, { type: 'set_permission_mode', mode: 'auto' });
+    expect((await propose('session.delete', { id: a.id }, 'delete-id')).json().status).toBe('pending');
+    expect((await propose('session.action', { id: b.id, type: 'set_permission_mode', mode: 'ask' }, 'mode-test')).json().status).toBe('pending');
+  });
+
   it('端末の操作は判定後に対象端末1台だけに結果報告用の印を渡す', async () => {
     const { propose, review, decide, call, ai } = await fixture();
-    await propose('device.layout', { target: 'desktop', action: 'equalize' });
+    await propose('device.shortcut', { target: 'desktop', reset: true });
     const [{ id, review: { key } }] = await review();
     nextDay();
     const decision = (screen: string) => call('POST', base + '/' + id + '/claim', web, { key, screen });

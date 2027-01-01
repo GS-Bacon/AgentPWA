@@ -490,7 +490,8 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
     if (limit !== undefined && !/^(?:[1-9]\d?|100)$/.test(limit)) throw new HttpError(400, 'limit は1〜100です');
     return list
       .filter((s) => !s.archived)
-      .filter(s => (!self || (s.cwd === self.cwd && s.id !== self.id && findAllowedFolder(config, s.cwd, s.agent)?.machine === machine)) && (!id || s.id === id) &&
+      .filter(s => (!self || (!s.projectClosed && s.id !== self.id &&
+        (!here || (s.cwd === self.cwd && findAllowedFolder(config, s.cwd, s.agent)?.machine === machine)))) && (!id || s.id === id) &&
         (!active || ['starting', 'running', 'waiting_input', 'waiting_approval'].includes(s.status)))
       .slice(0, limit ? Number(limit) : undefined)
       .map((s) => ({ id: s.id, title: s.title, agent: s.agent, project: s.folderName, cwd: s.cwd, status: s.status }));
@@ -751,13 +752,10 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
     if (body?.type === 'handoff') {
       const sender = callerSession(req);
       if (!sender) throw new HttpError(403, '申し送りはセッションからだけ受け付けます');
-      if (body.attachments !== undefined || typeof body.topic !== 'string' || body.topic.length > 80 || !body.topic.trim() ||
-          /[\r\n]/.test(body.topic) || Array.from(body.topic).length > 40 ||
-          typeof body.text !== 'string' || body.text.length > 400 || !body.text.trim() || Array.from(body.text).length > 200 ||
-          body.text.split(/\r\n?|\n/).length > 2) {
+      if (body.attachments !== undefined || typeof body.topic !== 'string' || typeof body.text !== 'string') {
         throw new HttpError(400, '添付なしで話題は1行40字、本文は2行200字以内で指定してください');
       }
-      manager.handoff(req.params.id, sender, body.topic.trim(), body.text.trim());
+      manager.handoff(req.params.id, sender, body.topic, body.text);
       return { ok: true, queued: true };
     }
     const action = parseAction(req.body);

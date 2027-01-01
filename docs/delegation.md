@@ -56,7 +56,9 @@ Codex and Claude use the same request flow locally and over SSH. The Runner bind
 
 ## Approval and history
 
-- Plan mode blocks changes. Ask mode requires confirmation. Editing modes allow scoped changes such as pinning the current conversation, changing its model or updating its project color. Extending the workspace requires a separate permission decision.
+- Plan mode blocks changes. In Ask mode, conversation lookups, display operations and linked Todo operations run automatically by default. Project settings can require confirmation for each group. Workspace extensions and permanent session deletion require confirmation.
+- Use `project.sessions` with `all: true` to include other projects and `project.messages` to read messages by session ID. Use `session.handoff` for notes and `session.send` for immediate messages.
+- The device handles display queries, opening conversations and settings, and moving, closing or resetting panes. Track automatic operations in Settings.
 - CLI tool hooks run inside the CLI. For Hub operations, set `AGENTPWA_DELEGATION_HOOK` at Hub startup to an absolute executable path outside AI write access. The hook reads JSON on stdin with `scope, sessionId, agent, cwd, machine, mode, operation, read, input, before`. Return `{"scope":"received value","decision":"allow"}` on stdout, echoing the scope bound to the exact operation and revision. Valid decisions are allow, ask and deny. Errors, a five-second timeout, invalid output or a scope mismatch block execution. Access management, permission changes and machine registration or deletion always require confirmation.
 - The owner interface gets details through POST /api/delegations/review and uses the standard approve action at /api/sessions/:id/action for a single decision. Sessions and anonymous local callers cannot decide. The [Hub trust boundary](architecture.md) assumes a trusted host OS, same origin and forwarding path.
 - Pending, ready (waiting for a device) and queued proposals have no deadline. The Hub checks permissions, configuration revision and folder identities again before applying them.

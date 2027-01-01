@@ -1,7 +1,8 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { AGENT_KINDS, AGENT_LABEL, formatPeerMessage, isAgentKind, parsePeerMessage } from '@agentpwa/shared';
-import type { ApprovalRequest, SessionSummary } from '@agentpwa/hub/api';
+import type { ApprovalRequest, Delegation, SessionSummary } from '@agentpwa/hub/api';
+import { visibleInConversation } from '../src/components/Delegations.tsx';
 import { ApprovalCard, ApprovalInline } from '../src/components/Requests.tsx';
 import { AgentIcon } from '../src/components/Icons.tsx';
 import { statusView } from '../src/lib/format.ts';
@@ -60,4 +61,12 @@ it('未登録の AI をほかの AI として扱わない', () => {
   for (const unknown of ['other', 'constructor', '__proto__', null]) expect(isAgentKind(unknown)).toBe(false);
   expect(parseTodoUrl('#/t/test?agent=other')?.agent).toBeUndefined();
   expect(parsePeerMessage('[AgentPWA] セッション「確認」（Other、ID: other）からのメッセージです。\n\n本文')).toBeNull();
+});
+
+it('会話では自動操作の正常な進捗を省き、要確認・失敗を表示する', () => {
+  const visible = (status: Delegation['status'], automatic = true) => visibleInConversation({ automatic, status } as Delegation);
+  for (const status of ['applying', 'ready', 'device', 'applied'] as const) expect(visible(status)).toBe(false);
+  expect(visible('pending', false)).toBe(true);
+  expect(visible('ready', false)).toBe(true);
+  expect(visible('failed')).toBe(true);
 });

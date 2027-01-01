@@ -11,7 +11,8 @@ const labels: Record<Delegation['status'], string> = {
   conflict: '競合', failed: '失敗', unconfirmed: '結果未確認',
 };
 const active = (row: Delegation) => !!row.review || row.status === 'device';
-const visible = (row: Delegation) => !row.automatic || !['applying', 'applied'].includes(row.status);
+// 端末待ちはバックグラウンドで引き受ける。設定からは引き続き状況の確認・取消ができる。
+export const visibleInConversation = (row: Delegation) => !row.automatic || !['applying', 'ready', 'device', 'applied'].includes(row.status);
 const Reviews = createContext<{ rows: Delegation[]; open: (id: string) => void }>({ rows: [], open: () => {} });
 
 // 審査の内容と一回限りの印は、本人だけが読める応答から通常の権限カードへ渡す。
@@ -27,7 +28,7 @@ export function useDelegationApprovals(sessionId: string): ApprovalRequest[] {
 export function DelegationButton({ sessionId }: { sessionId?: string }) {
   const { rows, open } = useContext(Reviews);
   const [dismissed, hide] = useState('');
-  const own = rows.filter(r => (!sessionId || r.sessionId === sessionId) && visible(r));
+  const own = rows.filter(r => !sessionId || (r.sessionId === sessionId && visibleInConversation(r)));
   const waiting = own.filter(active);
   const row = waiting[0] ?? own[0];
   if (!row || (sessionId && !waiting.length && (dismissed === row.id || Date.now() > (row.expires ?? row.created)))) return null;
@@ -95,7 +96,7 @@ export function DelegationHost({ phone, archivedOpen, setArchivedOpen, children 
     const load = () => api.reviews().then(next => {
       if (stale) return;
       const changed = next.find(r => {
-        if (!visible(r)) return false;
+        if (!visibleInConversation(r)) return false;
         const old = last.current.find(x => x.id === r.id);
         return old ? old.status !== r.status && !['applying', 'device'].includes(r.status) : active(r);
       });
@@ -108,7 +109,7 @@ export function DelegationHost({ phone, archivedOpen, setArchivedOpen, children 
     void load();
     return () => { stale = true; clearTimeout(timer); };
   }, [enabled, seq, reload]);
-  const selected = rows.filter(r => visible(r) && (filter === '*' || r.sessionId === filter))
+  const selected = rows.filter(r => filter === '*' || (r.sessionId === filter && visibleInConversation(r)))
     .sort((a, b) => Number(active(b)) - Number(active(a)));
   const canUse = (row: Delegation) => {
     if (manual && rows.some(r => r.id === manual.row.id && r.status === 'device') && row.operation === 'device.assist') return false;

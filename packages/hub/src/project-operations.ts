@@ -7,46 +7,34 @@ import { object, sensitive, type Input } from './operation-catalog.ts';
 import { HttpError } from './sessions.ts';
 import { effectiveEvents } from './state.ts';
 import type { ServerOptions } from './server.ts';
-import { targetOf, type ProjectDeps } from './projects.ts';
 import { checkInput, runCheck } from './project-check.ts';
 
 const invalid = () => new HttpError(400, 'プロジェクト操作の引数を確認してください');
 const conflict = () => new HttpError(409, '操作の許可範囲が変わりました。再確認してください');
 const key = (f: FolderEntry) => 'operations.settings.' + projectKey(f);
 const hash = (value: unknown) => createHash('sha256').update(stableJson(value)).digest('hex');
-const automaticLayouts = ['equalize', 'equalizeRows', 'sidebar', 'workspace', 'groups', 'resizeColumn', 'resizeRow', 'focus', 'move'];
-export const scopedOps = ['project.info', 'project.sessions', 'project.messages', 'project.todo', 'project.saveTodo', 'project.check'];
+export const displayOps = ['device.read', 'device.open', 'device.settings', 'device.archive', 'device.todo', 'device.layout'];
+const conversationOps = ['project.sessions', 'project.messages', 'session.list', 'session.search'];
+export const scopedOps = ['project.info', 'project.sessions', 'project.messages', 'project.todo', 'project.saveTodo', 'project.check', 'session.handoff', 'session.send'];
 
-export function projectOperationsFor(opts: ServerOptions, deps: ProjectDeps) {
+export function projectOperationsFor(opts: ServerOptions) {
   const { manager, config } = opts;
   const dbFor = (f: FolderEntry) => !f.machine ? opts.aidb?.dbForPath(f.path) : undefined;
-  function saved(f: FolderEntry): { enabled: string[]; sources: Record<string,string>; revision: string } {
+  function saved(f: FolderEntry): { enabled: string[]; revision: string } {
     const raw = manager.storage.cacheValue(key(f));
-    return raw ? JSON.parse(raw) : { enabled: [...projectOperations], sources: {}, revision: 'initial' };
+    return raw ? JSON.parse(raw) : { enabled: [...projectOperations], revision: 'initial' };
   }
-  async function identity(f: FolderEntry) {
-    return hash([projectKey(f), await targetOf(deps, f.machine).fs.projectIdentity(f.path)]);
-  }
-  async function settings(f: FolderEntry, next?: Input): Promise<OperationSettings> {
-    const available = config.folders.filter(t => !t.archived && t.path !== f.path && t.machine === f.machine);
-    const targets = available.map(t => ({ key: projectKey(t), name: t.name, path: t.path, agent: t.agent }));
+  function settings(f: FolderEntry, next?: Input): OperationSettings {
     const old = saved(f);
-    const revision = hash([old.revision, targets, f.workspace, dbFor(f)]);
-    const ids: Record<string,string> = {};
-    const requested = next ? next.sources : Object.keys(old.sources);
-    if (!Array.isArray(requested) || (next && requested.some(k => !targets.some(t => t.key === k)))) throw invalid();
-    for (const t of available.filter(t => requested.includes(projectKey(t)))) {
-      try { ids[projectKey(t)] = hash([await identity(f), await identity(t)]); }
-      catch { if (next) throw conflict(); }
-    }
+    const revision = hash([old.revision, f.workspace, dbFor(f)]);
     if (next) {
-      if (next.revision !== revision || saved(f).revision !== old.revision) throw conflict();
+      if (next.revision !== revision) throw conflict();
       if (!Array.isArray(next.enabled) || next.enabled.some(k => !projectOperations.includes(k))) throw invalid();
-      manager.storage.setCacheValue(key(f), JSON.stringify({ revision: randomUUID(), enabled: next.enabled, sources: ids }));
+      manager.storage.setCacheValue(key(f), JSON.stringify({ revision: randomUUID(), enabled: next.enabled }));
       return settings(f);
     }
-    return { enabled: projectOperations.filter(k => old.enabled.includes(k)), targets, revision,
-      sources: Object.keys(ids).filter(k => ids[k] === old.sources[k]) };
+    // 更新前の画面でも開けるよう、廃止した参照先ごとの設定は空で返す。
+    return { enabled: projectOperations.filter(k => old.enabled.includes(k)), revision, sources: [], targets: [] };
   }
   function target(id: unknown) {
     if (typeof id !== 'string') throw invalid();
@@ -56,21 +44,21 @@ export function projectOperationsFor(opts: ServerOptions, deps: ProjectDeps) {
     return f;
   }
   function revision(f: FolderEntry, op: string, input: Input) {
-    if (!scopedOps.includes(op) && op !== 'device.layout') return undefined;
-    return [saved(f).revision, dbFor(f), op === 'project.messages' ? projectKey(target(input.id)) : null];
+    if (!scopedOps.includes(op) && !conversationOps.includes(op) && !displayOps.includes(op)) return undefined;
+    const byId = ['project.messages', 'session.search', 'session.handoff', 'session.send'].includes(op);
+    return [saved(f).revision, dbFor(f), byId ? projectKey(target(input.id)) : null];
   }
-  // ルールが一致しても権限モード・ホストのフックで拒否できる。別プロジェクトには片方向の参照だけを許可。
-  async function automatic(f: FolderEntry, op: string, input: Input): Promise<boolean | undefined> {
+  function automatic(f: FolderEntry, op: string, input: Input): boolean | undefined {
     const policy = saved(f);
+    if (conversationOps.includes(op)) return policy.enabled.includes('conversations');
+    if (displayOps.includes(op)) return policy.enabled.includes('layout');
     switch (op) {
+      case 'session.update': return input.archived === undefined ? true : undefined;
+      case 'session.read':
+      case 'session.job':
+      case 'session.handoff':
+      case 'session.send':
       case 'project.info': return true;
-      case 'project.sessions': return policy.enabled.includes('conversations');
-      case 'project.messages': {
-        const dest = target(input.id);
-        if (dest.path === f.path && f.machine === dest.machine) return policy.enabled.includes('conversations');
-        const grant = policy.sources[projectKey(dest)];
-        return !!grant && f.machine === dest.machine && grant === hash([await identity(f), await identity(dest)]);
-      }
       case 'project.todo':
       case 'project.saveTodo':
         if (!dbFor(f)) throw new HttpError(409, 'このプロジェクトの Todo DB が未接続です');
@@ -78,8 +66,6 @@ export function projectOperationsFor(opts: ServerOptions, deps: ProjectDeps) {
       case 'project.check':
         checkInput(f, input);
         return policy.enabled.includes('checks');
-      case 'device.layout':
-        return typeof input.action === 'string' && automaticLayouts.includes(input.action) && policy.enabled.includes('layout');
       default: return undefined;
     }
   }
@@ -95,9 +81,22 @@ export function projectOperationsFor(opts: ServerOptions, deps: ProjectDeps) {
           enabled: saved(f).enabled, todo: !!dbFor(f), machine: f.machine ?? 'local' };
       case 'project.sessions': {
         const start = page(input.offset);
-        return manager.list().filter(x => !x.projectClosed && x.cwd === f.path &&
-          findAllowedFolder(config, x.cwd, x.agent)?.machine === f.machine)
-          .slice(start, start + 50).map(({ id, title, status, agent }) => ({ id, title, status, agent }));
+        if (input.all !== undefined && typeof input.all !== 'boolean') throw invalid();
+        return manager.list().filter(x => !x.projectClosed && (input.all || (x.cwd === f.path &&
+          findAllowedFolder(config, x.cwd, x.agent)?.machine === f.machine)))
+          .slice(start, start + 50).map(({ id, title, status, agent, folderName }) => ({ id, title, status, agent, project: folderName }));
+      }
+      case 'session.handoff':
+      case 'session.send': {
+        if (typeof input.id !== 'string' || typeof input.text !== 'string' || !input.text.trim()) throw invalid();
+        check();
+        if (op === 'session.handoff') {
+          if (typeof input.topic !== 'string') throw invalid();
+          manager.handoff(input.id, s.id, input.topic, input.text);
+        } else {
+          await manager.action(input.id, { type: 'send', text: input.text }, s.id);
+        }
+        return { id: input.id };
       }
       case 'project.messages': {
         target(input.id);

@@ -829,6 +829,12 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
 
   /** 受信側にはイベントも送らず、起動・割り込み・既読の変更をしない。 */
   handoff(id: string, sender: string, topic: string, text: string): void {
+    if (topic.length > 80 || !topic.trim() || /[\r\n]/.test(topic) || Array.from(topic).length > 40 ||
+        text.length > 400 || !text.trim() || Array.from(text).length > 200 || text.split(/\r\n?|\n/).length > 2) {
+      throw new HttpError(400, '話題は1行40字、本文は2行200字以内で指定してください');
+    }
+    topic = topic.trim();
+    text = text.trim();
     const rec = this.mustGet(id);
     this.requireActive(rec);
     if (rec.archived) throw new HttpError(409, 'アーカイブ済みのセッションです');

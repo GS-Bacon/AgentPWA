@@ -6,7 +6,7 @@ import { AGENT_KINDS, isAgentKind, type UserAction } from '@agentpwa/shared';
 import { assistedActions } from './api.ts';
 import type { AccessInfo, Delegation, FolderEntry, ProjectTarget, SessionSummary } from './api.ts';
 import { restoreDelegations, saveDelegations, unfinished, usedKey, waiting } from './delegation-store.ts';
-import { projectOperationsFor, scopedOps } from './project-operations.ts';
+import { displayOps, projectOperationsFor, scopedOps } from './project-operations.ts';
 import { commandGrants } from './command-grants.ts';
 import { permission } from './delegation-permission.ts';
 import { checkRequest } from './auth.ts';
@@ -45,7 +45,7 @@ function summary({ id, agent, cwd, machine, title, permissionMode, model, effort
 export function registerDelegations(app: FastifyInstance, opts: ServerOptions, deps: ProjectDeps,
   parseAction: (value: unknown) => UserAction, access: () => AccessInfo, notify: () => void) {
   const { manager, config, writes } = opts;
-  const project = projectOperationsFor(opts, deps);
+  const project = projectOperationsFor(opts);
   const commands = commandGrants(opts, deps);
   const history = opts.operationHistory;
   function audit(sessionId: string, operation: string, label: string, decision: string, status: string) {
@@ -71,14 +71,14 @@ export function registerDelegations(app: FastifyInstance, opts: ServerOptions, d
     const decision = item.authorized ?? next.authorized;
     Object.assign(item, next);
     manager.delegations.set(row.id, item);
-    if (!['pending', 'applying'].includes(row.status)) item.waiters?.forEach(resolve => resolve());
+    if (!['pending', 'applying', 'device'].includes(row.status)) item.waiters?.forEach(resolve => resolve());
     const status = row.status;
     if (!unfinished(row) || status === 'pending' || status === 'queued') {
       audit(row.sessionId, row.operation, row.label, decision === 'policy' ? '自動' : decision === 'owner' ? '本人' :
         status === 'pending' ? '要確認' : '許可なし', status);
     }
     if (row.automatic && (status === 'applying' || status === 'applied')) {
-      if (status === 'applied' && row.operation === 'device.layout') notify();
+      if (status === 'applied' && catalog[row.operation].method === 'DEVICE') notify();
       return;
     }
     notify();
@@ -124,7 +124,7 @@ export function registerDelegations(app: FastifyInstance, opts: ServerOptions, d
       commands.revoke(f, revokeCommand);
       history?.record(f, '', 'approval', 'コマンドの継続許可を解除', '本人', 'applied');
     }
-    const policy = await project.settings(f, settings);
+    const policy = project.settings(f, settings);
     policy.commands = commands.list(f);
     if (settings !== undefined) history?.record(f, '', 'settings', '継続許可の変更', '本人', 'applied');
     return { policy, history: await history?.list(f, Number(offset), query) };
@@ -178,10 +178,11 @@ export function registerDelegations(app: FastifyInstance, opts: ServerOptions, d
 
   // スナップショット自体（設定ファイルの鍵等）は保管しない。外部での編集も検出する。
   function revision(s: SessionSummary, operation: string, input: Input) {
+    const policy = project.revision(current(s), operation, input);
     return hash(stableJson([s.id, s.agent, s.cwd, s.permissionMode, current(s), before(s, operation, input),
       config.allowedUsers, config.ownerLogin, config.personalOnly, config.machines, config.projectRoots,
       hash(readFileSync(opts.configPath, 'utf8')),
-      ...(scopedOps.includes(operation) || operation === 'device.layout' ? [project.revision(current(s), operation, input)] : [])]));
+      ...(policy === undefined ? [] : [policy])]));
   }
 
   // 依頼時の本文に加えて add の展開結果・実体・権限・判定元も固定する。
@@ -251,7 +252,7 @@ export function registerDelegations(app: FastifyInstance, opts: ServerOptions, d
     current(s);
     if (typeof body.operation !== 'string' || typeof body.requestId !== 'string') throw invalid();
     if (body.operation !== 'result') {
-      if (![...scopedOps, 'device.layout', 'workspace.add'].includes(body.operation)) throw invalid();
+      if (![...scopedOps, ...displayOps, 'session.list', 'workspace.add'].includes(body.operation)) throw invalid();
       if (writes) writes.count++;
       try { await submit(s, body); }
       finally { if (writes) writes.count--; }
@@ -261,9 +262,11 @@ export function registerDelegations(app: FastifyInstance, opts: ServerOptions, d
     if (!item) throw invalid();
     // 他の仕事を終えた後だけ応答を保留。承認後は同じツール呼び出しに返し、ユーザー発言を偽造しない。
     if (body.operation === 'result' && (body.input as Input)?.wait === true &&
-        ['pending', 'applying'].includes(item.row.status)) {
+        ['pending', 'applying', 'ready', 'device'].includes(item.row.status)) {
       await new Promise<void>(resolve => {
-        const done = () => { item.waiters?.delete(done); resolve(); };
+        // 対象端末が閉じていても作業を止めない。操作自体は取り下げまで残す。
+        const done = () => { clearTimeout(timer); item.waiters?.delete(done); resolve(); };
+        const timer = ['ready', 'device'].includes(item.row.status) ? setTimeout(done, 5000) : undefined;
         (item.waiters ??= new Set()).add(done);
       });
     }
@@ -336,7 +339,7 @@ export function registerDelegations(app: FastifyInstance, opts: ServerOptions, d
       created, review: { key: randomUUID(), before: structuredClone(old), input } };
     const item: PendingOperation = { row, requestId, digest, folders, revision: revisionAtRequest, user: req?.tailscaleUser };
     item.scope = scopeOf(item);
-    const scoped = await project.automatic(f, operation, input);
+    const scoped = project.automatic(f, operation, input);
     const decision = await permission(config, s, row, item.scope, scoped);
     if (scoped && decision === 'allow') row.automatic = true;
     check(item);
@@ -435,7 +438,7 @@ export function registerDelegations(app: FastifyInstance, opts: ServerOptions, d
         result = { folders: config.folders, links: opts.aidb?.info()?.links, roots: config.projectRoots, trash: config.projectTrash?.map(({ id, path, machine }) => ({ id, path, machine })) };
         break;
       case 'access.read': result = access(); break;
-      case 'session.list': result = manager.list().map(summary); break;
+      case 'session.list': result = manager.list().filter(x => !x.projectClosed).map(summary); break;
       case 'settings.read':
         result = { agentDefaults: config.agentDefaults, desktop: config.desktopNotify, usage: AGENT_KINDS.map(agent => ({ agent, usage: manager.usageOf(agent) })) };
         break;
@@ -485,7 +488,7 @@ export function registerDelegations(app: FastifyInstance, opts: ServerOptions, d
     checking.add(row.id);
     try {
       const s = check(item);
-      const scoped = await project.automatic(current(s), row.operation, row.review!.input);
+      const scoped = project.automatic(current(s), row.operation, row.review!.input);
       const decision = await permission(config, s, row, item.scope!, scoped);
       if (row !== item.row) throw conflict();
       check(item);

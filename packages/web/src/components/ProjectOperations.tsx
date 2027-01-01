@@ -13,9 +13,9 @@ import './todo/todoViews.css';
 
 const groups: Record<ProjectOperation, string> = {
   todo: '連携した Todo・コメントの確認、追加、編集',
-  conversations: '同じ作業フォルダの会話一覧・発言の検索と参照',
+  conversations: '他のプロジェクトを含む会話一覧・発言の検索と参照',
   checks: '隔離したテスト・ビルド・Chromium 検証（Linux）',
-  layout: 'ペインの配置・表示の変更（閉じる操作を除く）',
+  layout: '画面状態の参照、会話・Todo・設定の表示、ペインの移動・閉じる・リセット',
 };
 const outcomes: Record<string, string> = {
   applied: '完了', failed: '失敗', pending: '確認待ち', denied: '拒否', canceled: '取消', queued: '予約',
@@ -78,20 +78,11 @@ function Permissions({ policy, save, busy }: { policy: OperationSettings; save: 
   return <details>
     <summary>継続許可を管理</summary>
     <p>このプロジェクトの次の会話にも適用します。オフにすると操作ごとに確認します。実行先の制限が優先されます。</p>
-    <p>Todo・コメントをオンにすると、「毎回確認」でも専用操作で確認なしに読み書きできます。「計画のみ」では読み取りに限ります。その他の操作はどちらのモードでも自動化しません。</p>
+    <p>「毎回確認」でも、オンにした会話の参照・画面操作・連携 Todo は確認なしで進みます。「計画のみ」では読み取りに限ります。</p>
     {(Object.keys(groups) as ProjectOperation[]).map(k => <label key={k} style={{ display: 'block', padding: '5px 0' }}>
       <input type="checkbox" checked={next.enabled.includes(k)} disabled={busy}
         onChange={() => set({ ...next, enabled: toggle(next.enabled, k) })} /> {groups[k]}
     </label>)}
-    {!!policy.targets.length && <details>
-      <summary>他のプロジェクトの会話を参照可能にする（{next.sources.length}）</summary>
-      <p>このプロジェクトの AI から、選択先の会話 ID を指定したときだけ発言を参照できます。</p>
-      {policy.targets.map(t => <label key={t.key} style={{ display: 'block', padding: '5px 0' }}>
-        <input type="checkbox" disabled={busy} checked={next.sources.includes(t.key)}
-          onChange={() => set({ ...next, sources: toggle(next.sources, t.key) })} /> {t.name} · {t.agent}
-        <small className="muted" style={{ display: 'block', overflowWrap: 'anywhere', paddingLeft: 20 }}>{t.path}</small>
-      </label>)}
-    </details>}
     <button type="button" className="btn btn-primary btn-sm" disabled={busy || JSON.stringify(next) === JSON.stringify(policy)}
       onClick={() => save(next)}>許可範囲を保存</button>
   </details>;

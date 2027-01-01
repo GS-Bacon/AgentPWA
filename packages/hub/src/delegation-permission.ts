@@ -43,23 +43,20 @@ export async function permission(config: HubConfig, session: SessionSummary, row
     if (result !== 'allow') return result;
   }
 
-  // 連携 DB を AI 権限で扱う専用操作だけは、毎回確認でもプロジェクトの継続許可を使う。
-  // 計画モードの書き込みと実行先の制限は上で判定済み。
-  if (scoped && (operation === 'project.todo' || operation === 'project.saveTodo')) return 'allow';
-
-  // 管理権限の付与や実行先の変更は自動化しない。通常の本人確認に限る。
-  if (mode === 'ask' || operation.startsWith('access.') || operation === 'machine.save' || operation === 'machine.delete'
+  // 実行先・権限の変更と削除は、通常の画面操作に対する許可を流用しない。
+  if (operation.startsWith('access.') || operation === 'machine.save' || operation === 'machine.delete'
+    || operation === 'session.delete' || operation === 'project.trash' || input.type === 'rewind'
     || input.type === 'set_permission_mode' || input.allowFullAuto === true || input.permissionMode === 'full_auto'
     || input.defaultPermissionMode === 'full_auto') return 'ask';
-  if (scoped !== undefined) return scoped && mode !== 'plan' ? 'allow' : 'ask';
+  // 会話・表示・連携 Todo はプロジェクト設定に従う。コマンドの毎回確認とは分離する。
+  if (scoped !== undefined) return scoped && (operation !== 'project.check' || mode !== 'ask') ? 'allow' : 'ask';
+  if (mode === 'ask') return 'ask';
   if (hook !== undefined) return 'allow';
 
   // 他の会話・プロジェクトや追加の権限には、ファイル編集の許可を流用しない。
   if (input.id === id && operation === 'session.mentions') return 'allow';
   if (mode === 'plan') return 'ask';
-  if (operation === 'session.update' && input.id === id && input.archived === undefined) return 'allow';
   if (operation === 'project.update' && input.path === cwd && input.agent === agent) return 'allow';
   if (operation === 'session.action' && input.type === 'set_model' && input.id === id) return 'allow';
-  if (operation === 'device.settings' || operation === 'device.open' && input.sessionId === id) return 'allow';
   return 'ask';
 }

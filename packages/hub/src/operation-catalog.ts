@@ -11,7 +11,7 @@ function op(label: string, method: Method, route: string, fields = '', read = fa
 const device = (label: string, fields = '') => op(label, 'DEVICE', '', 'target ' + fields);
 export const catalog: Record<string, ReturnType<typeof op>> = {
   'project.info': op('現在のプロジェクトの設定を参照', 'HUB', '', '', true),
-  'project.sessions': op('プロジェクトの会話一覧を参照', 'HUB', '', 'offset', true),
+  'project.sessions': op('会話一覧を参照', 'HUB', '', 'offset all', true),
   'project.messages': op('会話を検索・参照', 'HUB', '', 'id q before', true),
   'project.todo': op('関連 Todo を参照', 'HUB', '', 'id collection filter offset', true),
   'project.saveTodo': op('関連 Todo を登録・編集', 'HUB', '', 'id collection rev values'),
@@ -44,6 +44,8 @@ export const catalog: Record<string, ReturnType<typeof op>> = {
   'notify.desktop': op('ホストPCの通知を変更', 'PATCH', '/notify', 'desktop'),
   'notify.test': op('ホストPCにテスト通知', 'POST', '/notify/test-desktop'),
   'session.list': op('全会話の一覧・タイトルを共有', 'HUB', '', '', true),
+  'session.handoff': op('会話へ申し送り', 'HUB', '', 'id topic text'),
+  'session.send': op('会話へ即時連絡', 'HUB', '', 'id text'),
   'session.create': op('会話を作成して依頼を送る', 'POST', '/sessions', 'agent cwd job model effort permissionMode title prompt'),
   'session.update': op('会話の設定を変更', 'PATCH', '/sessions/:id', 'id title archived muteUntil pinned unread later'),
   'session.delete': op('会話と履歴を完全に削除（元に戻せません）', 'DELETE', '/sessions/:id', 'id'),
