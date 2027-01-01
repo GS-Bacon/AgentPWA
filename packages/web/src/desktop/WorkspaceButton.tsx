@@ -22,7 +22,7 @@ export function WorkspaceFolders({ folder, repositories }: { folder: FolderEntry
           <code>{row.path}</code>
         </div>
         <span className={read ? 'muted' : 'workspace-write'}>
-          {read ? <IconPaneLock size={14} /> : <IconPencil size={14} />}
+          {read ? <IconPaneLock locked size={14} /> : <IconPencil size={14} />}
           {read ? t('読取専用', 'Read only') : t('読み書き', 'Read/write')}
         </span>
       </li>
