@@ -618,7 +618,7 @@ describe('本人が委任した操作', () => {
     const workspace = ['one', 'two', 'three'].map((name, i) => {
       const folder = path.join(dir, name);
       fs.mkdirSync(folder);
-      return { name, path: folder, access: i === 1 ? 'read' : 'write' };
+      return { name, path: folder, access: i === 1 ? 'read' : 'write' } as const;
     });
     const ai = asSession(b.id);
     const propose = (operation = 'workspace.add', input: unknown = { workspace }, requestId = 'request-1', headers = ai) =>
@@ -645,6 +645,63 @@ describe('本人が委任した操作', () => {
     }
     return { ...ctx, workspace, ai, propose, review, decide, state, withdraw, restart };
   }
+
+  it('同一フォルダの会話を検索し、範囲外は保留。独立作業を続行して確認後に一度だけ結果を取得する', async () => {
+    const { b, a, manager, config, proj, review, decide, call, ai } = await fixture();
+    await manager.action(b.id, { type: 'set_permission_mode', mode: 'auto' });
+    await manager.action(a.id, { type: 'send', text: '同じ場所の検証' });
+    await manager.action(a.id, { type: 'send', text: 'password=sample' });
+    const other = path.join(dir, 'other');
+    fs.mkdirSync(other);
+    config.folders.push({ name: '別', path: other, agent: 'codex' });
+    const target = await manager.create({ agent: 'codex', cwd: other, title: '別会話' });
+    await manager.action(target.id, { type: 'send', text: '参照先' });
+    const perform = (requestId: string, operation: string, input = {}) => manager.projectOperation!(b.id, { requestId, operation, input });
+    const read = (id: string, requestId: string) => perform(requestId, 'project.messages', { id });
+    expect(await read(a.id, 'request-01')).toMatchObject({ status: 'applied', result: [{ text: '同じ場所の検証' }] });
+    expect(await read(target.id, 'request-02')).toEqual(expect.objectContaining({ status: 'pending' }));
+    const [held] = await review();
+    const own = await perform('request-03', 'project.sessions');
+    expect(JSON.stringify(own)).not.toContain(target.id);
+    expect(own).toMatchObject({ status: 'applied' });
+    const waiting = perform('request-02', 'result', { wait: true });
+    expect((await decide(held.id, held.review.key)).json().status).toBe('applied');
+    expect(await waiting).toMatchObject({ status: 'applied', result: [{ text: '参照先' }] });
+    expect(await perform('request-02', 'result')).toMatchObject({ result: [{ text: '参照先' }] });
+    expect((await decide(held.id, held.review.key)).statusCode).toBe(409);
+    const access = (headers: Record<string,string>, settings?: object) => call('POST', '/api/project-operations', headers,
+      { path: proj, agent: 'codex', settings });
+    expect((await access(ai)).statusCode).toBe(403);
+    const { policy } = (await access(web)).json();
+    const update = { revision: policy.revision, enabled: ['todo'], sources: [policy.targets[0].key] };
+    expect((await access(web, update)).statusCode).toBe(200);
+    expect((await access(web, update)).statusCode).toBe(409);
+    expect(await read(target.id, 'request-04')).toMatchObject({ status: 'applied' });
+    expect(await read(a.id, 'request-05')).toMatchObject({ status: 'pending' });
+    fs.renameSync(other, other + '-old');
+    fs.mkdirSync(other);
+    expect(await read(target.id, 'request-06')).toMatchObject({ status: 'pending' });
+    expect((await call('GET', '/api/sessions/' + a.id + '/events', ai)).statusCode).toBe(403);
+  });
+
+  it('複数フォルダでも専用操作は自動判定し、計画モードの書き込みと本人の権限操作を分離する', async () => {
+    const { b, manager, config, workspace, propose, ai, call, review } = await fixture();
+    await manager.stop(b.id);
+    config.folders[1].workspace = workspace;
+    await manager.resume(b.id);
+    await manager.action(b.id, { type: 'set_permission_mode', mode: 'auto' });
+    expect((await propose('project.info', {})).json().status).toBe('applied');
+    expect((await propose('project.sessions', {}, 'session-02')).json().status).toBe('applied');
+    expect((await propose('workspace.add', undefined, 'grant-001')).statusCode).toBeGreaterThanOrEqual(400);
+    expect((await call('POST', '/api/project-operations', ai, {})).statusCode).toBe(403);
+    await manager.action(b.id, { type: 'set_permission_mode', mode: 'plan' });
+    expect((await propose('device.layout', { action: 'equalize', target: 'desktop' }, 'layout-01')).json().status).toBe('denied');
+    expect((await review())[0].status).toBe('denied');
+    expect((await propose('project.sessions', {}, 'read-plan')).json().status).toBe('pending');
+    const held = manager.projectOperation!(b.id, { requestId: 'read-plan', operation: 'result', input: { wait: true } });
+    await manager.stop(b.id);
+    expect(await held).toMatchObject({ status: 'pending' });
+  });
 
   it('全操作で許可の持ち込みを拒否し、既存 API の経路は固定する', async () => {
     const { app, propose, review, b, state } = await fixture();

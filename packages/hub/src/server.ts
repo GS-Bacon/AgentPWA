@@ -55,6 +55,7 @@ declare module 'fastify' {
 }
 
 export interface ServerOptions {
+  operationHistory?: import('./operation-history.ts').OperationHistory;
   manager: SessionManager;
   config: HubConfig;
   configPath: string;

@@ -118,6 +118,8 @@ export interface StartOptions {
   hubGuide?: string;
   /** 初回の自動命名専用。Hub が対象をこのセッションに固定する。CLI には渡さない。 */
   registerTitle?: (title: string) => Promise<boolean>;
+  /** Hub で依頼元を固定し、通常の委任と同じ認可と履歴を通す。 */
+  projectOperation?: (request: unknown) => Promise<unknown>;
 }
 
 /** セッション間のメッセージの相手。受信時は送り元、送信時は宛先。 */

@@ -705,7 +705,24 @@ export const assistedActions = {
   permission: 'ブラウザまたは OS の設定で通知を許可',
 } as const;
 
+export const projectOperations = ['todo', 'conversations', 'checks', 'layout'] as const;
+export type ProjectOperation = typeof projectOperations[number];
+export interface OperationSettings {
+  enabled: ProjectOperation[];
+  sources: string[];
+  targets: { key: string; name: string; path: string; agent: AgentKind }[];
+  revision: string;
+}
+export interface OperationPage {
+  items: AidbRecord[];
+  total: number;
+  pending: number;
+  unavailable?: boolean;
+}
+
 export interface Delegation {
+  /** 確認不要の処理は通常の会話に表示しない。 */
+  automatic?: boolean;
   id: string;
   sessionId: string;
   operation: string;

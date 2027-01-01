@@ -9,6 +9,7 @@ import type { FolderEntry, ProjectColor, ProjectTag } from '@agentpwa/hub/api';
 import { moveProject, setProjectColor, setProjectHidden, setProjectTags, setProjectViewerUrl, useStore } from '../lib/store.ts';
 import { AGENT_COLOR, AGENT_LABEL, MODE_LABEL, PROJECT_COLOR_VAR, PROJECT_COLOR_LABEL, PROJECT_COLORS } from '../lib/format.ts';
 import { AgentIcon } from './Icons.tsx';
+import { ProjectOperations } from './ProjectOperations.tsx';
 import { ProjectDb } from './ProjectDb.tsx';
 
 /** プロジェクトの色をパレットから選ぶ（「なし」で外す）。ペインの上部などがこの色で塗られる */
@@ -245,6 +246,7 @@ export function ProjectSettings({ folder: f, index, count, compact, leave }: { f
       </label>
       {!f.archived && <ProjectNotes key={f.agent+f.path} folder={f} />}
       {!f.archived && <WorkspaceEditor folder={f} />}
+      {!f.archived && <ProjectOperations key={JSON.stringify([f.path,f.machine,f.agent])} folder={f} />}
       <TagsEditor folder={f} />
       <ViewerUrlEditor folder={f} />
     </>

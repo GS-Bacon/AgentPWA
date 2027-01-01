@@ -85,12 +85,13 @@ export function buildHubGuide(hubUrl: string | undefined, sessionId: string, age
       'rg がある環境で該当なしも正常な検索だけは、rg の代わりに node "' + fileURLToPath(new URL('../../../scripts/optional-rg.mjs', import.meta.url)).replaceAll('\\', '/') + '" を同じ引数で使う（終了1のみ正常化）。',
       '大量出力は絞るか node "' + fileURLToPath(new URL('../../../scripts/brief.mjs', import.meta.url)).replaceAll('\\', '/') + '" の標準入力で抜粋。',
     ] : ['任意の検索は rg・grep 単体の終了1（該当なし）だけ正常として扱い、読込・構文エラーを保持。']),
-    'Hub API は下例のURLと認証ヘッダーを使用。合言葉はセッション専用で保存・転送禁止。案内された操作と自分の会話の読み取りのみ可。設定等の委任は GET /api/guide。権限確認は標準の経路に任せ、自己承認禁止。',
+    'Hub API は下例のURLと認証ヘッダーを使用。合言葉はセッション専用で保存・転送禁止。案内された操作と自分の会話の読み取りのみ可。他の会話は本人の依頼時に許可された委任操作で参照。設定等の委任は GET /api/guide。権限確認は標準の経路に任せ、自己承認禁止。',
     ...(agent === 'claude' ? [
       '- 既存ファイルは対象ごとに Read 後に Edit または Write。変更されたら読み直す。Grep やシェルの表示は未読扱い。Python の -c や heredoc での書き換えは避ける。',
       '- 再帰検索は Grep の head_limit か rg -m で絞る。WebFetch 等はこの会話で直接使える場合のみ呼ぶ。',
     ] : []),
     ...(agent === 'codex' ? [
+      'agentpwa_operation があれば Todo 確認・編集、会話の参照、検証はこれを優先。追加フォルダがあっても利用可。pending は承認を待つ間に独立した作業を進め、独立作業後に同じ requestId の result で確認。連続照会・同じ依頼の作り直しは禁止。',
       '通信制限下での aidb・Todo サーバー・Hub API（localhost 含む）、ブラウザ起動やソケット必須の検証（Node の子プロセスの入出力含む）は、他の読取と分け、必要な操作だけ初回から所定の承認手順を使う。権限設定は変えない。',
       '継続許可できる承認申請には初回から必ず prefix_rule を付ける。実際の引数列の先頭から用途が限定できる固定のサブコマンドまで。可変の検索語・ID・本文は含めない。Todo の確認・編集はセッションをまたいで同じ接頭辞を使う（例 .venv/bin/python -X utf8 -m <モジュール> todo は todo まで、brief 等を除く）。',
       'Chromium 検証は既存の専用スクリプトの絶対パスと必要な検査名までを指定。python・node・シェル・ブラウザ本体の一括許可は禁止。破壊的操作、秘密を含むもの、インライン実行、一時スクリプト、ヒアドキュメント、その他安全に限定できない場合は今回限り。',
@@ -128,6 +129,7 @@ export function buildHubGuide(hubUrl: string | undefined, sessionId: string, age
 /** 必要な操作の説明だけ後から取得する。セッションの合言葉は応答に含めない。 */
 export function operationGuide(): string {
   return [
+    'project.info は現在の設定、project.sessions は会話一覧、project.messages は {id,q?,before?}。project.todo は {collection?,id?,filter?,offset?}、project.saveTodo は {collection?,values,id?,rev?}（更新時は id と rev 必須）。project.check は {kind,file?}（test/build/pytest、chromium は HTML、browserTest は JS の相対パス）。承認待ちは他の作業を優先し後で結果を確認。',
     '操作の委任：本人の依頼時のみ GET /api/delegations で操作・引数・現在の追加フォルダ・結果を確認。POST /api/delegations に {"requestId":"一意のUUID","operation":"workspace.add","input":{"workspace":[{"name":"表示名","path":"実行先の絶対パス","access":"read"}]}}。write は編集時の書込可。複数件はまとめ、秘密は含めない。再送は同じIDと同じ本文のみ。',
     '左ペインのワークスペースは device.read の input {"target":"desktop"} で requests の result.layout.workspaces（projectKey・name・open）を確認。device.layout の input {"target":"desktop","action":"workspace","projectKey":"確認したキー","open":false} でその端末の対象だけ畳む。true で展開。プロジェクトの開閉・フォルダ構成・権限は変えない。',
     '確認待ち・端末待ち・予約は期限なし。本人が取り下げを指示したら GET /api/delegations の requests で自分の pending・ready・queued を特定し POST /api/delegations/依頼のid/withdraw に {}。canceled を確認。対象が曖昧なら本人に確認。',

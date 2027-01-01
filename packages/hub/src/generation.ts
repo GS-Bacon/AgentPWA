@@ -22,6 +22,8 @@ import { createFakeDriver } from './fake-driver.ts';
 import type { LocalRunnerStatus } from './api.ts';
 import { buildServer } from './server.ts';
 import { SessionManager } from './sessions.ts';
+import { OperationHistory } from './operation-history.ts';
+import { cli } from './aidb-setup.ts';
 import { migrateDelegations } from './delegation-store.ts';
 import { loadSessionSecret, SessionTokens } from './session-token.ts';
 
@@ -120,7 +122,8 @@ export async function prepare(host: Host, commit: string | undefined, previous?:
   // 更新準備中の新旧 Hub が同じ予約を実行しないよう、切り替えまでは書き込まない。
   const writes = { count: 0, retired: !!previous };
   try {
-    const app = await buildServer({ writes, manager, machines, ...(localRunnerStatus ? { localRunner: localRunnerStatus } : {}),
+    const operationHistory = new OperationHistory(store, config.dataDir, cli, writes);
+    const app = await buildServer({ writes, manager, machines, operationHistory, ...(localRunnerStatus ? { localRunner: localRunnerStatus } : {}),
       aidb, refs, push, notifier, presence, desktop, config, configPath, accessRequests, webDist, log: hubLog,
       hubCommit: commit, liveUpdate: { version: 1, remaining: () => Math.max(0, 32 - host.imports) }, fakeAgents: codex.fake ? ['codex'] : [] });
     let stopMemory: (() => void) | undefined;

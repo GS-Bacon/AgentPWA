@@ -30,7 +30,7 @@ function runHook(file: string, input: { scope: string; [key: string]: unknown })
   }).catch(() => 'unknown' as const);
 }
 
-export async function permission(config: HubConfig, session: SessionSummary, row: Delegation, scope: string): Promise<Decision> {
+export async function permission(config: HubConfig, session: SessionSummary, row: Delegation, scope: string, scoped?: boolean): Promise<Decision> {
   const { id, agent, cwd, machine, permissionMode: mode } = session;
   const { operation, review } = row;
   const { input, before } = review!;
@@ -47,6 +47,7 @@ export async function permission(config: HubConfig, session: SessionSummary, row
   if (mode === 'ask' || operation.startsWith('access.') || operation === 'machine.save' || operation === 'machine.delete'
     || input.type === 'set_permission_mode' || input.allowFullAuto === true || input.permissionMode === 'full_auto'
     || input.defaultPermissionMode === 'full_auto') return 'ask';
+  if (scoped !== undefined) return scoped && mode !== 'plan' ? 'allow' : 'ask';
   if (hook !== undefined) return 'allow';
 
   // 他の会話・プロジェクトや追加の権限には、ファイル編集の許可を流用しない。

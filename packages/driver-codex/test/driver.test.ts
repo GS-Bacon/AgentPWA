@@ -178,6 +178,25 @@ describe('コンテキストの使用量（v12）', () => {
 });
 
 describe('Hub の説明（v13）', () => {
+  it('専用操作は新規スレッドで登録し、同じ本流にだけ結果を渡す', async () => {
+    const { start, server } = setup();
+    const projectOperation = vi.fn().mockResolvedValue({ status: 'pending' });
+    await start({ projectOperation });
+    const thread = server.messages.find(m => m.method === 'thread/start')!;
+    expect(thread.params.dynamicTools).toMatchObject([{ name: 'agentpwa_operation' }]);
+    const p = { tool: 'agentpwa_operation', threadId: 'thread-test',
+      arguments: { input: '{}', operation: 'project.sessions', requestId: 'request-01' } };
+    server.notify('item/completed', { threadId: p.threadId, item: {
+      id: 'spawn', type: 'collabAgentToolCall', tool: 'spawnAgent', status: 'completed',
+      receiverThreadIds: ['other'], agentsStates: { other: { status: 'running' } },
+    } });
+    server.request(71, 'item/tool/call', { ...p, threadId: 'other' });
+    server.request(72, 'item/tool/call', p);
+    await vi.waitFor(() => expect(server.messages.find(m => m.id === 72)?.result.success).toBe(true));
+    expect(server.messages.find(m => m.id === 71)?.result.success).toBe(false);
+    expect(projectOperation.mock.calls).toEqual([[{ ...p.arguments, input: {} }]]);
+    expect(server.messages.find(m => m.id === 72)?.result.contentItems[0].text).toContain('pending');
+  });
   it.each([undefined, 'saved-thread'])('初回の命名を本流だけから受け付ける（%s）', async resumeToken => {
     const { start, server } = setup();
     const registerTitle = vi.fn().mockResolvedValue(true);

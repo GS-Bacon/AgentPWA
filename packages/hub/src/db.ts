@@ -60,6 +60,11 @@ CREATE TABLE IF NOT EXISTS aidb_refs (
   PRIMARY KEY (db, rid, session_id)
 );
 CREATE INDEX IF NOT EXISTS aidb_refs_session ON aidb_refs (session_id);
+CREATE TABLE IF NOT EXISTS operation_outbox (
+  event TEXT PRIMARY KEY,
+  project TEXT NOT NULL,
+  data TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS hub_cache (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL,
@@ -111,6 +116,10 @@ export class Store {
       ),
       refList: this.db.prepare('SELECT session_id, first, at FROM aidb_refs WHERE db = ? AND rid = ? ORDER BY at DESC'),
       refDeleteSession: this.db.prepare('DELETE FROM aidb_refs WHERE session_id = ?'),
+      enqueue: this.db.prepare('INSERT INTO operation_outbox (event, project, data) VALUES (?, ?, ?)'),
+      pending: this.db.prepare('SELECT data FROM operation_outbox ORDER BY rowid LIMIT 50'),
+      pendingCount: this.db.prepare('SELECT count(*) AS n FROM operation_outbox WHERE project = ?'),
+      acknowledge: this.db.prepare('DELETE FROM operation_outbox WHERE event IN (SELECT value FROM json_each(?))'),
       cacheGet: this.db.prepare('SELECT value FROM hub_cache WHERE key = ?'),
       cacheSet: this.db.prepare(
         'INSERT INTO hub_cache (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at',
@@ -322,6 +331,22 @@ export class Store {
 
   setCacheValue(key: string, value: string): void {
     this.stmts.cacheSet.run(key, value, new Date().toISOString());
+  }
+
+  enqueueOperation(entry: Record<string, string>) {
+    this.stmts.enqueue.run(entry.event, entry.project, JSON.stringify(entry));
+  }
+
+  pendingOperations(): Record<string, string>[] {
+    return this.stmts.pending.all().map(row => JSON.parse(String(row.data)));
+  }
+
+  pendingCount(project: string) {
+    return Number(this.stmts.pendingCount.get(project)?.n);
+  }
+
+  acknowledgeOperations(events: string[]) {
+    this.stmts.acknowledge.run(JSON.stringify(events));
   }
 
   transaction<T>(fn: () => T): T {

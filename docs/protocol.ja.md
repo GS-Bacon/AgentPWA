@@ -368,3 +368,4 @@ SSH 先のマシンは、そのマシンで常駐する Runner（`packages/runne
 | 2026-12-25 | 20 | `StartOptions.registerTitle` を任意追加。Driver が対象セッションの初回命名を同一プロセス内で依頼できる。通信形式は変更なし。 | Codex |
 | 2026-12-29 | 20 | 任意の `StartOptions.workspace` に追加先の実パス・表示名・権限を渡す。メインは従来どおり `cwd`。 | Codex |
 | 2027-01-01 | 20 | コマンド承認に任意の `prefixRule` と、その候補だけを次回以降も許可する選択肢 `allow_prefix` を追加。 | Codex |
+| 2027-01-01 | 20 | `StartOptions.projectOperation` を任意追加。Hub が依頼元を固定し、委任の判定・保留・実行を共用する。 | Codex |

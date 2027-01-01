@@ -10,6 +10,12 @@ function op(label: string, method: Method, route: string, fields = '', read = fa
 }
 const device = (label: string, fields = '') => op(label, 'DEVICE', '', 'target ' + fields);
 export const catalog: Record<string, ReturnType<typeof op>> = {
+  'project.info': op('現在のプロジェクトの設定を参照', 'HUB', '', '', true),
+  'project.sessions': op('プロジェクトの会話一覧を参照', 'HUB', '', 'offset', true),
+  'project.messages': op('会話を検索・参照', 'HUB', '', 'id q before', true),
+  'project.todo': op('関連 Todo を参照', 'HUB', '', 'id collection filter offset', true),
+  'project.saveTodo': op('関連 Todo を登録・編集', 'HUB', '', 'id collection rev values'),
+  'project.check': op('隔離環境で検証', 'HUB', '', 'kind file'),
   'workspace.add': op('このプロジェクトにフォルダを追加', 'HUB', '', 'workspace'),
   'workspace.replace': op('このプロジェクトの追加フォルダを全置換', 'HUB', '', 'workspace'),
   'projects.list': op('プロジェクト一覧・許可ルート・ごみ箱を共有', 'HUB', '', '', true),

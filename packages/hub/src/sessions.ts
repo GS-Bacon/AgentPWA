@@ -125,7 +125,9 @@ export interface SessionManagerEvents {
 export class SessionManager extends EventEmitter<SessionManagerEvents> {
   private records = new Map<string, SessionRecord>();
   // 起動済みの Driver は所有者の参照だけを保持する。世代の切り替えは同期的で、イベントの再送は不要。
+  projectOperation?: (id: string, payload: unknown) => Promise<unknown>;
   private destination = {
+    projectOperation: (id: string, payload: unknown) => this.projectOperation!(id, payload),
     receive: (id: string, ev: DriverEvent) => this.onDriverEvent(id, ev),
     registerTitle: (id: string, title: string) => this.registerTitle(id, title),
   };
@@ -193,6 +195,7 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
     if (previous.autoResumeTimer) clearTimeout(previous.autoResumeTimer);
     previous.flushSaves();
     this.destination.receive = (id, ev) => this.onDriverEvent(id, ev);
+    this.destination.projectOperation = (id, payload) => this.projectOperation!(id, payload);
     this.destination.registerTitle = (id, title) => this.registerTitle(id, title);
     this.scheduleAutoResume();
   }
@@ -1429,6 +1432,8 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
             defaultPermissionMode: projectDefaultMode(this.config, rec.cwd, rec.agent),
             initialPrompt: refs?.text,
             resumeToken: this.resumeTokenFor(rec),
+            ...(rec.agent === 'codex' && this.projectOperation
+              ? { projectOperation: (payload: unknown) => destination.projectOperation(id, payload) } : {}),
             ...(rec.agent === 'codex' && current.titlePending && process.env.AGENTPWA_HUB_URL
               ? { registerTitle: (title: string) => destination.registerTitle(id, title) } : {}),
             // SSH 先では、Hub の API は Runner の中継（AGENTPWA_HUB_URL）を通し、合言葉（AGENTPWA_HUB_TOKEN）を付ける

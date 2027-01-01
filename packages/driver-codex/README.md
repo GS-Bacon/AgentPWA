@@ -37,6 +37,8 @@ The common guide asks for fewer routine updates. It leaves answers, tool use, qu
 
 When the Hub requests an initial title, `thread/start` receives the `agentpwa_title` dynamic tool. Only the main thread can send a title via `item/tool/call`. The callback is bound to the Hub session. Resume relies on the saved tool definition. We checked the [App Server reference](https://developers.openai.com/codex/app-server/), generated types and an isolated `thread/start` with Linux CLI 0.180.0 on December 25, 2026.
 
+新規のローカルセッションには Hub の委任窓口 `agentpwa_operation` も登録します。Linux の Codex CLI 0.180.0 の生成型と新規セッションで、読み取り専用の追加フォルダを含む Todo 参照と Chromium 検証を確認しました。本人の判断が必要なときは `pending` を返し、他の作業後に同じ依頼 ID で `result` を取得できます。シェルの承認規則は変更しません。
+
 ## Authentication and billing safeguards
 
 - Before spawning, reject OpenAI, Codex and Azure API key variables and custom endpoint overrides without printing values.
