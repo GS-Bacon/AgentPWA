@@ -112,6 +112,19 @@ async function setup(opts: { webDist?: string } = {}) {
   return { manager, config, proj, claude, codex, a, full, b, app, asSession, call };
 }
 
+it('担当範囲の確認・変更は画面だけ。フォルダが同じでも AI ごとに分ける', async () => {
+  const { a, proj, asSession, call } = await setup();
+  const url = '/api/project-scope?path=' + encodeURIComponent(proj) + '&agent=';
+  const body = { path: proj, agent:'codex', scope:'写真の編集' };
+  expect((await call('PATCH','/api/projects',asSession(a.id),body)).statusCode).toBe(403);
+  expect((await call('GET',url+'codex',asSession(a.id))).statusCode).toBe(403);
+  expect((await call('PATCH','/api/projects',BROWSER,body)).statusCode).toBe(200);
+  expect((await call('GET',url+'codex',BROWSER)).json()).toEqual({scope:body.scope});
+  expect((await call('GET',url+'claude',BROWSER)).json()).toEqual({scope:'cl'});
+  fs.writeFileSync(path.join(proj,'AGENTS.md'), '# 例\n## 担当範囲\n- 翻訳\n- 記事の校正\n');
+  expect((await call('GET',url+'claude',BROWSER)).json().scope).toBe('翻訳 / 記事の校正');
+});
+
 describe('セッションの合言葉（session-token.ts）', () => {
   it('秘密の値は dataDir に残り、読み直しても同じ合言葉になる', () => {
     const first = loadSessionSecret(dir);

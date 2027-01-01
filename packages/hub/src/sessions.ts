@@ -8,6 +8,7 @@ import { DEFAULT_PERMISSION_MODE, EFFORT_LEVELS, PERMISSION_MODES, formatHandoff
 import type { AidbDescribe, CreateSessionRequest, DeleteSessionResult, ProjectTag, SessionSummary, UpdateSessionRequest, UsageInfo } from './api.ts';
 import { findAllowedFolder, isModeAllowed, isModelName, projectDefaultMode, MODEL_INVALID, type HubConfig } from './config.ts';
 import { targetOf, validateWorkspace, type ProjectDeps } from './projects.ts';
+import { automaticScope, scopeGuide } from './project-scope.ts';
 import { buildHubGuide } from './hub-guide.ts';
 import type { FolderEntry } from './api.ts';
 import { StepTimer } from './hub-log.ts';
@@ -1220,6 +1221,8 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
       next.started = true;
     }
     if (typeof patch.archived === 'boolean') next.archived = patch.archived;
+    if (patch.scopeDismissed !== undefined && Number.isSafeInteger(patch.scopeDismissed) &&
+        patch.scopeDismissed > 0 && patch.scopeDismissed <= rec.lastSeq) next.scopeDismissed = patch.scopeDismissed;
     if (patch.muteUntil !== undefined) next.muteUntil = patch.muteUntil || undefined;
     if (typeof patch.pinned === 'boolean') next.pinned = patch.pinned;
     if (patch.unread === true) next = markUnread(next);
@@ -1323,6 +1326,23 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
     if (!auth.ok || auth.auth === 'api_key') throw new HttpError(409, auth.detail ?? '認証を確認できないため起動しません');
   }
 
+  async projectScope(folder: FolderEntry): Promise<string> {
+    if (folder.scope) return folder.scope;
+    // 未接続のマシンや低速なドライブの応答で起動を止めない。
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const { fs } = targetOf({ config: this.config, targetFor: this.workspaceTarget }, folder.machine);
+      return await Promise.race([
+        automaticScope(folder, fs),
+        new Promise<string>(resolve => { timer = setTimeout(() => resolve(folder.name), 1500); }),
+      ]);
+    } catch {
+      return folder.name;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   /** DB が遅いときは起動を待たせず、AI に候補の取得方法を案内する。 */
   private async guideJobs(rec: SessionRecord): Promise<ProjectTag[] | null> {
     if (rec.job || !process.env.AGENTPWA_HUB_URL) return [];
@@ -1389,9 +1409,12 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
         creation?.timing.lap('認証');
       }
       // 認証済みの同じフォルダで、参照本文と案件候補は独立して取得できる。
-      const [refs, jobs] = await Promise.all([
+      const scopeFolder = findAllowedFolder(this.config, rec.cwd, rec.agent);
+      if (!scopeFolder) throw new HttpError(409, 'プロジェクトが登録されていません');
+      const [refs, jobs, scope] = await Promise.all([
         creation?.prompt ? this.expandRefs(rec.cwd, creation.prompt) : undefined,
         this.guideJobs(rec),
+        this.projectScope(scopeFolder),
       ]);
       if (refs || jobs === null || jobs.length) creation?.timing.lap('参照と案件候補');
       const current = this.mustGet(id);
@@ -1437,9 +1460,9 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
             ...(rec.agent === 'codex' && current.titlePending && process.env.AGENTPWA_HUB_URL
               ? { registerTitle: (title: string) => destination.registerTitle(id, title) } : {}),
             // SSH 先では、Hub の API は Runner の中継（AGENTPWA_HUB_URL）を通し、合言葉（AGENTPWA_HUB_TOKEN）を付ける
-            hubGuide: (remote
+            hubGuide: ((remote
               ? buildHubGuide(process.env.AGENTPWA_HUB_URL ? '$AGENTPWA_HUB_URL' : undefined, id, rec.agent, { ...guide, relayed: true })
-              : buildHubGuide(process.env.AGENTPWA_HUB_URL, id, rec.agent, { ...guide, token: this.tokens.token(id), cwd: rec.cwd })) + this.workGuide(current) + workspaceGuide,
+              : buildHubGuide(process.env.AGENTPWA_HUB_URL, id, rec.agent, { ...guide, token: this.tokens.token(id), cwd: rec.cwd })) ?? '') + this.workGuide(current) + workspaceGuide + scopeGuide(folder, folder.scope ?? scope),
           },
           (ev) => {
             if (ev.type === 'error' && ev.fatal) fatalReported = true;

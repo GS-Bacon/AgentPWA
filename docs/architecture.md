@@ -162,6 +162,14 @@ Use the Hub machine’s OpenSSH client and `~/.ssh/config` aliases. Authenticate
 
 Register absolute paths on the execution machine. Each machine, folder and AI combination identifies one project. Store the display name, color, permission defaults and optional job suggestions and database connection. Enforce `allowFullAuto` separately from the default mode. Create projects from settings or the new session flow. Check permitted roots after resolving symlinks. Users may select an existing folder, create a directory, initialize a repository or clone where supported.
 
+#### Project scope
+
+In Settings → Projects → Project scope, review the automatic description or enter up to 400 characters. The Hub extracts short descriptions from the start of AGENTS.md, README.md and CLAUDE.md within the project. If no text is available, it uses the project name. Custom text takes precedence until you select Use automatic scope. A running driver gets changes the next time it starts or resumes.
+
+At the start of each request, including a change of subject, the session AI checks the request against the current scope. If the request clearly belongs elsewhere, the AI ends the turn before doing any work. The Web app recognizes the opening marker `【依頼先を確認】` in the final reply and compares names and scope descriptions on the device. Choose a project to open a new session with the request text as an unsent draft. Attachments, history and handoffs stay in the original conversation. Continue here applies only to the previous request. Cancel dismisses the check without sending a message.
+
+The check relies on the session AI recognizing a mismatch. It does not change permissions or guarantee that every mismatch will be caught.
+
 ### 6.4 Runner
 
 #### Topology

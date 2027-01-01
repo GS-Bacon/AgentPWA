@@ -1,4 +1,5 @@
 // 全体設定と左の一覧で共用するプロジェクトごとの設定。
+import { t } from '../lib/lang.ts';
 import { api } from '../lib/api.ts';
 import { Textarea } from './Textarea.tsx';
 import { aidbDbFor } from '../lib/aidb.ts';
@@ -6,7 +7,7 @@ import { useId, useState } from 'react';
 import { WorkspaceEditor } from './Workspace.tsx';
 import { workspaceDefault } from '../lib/workspace.ts';
 import type { FolderEntry, ProjectColor, ProjectTag } from '@agentpwa/hub/api';
-import { moveProject, setProjectColor, setProjectHidden, setProjectTags, setProjectViewerUrl, useStore } from '../lib/store.ts';
+import { moveProject, setProjectColor, setProjectHidden, setProjectScope, setProjectTags, setProjectViewerUrl, useStore } from '../lib/store.ts';
 import { AGENT_COLOR, AGENT_LABEL, MODE_LABEL, PROJECT_COLOR_VAR, PROJECT_COLOR_LABEL, PROJECT_COLORS } from '../lib/format.ts';
 import { AgentIcon } from './Icons.tsx';
 import { ProjectOperations } from './ProjectOperations.tsx';
@@ -197,6 +198,42 @@ function ViewerUrlEditor({ folder }: { folder: FolderEntry }) {
   );
 }
 
+function ScopeEditor({ folder }: { folder: FolderEntry }) {
+  const enabled = useStore(s => s.info?.projectScopes);
+  const [automatic, setAutomatic] = useState('');
+  const [draft, setDraft] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  if (!enabled) return null;
+  const text = folder.scope ?? automatic;
+  const save = async (value: string | null) => {
+    setBusy(true);
+    if (await setProjectScope(folder, value?.trim() || null)) setDraft(null);
+    setBusy(false);
+  };
+  return <details className="project-notes" onToggle={e => {
+    if (!e.currentTarget.open || folder.scope) return;
+    setError('');
+    void api.projectScope(folder).then(r => setAutomatic(r.scope), e => setError(e.message));
+  }}>
+    <summary>{t('担当範囲', 'Project scope')} · {folder.scope ? t('手動', 'Custom') : t('自動', 'Automatic')}</summary>
+    <p>{t('AIは依頼が担当外だと判断すると着手前に確認します。変更は次の起動・再開から有効です。', 'The AI asks before working on a request it considers out of scope. Changes apply on the next start or resume.')}</p>
+    {!folder.scope && <p>{t('案内文から自動作成します。見つからない場合はプロジェクト名を使います。', 'Uses project documentation or falls back to the project name.')}</p>}
+    {draft === null ? <>
+      <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{text || error || t('読み込み中…', 'Loading…')}</p>
+      <div className="ask-actions">
+        <button className="btn btn-sm" disabled={busy} onClick={() => setDraft(text)}>{t('編集', 'Edit')}</button>
+        {folder.scope && <button className="btn btn-sm" disabled={busy} onClick={() => void save(null)}>{t('自動に戻す', 'Use automatic scope')}</button>}
+      </div>
+    </> : <>
+      <Textarea aria-label={t('担当範囲', 'Project scope')} maxLength={400} rows={4} disabled={busy} value={draft}
+        placeholder={t('担当する作業や製品名を記入（400文字まで）', 'Tasks and product names, up to 400 characters')}
+        onChange={e => setDraft(e.target.value)} />
+      <EditActions busy={busy} cancel={() => setDraft(null)} save={() => void save(draft)} />
+    </>}
+  </details>;
+}
+
 function ProjectNotes({folder}: {folder: FolderEntry}) {
   const db = useStore(s => aidbDbFor(s.info,folder.path));
   const [files,setFiles] = useState<Awaited<ReturnType<typeof api.projectNotes>>>();
@@ -244,6 +281,7 @@ export function ProjectSettings({ folder: f, index, count, compact, leave }: { f
         <input type="checkbox" checked={f.hidden === true} onChange={(e) => void setProjectHidden(f, e.target.checked)} />
         一覧で非表示にする
       </label>
+      {!f.archived && <ScopeEditor key={JSON.stringify([f.path, f.agent, f.scope])} folder={f} />}
       {!f.archived && <ProjectNotes key={f.agent+f.path} folder={f} />}
       {!f.archived && <WorkspaceEditor folder={f} />}
       {!f.archived && <ProjectOperations key={JSON.stringify([f.path,f.machine,f.agent])} folder={f} />}

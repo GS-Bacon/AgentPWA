@@ -1296,3 +1296,34 @@ describe('認証の確かめのキャッシュ', () => {
     store.close();
   });
 });
+
+describe('プロジェクトの担当範囲', () => {
+  for (const agent of AGENT_KINDS) it(agent + ' は自分の担当だけで着手前に判定する', async () => {
+    const {manager,driver,store} = setup(new TestDriver(agent));
+    const folder = config.folders.find(f => f.agent === agent)!;
+    const cwd = folder.path;
+    fs.mkdirSync(cwd);
+    fs.writeFileSync(path.join(cwd, 'AGENTS.md'), '# 例\n\n## 担当範囲\n- 翻訳と校正\n');
+    fs.writeFileSync(path.join(cwd, 'README.md'), '# 文書\n\nマニュアルの翻訳を管理します。\n');
+    config.folders[2].scope = '別の非公開プロジェクト';
+    try {
+      const s = await manager.create({agent,cwd,prompt:'依頼文'});
+      const guide = driver.starts[0].hubGuide;
+      expect(guide).toContain('翻訳と校正');
+      expect(guide).toContain('マニュアルの翻訳');
+      expect(guide).toContain('【依頼先を確認】');
+      expect(guide).not.toContain('別の非公開プロジェクト');
+      expect(driver.starts[0].initialPrompt).toBe('依頼文');
+      driver.emit({type:'message',role:'user',messageId:'u',text:'依頼文'});
+      const seq = manager.get(s.id).lastSeq;
+      expect((await manager.update(s.id, {scopeDismissed:seq})).scopeDismissed).toBe(seq);
+      folder.scope = '取扱説明書の編集';
+      await manager.create({agent,cwd,prompt:'新しい依頼'});
+      expect(driver.starts[1].hubGuide).toContain(folder.scope);
+      expect(driver.starts[1].hubGuide).not.toContain('翻訳と校正');
+    } finally {
+      await manager.shutdown();
+      store.close();
+    }
+  });
+});

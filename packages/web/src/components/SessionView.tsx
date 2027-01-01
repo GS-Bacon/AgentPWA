@@ -22,6 +22,8 @@ import { CompactDivider } from './Compact.tsx';
 import { WorkspaceSummary } from './Workspace.tsx';
 import { useSessionFolder } from '../lib/projects.ts';
 import { workspaceLocation } from '../lib/workspace.ts';
+import { ScopeCheck } from './ScopeCheck.tsx';
+import { scopeRequest } from '../lib/projectScope.ts';
 import { WorkDetails } from './WorkDetails.tsx';
 
 function ToolLine({ t, cwd, sessionId }: { t: ToolItem; cwd: string; sessionId: string }) {
@@ -394,6 +396,7 @@ export function SessionView({
   useLayoutEffect(() => { previousSnapshot.current = snapshot; }, [snapshot]);
   const events = snapshot?.events;
   const items = snapshot?.items ?? [];
+  const check = scopeRequest(items, session);
   const full = subLayout === 'full';
   const { subs, ui, setUi } = useSubagents(session, snapshot, full);
   const area = useRef<HTMLDivElement>(null);
@@ -586,6 +589,7 @@ export function SessionView({
                 answerRef={it.key === answerKey ? setAnswer : undefined} />
             ))}
           </Fragment>
+          {check && <ScopeCheck key={session.id + ':' + check.seq} session={session} request={check} />}
           {session.pendingApprovals.concat(approvals)
             .filter((a) => !shownApprovals.has(a.requestId))
             .map((a) => (

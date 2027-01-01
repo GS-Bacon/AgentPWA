@@ -373,6 +373,9 @@ function validate(c: HubConfig, file: string): HubConfig {
       if (typeof tags === 'string') errors.push(`folders の ${tags}: ${label}`);
       else f.tags = tags;
     }
+    if (f.scope !== undefined && (typeof f.scope !== 'string' || f.scope.trim().length > 400)) {
+      errors.push(`folders の scope は400文字以内の文字列にしてください: ${label}`);
+    }
     if (f.viewerUrl !== undefined) {
       const u = normalizeViewerUrl(f.viewerUrl);
       if (u === null) errors.push(`folders の viewerUrl は http(s) の URL にしてください: ${label}`);
@@ -406,6 +409,7 @@ function validate(c: HubConfig, file: string): HubConfig {
     ...(f.color ? { color: f.color } : {}),
     ...(f.workspace?.length ? { workspace: f.workspace } : {}),
     ...(f.tags?.length ? { tags: f.tags } : {}),
+    ...(f.scope?.trim() ? { scope: f.scope.trim() } : {}),
     ...(f.viewerUrl ? { viewerUrl: f.viewerUrl } : {}),
     ...(f.archived === true ? { archived: true } : {}),
     ...(f.hidden === true ? { hidden: true } : {}),

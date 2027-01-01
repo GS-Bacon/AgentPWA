@@ -337,6 +337,7 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
     // 画面の表示用なので、期限切れでも前の結果をすぐ返す（裏で取り直す）
     const auths = await Promise.all(AGENT_KINDS.map((a) => manager.checkAuth(a, false, undefined, { allowStale: true })));
     return {
+      projectScopes: true,
       delegations: true,
       machine: config.machineName,
       user: req.tailscaleUser,
@@ -543,6 +544,13 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
     if (!folder || !folder.workspace?.length) throw new HttpError(404, 'ワークスペースが見つかりません');
     return workspaceRepositories(folder, targetOf(projectDeps, folder.machine));
   });
+  app.get<{ Querystring: {path: string; agent: string} }>('/api/project-scope', async req => {
+    const { path, agent } = req.query;
+    if (isRestricted(req) || typeof path !== 'string' || !isAgentKind(agent)) throw new HttpError(403, '画面から確認してください');
+    const folder = findAllowedFolder(config, path, agent);
+    if (!folder || folder.archived) throw new HttpError(404, 'プロジェクトが見つかりません');
+    return { scope: await manager.projectScope(folder) };
+  });
   // プロジェクトの指示は指定のファイルだけを、既存のファイル境界内で表示する。
   app.get<{ Querystring: {path: string; agent: string} }>('/api/project-notes', async req => {
     const {path,agent} = req.query;
@@ -619,6 +627,7 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
     return manager.update(req.params.id, {
       title: typeof b.title === 'string' ? b.title : undefined,
       archived: typeof b.archived === 'boolean' ? b.archived : undefined,
+      scopeDismissed: !isRestricted(req) ? b.scopeDismissed : undefined,
       muteUntil: typeof b.muteUntil === 'number' && Number.isSafeInteger(b.muteUntil) && b.muteUntil >= 0 ? b.muteUntil : undefined,
       pinned: typeof b.pinned === 'boolean' ? b.pinned : undefined,
       unread: typeof b.unread === 'boolean' ? b.unread : undefined,

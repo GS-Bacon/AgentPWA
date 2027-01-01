@@ -39,6 +39,8 @@ export interface SessionOutput {
 }
 
 export interface SessionSummary {
+  /** 依頼先確認を閉じたユーザー発言の連番。 */
+  scopeDismissed?: number;
   job?: string;
   muteUntil?: number;
   overview?: SessionOverview;
@@ -102,6 +104,8 @@ export interface SessionSummary {
  * 同じフォルダを Claude と Codex の両方のプロジェクトとして登録できる（フォルダと AI の組で1つ）
  */
 export interface FolderEntry {
+  /** 担当範囲。未指定ならプロジェクト直下の説明文を使う。 */
+  scope?: string;
   /** メインのほかに利用するフォルダ。空配列で解除。 */
   workspace?: WorkspaceFolder[];
   name: string;
@@ -243,6 +247,7 @@ export interface UpdateAgentDefaultsRequest {
 
 /** PATCH /api/projects の本文。path のプロジェクトの設定（追加フォルダ・色・# の候補・ビュワーの URL・非表示）を変える。省いた項目は変えない */
 export interface UpdateProjectRequest {
+  scope?: string | null;
   /** メインのほかに利用するフォルダ。空配列で解除。 */
   workspace?: WorkspaceFolder[];
   path: string;
@@ -308,6 +313,7 @@ export interface TrashEntry {
 }
 
 export interface HubInfo {
+  projectScopes?: boolean;
   delegations?: boolean;
   projectTrash?: Pick<TrashEntry, 'id' | 'path' | 'machine' | 'deletedAt'>[];
   machine: string;
@@ -674,6 +680,7 @@ export interface CreateSessionRequest {
 
 /** PATCH /api/sessions/:id の本文。archived を変えるとき、動いているセッションは先に止める */
 export interface UpdateSessionRequest {
+  scopeDismissed?: number;
   muteUntil?: number;
   title?: string;
   archived?: boolean;

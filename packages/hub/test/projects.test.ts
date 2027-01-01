@@ -390,3 +390,18 @@ describe('補助関数', () => {
     for (const bad of ['', '.', '..', 'a/b', 'a\\b', 'a:b', 'con', 'NUL.txt', ' a', 'a.']) expect(validFolderName(bad)).toBe(false);
   });
 });
+
+describe('担当範囲の設定', () => {
+  it('指定の AI だけを更新し、再読込と自動への復帰に対応する', async () => {
+    const f = config.folders[0];
+    const key = { path: f.path, agent: f.agent };
+    await updateProject(deps(), { ...key, scope: '  翻訳と校正  ' });
+    await updateProject(deps(), { ...key, hidden: true });
+    expect(loadConfig(configPath).config.folders[0]).toMatchObject({scope:'翻訳と校正', hidden:true});
+    for (const scope of [false, 'x'.repeat(401)]) {
+      await expect(updateProject(deps(), { ...key, scope })).rejects.toThrow('担当範囲');
+    }
+    await updateProject(deps(), { ...key, scope: null });
+    expect(loadConfig(configPath).config.folders[0].scope).toBeUndefined();
+  });
+});
