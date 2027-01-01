@@ -48,14 +48,15 @@ function Group({ rows, pin, scroller, render }: {
       above.current = 0;
     }
   }, [visible, pin, scroller]);
-  return <div className="transcript transcript-group" ref={element}
+  return <div className="transcript transcript-group" ref={element} data-placeholder={visible ? undefined : ''}
     style={visible ? undefined : { height: height.current || rows.length * 72 }}>
     {visible && rows.map(render)}
   </div>;
 }
 
-export function TranscriptWindow({ items, scroller, answerKey, jumpKey, render }: {
+export function TranscriptWindow({ items, scroller, answerKey, jumpKey, anchorPositions, render }: {
   items: Item[]; scroller: Scroller; answerKey?: string; jumpKey?: string; render: (item: Item) => ReactNode;
+  anchorPositions?: ReadonlyMap<string, number>;
 }) {
   const boundary = useRef<string | undefined>(undefined);
   const parts = useMemo(() => groups(items, boundary.current), [items]);
@@ -63,8 +64,9 @@ export function TranscriptWindow({ items, scroller, answerKey, jumpKey, render }
     boundary.current = parts.find(part => part.length === groupSize)?.[0].key;
   }, [parts]);
   return parts.map((rows, index) => {
+    // 履歴追加で組が変わっても、位置を戻す発言は計測前に描画しておく。
     const pin = index >= parts.length - 2 || rows.some(it =>
-      it.key === answerKey || it.key === jumpKey ||
+      it.key === answerKey || it.key === jumpKey || anchorPositions?.has(it.key) ||
       (it.kind === 'question' && !it.resolved) || (it.kind === 'approval' && !it.decision));
     return <Group key={rows[0].key} rows={rows} pin={pin} scroller={scroller} render={render} />;
   });
