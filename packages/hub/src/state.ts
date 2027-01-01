@@ -39,6 +39,7 @@ export interface SessionRecord {
   pinned?: boolean;
   job?: string;
   muteUntil?: number;
+  scopeDismissed?: number;
   /** ユーザーが「未読にする」で付けた印。既読にすると外れる。古い記録には無い */
   markedUnread?: boolean;
   /** ユーザーが「あとで返信」の印を付けた時刻。ユーザーが送信・回答する、外す、「未読にする」で外れる。古い記録には無い */
@@ -357,6 +358,7 @@ export function toSummary(rec: SessionRecord, extra: { machine: string; live: bo
     markedUnread: Boolean(rec.markedUnread),
     pinned: Boolean(rec.pinned),
     ...(rec.job ? { job: rec.job } : {}),
+    ...(rec.scopeDismissed ? { scopeDismissed: rec.scopeDismissed } : {}),
     ...(rec.muteUntil ? { muteUntil: rec.muteUntil } : {}),
     laterSince: rec.laterSince,
     rank: rankOf(rec),

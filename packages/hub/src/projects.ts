@@ -385,17 +385,20 @@ export function updateProject(deps: ProjectDeps, body: unknown): Promise<FolderE
 
 async function doUpdate(deps: ProjectDeps, body: unknown): Promise<FolderEntry> {
   const { config } = deps;
-  const b = (body ?? {}) as { path?: unknown; agent?: unknown; color?: unknown; tags?: unknown; viewerUrl?: unknown; hidden?: unknown; workspace?: unknown };
+  const b = (body ?? {}) as { path?: unknown; agent?: unknown; color?: unknown; tags?: unknown; scope?: unknown; viewerUrl?: unknown; hidden?: unknown; workspace?: unknown };
   if (typeof b.path !== 'string' || !(path.isAbsolute(b.path) || path.win32.isAbsolute(b.path))) throw new HttpError(400, 'プロジェクトのフォルダを絶対パスで指定してください');
   if (b.agent !== undefined && !isAgentKind(b.agent)) throw new HttpError(400, 'agent が正しくありません');
-  if (b.color === undefined && b.tags === undefined && b.viewerUrl === undefined && b.hidden === undefined && b.workspace === undefined) {
-    throw new HttpError(400, '変える項目（color・tags・viewerUrl・hidden・workspace のどれか）を指定してください');
+  if (b.scope === undefined && b.color === undefined && b.tags === undefined && b.viewerUrl === undefined && b.hidden === undefined && b.workspace === undefined) {
+    throw new HttpError(400, '変える項目（color・tags・viewerUrl・hidden・workspace・scope のどれか）を指定してください');
   }
   if (b.hidden !== undefined && b.hidden !== null && typeof b.hidden !== 'boolean') throw new HttpError(400, 'hidden は true か false にしてください');
   // 非表示。false か null で外す
   const hidden = b.hidden === undefined ? undefined : b.hidden === true;
   if (b.color !== undefined && b.color !== null && !PROJECT_COLORS.includes(b.color as never)) {
     throw new HttpError(400, `色は ${PROJECT_COLORS.join(' / ')} のどれか（外すときは null）にしてください`);
+  }
+  if (b.scope != null && (typeof b.scope !== 'string' || b.scope.trim().length > 400)) {
+    throw new HttpError(400, '担当範囲は400文字以内で指定してください');
   }
   const color = b.color as FolderEntry['color'] | null | undefined;
   let tags: ProjectTag[] | undefined;
@@ -429,6 +432,11 @@ async function doUpdate(deps: ProjectDeps, body: unknown): Promise<FolderEntry> 
   const nextTags = tags === undefined ? oldTags : tags;
   const nextViewerUrl = viewerUrl === undefined ? oldViewerUrl : viewerUrl;
   const nextHidden = hidden === undefined ? oldHidden === true : hidden;
+  if (b.scope !== undefined) {
+    const scope = typeof b.scope === 'string' ? b.scope.trim() : '';
+    if (scope) item.scope = rest.scope = scope;
+    else { delete item.scope; delete rest.scope; }
+  }
   if (b.workspace !== undefined) {
     const rows = parseWorkspace(b.workspace);
     if (typeof rows === 'string') throw new HttpError(400, rows);

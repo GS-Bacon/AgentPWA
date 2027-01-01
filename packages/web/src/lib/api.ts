@@ -65,6 +65,7 @@ export const api = {
   search: (id: string, q: string, kind: string, since: number, archived: boolean) =>
     req<{at: string; seq: number; path?: string; preview: string}[]>('POST', '/api/sessions/' + id + '/search', { q, kind, since, archived }),
   workspaceRepositories: (path: string) => req<string[]>('GET', '/api/workspace-repositories?' + new URLSearchParams({ path })),
+  projectScope: (f: FolderEntry) => req<{scope: string}>('GET', '/api/project-scope?' + new URLSearchParams({path: f.path, agent: f.agent})),
   projectNotes: (f: FolderEntry) => req<{name:string; text:string; truncated:boolean}[]>('GET','/api/project-notes?' + new URLSearchParams({path:f.path,agent:f.agent})),
   info: () => req<HubInfo>('GET', '/api/info'),
   sessions: () => req<SessionSummary[]>('GET', '/api/sessions'),

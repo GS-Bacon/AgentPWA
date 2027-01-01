@@ -2,7 +2,7 @@
 // useSyncExternalStore で購読する小さなストア。
 import { useSyncExternalStore } from 'react';
 import { agentRecord, type AgentKind, type EffortLevel, type SessionEvent, type WorkspaceFolder } from '@agentpwa/shared';
-import type { AidbChange, AidbDbStatus, AidbViewPrefs, ClientMessage, CreateSessionRequest, HubInfo, Notice, ProjectColor, ProjectTag, ServerMessage, SessionSummary, UsageInfo } from '@agentpwa/hub/api';
+import type { AidbChange, AidbDbStatus, AidbViewPrefs, ClientMessage, CreateSessionRequest, FolderEntry, HubInfo, Notice, ProjectColor, ProjectTag, ServerMessage, SessionSummary, UsageInfo } from '@agentpwa/hub/api';
 import type { TodoLocation } from './todoWindow.ts';
 import { countBytes, effectiveMode, historyPage, preference, preferenceKey, setEffectiveMode, type Preference } from './traffic.ts';
 import { api } from './api.ts';
@@ -882,9 +882,17 @@ export async function setProjectTags(project: { path: string; agent: AgentKind }
 
 /** プロジェクトのビュワーの URL を変える（null で外す）。全端末で共有する。成功したら true */
 export async function setProjectViewerUrl(project: { path: string; agent: AgentKind }, viewerUrl: string | null): Promise<boolean> {
+  return updateProjectField(project, { viewerUrl });
+}
+
+export function setProjectScope(project: FolderEntry, scope: string | null) {
+  return updateProjectField(project, { scope });
+}
+
+async function updateProjectField(project: Pick<FolderEntry, 'path' | 'agent'>, fields: { scope?: string | null; viewerUrl?: string | null }): Promise<boolean> {
   const { path, agent } = project;
   try {
-    const entry = await api.updateProject({ path, agent, viewerUrl });
+    const entry = await api.updateProject({ path, agent, ...fields });
     const info = state.info;
     if (info) set({ info: { ...info, folders: info.folders.map((f) => (f.path === path && f.agent === agent ? entry : f)) } });
     return true;
