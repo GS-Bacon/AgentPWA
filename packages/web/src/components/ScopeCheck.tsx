@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import type { FolderEntry, SessionSummary } from '@agentpwa/hub/api';
 import { api } from '../lib/api.ts';
 import { setDraftText } from '../lib/drafts.ts';
-import { AGENT_LABEL } from '../lib/format.ts';
+import { agentLabel } from '../lib/format.ts';
 import { t } from '../lib/lang.ts';
 import { suggestProject, type ScopeRequest } from '../lib/projectScope.ts';
 import { openSession, showToast, useStore } from '../lib/store.ts';
@@ -64,7 +64,7 @@ export function ScopeCheck({ session, request }: {session: SessionSummary; reque
           <option value="">{t('プロジェクトを選択', 'Select a project')}</option>
           {targets.map(f => <option key={keyOf(f)} value={keyOf(f)}>
             {suggested && keyOf(f) === keyOf(suggested) ? t('推奨 · ', 'Suggested · ') : ''}
-            {f.name} · {AGENT_LABEL[f.agent]}{f.machine ? ' · ' + f.machine : ''}
+            {f.name} · {agentLabel(f.agent)}{f.machine ? ' · ' + f.machine : ''}
           </option>)}
         </select>
         <small>{t('新しい会話に依頼文だけを下書きで移します。', 'Only the request text is copied as a draft.')}

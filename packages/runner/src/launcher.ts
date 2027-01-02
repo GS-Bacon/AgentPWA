@@ -1,4 +1,4 @@
-// Runner を通す起動役（driver-claude の ProcessLauncher の形）。docs/architecture.md の 6.4。
+// Runner を通す起動役（共通の ProcessLauncher の形）。docs/architecture.md の 6.4。
 //
 // - 同じPC（createLocalRunnerLauncher）: CLI の起動と入出力だけを Runner に任せ、ファイルの読み書きやコマンドの実行は
 //   これまでどおり Hub が直接行う。Runner につながっていなければ、直接起動に戻る（今の環境を壊さないため）。
@@ -7,7 +7,7 @@ import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import path from 'node:path';
 import { PassThrough, Writable } from 'node:stream';
-import type { AttachmentStore, LaunchedProcess, LaunchSpec, MachineOs, ProcessLauncher, RunResult } from '@agentpwa/driver-claude';
+import type { RunnerAttachmentStore as AttachmentStore, LaunchedProcess, LaunchSpec, MachineOs, ProcessLauncher, RunResult } from '@agentpwa/shared/launcher';
 import type { RunnerClient } from './client.ts';
 import { safeName } from './ops.ts';
 

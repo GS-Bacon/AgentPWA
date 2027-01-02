@@ -2,6 +2,14 @@
 
 **[日本語版はこちら](add-driver.ja.md)** · [Documentation](README.md)
 
+## Connect through ACP
+
+Use [ACP v1](https://agentclientprotocol.com/protocol/v1/initialization) for new integrations. Install and sign into a trusted CLI on the Hub PC. Open the local settings, add Gemini, OpenCode, Codex or Claude under Agents and register a project with that agent. Existing projects and live sessions keep their original connection. Codex and Claude retain their native drivers for existing history, SSH and advanced controls.
+
+For other agents, add an object to `acpAgents` in the host configuration with a stable `name`, absolute `command`, string array `args` and absolute `checkAuth` executable. The read-only check receives the command and arguments and must exit successfully within eight seconds, printing `subscription` or `local` after verifying the billing route. The browser cannot register arbitrary executables. Use trusted programs only. Review the CLI's own permissions and provider settings. The Hub can only prompt for permissions the agent requests. See the [configuration example and compatibility notes](add-driver.ja.md).
+
+## Add a native driver
+
 The [working example](../examples/driver.ts) uses the Hub’s `fake-driver.ts` and public fixtures. Run `node --import tsx examples/driver.ts` to see authentication, approvals and interruption. Drivers are registered explicitly. There is no external module discovery or automatic loading.
 
 1. Register the ID and display name in `AGENT_LABEL` in `packages/shared/src/protocol.ts`. This defines `AgentKind` and `AGENT_KINDS`. Implement `AgentDriver` and `DriverSession` in a separate npm workspace. Update the shared protocol version and [change history](protocol.md#6-change-history).

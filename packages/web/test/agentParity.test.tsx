@@ -1,13 +1,13 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { AGENT_KINDS, AGENT_LABEL, formatPeerMessage, isAgentKind, parsePeerMessage } from '@agentpwa/shared';
+import { AGENT_KINDS, agentLabel, formatPeerMessage, isAgentKind, parsePeerMessage } from '@agentpwa/shared';
 import type { ApprovalRequest, SessionSummary } from '@agentpwa/hub/api';
 import { ApprovalCard, ApprovalInline } from '../src/components/Requests.tsx';
 import { AgentIcon } from '../src/components/Icons.tsx';
 import { statusView } from '../src/lib/format.ts';
 import { parseTodoUrl } from '../src/lib/push.ts';
 
-describe.each(AGENT_KINDS)('%s の共通操作', (agent) => {
+describe.each([...AGENT_KINDS, 'acp-Test' as const])('%s の共通操作', (agent) => {
   it('スマホの一覧と会話の両方で同じ許可操作を出す', () => {
     const session = { id: 'test', agent, status: 'waiting_approval' } as SessionSummary;
     const req: ApprovalRequest = {
@@ -25,7 +25,7 @@ describe.each(AGENT_KINDS)('%s の共通操作', (agent) => {
 
   it('通知のリンク、アイコン、やり取りで AI を取り違えない', () => {
     expect(parseTodoUrl('#/t/test?agent=' + agent)?.agent).toBe(agent);
-    expect(renderToStaticMarkup(<AgentIcon agent={agent} />)).toContain(AGENT_LABEL[agent]);
+    expect(renderToStaticMarkup(<AgentIcon agent={agent} />)).toContain(agentLabel(agent));
     const from = { agent, sessionId: 'other', title: '確認' };
     expect(parsePeerMessage(formatPeerMessage(from, '本文'))).toEqual({ from, text: '本文' });
   });

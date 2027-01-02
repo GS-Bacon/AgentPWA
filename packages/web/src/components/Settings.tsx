@@ -8,7 +8,7 @@ import { useEffect, useId, useState } from 'react';
 import type { NoticeRules } from '@agentpwa/hub/api';
 import { disablePush, enablePush, pushState, testPush, type PushState } from '../lib/push.ts';
 import { enableSystemNotify, NOTICE_KINDS, NOTICE_LABEL, setNotifyPrefs, showSystemNotice, systemNotifyState, useNotifyPrefs, type SystemNotifyState } from '../lib/notify.ts';
-import { AGENT_KINDS, EFFORT_LEVELS, type AgentKind, type EffortLevel } from '@agentpwa/shared';
+import { isAcpKind, AGENT_KINDS, EFFORT_LEVELS, type AgentKind, type EffortLevel } from '@agentpwa/shared';
 import type { LocalRunnerStatus, MachineOsName, MachineStatus, NoticeKind } from '@agentpwa/hub/api';
 import { api } from '../lib/api.ts';
 import { formatBytes } from '../lib/attachments.ts';
@@ -17,7 +17,7 @@ import { selectTraffic, askConfirm, changeAccess, setAgentDefaults, showInfo, sh
 import { EFFORT_LABEL, effortChoices, knownDefault, modelChoices, modelLabel, resolvedModelLabel } from '../lib/models.ts';
 import { useModelList } from '../lib/modelList.ts';
 import { resetLayout } from '../lib/layout.ts';
-import { AGENT_LABEL, elapsed } from '../lib/format.ts';
+import { agentLabel, elapsed } from '../lib/format.ts';
 import { useNow } from './Requests.tsx';
 import { PhoneConnect } from './PhoneConnect.tsx';
 import { Search } from './Search.tsx';
@@ -348,7 +348,7 @@ function MachinesSection() {
               </span>
             )}
             <span className="muted" style={{ display: 'block', fontSize: 12 }}>
-              使える AI: {m.agents.length ? m.agents.map((a) => AGENT_LABEL[a]).join('・') : 'なし'} · ルートフォルダ:{' '}
+              使える AI: {m.agents.length ? m.agents.map((a) => agentLabel(a)).join('・') : 'なし'} · ルートフォルダ:{' '}
               {m.roots.length ? <span className="mono">{m.roots.join(' / ')}</span> : '未設定（画面からプロジェクトを作れません）'}
             </span>
           </Row>
@@ -675,26 +675,27 @@ export function Settings({ fullscreen, leave = () => {}, activeTab, onTabChange 
           </Section>
           <Section title={t("AI の利用枠", "AI usage limits")}>
             {AGENT_KINDS.map(a => (
-              <Row key={a} label={AGENT_LABEL[a]}>
+              <Row key={a} label={agentLabel(a)}>
                 {usage[a].length ? <UsageBars usage={usage[a]} now={now} /> : '未取得'}
               </Row>
             ))}
           </Section>
           <Section title="エージェント">
-            {AGENT_KINDS.map((a) => {
+            {(info ? Object.keys(info.agents) as AgentKind[] : AGENT_KINDS).map((a) => {
               const ag = info?.agents[a];
               return (
-                <Row key={a} label={AGENT_LABEL[a]}>
+                <Row key={a} label={agentLabel(a)}>
                   <span className={ag?.auth.ok ? 'st-running' : 'st-error'}>● {ag?.auth.ok ? t("利用できます", "Available") : t("利用できません", "Unavailable")}</span>
                   <span className="muted" style={{ display: 'block', fontSize: 12 }}>
                     {ag?.fake ? '表示確認用のフェイク Driver · ' : ''}
                     {ag?.auth.version ? `v${ag.auth.version} · ` : ''}
                     {ag?.auth.detail}
                   </span>
-                  <AgentDefaultsEditor agent={a} />
+                  {!isAcpKind(a) && <AgentDefaultsEditor agent={a} />}
                 </Row>
               );
             })}
+            {info?.acpPresets && <AddAcp names={info.acpPresets.filter(name => !info.agents[`acp-${name}`])} />}
           </Section>
           {!fullscreen && <Section title="表示">
             <div style={{ padding: '10px 16px' }}>
@@ -805,4 +806,28 @@ export function Settings({ fullscreen, leave = () => {}, activeTab, onTabChange 
       {adding && <NewProjectForm leave={leave} fullscreen={fullscreen} onClose={() => setAdding(false)} onCreated={() => setAdding(false)} />}
     </>
   );
+}
+
+function AddAcp({ names }: { names: string[] }) {
+  const [selected, select] = useState('');
+  const [busy, setBusy] = useState(false);
+  const name = names.includes(selected) ? selected : names[0];
+  const add = async () => {
+    setBusy(true);
+    try {
+      await api.addAcp(name);
+      showInfo(`${name} (ACP) を登録しました。プロジェクトの追加で選べます`);
+    } catch (error) {
+      showToast((error as Error).message);
+    } finally { setBusy(false); }
+  };
+  return <Row label="AI を追加">
+    {name && <div style={{ display: 'flex', gap: 8 }}>
+      <select className="select" aria-label="ACP エージェント" value={name} onChange={e => select(e.target.value)} disabled={busy}>
+        {names.map(n => <option key={n} value={n}>{n}</option>)}
+      </select>
+      <button className="btn" disabled={busy} onClick={() => void add()}>追加</button>
+    </div>}
+    <p className="muted">この PC にインストールし、ログイン済みの ACP を使います。操作の確認範囲は各 CLI の設定に従います。独自の AI は設定ファイルの acpAgents に登録できます。</p>
+  </Row>;
 }

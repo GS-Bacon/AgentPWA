@@ -362,7 +362,7 @@ export function toSummary(rec: SessionRecord, extra: { machine: string; live: bo
     ...(rec.muteUntil ? { muteUntil: rec.muteUntil } : {}),
     laterSince: rec.laterSince,
     rank: rankOf(rec),
-    resumable: Boolean(rec.resumeToken),
+    resumable: Boolean(rec.resumeToken) && !(rec.agent.startsWith('acp-') && rec.resumeToken === 'acp:no-load'),
     live: extra.live,
     archived: rec.archived,
     empty: isEmptySession(rec),

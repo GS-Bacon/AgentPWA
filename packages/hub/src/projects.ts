@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
-import { AGENT_KINDS, DEFAULT_AGENT, agentRecord, isAgentKind, DEFAULT_PERMISSION_MODE, PERMISSION_MODES, type AgentKind } from '@agentpwa/shared';
+import { isAcpKind, AGENT_KINDS, DEFAULT_AGENT, agentRecord, isAgentKind, DEFAULT_PERMISSION_MODE, PERMISSION_MODES, type AgentKind } from '@agentpwa/shared';
 import type { AgentDefaults, CreateProjectRequest, DesktopNotifySettings, DirListing, FolderEntry, ProjectTag, UpdateNotifyRequest } from './api.ts';
 import { findAllowedFolder, parseWorkspace, normalizeAgentDefaults, normalizeNoticeKinds, normalizeTags, normalizeViewerUrl, NOTICE_KINDS, PROJECT_COLORS, type HubConfig } from './config.ts';
 import { localFs, type MachineFs } from './machine-fs.ts';
@@ -140,7 +140,7 @@ export async function workspaceRepositories(folder: FolderEntry, t: FsTarget): P
 
 /** そのマシンで、そのフォルダをプロジェクトとして登録済みの AI */
 function registeredAgents(config: HubConfig, t: FsTarget, dir: string): AgentKind[] {
-  return AGENT_KINDS.filter((a) => {
+  return [...new Set(config.folders.map(f => f.agent))].filter((a) => {
     const f = findAllowedFolder(config, dir, a);
     return f !== undefined && (f.machine ?? undefined) === t.machine;
   });
@@ -237,6 +237,8 @@ async function doCreate(deps: ProjectDeps, b: Partial<CreateProjectRequest>): Pr
   const { config } = deps;
   if (b.mode !== 'existing' && b.mode !== 'new' && b.mode !== 'clone') throw new HttpError(400, '作り方（mode）が正しくありません');
   if (!b.agent || !isAgentKind(b.agent)) throw new HttpError(400, '使う AI を選んでください');
+  if (isAcpKind(b.agent) && (b.allowFullAuto || (b.defaultPermissionMode && b.defaultPermissionMode !== 'ask') ||
+      (b.machine && b.machine !== 'local'))) throw new HttpError(400, 'ACP はこの PC の毎回確認のみです');
   if (b.defaultPermissionMode !== undefined && !PERMISSION_MODES.includes(b.defaultPermissionMode)) throw new HttpError(400, '既定の権限モードが正しくありません');
   if (b.allowFullAuto !== undefined && typeof b.allowFullAuto !== 'boolean') throw new HttpError(400, 'allowFullAuto が正しくありません');
   if (b.defaultPermissionMode === 'full_auto' && b.allowFullAuto !== true) throw new HttpError(400, '既定を「すべて自動」にするには、「すべて自動」を許可してください');
@@ -299,7 +301,7 @@ async function doCreate(deps: ProjectDeps, b: Partial<CreateProjectRequest>): Pr
     path: dir,
     agent: b.agent,
     allowFullAuto: b.allowFullAuto === true,
-    defaultPermissionMode: b.defaultPermissionMode ?? DEFAULT_PERMISSION_MODE,
+    defaultPermissionMode: isAcpKind(b.agent) ? 'ask' : b.defaultPermissionMode ?? DEFAULT_PERMISSION_MODE,
     ...(t.machine ? { machine: t.machine } : {}),
   };
   await appendFolderToConfig(deps.configPath, entry);

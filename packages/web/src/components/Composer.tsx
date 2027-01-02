@@ -4,7 +4,7 @@ import { Textarea } from './Textarea.tsx';
 // 振る舞いは Claude のデスクトップアプリに合わせる（/ と @ で補完が出る、画像は貼り付けで添付できる）。
 import { useEffect, useRef, useState } from 'react';
 import type { SessionSummary } from '@agentpwa/hub/api';
-import { findAidbRefIds } from '@agentpwa/shared';
+import { isAcpKind, findAidbRefIds } from '@agentpwa/shared';
 import { api } from '../lib/api.ts';
 import { clearDraft, getState, loadOlder, run, showInfo, useStore } from '../lib/store.ts';
 import { isRunning } from '../lib/format.ts';
@@ -329,9 +329,13 @@ export function Composer({ session, files }: { session: SessionSummary; files: F
     return () => {live = false;};
   },[session.id]);
   const draftFiles = delivery ? files.files.filter(f => !delivery.fileIds.includes(f.id)) : files.files;
-  const canSend = !restoring && !delivery && (!!text.trim() || draftFiles.length > 0) && !archived;
+  const waitingAcp = isAcpKind(session.agent) && running;
+  const cannotResume = isAcpKind(session.agent) && session.status === 'stopped' && !session.resumable;
+  const canSend = !cannotResume && !waitingAcp && !restoring && !delivery && (!!text.trim() || draftFiles.length > 0) && !archived;
   const send = () => {
     if (!canSend) {
+      if (cannotResume) showInfo(t('再開非対応です。新しい会話を開始してください', 'Start a new session. This agent cannot resume.'));
+      if (waitingAcp) showInfo(t('応答が終わってから送信できます', 'Wait for the reply before sending.'));
       if (delivery && (text.trim() || draftFiles.length)) showInfo(t('前の送信が終わってから送れます', 'Wait for the previous message to finish sending.'));
       return;
     }
@@ -343,7 +347,9 @@ export function Composer({ session, files }: { session: SessionSummary; files: F
   };
   const interrupt = () => run(() => api.action(session.id, { type: 'interrupt' }));
 
-  const placeholder = delivery && !archived
+  const placeholder = cannotResume
+    ? t('再開非対応です。新しい会話を開始してください', 'Start a new session. This agent cannot resume.')
+    : (waitingAcp || delivery) && !archived
     ? t("次の指示を下書きできます…", "Draft your next message…")
     : starting && !archived
     ? t("準備中も入力できます。送信すると準備後に届きます", "Type now. Messages will be delivered when ready.")
@@ -484,7 +490,7 @@ export function Composer({ session, files }: { session: SessionSummary; files: F
               }
             }
             // Shift+Tab で権限モードを順に切り替える（「すべて自動」は確認が要るので巡回に入れない）
-            if (e.key === 'Tab' && e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && !composing) {
+            if (!isAcpKind(session.agent) && e.key === 'Tab' && e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && !composing) {
               e.preventDefault();
               sw.cycle();
               return;
@@ -497,7 +503,7 @@ export function Composer({ session, files }: { session: SessionSummary; files: F
             }
           }}
         />
-        {running && !text.trim() && draftFiles.length === 0 && !archived && (
+        {running && (waitingAcp || (!text.trim() && draftFiles.length === 0)) && !archived && (
           <button className="btn btn-icon" aria-label={t("中断", "Interrupt")} data-hover={t("中断", "Interrupt")} onClick={interrupt}>
             <IconStop size={14} />
           </button>

@@ -17,7 +17,7 @@
     "test": "vitest run"
   },
   "devDependencies": {
-    "@agentpwa/driver-claude": "*"
+    "@agentpwa/shared": "*"
   },
   "bin": {
     "agentpwa-runner": "./bin/agentpwa-runner.mjs"

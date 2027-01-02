@@ -1,7 +1,7 @@
-import type { AgentKind, AuthCheck } from '@agentpwa/shared';
+import type { BuiltinAgent, AuthCheck } from '@agentpwa/shared';
 import { editConfig } from './projects.ts';
 
-export type Selection = AgentKind | 'both';
+export type Selection = BuiltinAgent | 'both';
 
 export function setupSelection(arg: string | undefined, driver: boolean): Selection {
   if (!arg) return driver ? 'both' : 'claude';
@@ -9,8 +9,8 @@ export function setupSelection(arg: string | undefined, driver: boolean): Select
   throw new Error('--ai=claude / --ai=codex / --ai=both を指定してください');
 }
 
-export async function diagnoseAgents(choice: Selection, check: (agent: AgentKind) => Promise<AuthCheck>) {
-  const result: Partial<Record<AgentKind, AuthCheck>> = {};
+export async function diagnoseAgents(choice: Selection, check: (agent: BuiltinAgent) => Promise<AuthCheck>) {
+  const result: Partial<Record<BuiltinAgent, AuthCheck>> = {};
   for (const agent of ['claude', 'codex'] as const) {
     if (choice !== 'both' && choice !== agent) continue;
     try {

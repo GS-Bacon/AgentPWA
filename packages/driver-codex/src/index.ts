@@ -5,7 +5,7 @@ import type { AgentDriver, AuthCheck } from '@agentpwa/shared';
 import { environmentAuth, inspectAuth } from './auth.ts';
 import { localLaunch, RpcClient, type Launch } from './rpc.ts';
 import { CodexSession } from './session.ts';
-import { startWithIdleRelease } from './idle.ts';
+import { startWithIdleRelease } from '@agentpwa/shared/idle';
 import { createLocalAttachmentStore, type AttachmentStore } from './attachments.ts';
 import type { ProcessLauncher } from './launcher.ts';
 import { listCommands } from './commands.ts';
@@ -133,7 +133,10 @@ export function createDriver(runtime: {
         if (denied) throw new Error(denied.detail);
         const rpc = new RpcClient(runtime.launch(options.cwd), 20_000, runtime.killProcessTree);
         return new CodexSession(rpc, options, publish, attachments, startupModels, history, runtime.local !== false);
-      }, runtime.idleTimeoutMs, runtime.beforeResume, runtime.available, waiting);
+      }, runtime.idleTimeoutMs, runtime.beforeResume, runtime.available, waiting,
+        // 更新で補助プログラムが消えた場合、次の安全な待機時に休止する。
+        event => event.type === 'tool' && event.name === 'commandExecution' && event.state === 'failed' &&
+          /^Failed to create unified exec process: .*setup refresh failed to launch helper: .*codex-windows-sandbox-setup\.exe.*program not found/i.test(event.output ?? ''));
     },
   };
 }

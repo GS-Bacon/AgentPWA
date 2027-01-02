@@ -4,7 +4,9 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
 import { setImmediate } from 'node:timers/promises';
 import os from 'node:os';
-import { DEFAULT_PERMISSION_MODE, EFFORT_LEVELS, PERMISSION_MODES, formatHandoffs, formatPeerMessage, type AgentDriver, type AgentKind, type Attachment, type AuthCheck, type DriverEvent, type DriverSession, type EffortLevel, type ModelInfo, type PermissionMode, type SessionEvent, type SessionEventData, type SlashCommand, type UserAction } from '@agentpwa/shared';
+import { acpId } from './acp-config.ts';
+import { createAcpDriver } from './acp-driver.ts';
+import { isAcpKind, DEFAULT_PERMISSION_MODE, EFFORT_LEVELS, PERMISSION_MODES, formatHandoffs, formatPeerMessage, type AgentDriver, type AgentKind, type Attachment, type AuthCheck, type DriverEvent, type DriverSession, type EffortLevel, type ModelInfo, type PermissionMode, type SessionEvent, type SessionEventData, type SlashCommand, type UserAction } from '@agentpwa/shared';
 import type { AidbDescribe, CreateSessionRequest, DeleteSessionResult, ProjectTag, SessionSummary, UpdateSessionRequest, UsageInfo } from './api.ts';
 import { findAllowedFolder, isModeAllowed, isModelName, projectDefaultMode, MODEL_INVALID, type HubConfig } from './config.ts';
 import { targetOf, validateWorkspace, type ProjectDeps } from './projects.ts';
@@ -177,6 +179,27 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
     super();
     // WebSocket の接続ごとにリスナーを足す（server.ts の /ws）。画面と端末が増えると 10 本を超えるので上限を外す
     this.setMaxListeners(0);
+    this.syncAgents();
+  }
+
+  /** 新規起動の接続先だけを更新。稼働中の会話は元のオブジェクトを使い続ける。 */
+  private profiles = new Map<AgentKind, string>();
+  private syncAgents() {
+    const next = new Map((this.config.acpAgents ?? []).map(p => [acpId(p), p]));
+    for (const key of this.drivers.keys()) {
+      if (isAcpKind(key) && !next.has(key)) {
+        this.profiles.delete(key);
+        this.drivers.delete(key);
+        this.authCache.delete(key);
+      }
+    }
+    for (const [id, profile] of next) {
+      const fingerprint = JSON.stringify(profile);
+      if (this.profiles.get(id) === fingerprint) continue;
+      this.profiles.set(id, fingerprint);
+      this.authCache.delete(id);
+      this.drivers.set(id, createAcpDriver(profile, this.drivers));
+    }
   }
 
   /** 旧版の稼働中に新版を準備する。ここではイベントの宛先を変えない。 */
@@ -655,7 +678,7 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
     const driver = remote ? remote.driver : this.drivers.get(agent);
     const cacheKey = remote ? `${agent}@${remote.machine}` : agent;
     const cached = this.authCache.get(cacheKey);
-    if (driver && cached && Date.now() - cached.at < AUTH_START_STALE_MS[agent] && cached.value.ok && cached.value.auth !== 'api_key') {
+    if (driver && cached && Date.now() - cached.at < (AUTH_START_STALE_MS[agent] ?? 0) && cached.value.ok && cached.value.auth !== 'api_key') {
       // Codex は起動した CLI で毎回設定とログインを検査する。認証専用の CLI を並べて起動しない。
       if (agent !== 'codex') this.loadAuth(cacheKey, driver, false).catch(() => {});
       return Promise.resolve(cached.value);
@@ -698,6 +721,7 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
 
   /** 設定ファイルが読み直されたことを Web に知らせる */
   notifyConfigChanged(): void {
+    this.syncAgents();
     this.syncProjectState();
     // 認証の結果は消さずに期限切れにする（画面の表示は前の結果をすぐ使い、裏で取り直す。セッションの起動前は取り直しを待つ）
     for (const [k, v] of this.authCache) this.authCache.set(k, { at: 0, value: v.value });
@@ -744,7 +768,10 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
       const remote = this.remoteMachineOf(agent, folder.path);
       throw new HttpError(400, remote ? `マシン「${remote.name}」では ${agent} をまだ使えません` : `${agent} の Driver がありません`);
     }
-    const permissionMode = req.permissionMode ?? (folder.workspace?.length && folder.defaultPermissionMode === 'full_auto' ? 'ask' : folder.defaultPermissionMode) ?? DEFAULT_PERMISSION_MODE;
+    if (isAcpKind(agent) && ((req.permissionMode && req.permissionMode !== 'ask') || req.model || req.effort)) {
+      throw new HttpError(400, 'ACP は毎回確認と CLI 既定のモデルのみです');
+    }
+    const permissionMode = isAcpKind(agent) ? 'ask' : req.permissionMode ?? (folder.workspace?.length && folder.defaultPermissionMode === 'full_auto' ? 'ask' : folder.defaultPermissionMode) ?? DEFAULT_PERMISSION_MODE;
     if (!PERMISSION_MODES.includes(permissionMode)) throw new HttpError(400, '権限モードが正しくありません');
     if (!isModeAllowed(this.config, folder.path, agent, permissionMode)) throw new HttpError(403, FULL_AUTO_DENIED);
     // AI が作るセッションは、作成元より確認を減らせない（「すべて自動」は作成元も「すべて自動」のときだけ）
@@ -784,7 +811,7 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
       started: Boolean(req.prompt?.trim() || req.title?.trim()),
       parentSessionId: parent?.id,
     });
-    rec.titlePending = !req.title?.trim();
+    rec.titlePending = !isAcpKind(agent) && !req.title?.trim();
     if (req.job) rec.job = req.job;
     // 端末が圏外のまま最初の指示を書いている可能性がある。明示的に閉じた場合の破棄は従来どおり。
     if (req.background && !rec.started) rec.draftUntil = Date.parse(now) + 30 * 86400000;
@@ -883,6 +910,9 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
       if (action.attachments?.length) throw new HttpError(400, 'ほかのセッションからはファイルを添付できません');
       sentText = action.text;
       action = { type: 'send', text: formatPeerMessage(from, action.text) };
+    }
+    if (isAcpKind(rec.agent) && (action.type === 'set_permission_mode' || action.type === 'set_model')) {
+      throw new HttpError(400, 'ACP の設定は CLI 側で変更してください');
     }
     if (action.type === 'set_permission_mode') return this.setPermissionMode(id, action.mode);
     if (action.type === 'set_model') return this.setModel(id, action);
@@ -1480,7 +1510,7 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
             ...(rec.agent === 'codex' && current.titlePending && process.env.AGENTPWA_HUB_URL
               ? { registerTitle: (title: string) => destination.registerTitle(id, title) } : {}),
             // SSH 先では、Hub の API は Runner の中継（AGENTPWA_HUB_URL）を通し、合言葉（AGENTPWA_HUB_TOKEN）を付ける
-            hubGuide: ((remote
+            hubGuide: isAcpKind(rec.agent) ? undefined : ((remote
               ? buildHubGuide(process.env.AGENTPWA_HUB_URL ? '$AGENTPWA_HUB_URL' : undefined, id, rec.agent, { ...guide, relayed: true })
               : buildHubGuide(process.env.AGENTPWA_HUB_URL, id, rec.agent, { ...guide, token: this.tokens.token(id), cwd: rec.cwd })) ?? '') + this.workGuide(current) + workspaceGuide + scopeGuide(folder, folder.scope ?? scope),
           },

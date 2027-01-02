@@ -10,7 +10,7 @@ import { AGENT_KINDS, type AgentKind } from '@agentpwa/shared';
 import type { SessionSummary } from '@agentpwa/hub/api';
 import { getState, moveProject, needsAnswer, setProjectHidden, useStore, waitingCount } from '../lib/store.ts';
 import { sessionDetail } from '../lib/sessionOverview.ts';
-import { AGENT_LABEL, elapsed, paneStatus, projectListStyle, timeLabel } from '../lib/format.ts';
+import { agentLabel, elapsed, paneStatus, projectListStyle, timeLabel } from '../lib/format.ts';
 import { openTodo, selectSidebarSession, type LayoutState } from '../lib/layout.ts';
 import { aidbDbFor } from '../lib/aidb.ts';
 import { ProjectSessions } from './ProjectSessions.tsx';
@@ -264,7 +264,7 @@ function ProjectGroup({
         {dropAt && (
           <span aria-hidden="true" style={{ position: 'absolute', left: 0, right: 0, height: 2, background: 'var(--link)', pointerEvents: 'none', ...(dropAt === 'before' ? { top: -1 } : { bottom: -1 }) }} />
         )}
-        <button className="project-toggle" onClick={toggle} aria-expanded={!collapsed} data-hover={`${p.name} · ${p.path}（${AGENT_LABEL[p.agent]}）`}>
+        <button className="project-toggle" onClick={toggle} aria-expanded={!collapsed} data-hover={`${p.name} · ${p.path}（${agentLabel(p.agent)}）`}>
           <span className={`disclosure${collapsed ? '' : ' open'}`} aria-hidden="true">
             ▸
           </span>
@@ -291,7 +291,7 @@ function ProjectGroup({
           {p.registered && (
             <button
               className="btn btn-ghost btn-icon-sm"
-              aria-label={`${p.name}（${AGENT_LABEL[p.agent]}）のプロジェクト設定`}
+              aria-label={`${p.name}（${agentLabel(p.agent)}）のプロジェクト設定`}
               data-hover="プロジェクトの設定"
               aria-haspopup="dialog"
               onClick={(e) => onProjectSettings(p.key, settingsPoint(e))}
@@ -426,7 +426,7 @@ export function Sidebar({
           e.preventDefault();
         }} />
       {popup && folder && (
-        <SettingsPopup key={popup.key} kind="project" title={`${folder.name}（${AGENT_LABEL[folder.agent]}）の設定`}
+        <SettingsPopup key={popup.key} kind="project" title={`${folder.name}（${agentLabel(folder.agent)}）の設定`}
           point={popup.point} onClose={() => setPopup(null)}>
           <div className="dialog-body project-edit-fields">
             <ProjectSettings folder={folder} index={index} count={folders.length} compact />

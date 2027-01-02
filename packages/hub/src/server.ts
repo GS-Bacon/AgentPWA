@@ -25,7 +25,8 @@ import { findAllowedFolder, findMachine, normalizeNoticeKinds, NOTICE_KINDS, typ
 import { downloadDisposition, extraViewerRoots, fileHeaders, resolveProjectFile, toInfo } from './files.ts';
 import { readViewerValue, writeViewerValue, MAX_VIEWER_VALUE } from './viewer-store.ts';
 import { filterMentions, listMentions } from './mentions.ts';
-import { createProject, listDirs, validateWorkspace, workspaceRepositories, reorderProjects, targetOf, updateAgentDefaults, updateDesktopNotify, updateProject, type ProjectDeps } from './projects.ts';
+import { acpId, parseAcpProfiles, preset, presets } from './acp-config.ts';
+import { editConfig, createProject, listDirs, validateWorkspace, workspaceRepositories, reorderProjects, targetOf, updateAgentDefaults, updateDesktopNotify, updateProject, type ProjectDeps } from './projects.ts';
 import { deleteMachine, saveMachine, type MachineConfigDeps } from './machine-config.ts';
 import type { MachineFs } from './machine-fs.ts';
 import type { MachineManager } from './machines.ts';
@@ -335,7 +336,8 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
 
   async function info(req: FastifyRequest): Promise<HubInfo> {
     // 画面の表示用なので、期限切れでも前の結果をすぐ返す（裏で取り直す）
-    const auths = await Promise.all(AGENT_KINDS.map((a) => manager.checkAuth(a, false, undefined, { allowStale: true })));
+    const kinds = [...AGENT_KINDS, ...(config.acpAgents ?? []).map(acpId)];
+    const auths = await Promise.all(kinds.map((a) => manager.checkAuth(a, false, undefined, { allowStale: true })));
     return {
       projectScopes: true,
       delegations: true,
@@ -343,8 +345,9 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
       user: req.tailscaleUser,
       folders: config.folders,
       projectTrash: config.projectTrash?.map(({ id, path, machine, deletedAt }) => ({ id, path, machine, deletedAt })),
-      agents: Object.fromEntries(AGENT_KINDS.map((a, i) => [a, { auth: auths[i], fake: opts.fakeAgents.includes(a), ...manager.features(a) }])) as HubInfo['agents'],
-      usage: agentRecord((a) => manager.usageOf(a)),
+      acpPresets: req.tailscaleUser ? undefined : Object.keys(presets),
+      agents: Object.fromEntries(kinds.map((a, i) => [a, { auth: auths[i], fake: opts.fakeAgents.includes(a), ...manager.features(a) }])) as HubInfo['agents'],
+      usage: Object.fromEntries(kinds.map(a => [a, manager.usageOf(a)])) as HubInfo['usage'],
       configPath: opts.configPath,
       protocolVersion: PROTOCOL_VERSION,
       projectRoots: config.projectRoots,
@@ -577,6 +580,27 @@ export async function buildServer(opts: ServerOptions): Promise<FastifyInstance>
     const ok = await opts.desktop.show({ title: 'AgentPWA の通知の試し', body: 'Hub のPCに Windows の通知が届きます', url: opts.notifier.toastUrl('/'), tag: 'agentpwa-test' });
     if (!ok) throw new HttpError(502, 'Windows の通知を出せませんでした（Hub のログを見てください）');
     return { ok: true };
+  });
+
+  // 画面から登録できるのは固定のコマンドのみ。独自プログラムは PC の設定で明示する。
+  app.post('/api/agents/acp', async req => {
+    if (req.tailscaleUser || req.caller?.kind !== 'user' || req.headers['sec-fetch-site'] !== 'same-origin') {
+      throw new HttpError(403, 'この PC の画面から操作してください');
+    }
+    const selected = preset((req.body as { name?: unknown } | undefined)?.name);
+    if (!selected) throw new HttpError(400, 'ACP の候補を選んでください');
+    let updated: typeof config.acpAgents;
+    await editConfig(opts.configPath, raw => {
+      const profiles = parseAcpProfiles(raw.acpAgents);
+      if (profiles.some(p => p.name.toLowerCase() === selected.name.toLowerCase())) throw new HttpError(409, '登録済みです');
+      if (profiles.length >= 32) throw new HttpError(400, '登録数の上限です');
+      raw.acpAgents = [...((raw.acpAgents ?? []) as unknown[]), selected.name];
+      updated = [...profiles, selected];
+      return true;
+    });
+    config.acpAgents = updated;
+    manager.notifyConfigChanged();
+    return { agent: acpId(selected) };
   });
 
   // アクセスの許可（設定ファイルの allowedUsers）。許可待ちは、許可されていないユーザーが開こうとしたときに覚える

@@ -5,7 +5,9 @@
   "type": "module",
   "description": "AgentPWA の共通プロトコル（Hub / Driver / Web の契約）",
   "exports": {
-    ".": "./src/protocol.ts"
+    ".": "./src/protocol.ts",
+    "./idle": "./src/idle.ts",
+    "./launcher": "./src/launcher.ts"
   },
   "types": "./src/protocol.ts"
 }

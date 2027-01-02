@@ -4,7 +4,7 @@
 import type { FolderEntry, SessionSummary } from '@agentpwa/hub/api';
 import { aidbDbFor } from '../../lib/aidb.ts';
 import { insertRefs, refTargetFor, sessionsForDb } from '../../lib/aidbRefs.ts';
-import { AGENT_LABEL } from '../../lib/format.ts';
+import { agentLabel } from '../../lib/format.ts';
 import { getState, openSession, setDraft, showInfo, showToast } from '../../lib/store.ts';
 import type { MenuItem } from '../common.tsx';
 import { startSessionIn } from '../NewSession.tsx';
@@ -66,7 +66,7 @@ export function refMenuItems({
   if (folder && !targets.some(f => f.agent === folder.agent && f.path === folder.path)) targets.unshift(folder);
   for (const target of targets) {
     items.push({
-      label: `${AGENT_LABEL[target.agent]} で新しいセッション（${target.name}）`,
+      label: `${agentLabel(target.agent)} で新しいセッション（${target.name}）`,
       onClick: () => void startWithRefs(target, [id]),
     });
   }

@@ -370,3 +370,4 @@ SSH 先のマシンは、そのマシンで常駐する Runner（`packages/runne
 | 2027-01-01 | 20 | 会話・プロジェクトに限定した許可のため、任意の `approval_request.commandRule` と照合専用の `StartOptions.checkCommandGrant` を追加。 | Codex |
 | 2027-01-01 | 20 | コマンド承認に任意の `prefixRule` と、その候補だけを次回以降も許可する選択肢 `allow_prefix` を追加。 | Codex |
 | 2027-01-01 | 20 | `StartOptions.projectOperation` を任意追加。Hub が依頼元を固定し、委任の判定・保留・実行を共用する。 | Codex |
+| 2027-01-02 | 20 | 追加の接続先 `acp-名前` を AgentKind に加えた。AGENT_KINDS は組み込みの一覧。追加分の表示には HubInfo.agents と agentLabel を使う。独自の認証確認でローカル実行を示す local を追加。プロセス起動の型と待機時の休止処理を共用。既存の ID と再開方法は維持。 | Codex |

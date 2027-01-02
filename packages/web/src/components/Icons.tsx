@@ -1,4 +1,4 @@
-import { AGENT_LABEL, type AgentKind } from '@agentpwa/shared';
+import { agentLabel, type AgentKind } from '@agentpwa/shared';
 // 線のアイコン（装飾なので aria-hidden）
 import type { ReactNode } from 'react';
 import { AGENT_COLOR } from '../lib/format.ts';
@@ -102,7 +102,7 @@ const AGENT_ICON: Record<AgentKind, string> = {
 
 /** AI のアイコン（Claude は橙の吹き出し、Codex は青の </>）。プロジェクトに固定された AI を示す */
 export function AgentIcon({ agent, size = 14 }: { agent: AgentKind; size?: number }) {
-  const color = AGENT_COLOR[agent];
+  const color = AGENT_COLOR[agent] ?? 'var(--teal)';
   return (
     <svg
       width={size}
@@ -114,10 +114,10 @@ export function AgentIcon({ agent, size = 14 }: { agent: AgentKind; size?: numbe
       strokeLinecap="round"
       strokeLinejoin="round"
       role="img"
-      aria-label={AGENT_LABEL[agent]}
+      aria-label={agentLabel(agent)}
       style={{ flex: 'none', verticalAlign: '-2px' }}
     >
-      <path d={AGENT_ICON[agent]} />
+      <path d={AGENT_ICON[agent] ?? 'M12 2l9 5v10l-9 5-9-5V7zM3 7l9 5 9-5M12 12v10'} />
     </svg>
   );
 }

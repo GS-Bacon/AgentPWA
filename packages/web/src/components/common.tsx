@@ -3,7 +3,7 @@ import { OutputMenu } from './Outputs.tsx';
 import { copyText } from './PathMarkdown.tsx';
 import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { AGENT_LABEL, type AgentKind } from '@agentpwa/shared';
+import { agentLabel, type AgentKind } from '@agentpwa/shared';
 import { usageSnapshot } from '../lib/overview.ts';
 import type { SessionSummary, UsageInfo } from '@agentpwa/hub/api';
 import { api } from '../lib/api.ts';
@@ -401,12 +401,12 @@ export function UsageCompact({ agent, usage, now }: { agent: AgentKind; usage: U
   const own = Object.values(sessions).filter(s => !s.archived && s.agent === agent);
   const running = own.filter(s => s.status === 'running').length;
   const rows = usage.map(raw => usageSnapshot(raw, now ?? Date.now()));
-  const detail = [AGENT_LABEL[agent] + '　作業中 ' + running + '　確認待ち ' + own.filter(s => s.rank <= 3).length,
+  const detail = [agentLabel(agent) + '　作業中 ' + running + '　確認待ち ' + own.filter(s => s.rank <= 3).length,
     ...rows.map(u => [u.label, u.percent === undefined ? '不明' : '残り ' + Math.max(0, 100 - Math.round(u.percent)) + '%', resetLabel(u.resetsAt, now)?.full].filter(Boolean).join(' · '))].join('\n');
   return <>
     <button className="usage-compact" ref={ref} data-hover={detail} aria-label={detail}
       onPointerUp={e => { if (e.pointerType === 'touch') setTouch(e.currentTarget.getBoundingClientRect()); }}>
-      <span className="usage-owner"><span><AgentIcon agent={agent} size={11}/> {AGENT_LABEL[agent]}</span>
+      <span className="usage-owner"><span><AgentIcon agent={agent} size={11}/> {agentLabel(agent)}</span>
         <span><span className="st-running">●</span> {running}</span></span>
       <span className="usage-lines">{rows.map((u,i) => {
         const [left, date] = (resetLabel(u.resetsAt, now)?.short ?? '').replace(/^あと/, '').split(' · ');
@@ -642,5 +642,5 @@ export function activateOnKey(run: () => void) {
 }
 
 export function agentTitle(agent: AgentKind): string {
-  return AGENT_LABEL[agent];
+  return agentLabel(agent);
 }

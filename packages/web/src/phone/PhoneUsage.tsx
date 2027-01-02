@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { AGENT_KINDS, AGENT_LABEL, type AgentKind } from '@agentpwa/shared';
+import { AGENT_KINDS, agentLabel, type AgentKind } from '@agentpwa/shared';
 import type { UsageInfo } from '@agentpwa/hub/api';
 import { UsageBar, usageColor, usageSuffix } from '../components/common.tsx';
 import { AgentIcon } from '../components/Icons.tsx';
@@ -21,7 +21,7 @@ function summary(rows: Reading[], agent: AgentKind): Reading[] {
   return ['/5h', '/w'].flatMap(period => {
     const matches = rows.filter(row => usageSuffix(row) === period);
     const normal = matches.find(row => /^(5時間|セッション枠|週間|week)/i.test(row.label)
-      || row.label.toLowerCase().startsWith(AGENT_LABEL[agent].toLowerCase() + ' '));
+      || row.label.toLowerCase().startsWith(agentLabel(agent).toLowerCase() + ' '));
     return matches.length ? [normal ?? matches[0]] : [];
   });
 }
@@ -29,7 +29,7 @@ function summary(rows: Reading[], agent: AgentKind): Reading[] {
 function UsageDetails({ agent, usage, now, close }: {
   agent: AgentKind; usage: UsageInfo[]; now: number; close: () => void;
 }) {
-  const name = AGENT_LABEL[agent];
+  const name = agentLabel(agent);
   return (
     <PhoneSheet label={name + t(' の利用枠', ' limits')} icon={<AgentIcon agent={agent} size={18} />} close={close}>
       <div className="dialog-body phone-usage-details" {...autoScrollbar}>
@@ -61,7 +61,7 @@ function UsageDetails({ agent, usage, now, close }: {
 export function PhoneUsage({ agent, now }: { agent?: AgentKind; now: number }) {
   const usage = useStore(s => s.usage);
   const [open, setOpen] = useState<AgentKind | null>(null);
-  const agents = (agent ? [agent] : AGENT_KINDS).filter(a => usage[a].length);
+  const agents = (agent ? [agent] : AGENT_KINDS).filter(a => usage[a]?.length);
   if (!agents.length) return null;
   return (
     <>
@@ -71,7 +71,7 @@ export function PhoneUsage({ agent, now }: { agent?: AgentKind; now: number }) {
           const label = rows.map(u => u.label + ' ' + (u.expired ? t('更新待ち', 'Awaiting update') : percentText(u))).join(', ');
           return (
             <button type="button" key={a} aria-haspopup="dialog" aria-expanded={open === a}
-              aria-label={AGENT_LABEL[a] + t(' 使用率 ', ' usage ') + label} onClick={() => setOpen(a)}>
+              aria-label={agentLabel(a) + t(' 使用率 ', ' usage ') + label} onClick={() => setOpen(a)}>
               {!agent && <AgentIcon agent={a} size={14} />}
               {!rows.length && '…'}
               {rows.map(row => (
@@ -87,7 +87,7 @@ export function PhoneUsage({ agent, now }: { agent?: AgentKind; now: number }) {
           );
         })}
       </div>
-      {open && <UsageDetails agent={open} usage={usage[open]} now={now} close={() => setOpen(null)} />}
+      {open && <UsageDetails agent={open} usage={usage[open] ?? []} now={now} close={() => setOpen(null)} />}
     </>
   );
 }

@@ -3,7 +3,8 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { AGENT_KINDS, DEFAULT_AGENT, agentRecord, isAgentKind, DEFAULT_PERMISSION_MODE, EFFORT_LEVELS, PERMISSION_MODES, type AgentKind, type PermissionMode } from '@agentpwa/shared';
+import { parseAcpProfiles, type AcpProfile } from './acp-config.ts';
+import { isAcpKind, AGENT_KINDS, DEFAULT_AGENT, agentRecord, isAgentKind, DEFAULT_PERMISSION_MODE, EFFORT_LEVELS, PERMISSION_MODES, type AgentKind, type PermissionMode } from '@agentpwa/shared';
 import type { TrashEntry, AgentDefaults, DesktopNotifySettings, FolderEntry, MachineEntry, MachineOsName, NoticeKind, ProjectColor, ProjectTag } from './api.ts';
 
 export const MODEL_INVALID = 'モデル名が正しくありません（英数字と . _ - : [ ] だけ、100文字まで）';
@@ -22,6 +23,7 @@ export function normalizeAgentDefaults(value: unknown): Record<AgentKind, AgentD
   if (value === undefined || value === null) return out;
   if (typeof value !== 'object' || Array.isArray(value)) return 'agentDefaults は { "claude": { "model": …, "effort": … }, "codex": { … } } の形にしてください';
   for (const [agent, v] of Object.entries(value as Record<string, unknown>)) {
+    if (isAcpKind(agent)) return 'ACP の既定値は CLI 側で設定してください';
     if (!isAgentKind(agent)) return `agentDefaults の AI は ${AGENT_KINDS.join(' / ')} にしてください: ${agent}`;
     if (v === undefined || v === null) continue;
     if (typeof v !== 'object' || Array.isArray(v)) return `agentDefaults.${agent} は { "model": …, "effort": … } の形にしてください`;
@@ -105,6 +107,7 @@ export function normalizeViewerUrl(value: unknown): string | null {
 }
 
 export interface HubConfig {
+  acpAgents?: AcpProfile[];
   /** 待ち受けポート（127.0.0.1 固定） */
   port: number;
   /** 一覧に出すマシン名 */
@@ -341,6 +344,7 @@ function validate(c: HubConfig, file: string): HubConfig {
   if (c.viewerRoots !== undefined && (!Array.isArray(c.viewerRoots) || c.viewerRoots.some((r) => typeof r !== 'string' || !path.isAbsolute(r)))) {
     errors.push('viewerRoots は絶対パスの配列にしてください');
   }
+  if (c.acpAgents !== undefined) c.acpAgents = parseAcpProfiles(c.acpAgents);
   const agentDefaults = normalizeAgentDefaults(c.agentDefaults);
   if (typeof agentDefaults === 'string') errors.push(agentDefaults);
   else c.agentDefaults = agentDefaults;
@@ -354,6 +358,8 @@ function validate(c: HubConfig, file: string): HubConfig {
   if (errors.length) throw new Error(`設定ファイル ${file} の誤り:\n- ${errors.join('\n- ')}`);
   for (const f of c.folders ?? []) {
     const label = f.name ?? f.path;
+    if (isAcpKind(f.agent) && (f.allowFullAuto || (f.defaultPermissionMode && f.defaultPermissionMode !== 'ask') ||
+        f.workspace?.length || (f.machine && f.machine !== 'local'))) errors.push('ACP はこの PC の単一フォルダ・毎回確認のみです');
     if (f.agent !== undefined && !isAgentKind(f.agent)) errors.push(`folders の agent は ${AGENT_KINDS.join(' / ')} にしてください: ${label}`);
     if (f.allowFullAuto !== undefined && typeof f.allowFullAuto !== 'boolean') errors.push(`folders の allowFullAuto は true か false にしてください: ${label}`);
     if (f.defaultPermissionMode !== undefined && !PERMISSION_MODES.includes(f.defaultPermissionMode)) {
@@ -405,7 +411,7 @@ function validate(c: HubConfig, file: string): HubConfig {
     path: normalizeMachinePath(f.path, machineOsOf(c, f.machine)),
     agent: f.agent ?? DEFAULT_AGENT,
     allowFullAuto: f.allowFullAuto === true,
-    defaultPermissionMode: f.defaultPermissionMode ?? DEFAULT_PERMISSION_MODE,
+    defaultPermissionMode: isAcpKind(f.agent) ? 'ask' : f.defaultPermissionMode ?? DEFAULT_PERMISSION_MODE,
     ...(f.color ? { color: f.color } : {}),
     ...(f.workspace?.length ? { workspace: f.workspace } : {}),
     ...(f.tags?.length ? { tags: f.tags } : {}),
@@ -500,13 +506,14 @@ export function projectDefaultMode(config: HubConfig, cwd: string, agent: AgentK
  * full_auto は、許可リストで allowFullAuto: true にしたプロジェクトだけ。それ以外のモードは制限しない。
  */
 export function isModeAllowed(config: HubConfig, cwd: string, agent: AgentKind, mode: PermissionMode): boolean {
+  if (isAcpKind(agent)) return mode === 'ask';
   if (mode !== 'full_auto') return true;
   const f = findAllowedFolder(config, cwd, agent);
   return f?.allowFullAuto === true && !f.workspace?.length;
 }
 
 /**
- * 設定ファイルの変更を見張り、再起動なしで反映できる項目（folders / projectRoots / allowedUsers / allowLocalhost / machineName / agentDefaults / aidb / desktopNotify / viewerRoots）を
+ * 設定ファイルの変更を見張り、再起動なしで反映できる項目（acpAgents / folders / projectRoots / allowedUsers / allowLocalhost / machineName / agentDefaults / aidb / desktopNotify / viewerRoots）を
  * config に書き戻す。port・claudePath・codex・codexPath・dataDir・localRunner の変更は Hub の再起動が必要。
  */
 export function watchConfig(file: string, config: HubConfig, onChange: (changed: boolean) => void): () => void {
@@ -521,6 +528,7 @@ export function watchConfig(file: string, config: HubConfig, onChange: (changed:
       lastText = text;
       // Hub 自身が書き込んで、すでに反映してあるときは、各端末へもう一度知らせない（onChange の changed が false）
       const changed = reloadableKey(next) !== reloadableKey(config);
+      config.acpAgents = next.acpAgents;
       config.folders = next.folders;
       config.projectTrash = next.projectTrash;
       config.projectRoots = next.projectRoots;
@@ -559,7 +567,7 @@ function readText(file: string): string | null {
 
 /** 再起動なしで反映する項目を、キーの順によらない文字列にする（読み直しで中身が変わったかを比べる） */
 function reloadableKey(c: HubConfig): string {
-  return stableJson([c.projectTrash, c.folders, c.projectRoots, c.allowedUsers, c.personalOnly, c.ownerLogin, c.allowLocalhost, c.machineName, c.agentDefaults, c.machines, c.aidb, c.desktopNotify, c.viewerRoots]);
+  return stableJson([c.acpAgents, c.projectTrash, c.folders, c.projectRoots, c.allowedUsers, c.personalOnly, c.ownerLogin, c.allowLocalhost, c.machineName, c.agentDefaults, c.machines, c.aidb, c.desktopNotify, c.viewerRoots]);
 }
 
 export function stableJson(v: unknown): string {

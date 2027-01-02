@@ -3,7 +3,7 @@ import { t } from './lang.ts';
 import { PERMISSION_MODES, type AgentKind, type PermissionMode } from '@agentpwa/shared';
 import type { ProjectColor, SessionSummary } from '@agentpwa/hub/api';
 
-export { AGENT_LABEL } from '@agentpwa/shared';
+export { agentLabel } from '@agentpwa/shared';
 export const AGENT_COLOR: Record<AgentKind, string> = { claude: 'var(--claude)', codex: 'var(--codex)' };
 
 /** プロジェクトの色（styles.css の :root のパレットを指す。並びは設定画面の並び） */

@@ -1241,3 +1241,20 @@ describe('本人が委任した操作', () => {
     expect((await call('POST', url, web, { receipt, ok: true })).statusCode).toBe(409);
   });
 });
+
+it('ACP 登録はこの PC の画面の固定候補だけ。実行中の接続は維持する', async () => {
+  const { call, asSession, a, b, manager, config, codex } = await setup();
+  const url = '/api/agents/acp';
+  const headers = { ...BROWSER, 'sec-fetch-site': 'same-origin' };
+  const body = { name: 'Gemini' };
+  for (const h of [asSession(a.id), LOCAL, TS, BROWSER]) expect((await call('POST', url, h, body)).statusCode).toBe(403);
+  expect((await call('POST', url, headers, { name: '../x' })).statusCode).toBe(400);
+  expect((await call('POST', url, headers, body)).statusCode).toBe(200);
+  expect((await call('POST', url, headers, body)).statusCode).toBe(409);
+  expect(config.acpAgents).toEqual([{ name: 'Gemini', command: 'gemini', args: ['--acp'] }]);
+  const info = (await call('GET', '/api/info', BROWSER)).json();
+  expect(info.agents['acp-Gemini']).toMatchObject({ rewind: false, fork: false, attachments: false });
+  await manager.action(b.id, { type: 'send', text: '続き' });
+  expect(codex.starts).toHaveLength(1);
+  expect(codex.actions.at(-1)?.sessionId).toBe(b.id);
+});

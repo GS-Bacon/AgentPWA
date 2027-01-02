@@ -4,12 +4,12 @@ import { t } from '../lib/lang.ts';
 // マシンは、このPCと SSH のマシン（設定の machines）。作り方は「既存のフォルダを選ぶ」「新しいフォルダを作る」「git clone」。
 import { useDialog } from './useDialog.ts';
 import { useEffect, useRef, useState } from 'react';
-import { AGENT_KINDS, DEFAULT_AGENT, DEFAULT_PERMISSION_MODE, PERMISSION_MODES, type AgentKind, type PermissionMode } from '@agentpwa/shared';
+import { isAcpKind, AGENT_KINDS, DEFAULT_AGENT, DEFAULT_PERMISSION_MODE, PERMISSION_MODES, type AgentKind, type PermissionMode } from '@agentpwa/shared';
 import type { DirListing, FolderEntry, MachineStatus } from '@agentpwa/hub/api';
 import { DbChoice, connectDb } from './ProjectDb.tsx';
 import { api } from '../lib/api.ts';
 import { showInfo, showToast, useStore } from '../lib/store.ts';
-import { AGENT_COLOR, AGENT_LABEL, MODE_LABEL } from '../lib/format.ts';
+import { AGENT_COLOR, agentLabel, MODE_LABEL } from '../lib/format.ts';
 import { confirmFullAuto } from '../lib/sessionActions.ts';
 import { AgentIcon, IconClose } from './Icons.tsx';
 
@@ -67,10 +67,11 @@ export function NewProjectForm({
   const [url, setUrl] = useState('');
   const [name, setName] = useState('');
   // SSH のマシンでは、つながっていて、そのマシンで使える AI だけ（ログインしているかは作るときに Hub が確かめる）
+  const agents = info && !remote ? Object.keys(info.agents) as AgentKind[] : AGENT_KINDS;
   const usable = (a: AgentKind) => (remote ? remote.state === 'ready' && remote.agents.includes(a) : info?.agents[a]?.auth.ok === true);
   const [selectedAgent, setAgent] = useState<AgentKind>(DEFAULT_AGENT);
   // 接続先や認証の変更後も、選択できる AI を先頭から探す。
-  const agent = usable(selectedAgent) ? selectedAgent : AGENT_KINDS.find(usable) ?? selectedAgent;
+  const agent = usable(selectedAgent) ? selectedAgent : agents.find(usable) ?? selectedAgent;
   const [allowFullAuto, setAllowFullAuto] = useState(false);
   const [defaultMode, setDefaultMode] = useState<PermissionMode>(DEFAULT_PERMISSION_MODE);
   const [template, setTemplate] = useState('');
@@ -129,8 +130,8 @@ export function NewProjectForm({
         machine: machine || undefined,
         name: name.trim() || undefined,
         agent,
-        allowFullAuto,
-        defaultPermissionMode: defaultMode,
+        allowFullAuto: !isAcpKind(agent) && allowFullAuto,
+        defaultPermissionMode: isAcpKind(agent) ? 'ask' : defaultMode,
       });
       showInfo(`プロジェクト「${f.name}」を作りました`);
       if (template && !machine) {
@@ -182,7 +183,7 @@ export function NewProjectForm({
               {e.name}
             </span>
             {e.registeredAgents.length > 0 && (
-              <span className="muted" style={{ fontSize: 12, flex: 'none', display: 'flex', alignItems: 'center', gap: 4 }} data-hover={e.registeredAgents.map((a) => AGENT_LABEL[a]).join('・') + ' で登録済み'}>
+              <span className="muted" style={{ fontSize: 12, flex: 'none', display: 'flex', alignItems: 'center', gap: 4 }} data-hover={e.registeredAgents.map((a) => agentLabel(a)).join('・') + ' で登録済み'}>
                 {e.registeredAgents.map((a) => (
                   <AgentIcon key={a} agent={a} size={12} />
                 ))}
@@ -309,7 +310,7 @@ export function NewProjectForm({
               <>
                 登録するフォルダ: <span className="mono">{target}</span>
                 {mode === 'existing' && currentRegistered && (
-                  <span style={{ color: 'var(--danger)' }}>（{AGENT_LABEL[agent]} のプロジェクトとして登録済みです。別の AI なら登録できます）</span>
+                  <span style={{ color: 'var(--danger)' }}>（{agentLabel(agent)} のプロジェクトとして登録済みです。別の AI なら登録できます）</span>
                 )}
               </>
             ) : mode === 'existing' ? (
@@ -324,11 +325,11 @@ export function NewProjectForm({
         <Legend>{t("使う AI（プロジェクトごとに固定）", "AI for this project")}</Legend>
         {!machine ? <DbChoice value={template} change={setTemplate} /> : <p>{t("SSH 先の AIDB は未対応です。", "AIDB on remote SSH hosts is not supported yet.")}</p>}
         <div style={listBox}>
-          {AGENT_KINDS.map((a) => (
+          {agents.map((a) => (
             <label key={a} className={`choice${agent === a ? ' checked' : ''}`} style={usable(a) ? undefined : { opacity: 0.5 }}>
               <input type="radio" name="np-agent" checked={agent === a} disabled={!usable(a)} onChange={() => setAgent(a)} />
               <span style={{ flex: '1 1 auto', display: 'flex', alignItems: 'center', gap: 6, color: AGENT_COLOR[a] }}>
-                <AgentIcon agent={a} /> {AGENT_LABEL[a]}
+                <AgentIcon agent={a} /> {agentLabel(a)}
               </span>
               {!usable(a) && <span className="muted" style={{ fontSize: 12, flex: 'none' }}>{t("このマシンでは使えません", "Unavailable on this machine")}</span>}
             </label>
@@ -340,7 +341,7 @@ export function NewProjectForm({
           {t("名前", "Name")}
           <input className="input" value={name} placeholder={target ? baseName(target) : t("フォルダ名", "Folder name")} onChange={(e) => setName(e.target.value)} />
         </label>
-        <label className="field">
+        {isAcpKind(agent) ? <span className="muted">ACP の許可要求は毎回確認</span> : <label className="field">
           {t("既定の権限モード", "Default permissions")}
           <select className="select" value={defaultMode} onChange={(e) => setDefaultMode(e.target.value as PermissionMode)} style={defaultMode === 'full_auto' ? { color: 'var(--attention)' } : undefined}>
             {PERMISSION_MODES.map((m) => (
@@ -350,12 +351,12 @@ export function NewProjectForm({
               </option>
             ))}
           </select>
-        </label>
+        </label>}
       </div>
-      <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, padding: '12px 16px 16px' }}>
+      {!isAcpKind(agent) && <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, padding: '12px 16px 16px' }}>
         <input type="checkbox" checked={allowFullAuto} onChange={(e) => void toggleFullAuto(e.target.checked)} />
         <span style={allowFullAuto ? { color: 'var(--attention)' } : undefined}>{t("このプロジェクトで「すべて自動」を許可する", "Enable Allow everything for this project")}</span>
-      </label>
+      </label>}
     </>
   );
 

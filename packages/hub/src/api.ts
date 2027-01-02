@@ -313,6 +313,7 @@ export interface TrashEntry {
 }
 
 export interface HubInfo {
+  acpPresets?: string[];
   projectScopes?: boolean;
   delegations?: boolean;
   projectTrash?: Pick<TrashEntry, 'id' | 'path' | 'machine' | 'deletedAt'>[];

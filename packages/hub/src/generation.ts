@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { AGENT_KINDS, type AgentDriver, type AgentKind } from '@agentpwa/shared';
+import { AGENT_KINDS, type AgentDriver, type AgentKind, type BuiltinAgent } from '@agentpwa/shared';
 import { createClaudeDriver } from '@agentpwa/driver-claude';
 import { AidbHub, startAidbServer, type AidbNotice } from './aidb.ts';
 import { AidbRefs } from './aidb-refs.ts';
@@ -62,7 +62,7 @@ export async function prepare(host: Host, commit: string | undefined, previous?:
   const codex = await loadCodexDriver(config.codex, config.codexPath);
   if (previous && config.codex === 'driver' && codex.fake) throw new Error('新版の Driver を読み込めません');
   const remoteCodex = previous ? await import('@agentpwa/driver-codex') as CodexDriverModule : undefined;
-  const localDrivers: Record<AgentKind, AgentDriver> = {
+  const localDrivers: Record<BuiltinAgent, AgentDriver> = {
     claude: createClaudeDriver({
       claudePath: config.claudePath,
       ...(localRunner ? { launcher: localRunner.launcher } : {}),
@@ -71,7 +71,7 @@ export async function prepare(host: Host, commit: string | undefined, previous?:
     }),
     codex: codex.driver,
   };
-  const drivers = new Map(AGENT_KINDS.map((kind) => [kind, localDrivers[kind]]));
+  const drivers = new Map<AgentKind, AgentDriver>(AGENT_KINDS.map((kind) => [kind, localDrivers[kind]]));
   const manager = new SessionManager(store, drivers, config);
   manager.setRemoteResolver((agent, cwd) => {
     const folder = findAllowedFolder(config, cwd, agent);

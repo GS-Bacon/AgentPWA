@@ -405,3 +405,15 @@ describe('担当範囲の設定', () => {
     expect(loadConfig(configPath).config.folders[0].scope).toBeUndefined();
   });
 });
+
+it('ACP と組み込み AI を同じフォルダに登録でき、再読込でも権限を広げない', async () => {
+  const folder = path.join(root, 'alpha');
+  const req = { mode: 'existing', path: folder, agent: 'acp-Local' } as const;
+  await expect(createProject(deps(), { ...req, allowFullAuto: true })).rejects.toThrow('毎回確認');
+  await createProject(deps(), req);
+  const loaded = loadConfig(configPath).config;
+  expect(loaded.folders.map(f => f.agent)).toEqual(['claude', 'acp-Local']);
+  expect(loaded.folders[1].defaultPermissionMode).toBe('ask');
+  const dirs = await listDirs(loaded, root);
+  expect(dirs.entries.find(e => e.name === 'alpha')?.registeredAgents).toEqual(['claude', 'acp-Local']);
+});

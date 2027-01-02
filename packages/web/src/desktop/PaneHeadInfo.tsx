@@ -4,7 +4,7 @@ import { needsAnswer } from '../lib/store.ts';
 import { elapsed, paneStatus } from '../lib/format.ts';
 import { sessionDetail, type SessionJob } from '../lib/sessionOverview.ts';
 import type { SessionSummary } from '@agentpwa/hub/api';
-import { AGENT_LABEL } from '@agentpwa/shared';
+import { agentLabel } from '@agentpwa/shared';
 import { SessionHeading } from '../components/SessionHeading.tsx';
 import { HoverCard, useHoverAnchor } from '../components/HoverCard.tsx';
 
@@ -27,7 +27,7 @@ export function PaneHeadInfo({ s, job, paneNo, now }: {
             <div className="hover-card-text hover-card-title">{sessionDetail(s)}</div>
             <div>
               <span className="muted">プロジェクト </span>
-              {s.folderName}（{s.machine}） · {AGENT_LABEL[s.agent]} {job && ' · 案件 ' + job.label}
+              {s.folderName}（{s.machine}） · {agentLabel(s.agent)} {job && ' · 案件 ' + job.label}
             </div>
             <div className="muted mono">{s.cwd}</div>
             <div className="hover-card-foot">ドラッグしてペインを移動・分割</div>

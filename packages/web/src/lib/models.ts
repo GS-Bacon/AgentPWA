@@ -32,7 +32,7 @@ export const MODELS: Record<AgentKind, { value: string; label: string }[]> = {
  * 一覧の more（古い版など）は後ろに回す
  */
 export function modelChoices(agent: AgentKind, list: readonly ModelInfo[] | undefined): { value: string; label: string }[] {
-  if (!list?.length) return MODELS[agent];
+  if (!list?.length) return MODELS[agent] ?? [{ value: '', label: '既定' }];
   const ordered = [...list.filter((m) => !m.more), ...list.filter((m) => m.more)];
   return [{ value: '', label: '既定' }, ...ordered.map((m) => ({ value: m.value, label: m.label }))];
 }
@@ -43,7 +43,7 @@ export function modelChoices(agent: AgentKind, list: readonly ModelInfo[] | unde
  */
 export function effortChoices(agent: AgentKind, model: string | undefined, list: readonly ModelInfo[] | undefined): readonly EffortLevel[] {
   const m = list?.length ? (model ? list.find((x) => x.value === model) ?? list.find((x) => x.resolvedModel === model) : list.find((x) => x.isDefault)) : undefined;
-  return m?.efforts ?? EFFORTS[agent];
+  return m?.efforts ?? EFFORTS[agent] ?? [];
 }
 
 /** Driver の一覧の表示名（正式名 → 表示名）。固定の RESOLVED_LABEL に無い名前を引くのに使う */
@@ -103,7 +103,7 @@ export function resolvedModelLabel(resolved: string): string {
 
 /** モデルの表示名。一覧にない名前（正式名など）はそのまま出す */
 export function modelLabel(agent: AgentKind, model: string | undefined): string {
-  return MODELS[agent].find((m) => m.value === (model ?? ''))?.label ?? (model ? listedLabel.get(model) ?? resolvedModelLabel(model) : '既定');
+  return MODELS[agent]?.find((m) => m.value === (model ?? ''))?.label ?? (model ? listedLabel.get(model) ?? resolvedModelLabel(model) : '既定');
 }
 
 // ---- 既定の覚え書き ----

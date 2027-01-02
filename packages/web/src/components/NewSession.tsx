@@ -5,11 +5,11 @@ import { Textarea } from './Textarea.tsx';
 // プロジェクト（作業フォルダと AI の組）を選んで始める。同じフォルダの Claude と Codex のプロジェクトは別の行に出る。
 import { useDialog } from './useDialog.ts';
 import { useState } from 'react';
-import { DEFAULT_AGENT, PERMISSION_MODES, type AgentKind, type EffortLevel, type PermissionMode } from '@agentpwa/shared';
+import { isAcpKind, DEFAULT_AGENT, PERMISSION_MODES, type AgentKind, type EffortLevel, type PermissionMode } from '@agentpwa/shared';
 import type { FolderEntry, SessionSummary } from '@agentpwa/hub/api';
 import { createSession, showToast, useStore } from '../lib/store.ts';
 import { getDraftText, keepInitialPrompt, setDraftText, useDraftText } from '../lib/drafts.ts';
-import { AGENT_COLOR, AGENT_LABEL, MODE_LABEL, MODE_NOTE } from '../lib/format.ts';
+import { AGENT_COLOR, agentLabel, MODE_LABEL, MODE_NOTE } from '../lib/format.ts';
 import { confirmFullAuto } from '../lib/sessionActions.ts';
 import { EFFORT_LABEL, defaultEffortLabel, defaultModelOptionLabel, effortChoices, knownDefault, modelChoices } from '../lib/models.ts';
 import { useModelList } from '../lib/modelList.ts';
@@ -191,7 +191,7 @@ export function NewSessionForm({
                 </span>
                 <span className="mono muted ellipsis" style={{ fontSize: 11 }}>{f.path}</span>
               </span>
-              <span style={{ fontSize: 12, color: AGENT_COLOR[f.agent], flex: 'none' }}>{AGENT_LABEL[f.agent]}</span>
+              <span style={{ fontSize: 12, color: AGENT_COLOR[f.agent], flex: 'none' }}>{agentLabel(f.agent)}</span>
             </label>
           ))}
           <button
@@ -218,6 +218,7 @@ export function NewSessionForm({
           </label>
         </div>
       </fieldset>
+      {isAcpKind(agent) ? <p className="settings-help">ACP の許可要求は毎回確認します。モデルは CLI の設定を使います。</p> :
       <div style={{ padding: '16px 16px 0', display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 10 }}>
         <label className="field">
           {t("モデル", "Model")}
@@ -251,8 +252,8 @@ export function NewSessionForm({
             ))}
           </select>
         </label>
-      </div>
-      {MODE_NOTE[mode] && (
+      </div>}
+      {!isAcpKind(agent) && MODE_NOTE[mode] && (
         <p style={{ padding: '6px 16px 0', fontSize: 12, color: mode === 'full_auto' ? 'var(--attention)' : 'var(--fg-muted)' }}>
           {mode === 'full_auto' ? '⚠ ' : ''}
           {MODE_LABEL[mode]}: {MODE_NOTE[mode]}

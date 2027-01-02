@@ -51,6 +51,7 @@ async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
 }
 
 export const api = {
+  addAcp: (name: string) => req<{ agent: AgentKind }>('POST', '/api/agents/acp', { name }),
   operations: (folder: FolderEntry, offset = 0, query = '', settings?: { enabled: string[]; sources: string[]; revision: string }, revokeCommand?: string) =>
     req<{ policy: import('@agentpwa/hub/api').OperationSettings; history?: import('@agentpwa/hub/api').OperationPage }>(
       'POST', '/api/project-operations', { path: folder.path, agent: folder.agent, offset, query, settings, revokeCommand }),

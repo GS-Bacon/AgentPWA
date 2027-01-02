@@ -25,15 +25,28 @@ export function adaptiveIdleMs(free: number, total: number): number {
   return minutes * 60_000;
 }
 
-/** 登録順が画面の表示順。表示名は保存済みのセッション間メッセージでも使うため、一意にして維持する。 */
+/** 組み込みの表示順。表示名は保存済みのセッション間メッセージでも使うため、一意にして維持する。 */
 export const AGENT_LABEL = { claude: 'Claude', codex: 'Codex' } as const;
-export type AgentKind = keyof typeof AGENT_LABEL;
-export const AGENT_KINDS: readonly AgentKind[] = Object.keys(AGENT_LABEL) as AgentKind[];
+export type AcpKind = `acp-${string}`;
+export type BuiltinAgent = keyof typeof AGENT_LABEL;
+export type AgentKind = BuiltinAgent | AcpKind;
+
+/** 履歴とリンクは登録を外した後も読める。実行可否は Hub の登録簿で判断する。 */
+export function isAcpKind(value: unknown): value is AcpKind {
+  return typeof value === 'string' && /^acp-[\p{L}\p{N}][\p{L}\p{N}_.-]{0,39}$/u.test(value);
+}
+
+export function agentLabel(kind: AgentKind): string {
+  return isAcpKind(kind) ? kind.slice(4) + ' (ACP)' : AGENT_LABEL[kind];
+}
+
+/** 同梱の AI。追加分は Hub の接続先一覧から取得する。 */
+export const AGENT_KINDS: readonly BuiltinAgent[] = Object.keys(AGENT_LABEL) as BuiltinAgent[];
 /** AI の指定がなかった旧設定・リンク用 */
 export const DEFAULT_AGENT: AgentKind = 'claude';
 
 export function isAgentKind(value: unknown): value is AgentKind {
-  return typeof value === 'string' && Object.hasOwn(AGENT_LABEL, value);
+  return isAcpKind(value) || (typeof value === 'string' && Object.hasOwn(AGENT_LABEL, value));
 }
 
 /** AI ごとに独立した初期値を用意する。 */
@@ -167,7 +180,7 @@ const PEER_HEAD = /^\[AgentPWA\] セッション「([^\n]*)」（([^、\n]+)、I
 export function formatPeerMessage(from: PeerMessageFrom, text: string): string {
   const title = from.title.replace(/\s+/g, ' ').trim() || '無題';
   return (
-    `[AgentPWA] セッション「${title}」（${AGENT_LABEL[from.agent]}、ID: ${from.sessionId}）からのメッセージです。` +
+    `[AgentPWA] セッション「${title}」（${agentLabel(from.agent)}、ID: ${from.sessionId}）からのメッセージです。` +
     `返事が要るときは、このセッション ID 宛てに送ってください。\n\n${text}`
   );
 }
@@ -176,7 +189,8 @@ export function formatPeerMessage(from: PeerMessageFrom, text: string): string {
 export function parsePeerMessage(text: string): { from: PeerMessageFrom; text: string } | null {
   const m = PEER_HEAD.exec(text);
   if (!m) return null;
-  const agent = AGENT_KINDS.find((kind) => AGENT_LABEL[kind] === m[2]);
+  const acp = m[2].endsWith(' (ACP)') ? 'acp-' + m[2].slice(0, -6) : '';
+  const agent = isAcpKind(acp) ? acp : AGENT_KINDS.find((kind) => agentLabel(kind) === m[2]);
   if (!agent) return null;
   return { from: { title: m[1], agent, sessionId: m[3] }, text: text.slice(m[0].length) };
 }
@@ -230,13 +244,14 @@ export function splitAidbRefs(text: string): { text: string; db: string } | null
 /**
  * 認証状態の確認結果。
  * このアプリはサブスクリプション（Claude Pro/Max、ChatGPT プラン）での利用が前提。
+ * 独自 ACP の確認プログラムがローカル実行と判定したときは local を使う。
  * API キー（従量課金）で動きそうなときは auth: 'api_key' を返し、Hub は起動を拒否する。
  */
 export interface AuthCheck {
   ok: boolean;
   /** CLI のバージョンなど */
   version?: string;
-  auth: 'subscription' | 'api_key' | 'none' | 'unknown';
+  auth: 'subscription' | 'local' | 'api_key' | 'none' | 'unknown';
   /** UI に出す説明（例: 「ANTHROPIC_API_KEY が設定されています」） */
   detail?: string;
 }

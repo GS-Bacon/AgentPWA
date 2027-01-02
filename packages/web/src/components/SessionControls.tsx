@@ -4,7 +4,7 @@
 import { useCallback, useRef, useState } from 'react';
 import type { SessionSummary } from '@agentpwa/hub/api';
 import { MODE_LABEL } from '../lib/format.ts';
-import { PERMISSION_MODES, type PermissionMode, type EffortLevel } from '@agentpwa/shared';
+import { isAcpKind, PERMISSION_MODES, type PermissionMode, type EffortLevel } from '@agentpwa/shared';
 import { EFFORTS, EFFORT_LABEL, defaultModelOptionLabel, aliasModelLabel, defaultEffortLabel, modelSummary } from '../lib/models.ts';
 import { useDismiss } from './common.tsx';
 import { ContextDetail } from './ContextMeter.tsx';
@@ -13,6 +13,7 @@ import { MODE_SHORT, usePermissionSwitch, type PermissionSwitch } from './Permis
 
 export function SessionControls({ session }: { session: SessionSummary }) {
   const sw = usePermissionSwitch(session);
+  if (isAcpKind(session.agent)) return null;
   return <CombinedButton session={session} perm={sw} disabled={session.archived} />;
 }
 
@@ -57,7 +58,7 @@ function CombinedButton({ session: s, perm, disabled }: { session: SessionSummar
 export function MenuControls({ session, onPick }: { session: SessionSummary; onPick: () => void }) {
   const perm = usePermissionSwitch(session);
   const model = useModelSwitch(session);
-  if (session.archived) return null;
+  if (session.archived || isAcpKind(session.agent)) return null;
   return (
     <>
       <ControlsSection session={session} perm={perm} model={model} onPick={onPick} />

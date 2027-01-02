@@ -2,7 +2,7 @@ import type { ProjectTarget, TrashEntry } from '@agentpwa/hub/api';
 import { api } from './api.ts';
 import { askConfirm, run, showToast } from './store.ts';
 import { askText } from './textPrompt.ts';
-import { AGENT_LABEL } from './format.ts';
+import { agentLabel } from './format.ts';
 
 type Project = ProjectTarget & { name: string; archived?: boolean };
 
@@ -13,7 +13,7 @@ function target({ path, agent, machine }: Project): ProjectTarget {
 export async function toggleArchive(p: Project) {
   if (!p.archived && !(await askConfirm({
     title: 'プロジェクトをアーカイブ',
-    body: [p.name + '（' + AGENT_LABEL[p.agent] + '）', '実行中のセッションを停止します。フォルダと会話履歴は残り、解除すると元の一覧に戻ります。'],
+    body: [p.name + '（' + agentLabel(p.agent) + '）', '実行中のセッションを停止します。フォルダと会話履歴は残り、解除すると元の一覧に戻ります。'],
     confirmLabel: 'アーカイブ',
   }))) return;
   if (await run(() => api.archiveProject({ ...target(p), archived: !p.archived }))) {
@@ -30,7 +30,7 @@ export async function deleteProject(p: Project) {
     title: 'プロジェクトを削除',
     body: [
       preview.machineName + ' ／ ' + preview.path,
-      ...projects.map((x) => x.name + '（' + AGENT_LABEL[x.agent] + '）'),
+      ...projects.map((x) => x.name + '（' + agentLabel(x.agent) + '）'),
       ...(projects.length > 1 ? ['共有するすべてのプロジェクトが対象です。'] : []),
       ...(aidb ? ['.aidb 内の Todo データも移動します。'] : []),
       ...(git === 'dirty' ? ['未コミットの変更があります。'] : git === 'unknown' ? ['Git の変更状態を確認できません。'] : []),

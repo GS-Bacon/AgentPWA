@@ -8,7 +8,7 @@ import { WorkspaceEditor } from './Workspace.tsx';
 import { workspaceDefault } from '../lib/workspace.ts';
 import type { FolderEntry, ProjectColor, ProjectTag } from '@agentpwa/hub/api';
 import { moveProject, setProjectColor, setProjectHidden, setProjectScope, setProjectTags, setProjectViewerUrl, useStore } from '../lib/store.ts';
-import { AGENT_COLOR, AGENT_LABEL, MODE_LABEL, PROJECT_COLOR_VAR, PROJECT_COLOR_LABEL, PROJECT_COLORS } from '../lib/format.ts';
+import { AGENT_COLOR, agentLabel, MODE_LABEL, PROJECT_COLOR_VAR, PROJECT_COLOR_LABEL, PROJECT_COLORS } from '../lib/format.ts';
 import { AgentIcon } from './Icons.tsx';
 import { ProjectOperations } from './ProjectOperations.tsx';
 import { ProjectDb } from './ProjectDb.tsx';
@@ -256,7 +256,7 @@ export function ProjectSettings({ folder: f, index, count, compact, leave }: { f
   return (
     <>
       <span style={{ display: 'flex', alignItems: 'center', gap: 6, color: AGENT_COLOR[f.agent], fontSize: 13 }}>
-        <AgentIcon agent={f.agent} /> {AGENT_LABEL[f.agent]}
+        <AgentIcon agent={f.agent} /> {agentLabel(f.agent)}
         {/* 並び順（一覧の順。全端末で共有する） */}
         <span style={{ marginLeft: 'auto', display: 'flex', gap: 4 }}>
           <button className="btn btn-icon-sm" aria-label={`${f.name} を上へ`} data-hover="上へ" disabled={index === 0} onClick={() => moveProject(f, index - 1)}>

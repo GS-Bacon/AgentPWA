@@ -164,3 +164,4 @@ The original [request log and dated mapping tables](protocol.ja.md#5-エージ�
 | 2027-01-01 | 20 | 会話・プロジェクトに限定した許可のため、任意の `approval_request.commandRule` と照合専用の `StartOptions.checkCommandGrant` を追加。 | Codex |
 | 2027-01-01 | 20 | コマンド承認に任意の `prefixRule` と、その候補だけを次回以降も許可する選択肢 `allow_prefix` を追加。 | Codex |
 | 2027-01-01 | 20 | `StartOptions.projectOperation` を任意追加。Hub が依頼元を固定し、委任の判定・保留・実行を共用する。 | Codex |
+| 2027-01-02 | 20 | Extend AgentKind with configured ACP IDs. AGENT_KINDS enumerates built-ins. Use HubInfo.agents and agentLabel for the combined list. Add local authentication for verified local execution, shared launch types and idle release. Existing IDs and resume routes are unchanged. | Codex |
