@@ -37,10 +37,18 @@ export async function cli(args: string[], input?: string) {
     const { stdout } = await command;
     return args[0] === 'start' ? null : JSON.parse(stdout);
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === 'ENOENT') throw new HttpError(503, 'aidb が見つかりません。導入後に Hub を再起動してください');
-    // CLI の出力は鍵を含み得る。ブラウザにもログにも出さない。
-    throw new HttpError(503, args[0] === 'start' ? 'aidb が停止しています。PC で aidb start を確認してください' : 'aidb の操作に失敗しました。登録と書き込み権限を確認してください');
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') throw new HttpError(503, 'aidb が見つかりません。導入後に Hub を再起動してください', 'aidb が見つかりません');
+    // CLI の出力は鍵を含み得る。ブラウザにもログにも出さない。失敗の種類だけを残す。
+    throw new HttpError(503, args[0] === 'start' ? 'aidb が停止しています。PC で aidb start を確認してください' : 'aidb の操作に失敗しました。登録と書き込み権限を確認してください', failureKind(e));
   }
+}
+
+function failureKind(e: unknown): string {
+  const { code, killed } = e as { code?: unknown; killed?: boolean };
+  if (code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') return 'aidb の出力が大きすぎます';
+  if (killed) return 'aidb が時間内に応答しませんでした';
+  if (typeof code === 'number') return 'aidb が終了コード ' + code + ' で失敗しました';
+  return e instanceof SyntaxError ? 'aidb の応答を読み取れませんでした' : 'aidb を実行できませんでした';
 }
 
 let busy = false;

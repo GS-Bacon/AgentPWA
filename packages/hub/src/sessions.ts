@@ -16,6 +16,7 @@ import { SessionTokens } from './session-token.ts';
 import { EVENTS_PAGE, type Store } from './db.ts';
 import { restoreOverview, updateOverview } from './overview.ts';
 import { markWork } from './stall-watch.ts';
+import { changedLines, logToolEvent, type ToolLines } from './operation-log.ts';
 import { applyEvent, clearLater, effectiveEvents, isEmptySession, markLater, markRead, markUnread, newRecord, normalizeRecord, recoverAfterRestart, sortRecords, titleFromPrompt, toSummary, type SessionRecord } from './state.ts';
 
 /** フォークで新しいセッションに写すイベント（会話の表示に要るもの） */
@@ -54,6 +55,8 @@ export class HttpError extends Error {
   constructor(
     public readonly status: number,
     message: string,
+    /** 失敗の種類を表す固定の文。外部コマンドの出力やパスは入れない（会話のツールログに出る） */
+    public readonly reason?: string,
   ) {
     super(message);
   }
@@ -119,6 +122,8 @@ export interface SessionManagerEvents {
   /** セッションを削除した */
   removed: [string];
   event: [SessionEvent];
+  /** Driver から届いたツールイベント（ツールログ用に書き換える前のもの） */
+  tool: [string, Extract<DriverEvent, { type: 'tool' }>];
   usage: [AgentKind, UsageInfo[]];
   config: [];
 }
@@ -136,6 +141,8 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
   };
   private live = new Map<string, DriverSession>();
   delegations = new Map<string, import('./delegations.ts').PendingOperation>();
+  /** 委任した操作に結び付けるツールログの行（operation-log.ts） */
+  toolLines: ToolLines = new Map();
   private workspaceAtStart = new WeakMap<DriverSession, string>();
   workspaceTarget?: ProjectDeps['targetFor'];
 
@@ -193,6 +200,7 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
   /** 新版の検査後に実行する。保留中の質問・承認を含め、同じ DriverSession を使い続ける。 */
   takeOver(previous: SessionManager): void {
     this.delegations = previous.delegations ?? new Map();
+    this.toolLines = previous.toolLines ?? new Map();
     if (!previous.canSwitch() || previous.destination !== this.destination) throw new Error('切り替えの準備中です');
     previous.shuttingDown = true;
     if (previous.autoResumeTimer) clearTimeout(previous.autoResumeTimer);
@@ -1263,6 +1271,7 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
     this.closed.delete(id);
     this.live.delete(id);
     this.store.deleteSession(id);
+    this.toolLines.delete(id);
     this.emit('removed', id);
     const driver = this.driverFor(rec.agent, rec.cwd);
     if (!this.projectState(rec) && driver?.deleteHistory && rec.resumeToken) {
@@ -1509,7 +1518,14 @@ export class SessionManager extends EventEmitter<SessionManagerEvents> {
         this.emit('usage', rec.agent, [...m.values()]);
       }
     }
-    this.record(id, ev);
+    this.record(id, logToolEvent(this.toolLines, id, ev));
+    if (ev.type === 'tool') this.emit('tool', id, ev);
+  }
+
+  /** 委任した操作の状態を、依頼元のツールログの行に反映する */
+  refreshToolLines(id: string): void {
+    if (this.shuttingDown) return;
+    for (const ev of changedLines(this.toolLines, id)) this.record(id, ev);
   }
 
   /** 遅らせているセッション本体の保存を書き出す（Hub の終了時と、DEFERRED_SAVE_MS ごと） */

@@ -1,8 +1,8 @@
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { ApprovalRequest, Delegation } from '@agentpwa/hub/api';
 import { api } from '../lib/api.ts';
 import { deviceState, runDevice } from '../lib/deviceActions.ts';
-import { openSession, showUndo, useStore } from '../lib/store.ts';
+import { openSession, useStore } from '../lib/store.ts';
 import { useDialog } from './useDialog.ts';
 
 const labels: Record<Delegation['status'], string> = {
@@ -11,9 +11,7 @@ const labels: Record<Delegation['status'], string> = {
   conflict: '競合', failed: '失敗', unconfirmed: '結果未確認',
 };
 const active = (row: Delegation) => !!row.review || row.status === 'device';
-// 端末待ちはバックグラウンドで引き受ける。設定からは引き続き状況の確認・取消ができる。
-export const visibleInConversation = (row: Delegation) => !row.automatic || !['applying', 'ready', 'device', 'applied'].includes(row.status);
-const Reviews = createContext<{ rows: Delegation[]; open: (id: string) => void }>({ rows: [], open: () => {} });
+const Reviews = createContext<{ rows: Delegation[]; open: () => void }>({ rows: [], open: () => {} });
 
 // 審査の内容と一回限りの印は、本人だけが読める応答から通常の権限カードへ渡す。
 export function useDelegationApprovals(sessionId: string): ApprovalRequest[] {
@@ -25,19 +23,15 @@ export function useDelegationApprovals(sessionId: string): ApprovalRequest[] {
     }] : []);
 }
 
-export function DelegationButton({ sessionId }: { sessionId?: string }) {
+/** 設定から、操作の履歴と未実行の依頼を開く。会話中の結果はツールログに出る */
+export function DelegationButton() {
   const { rows, open } = useContext(Reviews);
-  const [dismissed, hide] = useState('');
-  const own = rows.filter(r => !sessionId || (r.sessionId === sessionId && visibleInConversation(r)));
-  const waiting = own.filter(active);
-  const row = waiting[0] ?? own[0];
-  if (!row || (sessionId && !waiting.length && (dismissed === row.id || Date.now() > (row.expires ?? row.created)))) return null;
+  if (!rows.length) return null;
+  const waiting = rows.filter(active).length;
   return <div className="delegation-bar">
-    <button className="btn-link" onClick={() => open(sessionId ?? '*')}>
-      {sessionId ? labels[row.status] + ' · ' + row.label : 'AI への操作の委任・履歴'}
-      {waiting.length > 1 && '（' + waiting.length + '件）'}
+    <button className="btn-link" onClick={open}>
+      AI への操作の委任・履歴{waiting > 1 && '（' + waiting + '件）'}
     </button>
-    {sessionId && !waiting.length && <button className="btn btn-ghost" aria-label="閉じる" onClick={() => hide(row.id)}>×</button>}
   </div>;
 }
 
@@ -81,36 +75,28 @@ export function DelegationHost({ phone, archivedOpen, setArchivedOpen, children 
   const seq = useStore(s => s.delegationSeq);
   const sessions = useStore(s => s.sessions);
   const [rows, setRows] = useState<Delegation[]>([]);
-  const last = useRef<Delegation[]>([]);
-  const [filter, open] = useState('');
+  const [opened, setOpened] = useState(false);
   const [busy, working] = useState(false);
   const [manual, setManual] = useState<{ row: Delegation; receipt: string }>();
   const [error, fail] = useState('');
   const [reload, refresh] = useState(0);
-  const close = () => { open(''); fail(''); };
-  const dialog = useDialog(filter ? close : undefined);
+  const open = useCallback(() => setOpened(true), []);
+  const close = () => { setOpened(false); fail(''); };
+  const dialog = useDialog(opened ? close : undefined);
   useEffect(() => {
     if (!enabled) { setRows([]); return; }
     let stale = false;
     let timer: ReturnType<typeof setTimeout>;
     const load = () => api.reviews().then(next => {
       if (stale) return;
-      const changed = next.find(r => {
-        if (!visibleInConversation(r)) return false;
-        const old = last.current.find(x => x.id === r.id);
-        return old ? old.status !== r.status && !['applying', 'device'].includes(r.status) : active(r);
-      });
-      if (changed) showUndo(labels[changed.status] + ' · ' + changed.label, () => open(changed.sessionId), '詳細');
       setRows(next);
-      last.current = next;
     }).catch(e => {
       if (!stale && e.message !== '403') timer = setTimeout(load, 5000);
     });
     void load();
     return () => { stale = true; clearTimeout(timer); };
   }, [enabled, seq, reload]);
-  const selected = rows.filter(r => filter === '*' || (r.sessionId === filter && visibleInConversation(r)))
-    .sort((a, b) => Number(active(b)) - Number(active(a)));
+  const selected = [...rows].sort((a, b) => Number(active(b)) - Number(active(a)));
   const canUse = (row: Delegation) => {
     if (manual && rows.some(r => r.id === manual.row.id && r.status === 'device') && row.operation === 'device.assist') return false;
     const target = row.review?.input.target;
@@ -177,7 +163,7 @@ export function DelegationHost({ phone, archivedOpen, setArchivedOpen, children 
     if (!manual || busy) return;
     working(true);
     try { await api.report(manual.row.id, manual.receipt, ok); setManual(undefined); }
-    catch { fail('報告できませんでした。履歴で状態を確認してください'); open('*'); }
+    catch { fail('報告できませんでした。履歴で状態を確認してください'); open(); }
     finally { working(false); refresh(n => n + 1); }
   }
   return <Reviews.Provider value={{ rows, open }}>
@@ -188,7 +174,7 @@ export function DelegationHost({ phone, archivedOpen, setArchivedOpen, children 
         <button className="btn" disabled={busy} onClick={() => reportManual(false)}>取消</button>
         <button className="btn btn-primary" disabled={busy} onClick={() => reportManual(true)}>完了を報告</button>
       </div>}
-    {filter && <div className="overlay" style={{ zIndex: 75 }}>
+    {opened && <div className="overlay" style={{ zIndex: 75 }}>
       <div ref={dialog} className="dialog delegation" role="dialog" aria-modal="true" aria-label="AI への操作の委任">
         <div className="dialog-head"><h2>AI への操作の委任</h2><button className="btn" onClick={close}>閉じる</button></div>
         <div className="dialog-body">

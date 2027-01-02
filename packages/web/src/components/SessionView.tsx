@@ -1,5 +1,5 @@
 import { t as label } from '../lib/lang.ts';
-import { DelegationButton, useDelegationApprovals } from './Delegations.tsx';
+import { useDelegationApprovals } from './Delegations.tsx';
 // セッションの中身（会話・許可要求・入力欄）。iPhone の詳細画面と、iPad / Web のペインで共通に使う。
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { SessionSummary } from '@agentpwa/hub/api';
@@ -619,7 +619,6 @@ export function SessionView({
       </div>
       </SubCtx.Provider>
       {aboveComposer}
-      <DelegationButton sessionId={session.id} />
       <Composer session={session} files={files} />
     </div>
   );

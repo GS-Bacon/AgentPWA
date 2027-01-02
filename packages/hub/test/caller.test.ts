@@ -6,7 +6,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import WebSocket from 'ws';
-import type { AgentDriver, AgentKind, DriverSession, StartOptions, UserAction } from '@agentpwa/shared';
+import type { AgentDriver, AgentKind, DriverEvent, DriverSession, StartOptions, UserAction } from '@agentpwa/shared';
 import { migrateDelegations } from '../src/delegation-store.ts';
 import { AidbHub } from '../src/aidb.ts';
 import * as aidbSetup from '../src/aidb-setup.ts';
@@ -16,18 +16,21 @@ import { loadConfig, type HubConfig } from '../src/config.ts';
 import { Store } from '../src/db.ts';
 import { buildServer } from '../src/server.ts';
 import { loadSessionSecret, SessionTokens } from '../src/session-token.ts';
-import { LOCAL_PROGRAM_HEAD, SessionManager } from '../src/sessions.ts';
+import type { Notifier } from '../src/notifier.ts';
+import { HttpError, LOCAL_PROGRAM_HEAD, SessionManager } from '../src/sessions.ts';
 
 /** 起動の引数と、受け取った操作を記録する Driver */
 function recorder(kind: AgentKind) {
   const starts: StartOptions[] = [];
   const statuses = new Map<string, (status: 'running' | 'idle' | 'waiting_input') => void>();
   const actions: { sessionId: string; action: UserAction }[] = [];
+  const emits = new Map<string, (ev: DriverEvent) => void>();
   const driver: AgentDriver = {
     kind,
     checkAuth: async () => ({ ok: true, auth: 'subscription' }),
     start: async (opts, emit): Promise<DriverSession> => {
       starts.push(opts);
+      emits.set(opts.sessionId, emit);
       statuses.set(opts.sessionId, status => emit({ type: 'status', status }));
       emit({ type: 'resume_token', token: `t-${opts.sessionId}` });
       emit({ type: 'permission_mode', mode: opts.permissionMode });
@@ -42,7 +45,7 @@ function recorder(kind: AgentKind) {
       };
     },
   };
-  return { driver, starts, actions, statuses };
+  return { driver, starts, actions, statuses, emits };
 }
 
 const LOCAL_HOST = '127.0.0.1:8787';
@@ -74,7 +77,7 @@ afterEach(async () => {
   else process.env.AGENTPWA_HUB_URL = prevUrl;
 });
 
-async function setup(opts: { webDist?: string; aidb?: AidbHub } = {}) {
+async function setup(opts: { webDist?: string; aidb?: AidbHub; notifier?: Notifier } = {}) {
   const proj = path.join(dir, 'p');
   fs.mkdirSync(proj, { recursive: true });
   fs.writeFileSync(path.join(proj, 'a.html'), '<p>hi</p>');
@@ -102,7 +105,7 @@ async function setup(opts: { webDist?: string; aidb?: AidbHub } = {}) {
   const a = await manager.create({ agent: 'claude', cwd: proj, permissionMode: 'ask', title: '設計' });
   const full = await manager.create({ agent: 'claude', cwd: proj, permissionMode: 'full_auto', title: 'まかせ' });
   const b = await manager.create({ agent: 'codex', cwd: proj, permissionMode: 'ask', title: '実装' });
-  app = await buildServer({ manager, config, configPath, fakeAgents: [], webDist: opts.webDist, aidb: opts.aidb });
+  app = await buildServer({ manager, config, configPath, fakeAgents: [], webDist: opts.webDist, aidb: opts.aidb, notifier: opts.notifier });
   const asSession = (id: string, token = manager.sessionToken(id)) => ({ host: LOCAL_HOST, 'x-agentpwa-session': id, 'x-agentpwa-token': token });
   const call = (method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE', url: string, headers: Record<string, string>, payload?: unknown) =>
     app!.inject({
@@ -625,8 +628,8 @@ describe('本人が委任した操作', () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(Date.now() + 86_400_000);
   }
-  async function fixture(aidb?: AidbHub) {
-    const ctx = await setup({ aidb });
+  async function fixture(aidb?: AidbHub, notifier?: Notifier) {
+    const ctx = await setup({ aidb, notifier });
     const { config, b, call, asSession } = ctx;
     const tokens = new SessionTokens(loadSessionSecret(dir));
     ctx.manager.setSessionTokens(tokens);
@@ -661,6 +664,93 @@ describe('本人が委任した操作', () => {
     }
     return { ...ctx, workspace, ai, propose, review, decide, state, withdraw, restart };
   }
+
+  describe('ツールログ', () => {
+    async function logFixture(aidb?: AidbHub) {
+      const ctx = await fixture(aidb);
+      const emit = ctx.codex.emits.get(ctx.b.id) ?? ctx.claude.emits.get(ctx.b.id)!;
+      const tool = (toolId: string, name: string, state: 'running' | 'done' | 'failed', extra: { summary?: string; output?: string } = {}) =>
+        emit({ type: 'tool', toolId, name, summary: name, state, ...extra });
+      const events = () => ctx.manager.events(ctx.b.id, 0);
+      const last = (toolId: string) => events().filter(e => e.type === 'tool' && e.toolId === toolId).at(-1);
+      return { ...ctx, emit, tool, events, last, native: (operation: string, input: unknown, requestId: string) =>
+        ctx.manager.projectOperation!(ctx.b.id, { operation, input, requestId }) };
+    }
+    const curl = 'curl -sS -X POST "http://127.0.0.1:8787/api/delegations"';
+
+    it('専用ツールは操作名で表示し、Driver が完了と伝えた失敗も理由付きの失敗にする', async () => {
+      const aidb = new AidbHub({} as HubConfig, { rescanMs: 0 });
+      const cli = vi.spyOn(aidbSetup, 'cli').mockImplementation(async args => {
+        if (args.includes('describe')) return { collections: [{ name: 'todo', prefix: 'T' }] };
+        throw new HttpError(503, 'aidb の操作に失敗しました', 'aidb が終了コード 1 で失敗しました');
+      });
+      try {
+        const { proj, tool, last, native } = await logFixture(aidb);
+        vi.spyOn(aidb, 'dbForPath').mockImplementation(folder => folder === proj ? 'demo' : undefined);
+        tool('ok', 'agentpwa_operation', 'running');
+        await native('project.sessions', {}, 'log-sessions');
+        expect(last('ok')).toMatchObject({ name: 'AgentPWA', state: 'running' });
+        tool('ok', 'agentpwa_operation', 'done', { output: '{}' });
+        expect(last('ok')).toMatchObject({ name: 'AgentPWA', state: 'done', output: '{}' });
+        expect(last('ok')).not.toMatchObject({ summary: 'agentpwa_operation' });
+
+        tool('ng', 'agentpwa_operation', 'running');
+        expect(await native('project.todo', { id: 'T-1' }, 'log-todo-1')).toMatchObject({ status: 'failed' });
+        tool('ng', 'agentpwa_operation', 'done', { output: '{"status":"failed"}' });
+        expect(last('ng')).toMatchObject({ name: 'AgentPWA', state: 'failed',
+          summary: '関連 Todo を参照 — 失敗: 実行できませんでした（aidb が終了コード 1 で失敗しました）' });
+
+        tool('bad', 'agentpwa_operation', 'running');
+        await expect(native('access.read', {}, 'log-invalid')).rejects.toThrow();
+        tool('bad', 'agentpwa_operation', 'failed');
+        expect(last('bad')).toMatchObject({ state: 'failed', summary: expect.stringContaining('— 失敗: '), output: expect.stringContaining('— 失敗: ') });
+      } finally { cli.mockRestore(); }
+    });
+
+    it('シェルからの依頼も同じ表示にし、コマンドは出力に残す。関係のないコマンドは変えない', async () => {
+      const { tool, last, propose } = await logFixture();
+      tool('other', 'Bash', 'running', { summary: 'sleep 1' });
+      tool('curl', 'Bash', 'running', { summary: curl });
+      await propose('project.sessions', {}, 'log-shell-1');
+      await propose('device.todo', { target: 'here', path: '/none', db: 'none' }, 'log-shell-2');
+      tool('curl', 'Bash', 'done', { summary: curl, output: '結果' });
+      tool('other', 'Bash', 'done', { summary: 'sleep 1' });
+      expect(last('curl')).toMatchObject({ name: 'AgentPWA', state: 'failed', output: curl + '\n\n結果',
+        summary: expect.stringMatching(/ \/ .+ — 失敗: 操作・対象・引数を確認してください$/) });
+      expect(last('other')).toMatchObject({ name: 'Bash', summary: 'sleep 1', state: 'done' });
+      tool('get', 'Bash', 'running', { summary: curl });
+      tool('get', 'Bash', 'done', { summary: curl });
+      expect(last('get')).toMatchObject({ name: 'Bash', summary: curl });
+    });
+
+    it('ツールの終了後に決まった結果も同じ行に反映し、巻き戻した行は書き足さない', async () => {
+      const { emit, tool, last, events, native, review, decide } = await logFixture();
+      for (const id of ['first', 'second']) {
+        tool(id, 'agentpwa_operation', 'running');
+        await native('workspace.add', { workspace: [{ name: id, path: path.join(dir, 'one'), access: 'read' }] }, 'log-' + id);
+        tool(id, 'agentpwa_operation', 'done', { output: '{"status":"pending"}' });
+        expect(last(id)).toMatchObject({ state: 'done', summary: expect.stringMatching(/ — 権限の確認待ち$/) });
+        if (id === 'second') {
+          emit({ type: 'rewound', messageId: 'none' });
+        }
+        const row = (await review()).find((r: { status: string }) => r.status === 'pending');
+        const count = events().length;
+        await decide(row.id, row.review.key, 'deny');
+        if (id === 'first') expect(last(id)).toMatchObject({ state: 'failed', output: '{"status":"pending"}', summary: expect.stringMatching(/ — 拒否$/) });
+        else expect(events()).toHaveLength(count);
+      }
+    });
+  });
+
+  it('自動操作は失敗してもプッシュ通知を送らず、本人の確認が要るときだけ送る', async () => {
+    const dispatch = vi.fn(async (_: { kind: string }) => {});
+    const { b, propose } = await fixture(undefined, { dispatch } as unknown as Notifier);
+    expect(b.agent).toBe('codex');
+    expect((await propose('session.send', { id: 'missing', text: '確認' }, 'push-failed')).json().status).not.toBe('applied');
+    expect(dispatch).not.toHaveBeenCalled();
+    expect((await propose()).json().status).toBe('pending');
+    expect(dispatch.mock.calls.map(([n]) => n.kind)).toEqual(['approval']);
+  });
 
   it('毎回確認でも連携した Todo は自動で読み書きし、計画では読むだけ。継続許可を外すと確認する', async () => {
     const aidb = new AidbHub({} as HubConfig, { rescanMs: 0 });

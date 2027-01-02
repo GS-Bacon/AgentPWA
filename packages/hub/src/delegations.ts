@@ -2,7 +2,7 @@
 import { randomUUID, createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
-import { AGENT_KINDS, isAgentKind, type UserAction } from '@agentpwa/shared';
+import { AGENT_KINDS, isAgentKind, type DriverEvent, type UserAction } from '@agentpwa/shared';
 import { assistedActions } from './api.ts';
 import type { AccessInfo, Delegation, FolderEntry, ProjectTarget, SessionSummary } from './api.ts';
 import { restoreDelegations, saveDelegations, unfinished, usedKey, waiting } from './delegation-store.ts';
@@ -11,6 +11,7 @@ import { commandGrants } from './command-grants.ts';
 import { permission } from './delegation-permission.ts';
 import { checkRequest } from './auth.ts';
 import { findAllowedFolder, parseWorkspace, stableJson } from './config.ts';
+import { bindOperation, updateOperation, type LoggedOperation } from './operation-log.ts';
 import { catalog, fields, requestFor, sensitive, type Input } from './operation-catalog.ts';
 import { archiveProject, previewProject, trashProject } from './project-lifecycle.ts';
 import { targetOf, updateProject, validateWorkspace, type ProjectDeps } from './projects.ts';
@@ -57,6 +58,37 @@ export function registerDelegations(app: FastifyInstance, opts: ServerOptions, d
     } catch { console.warn('[hub] 操作履歴を一時保存できませんでした'); }
   }
   const all = () => [...manager.delegations.values()];
+
+  // ツールログは表示だけの情報。書き込めなくても操作の結果は変えない。
+  function refresh(sessionId: string) {
+    try { manager.refreshToolLines(sessionId); }
+    catch { console.warn('[hub] 委任した操作をツールログに反映できませんでした'); }
+  }
+  /** 依頼を、それを呼び出したツールの行に結び付ける */
+  function link(sessionId: string, body: unknown, native: boolean): LoggedOperation {
+    const operation = (body as { operation?: unknown } | null)?.operation;
+    const label = operation === 'result' ? '操作の結果を確認'
+      : typeof operation === 'string' && Object.hasOwn(catalog, operation) ? catalog[operation].label : 'AgentPWA の操作';
+    const op: LoggedOperation = { label, status: 'applying' };
+    bindOperation(manager.toolLines, sessionId, native, op);
+    refresh(sessionId);
+    return op;
+  }
+  function follow(op: LoggedOperation, { id, label, status, detail, sessionId }: Delegation) {
+    Object.assign(op, { id, label, status, detail });
+    refresh(sessionId);
+  }
+  /** 受け付ける前に断った依頼も、失敗としてツールログに残す */
+  async function logged<T>(sessionId: string, op: LoggedOperation, run: () => Promise<T>): Promise<T> {
+    try { return await run(); }
+    catch (error) {
+      if (!op.id || !manager.delegations.has(op.id)) {
+        Object.assign(op, { status: 'failed', detail: error instanceof HttpError ? error.message : '処理中にエラーが起きました' });
+        refresh(sessionId);
+      }
+      throw error;
+    }
+  }
   const workspace = (operation: string) => operation.startsWith('workspace.');
   if (!writes?.retired && !manager.delegations.size) restoreDelegations(manager.storage, config.dataDir, manager.delegations);
 
@@ -71,6 +103,8 @@ export function registerDelegations(app: FastifyInstance, opts: ServerOptions, d
     const decision = item.authorized ?? next.authorized;
     Object.assign(item, next);
     manager.delegations.set(row.id, item);
+    updateOperation(manager.toolLines, row);
+    refresh(row.sessionId);
     if (!['pending', 'applying', 'device'].includes(row.status)) item.waiters?.forEach(resolve => resolve());
     const status = row.status;
     if (!unfinished(row) || status === 'pending' || status === 'queued') {
@@ -82,6 +116,8 @@ export function registerDelegations(app: FastifyInstance, opts: ServerOptions, d
       return;
     }
     notify();
+    // 自動で進めた操作の結果はツールログに出る。本人の確認が要るときだけ通知する。
+    if (row.automatic && status !== 'pending') return;
     if (!opts.notifier || !['pending', 'queued', 'applied', 'failed', 'expired', 'conflict', 'unconfirmed'].includes(status)) return;
     const kind = status === 'pending' ? 'approval' : status === 'applied' || status === 'queued' ? 'done' : 'error';
     const title = status === 'pending' ? '権限の確認' : status === 'applied' ? '操作完了' : status === 'queued' ? '作業終了後に反映予定' : '操作結果を確認してください';
@@ -242,11 +278,20 @@ export function registerDelegations(app: FastifyInstance, opts: ServerOptions, d
     };
   });
 
-  app.post('/api/delegations', { bodyLimit: 32768 }, req => submit(sender(req), req.body, req));
+  app.post('/api/delegations', { bodyLimit: 32768 }, async req => {
+    const s = sender(req);
+    const op = link(s.id, req.body, false);
+    return logged(s.id, op, () => submit(s, req.body, op, req));
+  });
 
   // Codex の専用ツールも同じ委任経路を使用する。入力側で依頼元や承認結果を選べない。
   manager.projectOperation = async (id, body) => {
     if (writes?.retired || !config.allowLocalhost || Buffer.byteLength(JSON.stringify(body)) > 32768) throw forbidden();
+    const op = link(id, body, true);
+    return logged(id, op, () => nativeOperation(id, body, op));
+  };
+
+  async function nativeOperation(id: string, body: unknown, op: LoggedOperation) {
     fields(body, ['operation', 'input', 'requestId']);
     const s = manager.get(id);
     current(s);
@@ -254,12 +299,13 @@ export function registerDelegations(app: FastifyInstance, opts: ServerOptions, d
     if (body.operation !== 'result') {
       if (![...scopedOps, ...displayOps, 'session.list', 'workspace.add'].includes(body.operation)) throw invalid();
       if (writes) writes.count++;
-      try { await submit(s, body); }
+      try { await submit(s, body, op); }
       finally { if (writes) writes.count--; }
     }
     expireResults();
     const item = all().find(x => x.requestId === body.requestId && x.row.sessionId === id);
     if (!item) throw invalid();
+    if (!op.id) follow(op, item.row);
     // 他の仕事を終えた後だけ応答を保留。承認後は同じツール呼び出しに返し、ユーザー発言を偽造しない。
     if (body.operation === 'result' && (body.input as Input)?.wait === true &&
         ['pending', 'applying', 'ready', 'device'].includes(item.row.status)) {
@@ -271,9 +317,9 @@ export function registerDelegations(app: FastifyInstance, opts: ServerOptions, d
       });
     }
     return { status: item.row.status, detail: item.row.detail, result: item.result };
-  };
+  }
 
-  async function submit(s: SessionSummary, body: unknown, req?: FastifyRequest) {
+  async function submit(s: SessionSummary, body: unknown, op: LoggedOperation, req?: FastifyRequest) {
     fields(body, ['operation', 'input', 'requestId']);
     const { operation, input, requestId } = body;
     if (typeof requestId !== 'string' || !/^[a-z0-9_-]{8,80}$/i.test(requestId)
@@ -286,6 +332,7 @@ export function registerDelegations(app: FastifyInstance, opts: ServerOptions, d
     const previous = all().find(x => x.requestId === requestId && x.row.sessionId === s.id);
     if (previous) {
       if (previous.digest !== digest) throw conflict();
+      follow(op, previous.row);
       return { id: previous.row.id, status: previous.row.status };
     }
     if (spec.method === 'DEVICE' && !['phone', 'desktop', 'here'].some(t => t === input.target)) throw invalid();
@@ -359,6 +406,7 @@ export function registerDelegations(app: FastifyInstance, opts: ServerOptions, d
       row.status = 'applying';
       item.authorized = 'policy';
     }
+    op.id = row.id;
     commit(item, item, remove);
     if (item.authorized) await apply(item, req);
     return { id: row.id, status: item.row.status };
@@ -509,7 +557,7 @@ export function registerDelegations(app: FastifyInstance, opts: ServerOptions, d
     try { await execute(item, req); }
     catch (error) {
       const code = error instanceof HttpError ? error.status : 500;
-      finish(item, code === 409 ? 'conflict' : 'failed', code === 409 ? '対象の状態が変わりました。再確認してください' : '実行できませんでした（' + code + '）');
+      finish(item, code === 409 ? 'conflict' : 'failed', code === 409 ? '対象の状態が変わりました。再確認してください' : '実行できませんでした（' + (error instanceof HttpError && error.reason || code) + '）');
     }
   }
 
@@ -620,12 +668,15 @@ export function registerDelegations(app: FastifyInstance, opts: ServerOptions, d
       const names = { allow: '今回のみ', allow_session: '会話中', allow_prefix: '継続', deny: '拒否・取消' };
       audit(ev.sessionId, 'approval', '実行の承認', names[ev.decision], ev.decision === 'deny' ? 'denied' : 'applied');
     }
-    if (ev.type === 'tool' && ev.state !== 'running' && !['agentpwa_operation', 'agentpwa_title'].includes(ev.name)) {
+  };
+  const tool = (sessionId: string, ev: Extract<DriverEvent, { type: 'tool' }>) => {
+    if (ev.state !== 'running' && !['agentpwa_operation', 'agentpwa_title'].includes(ev.name)) {
       const name = ['commandExecution', 'fileChange', 'apply_patch', 'Bash', 'Edit', 'Read', 'Write', 'exec_command', 'webSearch'].includes(ev.name) ? ev.name : 'ツール';
-      audit(ev.sessionId, 'tool', name, '実行環境', ev.state === 'done' ? 'applied' : 'failed');
+      audit(sessionId, 'tool', name, '実行環境', ev.state === 'done' ? 'applied' : 'failed');
     }
   };
   manager.on('event', event);
+  manager.on('tool', tool);
   manager.on('removed', release);
   const flush = setInterval(() => {
     void history?.flush().catch(() => console.warn('[hub] AIDB の操作履歴を再送待ちです'));
@@ -635,6 +686,7 @@ export function registerDelegations(app: FastifyInstance, opts: ServerOptions, d
     clearInterval(timer);
     clearInterval(flush);
     manager.off('event', event);
+    manager.off('tool', tool);
     manager.off('removed', release);
     release();
   });

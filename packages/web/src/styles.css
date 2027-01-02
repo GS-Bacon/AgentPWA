@@ -1540,7 +1540,7 @@ section[data-pane]:focus-visible { outline: none; }
 .project-notes summary { cursor:pointer; color:var(--link); }
 .project-notes pre { max-height:32vh; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; background:var(--bg-inset); padding:8px; }
 
-.delegation-bar { display: flex; align-items: center; justify-content: space-between; background: var(--surface-panel); padding: 6px 12px; overflow-wrap: anywhere; }
+.delegation-bar { background: var(--surface-panel); padding: 6px 12px; overflow-wrap: anywhere; }
 .delegation-bar .btn-link { text-align: left; white-space: normal; }
 .delegation .dialog-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .delegation .dialog-head, .delegation section, .delegation [role=alert] { padding: 12px 16px; }
